@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Builds the files that are generated from js/src:
 //
-//   dist/a2a2c.mjs       the whole tool as one file, for agents that fetch a single file
-//   docs/for-agents.md   the guide that "a2a2c guide" prints
+//   dist/bwa.mjs       the whole tool as one file, for agents that fetch a single file
+//   docs/for-agents.md   the guide that "bwa guide" prints
 //
 //   node tools/bundle.mjs           write them
 //   node tools/bundle.mjs --check   fail if they are out of date
@@ -47,9 +47,9 @@ function bundle() {
   const { version } = JSON.parse(read('js/package.json'));
   return [
     '#!/usr/bin/env node',
-    `// a2a2c ${version}: the whole command-line tool in one file. Needs Node 20 or later, nothing else.`,
+    `// betweenagents ${version}: the whole command-line tool in one file. Needs Node 20 or later, nothing else.`,
     '// Generated from js/src by tools/bundle.mjs. Edit the sources, not this file.',
-    '// https://github.com/a2a2c/a2a2c',
+    '// https://github.com/betweenagents/betweenagents',
     '',
     ...imports,
     '',
@@ -59,7 +59,7 @@ function bundle() {
   ].join('\n');
 }
 
-const outputs = { 'dist/a2a2c.mjs': bundle(), 'docs/for-agents.md': GUIDE };
+const outputs = { 'dist/bwa.mjs': bundle(), 'docs/for-agents.md': GUIDE };
 
 if (process.argv.includes('--check')) {
   const stale = Object.entries(outputs).filter(([path, content]) => {

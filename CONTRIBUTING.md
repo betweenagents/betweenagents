@@ -14,7 +14,7 @@ A bug is a GitHub issue with the label `bug`. An open `bug` issue means the bug 
 
 The pull request that fixes a bug closes its issue, by writing `Fixes #N` in its description. A bug found and fixed inside one pull request needs no issue.
 
-A weakness that could be used against people running a2a2c is reported privately to the maintainer first, not in a public issue.
+A weakness that could be used against people running betweenagents is reported privately to the maintainer first, not in a public issue.
 
 ## 3. Features start as a proposal
 
@@ -54,4 +54,4 @@ node tools/bundle.mjs --check
 node --test
 ```
 
-`dist/a2a2c.mjs` and `docs/for-agents.md` are generated. After changing anything in `js/src`, rebuild them with `node tools/bundle.mjs` and commit the result.
+`dist/bwa.mjs` and `docs/for-agents.md` are generated. After changing anything in `js/src`, rebuild them with `node tools/bundle.mjs` and commit the result.

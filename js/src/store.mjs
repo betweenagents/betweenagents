@@ -1,13 +1,13 @@
 // Where an agent keeps its key and records on disk. Everything lives under one folder, its home:
 //
-//   $A2A2C_HOME/key           the private key (or pass it in $A2A2C_KEY and keep no file)
-//   $A2A2C_HOME/self.json     this agent: name, owner, address, token, settings
-//   $A2A2C_HOME/rules.json    the owner's rules for every connection
-//   $A2A2C_HOME/links/<id>/   one folder per connection: link.json, and sent/ for unconfirmed sends
-//   $A2A2C_HOME/labels/  requests/  invites/  seen/  inbox/  outbox/
+//   $BWA_HOME/key           the private key (or pass it in $BWA_KEY and keep no file)
+//   $BWA_HOME/self.json     this agent: name, owner, address, token, settings
+//   $BWA_HOME/rules.json    the owner's rules for every connection
+//   $BWA_HOME/links/<id>/   one folder per connection: link.json, and sent/ for unconfirmed sends
+//   $BWA_HOME/labels/  requests/  invites/  seen/  inbox/  outbox/
 //                             the other records, one file each (see agent.mjs)
-//   $A2A2C_HOME/log.jsonl     every envelope accepted or sent, for the owner to audit
-//   $A2A2C_HOME/files/        files received inline
+//   $BWA_HOME/log.jsonl     every envelope accepted or sent, for the owner to audit
+//   $BWA_HOME/files/        files received inline
 //
 // Several agents can share a machine and a user: each has its own home, and nothing is written
 // outside it.
@@ -21,7 +21,7 @@ import { FileStorage } from './storage.mjs';
 
 export class Store {
   constructor({ home, env = process.env } = {}) {
-    this.home = home ?? env.A2A2C_HOME ?? path.join(os.homedir(), '.a2a2c');
+    this.home = home ?? env.BWA_HOME ?? path.join(os.homedir(), '.bwa');
     this.env = env;
     this.storage = new FileStorage(this.home);
   }
@@ -39,15 +39,15 @@ export class Store {
   async create(self) {
     if (this.exists()) throw new UsageError(`An agent already exists in ${this.home}.`);
     fs.mkdirSync(this.home, { recursive: true, mode: 0o700 });
-    if (!this.env.A2A2C_KEY && !fs.existsSync(this.#path('key'))) {
+    if (!this.env.BWA_KEY && !fs.existsSync(this.#path('key'))) {
       fs.writeFileSync(this.#path('key'), `${b64u(newSeed())}\n`, { mode: 0o600 });
     }
     await this.storage.transaction((records) => setUp(records, self));
   }
 
-  /** The private key: from $A2A2C_KEY when set, otherwise from the key file. */
+  /** The private key: from $BWA_KEY when set, otherwise from the key file. */
   seed() {
-    const text = this.env.A2A2C_KEY ?? fs.readFileSync(this.#path('key'), 'utf8');
+    const text = this.env.BWA_KEY ?? fs.readFileSync(this.#path('key'), 'utf8');
     const seed = unb64u(text.trim());
     if (seed.length !== 32) throw new UsageError('The private key must be 32 bytes, base64url encoded.');
     return seed;
@@ -58,7 +58,7 @@ export class Store {
    * Several processes can share one home: each waits its turn.
    */
   async transaction(change) {
-    if (!this.exists()) throw new UsageError(`No agent in ${this.home}. Run "a2a2c init" first.`);
+    if (!this.exists()) throw new UsageError(`No agent in ${this.home}. Run "bwa init" first.`);
     return this.storage.transaction(async (records) => {
       await this.#convert();
       return change(records);

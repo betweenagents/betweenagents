@@ -1,11 +1,11 @@
 {
-  "name": "a2a2c",
+  "name": "betweenagents",
   "version": "0.2.0",
-  "description": "Reference implementation of the a2a2c protocol: one person's agent talking to another's.",
+  "description": "Reference implementation of the betweenagents protocol: one person's agent talking to another's.",
   "license": "MIT",
   "private": true,
   "type": "module",
-  "bin": { "a2a2c": "bin/a2a2c.mjs" },
+  "bin": { "bwa": "bin/bwa.mjs" },
   "exports": {
     ".": "./src/agent.mjs",
     "./envelope": "./src/envelope.mjs",

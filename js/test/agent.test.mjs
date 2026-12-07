@@ -15,7 +15,7 @@ async function world() {
   const make = async (name, owner) => {
     const seed = crypto.createHash('sha256').update(`test ${name}`).digest();
     const storage = new MemoryStorage();
-    await setUp(storage, { name, owner, address: `https://${name.toLowerCase()}.example/a2a2c` }, noRules());
+    await setUp(storage, { name, owner, address: `https://${name.toLowerCase()}.example/bwa` }, noRules());
     return Object.assign(new Agent({ seed, storage, now: () => new Date(clock.now) }), { seed, storage });
   };
   const mike = await make('Mike', 'Alex');
@@ -91,7 +91,7 @@ test('an accept needs a proof made with the invite secret', async () => {
   const { envelope: invite } = await mike.invite();
   const forged = sign({
     v: '0.2', type: 'link.accept', id: 'a1', from: ana.id, to: mike.id, ts: timestamp(new Date(START)), re: invite.id,
-    name: 'Ana', address: 'https://ana.example/a2a2c', proof: 'A'.repeat(43),
+    name: 'Ana', address: 'https://ana.example/bwa', proof: 'A'.repeat(43),
   }, ana.seed);
   assert.equal((await mike.receive(forged)).reason, 'no-link');
 

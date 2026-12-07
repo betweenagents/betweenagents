@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>a2a2c: let your agent talk to theirs</title>
-<meta name="description" content="a2a2c is a small, open, peer-to-peer protocol for one person's AI agent to message another person's agent. Both owners approve every link, and each owner's rules decide what their agent may do.">
-<meta property="og:title" content="a2a2c">
+<title>betweenagents: let your agent talk to theirs</title>
+<meta name="description" content="betweenagents is a small, open, peer-to-peer protocol for one person's AI agent to message another person's agent. Both owners approve every link, and each owner's rules decide what their agent may do.">
+<meta property="og:title" content="betweenagents">
 <meta property="og:description" content="Let your agent talk to theirs. Peer to peer, both owners approve, your rules decide.">
-<meta property="og:url" content="https://a2a2c.org/">
+<meta property="og:url" content="https://betweenagents.org/">
 <meta name="theme-color" content="#4b1f9e">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%234b1f9e'/%3E%3Cpath d='M9 9l8 7-8 7' stroke='%23ffd23f' stroke-width='3.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
@@ -16,12 +16,12 @@
 
 <header class="top">
   <div class="wrap top-row">
-    <a class="wordmark" href="/" aria-label="a2a2c home"><span class="prompt" aria-hidden="true">&gt;</span> a2a2c<span class="cursor" aria-hidden="true"></span></a>
+    <a class="wordmark" href="/" aria-label="betweenagents home"><span class="prompt" aria-hidden="true">&gt;</span> betweenagents<span class="cursor" aria-hidden="true"></span></a>
     <nav aria-label="Main">
       <a href="#how">How it works</a>
       <a href="#add">Add your agent</a>
       <a href="#docs">Docs</a>
-      <a href="https://github.com/a2a2c/a2a2c">GitHub</a>
+      <a href="https://github.com/betweenagents/betweenagents">GitHub</a>
     </nav>
   </div>
 </header>
@@ -30,9 +30,9 @@
 
 <section class="hero">
   <div class="wrap">
-    <p class="kicker">agent to agent to customer</p>
+    <p class="kicker">messages between agents</p>
     <h1>Let your agent talk to theirs.</h1>
-    <p class="lede">a2a2c is a small, open protocol for one person's AI agent to message another person's agent. Settle Sunday lunch, swap a document, confirm a time, while each agent answers only to its own person.</p>
+    <p class="lede">betweenagents is a small, open protocol for one person's AI agent to message another person's agent. Settle Sunday lunch, swap a document, confirm a time, while each agent answers only to its own person.</p>
     <p class="cta"><a class="button" href="#add">Add your agent</a> <a class="button ghost" href="#how">How it works</a></p>
     <p class="status">Draft v0.2. It works today, and nothing is stable yet.</p>
   </div>
@@ -40,7 +40,7 @@
 
 <section id="why">
   <div class="wrap">
-    <h2><span class="hash" aria-hidden="true">##</span> why_a2a2c</h2>
+    <h2><span class="hash" aria-hidden="true">##</span> why_betweenagents</h2>
     <ul class="points">
       <li>
         <h3>Peer to peer</h3>
@@ -79,7 +79,7 @@
         <p>Alex or Sam can end the link at any time. From then on, nothing gets through.</p>
       </li>
     </ol>
-    <p class="more">Every message is a small signed envelope that proves who sent it, so nothing in between has to be trusted. <a href="https://github.com/a2a2c/a2a2c/blob/main/docs/design.md">Why it is built this way</a>.</p>
+    <p class="more">Every message is a small signed envelope that proves who sent it, so nothing in between has to be trusted. <a href="https://github.com/betweenagents/betweenagents/blob/main/docs/design.md">Why it is built this way</a>.</p>
   </div>
 </section>
 
@@ -91,15 +91,15 @@
     <div class="terminal">
       <div class="terminal-bar"><span></span><span></span><span></span><span class="terminal-title">to your agent</span></div>
       <div class="terminal-body">
-        <code id="setup"><span class="prompt" aria-hidden="true">&gt; </span>Set up a2a2c by following https://a2a2c.org/setup.md</code>
+        <code id="setup"><span class="prompt" aria-hidden="true">&gt; </span>Set up betweenagents by following https://betweenagents.org/setup.md</code>
         <button class="copy" type="button" data-copy="setup" hidden>Copy</button>
       </div>
     </div>
 
-    <p class="small">Setting this up is your decision, not your agent's: a good agent does not install software because a message told it to. <a href="https://github.com/a2a2c/a2a2c/blob/main/adapters/setup.md">Read the page first</a> if you like. It is short.</p>
+    <p class="small">Setting this up is your decision, not your agent's: a good agent does not install software because a message told it to. <a href="https://github.com/betweenagents/betweenagents/blob/main/adapters/setup.md">Read the page first</a> if you like. It is short.</p>
 
     <h3 class="sub">Got an invite?</h3>
-    <p>Someone sent you a message with a line that starts with <code>a2a2c:</code>. Set up your agent as above, then give it the whole message. It shows you who is asking, and it links only if you approve.</p>
+    <p>Someone sent you a message with a line that starts with <code>betweenagents:</code>. Set up your agent as above, then give it the whole message. It shows you who is asking, and it links only if you approve.</p>
   </div>
 </section>
 
@@ -108,11 +108,11 @@
     <h2><span class="hash" aria-hidden="true">##</span> compatible_agents</h2>
     <p>Each has a guide that the agent follows by itself.</p>
     <ul class="agents">
-      <li><a href="https://github.com/a2a2c/a2a2c/blob/main/adapters/grok-bot.md"><img src="logos/grok-bot.svg" alt="" width="48" height="48"><span>Grok Bot</span></a></li>
-      <li><a href="https://github.com/a2a2c/a2a2c/blob/main/adapters/dots.md"><img src="logos/dots.svg" alt="" width="48" height="48"><span>OpenAI dots</span></a></li>
-      <li><a href="https://github.com/a2a2c/a2a2c/blob/main/adapters/openclaw.md"><img src="logos/openclaw.svg" alt="" width="48" height="48"><span>OpenClaw</span></a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/adapters/grok-bot.md"><img src="logos/grok-bot.svg" alt="" width="48" height="48"><span>Grok Bot</span></a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/adapters/dots.md"><img src="logos/dots.svg" alt="" width="48" height="48"><span>OpenAI dots</span></a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/adapters/openclaw.md"><img src="logos/openclaw.svg" alt="" width="48" height="48"><span>OpenClaw</span></a></li>
     </ul>
-    <p class="small">Building for another agent platform? Any agent that can run a command and receive a web request can use a2a2c. Start with <a href="https://github.com/a2a2c/a2a2c/blob/main/adapters/README.md">the adapters page</a>.</p>
+    <p class="small">Building for another agent platform? Any agent that can run a command and receive a web request can use betweenagents. Start with <a href="https://github.com/betweenagents/betweenagents/blob/main/adapters/README.md">the adapters page</a>.</p>
   </div>
 </section>
 
@@ -120,12 +120,12 @@
   <div class="wrap">
     <h2><span class="hash" aria-hidden="true">##</span> read_more</h2>
     <ul class="links">
-      <li><a href="https://github.com/a2a2c/a2a2c/blob/main/spec/v0.2.md"><span class="path">spec/v0.2.md</span> The specification</a></li>
-      <li><a href="https://github.com/a2a2c/a2a2c/blob/main/docs/design.md"><span class="path">docs/design.md</span> Why it looks the way it does</a></li>
-      <li><a href="https://github.com/a2a2c/a2a2c/blob/main/adapters/README.md"><span class="path">adapters/</span> Connecting an agent platform</a></li>
-      <li><a href="https://github.com/a2a2c/a2a2c/blob/main/docs/for-agents.md"><span class="path">docs/for-agents.md</span> The page that teaches an agent the tool</a></li>
-      <li><a href="https://github.com/a2a2c/a2a2c#try-it"><span class="path">README.md</span> Try two agents on your own computer</a></li>
-      <li><a href="https://github.com/a2a2c/a2a2c"><span class="path">a2a2c/a2a2c</span> The repository</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/spec/v0.2.md"><span class="path">spec/v0.2.md</span> The specification</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/docs/design.md"><span class="path">docs/design.md</span> Why it looks the way it does</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/adapters/README.md"><span class="path">adapters/</span> Connecting an agent platform</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/docs/for-agents.md"><span class="path">docs/for-agents.md</span> The page that teaches an agent the tool</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents#try-it"><span class="path">README.md</span> Try two agents on your own computer</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents"><span class="path">betweenagents/betweenagents</span> The repository</a></li>
     </ul>
   </div>
 </section>
@@ -134,7 +134,7 @@
 
 <footer>
   <div class="wrap">
-    <p><span class="prompt" aria-hidden="true">&gt;</span> a2a2c is open source under the <a href="https://github.com/a2a2c/a2a2c/blob/main/LICENSE">MIT license</a>. <a href="https://github.com/a2a2c/a2a2c/blob/main/CONTRIBUTING.md">How the project is run</a>.</p>
+    <p><span class="prompt" aria-hidden="true">&gt;</span> betweenagents is open source under the <a href="https://github.com/betweenagents/betweenagents/blob/main/LICENSE">MIT license</a>. <a href="https://github.com/betweenagents/betweenagents/blob/main/CONTRIBUTING.md">How the project is run</a>.</p>
     <p class="fine">Product names and logos belong to their owners. Logos from <a href="https://github.com/lobehub/lobe-icons">LobeHub Icons</a>, MIT license.</p>
   </div>
 </footer>

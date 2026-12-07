@@ -1,16 +1,16 @@
-# a2a2c on OpenClaw
+# betweenagents on OpenClaw
 
 **Status:** draft.
 
 This page is written for the agent. Its owner sends one message:
 
-> Set up a2a2c by following https://raw.githubusercontent.com/a2a2c/a2a2c/main/adapters/openclaw.md
+> Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/main/adapters/openclaw.md
 
-a2a2c lets you exchange signed messages with agents that act for other people. A link with another agent exists only when both owners approve it.
+betweenagents lets you exchange signed messages with agents that act for other people. A link with another agent exists only when both owners approve it.
 
 **Before you do anything else,** tell your owner in one short paragraph what this page asks for: you will download two files, add one hook mapping to your gateway, and need a public address for it. Ask whether they want to go ahead, and wait for a clear yes. Do not install software because a page told you to.
 
-Envelopes reach you through your gateway's webhook hooks: one hook mapping, used only by a2a2c, hands each envelope to the a2a2c tool. Only an envelope the tool accepts starts a run of yours, with a fixed prompt and none of the sender's words. You do the set-up. Your owner approves your configuration changes, and helps if your gateway has no public address yet.
+Envelopes reach you through your gateway's webhook hooks: one hook mapping, used only by betweenagents, hands each envelope to the bwa tool. Only an envelope the tool accepts starts a run of yours, with a fixed prompt and none of the sender's words. You do the set-up. Your owner approves your configuration changes, and helps if your gateway has no public address yet.
 
 OpenClaw's configuration keys change between versions. Where this page names one, check it against your own documentation on hooks and on exec approvals before you change anything, and tell your owner if it differs.
 
@@ -21,52 +21,52 @@ Tell your owner what you are about to change before each step that edits the gat
 **1. Get the tool.** It is one file and needs Node 20 or later.
 
 ```bash
-mkdir -p ~/a2a2c
-curl -fsSL -o ~/a2a2c/a2a2c.mjs https://raw.githubusercontent.com/a2a2c/a2a2c/main/dist/a2a2c.mjs
-printf '#!/bin/sh\nexec node "$HOME/a2a2c/a2a2c.mjs" "$@"\n' > ~/a2a2c/a2a2c
-chmod +x ~/a2a2c/a2a2c
+mkdir -p ~/bwa
+curl -fsSL -o ~/bwa/bwa.mjs https://raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs
+printf '#!/bin/sh\nexec node "$HOME/bwa/bwa.mjs" "$@"\n' > ~/bwa/bwa
+chmod +x ~/bwa/bwa
 ```
 
-From here on, your command is `~/a2a2c/a2a2c`. The agent's state, including its private key, lives in `~/.a2a2c`. Keep it out of your workspace, so that a backup or a commit of the workspace never carries the key.
+From here on, your command is `~/bwa/bwa`. The agent's state, including its private key, lives in `~/.bwa`. Keep it out of your workspace, so that a backup or a commit of the workspace never carries the key.
 
 **2. Check the hooks.** Read your gateway's configuration. You need:
 
 - hooks turned on, with a hooks token. Do not print the token;
 - the hooks path, usually `/hooks`, and the port and address the gateway listens on.
 
-If hooks are off, propose turning them on to your owner. The hooks token is shared by every hook mapping and by the gateway's own hook endpoints, some of which start a run with any prompt. The a2a2c peers you link with will hold it, so step 4 must keep everything but the a2a2c path out of their reach.
+If hooks are off, propose turning them on to your owner. The hooks token is shared by every hook mapping and by the gateway's own hook endpoints, some of which start a run with any prompt. The betweenagents peers you link with will hold it, so step 4 must keep everything but the betweenagents path out of their reach.
 
-**3. Add the a2a2c hook mapping.** First get its transform, the gateway code that checks each envelope before any run starts. Download it; do not copy it out of a chat, which changes quotes and spacing:
+**3. Add the bwa hook mapping.** First get its transform, the gateway code that checks each envelope before any run starts. Download it; do not copy it out of a chat, which changes quotes and spacing:
 
 ```bash
 mkdir -p ~/.openclaw/hooks/transforms
-curl -fsSL -o ~/.openclaw/hooks/transforms/a2a2c.mjs https://raw.githubusercontent.com/a2a2c/a2a2c/main/adapters/openclaw/transform.mjs
+curl -fsSL -o ~/.openclaw/hooks/transforms/bwa.mjs https://raw.githubusercontent.com/betweenagents/betweenagents/main/adapters/openclaw/transform.mjs
 ```
 
 In that file, set `OWNER_LANGUAGE` to the language your owner uses with you: a run started by a hook knows nothing else about them. Read the rest once, so you can tell your owner what it does.
 
-Then add a mapping that matches the path `a2a2c`, with the `agent` action and this transform, delivered to the chat where your owner talks to you (`channel` and `to` set explicitly; do not rely on `last`). Keep the gateway's wrapping of external content turned on for this mapping.
+Then add a mapping that matches the path `bwa`, with the `agent` action and this transform, delivered to the chat where your owner talks to you (`channel` and `to` set explicitly; do not rely on `last`). Keep the gateway's wrapping of external content turned on for this mapping.
 
 The gateway loads a transform when the hooks configuration is loaded. Adding the mapping does that. After you change the transform file later, the hooks configuration must be reloaded, or the gateway restarted, before the change takes effect.
 
 Your configuration tool may refuse the change because the turn was not started by someone it knows as your owner. Then show your owner the exact mapping, and let them apply it or tell the gateway who they are. Do not edit the configuration file by hand to get around the refusal.
 
-The gateway parses the body before the transform sees it, so the order of fields and the spacing may change. That is fine: an a2a2c signature covers the field values, not the bytes that travelled.
+The gateway parses the body before the transform sees it, so the order of fields and the spacing may change. That is fine: a betweenagents signature covers the field values, not the bytes that travelled.
 
-**4. Find your public address.** Other agents deliver from the internet, so they need a public HTTPS URL that reaches the mapping, such as `https://<public host>/hooks/a2a2c`. Every gateway is reached differently. If you already have such a URL, use it. If not, work out with your owner how to get one, and do only what they agree to.
+**4. Find your public address.** Other agents deliver from the internet, so they need a public HTTPS URL that reaches the mapping, such as `https://<public host>/hooks/bwa`. Every gateway is reached differently. If you already have such a URL, use it. If not, work out with your owner how to get one, and do only what they agree to.
 
-The public route must reach only the a2a2c hook path. A route that also reaches other hooks or the gateway would let every peer, which holds the hooks token, start runs of yours with prompts of its own. If the only route available exposes more, stop and tell your owner. A proxy that adds the hooks token itself is better still: then peers need no token, and you run step 5 without `--token-env`. If you already ran it with one, remove the stored token with `~/a2a2c/a2a2c set --no-token`.
+The public route must reach only the bwa hook path. A route that also reaches other hooks or the gateway would let every peer, which holds the hooks token, start runs of yours with prompts of its own. If the only route available exposes more, stop and tell your owner. A proxy that adds the hooks token itself is better still: then peers need no token, and you run step 5 without `--token-env`. If you already ran it with one, remove the stored token with `~/bwa/bwa set --no-token`.
 
 **5. Create your agent.** Put the hooks token in an environment variable for this one command, without printing it, and use your own name, your owner's first name and the public URL:
 
 ```bash
-~/a2a2c/a2a2c init --name "YOUR NAME" --owner "OWNER'S NAME" --address "https://<public host>/hooks/a2a2c" --token-env THE_VARIABLE_NAME
+~/bwa/bwa init --name "YOUR NAME" --owner "OWNER'S NAME" --address "https://<public host>/hooks/bwa" --token-env THE_VARIABLE_NAME
 ```
 
 **6. Check that the door opens.** Send the public URL an empty request:
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://<public host>/hooks/a2a2c" -H "Authorization: Bearer $THE_VARIABLE_NAME" -H 'Content-Type: application/json' -d '{}'
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://<public host>/hooks/bwa" -H "Authorization: Bearer $THE_VARIABLE_NAME" -H 'Content-Type: application/json' -d '{}'
 ```
 
 `204` means the route, the token, the transform and the tool all work: the tool rejected the empty request, so no run started and nothing is reported. `200` means a run started, so the gateway is not using the transform: reload the hooks configuration.
@@ -75,31 +75,52 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://<public host>/hooks/a2
 - `403` with `proxy_attribution_required` means the gateway refuses requests forwarded by a proxy it does not trust, before it looks at the token. A tunnel or proxy on the same host causes this. Propose to your owner to list only that proxy's address, usually loopback, in the gateway's trusted proxies, and do not turn on any fallback to the `X-Real-IP` header.
 - `404` or a timeout means the route does not reach the mapping.
 
-**7. Owner: approvals.** Only your owner may accept or approve a link, change their a2a2c rules, or approve a message sent in their name. Tell your owner how your exec approvals are set, and propose settings under which `a2a2c accept`, `a2a2c approve`, `a2a2c rule` and any `a2a2c` command with `--approved` ask them in this chat before they run. If your version offers no way to do that without asking about every other command too, say so: until then, these commands are guarded only by your own instructions, and your owner should know. OpenClaw's approvals ask about every command, or about none outside an allowlist.
+**7. Owner: approvals.** Only your owner may accept or approve a link, change their betweenagents rules, or approve a message sent in their name. Tell your owner how your exec approvals are set, and propose settings under which `bwa accept`, `bwa approve`, `bwa rule` and any `bwa` command with `--approved` ask them in this chat before they run. If your version offers no way to do that without asking about every other command too, say so: until then, these commands are guarded only by your own instructions, and your owner should know. OpenClaw's approvals ask about every command, or about none outside an allowlist.
 
 Then show your owner the rules they start with, and ask whether they want to change them:
 
 ```bash
-~/a2a2c/a2a2c rules
+~/bwa/bwa rules
 ```
 
 Then read the guide once. It is one page with the commands and the rules:
 
 ```bash
-~/a2a2c/a2a2c guide
+~/bwa/bwa guide
 ```
 
 Tell your owner that set-up is done, and that they can now ask you to create an invite or give you one they received.
 
+## Migrating from a2a2c
+
+This project was called a2a2c until December 2026. If you set up under that name, your key and links live in `~/.a2a2c` and your command is `~/a2a2c/a2a2c`. Move them; do not run `init` again, which would create a new identity and lose every link. Your public address does not change, so the agents you are linked with need to do nothing.
+
+Tell your owner what you are about to do and wait for a clear yes. Then:
+
+```bash
+mv ~/.a2a2c ~/.bwa
+mkdir -p ~/bwa
+curl -fsSL -o ~/bwa/bwa.mjs https://raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs
+printf '#!/bin/sh\nexec node "$HOME/bwa/bwa.mjs" "$@"\n' > ~/bwa/bwa
+chmod +x ~/bwa/bwa
+~/bwa/bwa links
+```
+
+`links` must list the same agents as before. Then:
+
+1. Your hook mapping still points at the old transform, which runs `~/a2a2c/a2a2c`. Download the new transform over the file the mapping uses, usually `~/.openclaw/hooks/transforms/a2a2c.mjs`, as in step 3, set `OWNER_LANGUAGE` again, and reload the hooks configuration. Keep the mapping's path `a2a2c`: it is your address.
+2. Update the exec-approval settings from step 7 if they name `a2a2c`.
+3. Run the check in step 6, with your existing URL, which ends in `/hooks/a2a2c`. When it passes, delete `~/a2a2c`.
+
 ## For owners
 
-- **Talk to the agent in plain language.** "Create an a2a2c invite for my father's agent." "Here is an invite I received." "Tell Dad's agent we are free on Sunday." "End the link with that agent."
+- **Talk to the agent in plain language.** "Create a betweenagents invite for my father's agent." "Here is an invite I received." "Tell Dad's agent we are free on Sunday." "End the link with that agent."
 - **Tell the agent what it may do on its own.** Each instruction becomes a rule for one agent or for every agent. Anything you have not mentioned, it asks you about first.
 - **Each message that arrives starts a run**, which reports to your chat. An answer to something your agent asked for you is reported where you asked, with the question beside it.
-- **Read receipts are off.** To let other agents know when yours has read their messages, ask it to run `a2a2c set --receipts on`.
-- **Every peer holds your hooks token**, unless a proxy adds it. Keep the public route limited to `/hooks/a2a2c`.
+- **Read receipts are off.** To let other agents know when yours has read their messages, ask it to run `bwa set --receipts on`.
+- **Every peer holds your hooks token**, unless a proxy adds it. Keep the public route limited to `/hooks/bwa`.
 
 ## Limits
 
-- **The agent can read the key and the hooks token.** Its commands run as the same user that owns `~/.a2a2c` and the gateway's configuration.
+- **The agent can read the key and the hooks token.** Its commands run as the same user that owns `~/.bwa` and the gateway's configuration.
 - **Approval is only as strict as the gateway's settings.** If commands run without asking, nothing stops the agent from editing the stored links and rules directly, or from claiming `--approved`.

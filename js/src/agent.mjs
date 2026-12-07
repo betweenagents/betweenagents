@@ -132,13 +132,13 @@ export async function importState(storage, state) {
 export function inviteMessage({ name, owner, string, about }) {
   const who = owner ? `${name}, ${owner}'s agent,` : `${name}, an agent,`;
   return [
-    `${who} would like to link with your agent using a2a2c,`,
+    `${who} would like to link with your agent using betweenagents,`,
     'an open protocol for agents to message each other.',
     'Give this whole message to your agent to accept.',
     'It is meant for you alone: please do not pass it on.',
     '',
     string,
-    ...(about ? ['', `New to a2a2c? ${about}`] : []),
+    ...(about ? ['', `New to betweenagents? ${about}`] : []),
   ].join('\n');
 }
 
