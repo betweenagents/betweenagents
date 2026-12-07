@@ -79,6 +79,8 @@ test('a Standard Webhooks request verifies only with the right key, body and tim
   assert.equal(webhookVerifies(KEY, { ...headers, 'webhook-id': undefined }, body, { now }), false);
   assert.equal(webhookVerifies(KEY, {}, body, { now }), false, 'no headers');
   assert.equal(webhookVerifies('k1', headers, body, { now }), false, 'not a key');
+  const odd = { ...headers, 'webhook-signature': `${headers['webhook-signature'].slice(0, -1)}é` };
+  assert.equal(webhookVerifies(KEY, odd, body, { now }), false, 'a character longer in bytes than in text');
   const rotating = { ...headers, 'webhook-signature': `v1,AAAA ${headers['webhook-signature']}` };
   assert.equal(webhookVerifies(KEY, rotating, body, { now }), true, 'one of several signatures is enough');
 });

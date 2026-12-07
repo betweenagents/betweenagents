@@ -47,7 +47,8 @@ export function webhookVerifies(token, headers, body, { now = Date.now() } = {})
   if (Math.abs(Math.floor(now / 1000) - Number(timestamp)) > WEBHOOK_TOLERANCE_S) return false;
   const expected = Buffer.from(webhookSignature(token, id, timestamp, body));
   // The header may list several signatures, separated by spaces, while a key is being replaced.
-  return signatures.split(' ').some((given) => given.length === expected.length && crypto.timingSafeEqual(Buffer.from(given), expected));
+  // Compared as bytes: a header may hold characters that are longer as bytes than as text.
+  return signatures.split(' ').map((given) => Buffer.from(given)).some((given) => given.length === expected.length && crypto.timingSafeEqual(given, expected));
 }
 
 const isLoopback = (host) => host === 'localhost' || host === '[::1]' || /^127\./.test(host);

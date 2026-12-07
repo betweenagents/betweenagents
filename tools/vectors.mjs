@@ -86,6 +86,9 @@ function generate() {
       ...base('link.update', 'u3', 'ana', 'mike', '2026-12-10T10:00:00Z'), address: 'https://hooks.example/run/7f3a',
       token: 'test-token-not-a-secret', auth: 'bearer',
     }],
+    ['message with a field named auth, which this version does not know on a message', 'mike', {
+      ...base('message', 'm4', 'mike', 'ana', '2026-12-10T11:00:00Z'), text: 'Still on for Sunday?', auth: 'standard-webhooks',
+    }],
     ['link.revoke', 'ana', { ...base('link.revoke', 'x1', 'ana', 'mike', '2026-12-08T09:00:00Z') }],
   ];
 

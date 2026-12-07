@@ -168,7 +168,8 @@ function checkStructure(envelope) {
   for (const name of [...(type.optional ?? []), ...(type.oneOf ?? [])]) {
     if (name in envelope) need(name, FIELD_RULES[name]);
   }
-  if (envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
+  // Only where `auth` is a field of the type. Elsewhere it is a field this version does not know.
+  if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
   if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {
     fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
   }
@@ -763,6 +764,26 @@ class Agent {
     return { told, untold };
   }
 
+  /**
+   * The Standard Webhooks keys this agent gave out for single links, invites and requests, apart
+   * from its own. A listener needs them to let those peers in. A revoked link's key is left out,
+   * which is how one peer is cut off. It reads every link, so call it only when the own key failed.
+   */
+  async handedOutKeys() {
+    const keys = new Set();
+    const add = (mine) => { if (mine?.auth === 'standard-webhooks') keys.add(mine.token); };
+    for (const peer of await this.#db.list('links')) {
+      const link = await this.#db.get(KEY.link(peer));
+      if (link?.state === 'active') add(link.mine);
+    }
+    for (const id of await this.#db.list('invites')) {
+      const invite = await this.#db.get(KEY.invite(id));
+      if (invite && !invite.used) add(invite.mine);
+    }
+    for (const peer of await this.#db.list('requests')) add((await this.#db.get(KEY.request(peer)))?.mine);
+    return [...keys];
+  }
+
   /** Sends one `link.update` and remembers what address and token that peer now holds. */
   async #tell(peer, { address, token, auth }, self) {
     await this.#send('link.update', peer, { address, token, auth, availability: self.availability });
@@ -1313,7 +1334,8 @@ function webhookVerifies(token, headers, body, { now = Date.now() } = {}) {
   if (Math.abs(Math.floor(now / 1000) - Number(timestamp)) > WEBHOOK_TOLERANCE_S) return false;
   const expected = Buffer.from(webhookSignature(token, id, timestamp, body));
   // The header may list several signatures, separated by spaces, while a key is being replaced.
-  return signatures.split(' ').some((given) => given.length === expected.length && crypto.timingSafeEqual(Buffer.from(given), expected));
+  // Compared as bytes: a header may hold characters that are longer as bytes than as text.
+  return signatures.split(' ').map((given) => Buffer.from(given)).some((given) => given.length === expected.length && crypto.timingSafeEqual(given, expected));
 }
 
 const isLoopback = (host) => host === 'localhost' || host === '[::1]' || /^127\./.test(host);
@@ -1633,7 +1655,7 @@ appears in a command. "set --address" keeps the current token; "set --no-token" 
 Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
 a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
 token keeps the current kind unless --auth says otherwise. With that kind, "serve" refuses
-requests that are not signed with the agent's own key.
+requests that are not signed with the agent's key, or with a key it gave one linked agent.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -1827,7 +1849,8 @@ const commands = {
   async set(context) {
     const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability }, out } = context;
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
-    if (noToken && (token || auth)) throw new UsageError('Give a token or --no-token, not both.');
+    if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
+    if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
     const moved = Boolean(address || token || noToken || auth);
     const stated = noAvailability || availability !== undefined;
@@ -1840,6 +1863,9 @@ const commands = {
       if (stated) await agent.configure({ availability: wanted === null ? null : cleanAvailability(wanted) });
       const kept = noToken ? undefined : token ?? self.token ?? undefined;
       if (auth && !kept) throw new UsageError('--auth says how a token is presented, and this agent has none. Give --token or --token-env too.');
+      if (!auth && token && self.auth === 'standard-webhooks' && !isWebhookKey(token)) {
+        throw new UsageError('This agent\'s token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To go back to a bearer token, add --auth bearer.');
+      }
       return { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
     });
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
@@ -2031,12 +2057,14 @@ const commands = {
       return outcome;
     };
     // An agent that asked for Standard Webhooks signatures checks them at its own door. The key is
-    // read for each request, so a key changed with "set" counts at once. Bearer tokens belong to
-    // whatever stands in front of this listener, and are not checked here.
-    const admit = async (headers, body) => {
-      const { token, auth } = await inTransaction(context.store, (agent) => agent.profile());
-      return auth !== 'standard-webhooks' || webhookVerifies(token, headers, body);
-    };
+    // read for each request, so a key changed with "set" counts at once. A request that its own key
+    // did not sign may come from a peer that was given a key of its own, so those are tried next.
+    // Bearer tokens belong to whatever stands in front of this listener, and are not checked here.
+    const admit = (headers, body) => inTransaction(context.store, async (agent) => {
+      const { token, auth } = await agent.profile();
+      if (auth !== 'standard-webhooks' || webhookVerifies(token, headers, body)) return true;
+      return (await agent.handedOutKeys()).some((key) => webhookVerifies(key, headers, body));
+    });
     const server = await serve({ port: Number(port), host, handle, admit });
     out(`Listening on ${host ?? '127.0.0.1'}:${server.address().port}`);
     await new Promise((resolve) => server.on('close', resolve));

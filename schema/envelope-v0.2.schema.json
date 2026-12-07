@@ -145,26 +145,6 @@
       "maxLength": 2048
     }
   },
-  "if": {
-    "properties": {
-      "auth": {
-        "const": "standard-webhooks"
-      }
-    },
-    "required": [
-      "auth"
-    ]
-  },
-  "then": {
-    "required": [
-      "token"
-    ],
-    "properties": {
-      "token": {
-        "pattern": "^whsec_([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$"
-      }
-    }
-  },
   "oneOf": [
     {
       "properties": {
@@ -182,6 +162,26 @@
         "required": [
           "to"
         ]
+      },
+      "if": {
+        "properties": {
+          "auth": {
+            "const": "standard-webhooks"
+          }
+        },
+        "required": [
+          "auth"
+        ]
+      },
+      "then": {
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "pattern": "^whsec_([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$"
+          }
+        }
       }
     },
     {
@@ -196,7 +196,27 @@
         "name",
         "address",
         "proof"
-      ]
+      ],
+      "if": {
+        "properties": {
+          "auth": {
+            "const": "standard-webhooks"
+          }
+        },
+        "required": [
+          "auth"
+        ]
+      },
+      "then": {
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "pattern": "^whsec_([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$"
+          }
+        }
+      }
     },
     {
       "properties": {
@@ -218,7 +238,27 @@
       "required": [
         "to",
         "address"
-      ]
+      ],
+      "if": {
+        "properties": {
+          "auth": {
+            "const": "standard-webhooks"
+          }
+        },
+        "required": [
+          "auth"
+        ]
+      },
+      "then": {
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "pattern": "^whsec_([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$"
+          }
+        }
+      }
     },
     {
       "properties": {

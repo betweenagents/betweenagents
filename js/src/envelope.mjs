@@ -152,7 +152,8 @@ export function checkStructure(envelope) {
   for (const name of [...(type.optional ?? []), ...(type.oneOf ?? [])]) {
     if (name in envelope) need(name, FIELD_RULES[name]);
   }
-  if (envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
+  // Only where `auth` is a field of the type. Elsewhere it is a field this version does not know.
+  if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
   if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {
     fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
   }

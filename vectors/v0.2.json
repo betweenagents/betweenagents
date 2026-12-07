@@ -308,6 +308,21 @@
       }
     },
     {
+      "name": "message with a field named auth, which this version does not know on a message",
+      "signing_input": "{\"auth\":\"standard-webhooks\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"m4\",\"text\":\"Still on for Sunday?\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2026-12-10T11:00:00Z\",\"type\":\"message\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "message",
+        "id": "m4",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-10T11:00:00Z",
+        "text": "Still on for Sunday?",
+        "auth": "standard-webhooks",
+        "sig": "wYMU26rCLngpUUiXhzU9i5ZGKSWGe4aaGR2sEspDsGxcu2YlPpP6IPNWG16mB_byrHBgFbk4XHRoY6C2ciZxBg"
+      }
+    },
+    {
       "name": "link.revoke",
       "signing_input": "{\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"x1\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-08T09:00:00Z\",\"type\":\"link.revoke\",\"v\":\"0.2\"}",
       "envelope": {

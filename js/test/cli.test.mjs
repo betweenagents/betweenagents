@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { after, test } from 'node:test';
 import { main } from '../src/cli.mjs';
 import { b64u, idOf } from '../src/envelope.mjs';
-import { serve } from '../src/http.mjs';
+import { serve, webhookHeaders } from '../src/http.mjs';
 import { BASELINE_RULES } from '../src/agent.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-test-'));
@@ -204,7 +204,10 @@ test('an agent that asks for Standard Webhooks is reached by signed requests, an
   const child = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, BWA_HOME: ana.home }, stdio: ['ignore', 'pipe', 'inherit'] });
   servers.push({ close: () => child.kill() });
   const printed = [];
-  const port = await new Promise((resolve) => {
+  const port = await new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('exit', (code) => reject(new Error(`serve stopped with code ${code} before it listened`)));
+    setTimeout(() => reject(new Error('serve did not start listening within 10 seconds')), 10_000).unref();
     child.stdout.on('data', (chunk) => {
       printed.push(String(chunk));
       const listening = /Listening on \S+:(\d+)/.exec(printed.join(''));
@@ -227,6 +230,19 @@ test('an agent that asks for Standard Webhooks is reached by signed requests, an
   const post = (headers) => fetch(address, { method: 'POST', headers, body: '{}' }).then((response) => response.status);
   assert.equal(await post({}), 401);
   assert.equal(await post({ authorization: `Bearer ${key}` }), 401);
+
+  // A peer that was given a key of its own gets in with it, and with no other.
+  const other = 'whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+  const signedWith = (token) => post(webhookHeaders(token, Buffer.from('{}')));
+  assert.equal(await signedWith(other), 401);
+  await ana.run('invite', '--address', address, '--token', other, '--auth', 'standard-webhooks');
+  assert.equal(await signedWith(other), 400, 'let in, then refused as an envelope');
+  assert.equal(await signedWith('whsec_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'), 401);
+
+  // A new token that is not a key needs the kind to be changed too, and the error says so.
+  const refused = await ana.run('set', '--token', 'k1');
+  assert.deepEqual([refused.code, /add --auth bearer/.test(refused.text)], [2, true]);
+  assert.match((await ana.run('set', '--no-token', '--auth', 'bearer')).text, /does not go with --no-token/);
 
   // Back to a bearer token: peers are told, and the listener stops asking for signatures.
   await new Promise((resolve) => { setTimeout(resolve, 1100); });
