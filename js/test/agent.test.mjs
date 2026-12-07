@@ -214,7 +214,7 @@ test('availability is stated only when the owner chose to, and reaches peers old
   assert.equal('availability' in (await mike.invite()).envelope, false);
 
   clock.now += MINUTE;
-  assert.equal(await ana.setAvailability('  Usually Monday to Friday,\n in business hours '), 1);
+  assert.deepEqual(await ana.setAvailability('  Usually Monday to Friday,\n in business hours '), { told: 1, untold: [] });
   const [update] = await queued(ana);
   assert.deepEqual([update.type, update.address, update.availability], ['link.update', 'https://ana.example/bwa', 'Usually Monday to Friday, in business hours']);
   assert.deepEqual(events(await carry(ana)), ['link-updated']);
@@ -261,6 +261,18 @@ test('a new availability goes to each peer with the address that peer was given'
   await mike.setAvailability('Weekdays');
   const update = (await queued(mike)).at(-1);
   assert.deepEqual([update.address, update.token, update.availability], ['https://mike.example/for-ana', 'k-ana', 'Weekdays']);
+
+  // A link from before the address was recorded is not sent a guess. A change of address reaches it.
+  const key = `links/${ana.id}/link`;
+  const { mine, ...older } = await mike.storage.get(key);
+  await mike.storage.put(key, older);
+  const before = (await queued(mike)).length;
+  assert.deepEqual(await mike.setAvailability('Mornings'), { told: 0, untold: ['Ana'] });
+  assert.equal((await queued(mike)).length, before, 'nothing was sent');
+  clock.now += MINUTE; // the outbox is ordered by time, so the next envelope is the last one
+  await mike.update({ address: 'https://mike.example/bwa' });
+  assert.equal((await queued(mike)).at(-1).availability, 'Mornings');
+  assert.deepEqual(await mike.setAvailability('Evenings'), { told: 1, untold: [] });
 });
 
 test('a Standard Webhooks key travels with its kind, and every envelope to that peer is queued with it', async () => {
