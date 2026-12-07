@@ -13,7 +13,14 @@ jobs:
   tag:
     runs-on: ubuntu-latest
     steps:
+      - name: Only main is released
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "Run this workflow on main, not on $GITHUB_REF."
+          exit 1
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # with the tags, which the release check compares against
       - uses: actions/setup-node@v4
         with:
           node-version: 22

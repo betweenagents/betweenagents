@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -154,20 +154,42 @@ test('update leaves the tool untouched when the new file cannot be put in place'
   assert.equal(fs.readFileSync(tool, 'utf8'), OLD_TOOL);
 });
 
-test('update does not run from the sources, and contacts nothing', async () => {
+test('update does not run from the sources or from a clone, and contacts nothing', async () => {
   assert.equal(singleFile(), null, 'under the test runner this is not the single file');
   const lines = [];
   const fetch = async () => assert.fail('nothing may be downloaded');
   assert.equal(await main(['update'], { out: (line) => void lines.push(line), fetch, tool: null }), 1);
-  assert.match(lines[0], /^Not updated: "bwa update" replaces the single file bwa\.mjs, and this copy runs from the sources/);
+  assert.match(lines[0], /^Not updated: "bwa update" replaces a downloaded bwa\.mjs, and this copy is part of a clone/);
+
+  // The clone's own dist/bwa.mjs is the single file, and is refused before anything is downloaded.
+  const before = fs.readFileSync(path.join(repo, 'dist/bwa.mjs'));
+  const inClone = spawnSync(process.execPath, ['dist/bwa.mjs', 'update'], { cwd: repo, encoding: 'utf8' });
+  assert.equal(inClone.status, 1);
+  assert.match(inClone.stdout, /^Not updated: "bwa update" replaces a downloaded bwa\.mjs, and this copy is part of a clone/);
+  assert.deepEqual(fs.readFileSync(path.join(repo, 'dist/bwa.mjs')), before);
 });
 
-test('no other command contacts the project', async () => {
+test('no other command contacts the project', async (t) => {
+  // Other commands do not get the fetch that "update" is given: they use the global one. So
+  // the global one is watched here, with every delivery answered as a peer would.
   const { run, requests } = installed({});
+  const contacted = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    contacted.push(String(url));
+    return new Response('{"result":"ok"}');
+  });
   await run('init', '--name', 'Mike', '--owner', 'Alex', '--address', 'https://mike.example/in');
-  for (const argv of [['help'], ['guide'], ['id'], ['links'], ['inbox'], ['rules'], ['requests'], ['sent'], ['flush'], ['invite']]) {
+  const ana = installed({});
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'https://ana.example/in');
+  const invite = (await ana.run('invite')).text;
+  for (const argv of [
+    ['help'], ['guide'], ['version'], ['id'], ['set', '--owner', 'Alex'], ['invite'], ['inspect', invite], ['accept', invite],
+    ['links'], ['requests'], ['rules'], ['inbox'], ['sent'], ['flush'], ['outbox'],
+  ]) {
     assert.equal((await run(...argv)).code, 0, argv[0]);
   }
+  // The one request is the link request, delivered to the peer's own address.
+  assert.deepEqual(contacted, ['https://ana.example/in']);
   assert.equal(requests.length, 0);
 });
 

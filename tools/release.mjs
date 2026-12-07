@@ -7,11 +7,17 @@
 //   node tools/release.mjs           record js/package.json's version as the newest release:
 //                                    write dist/release.json and the tag and checksum in the guides
 //   node tools/release.mjs --check   fail if any of them is untrue
+//
+// A released file never changes. Where the tag of the published release can be seen, --check
+// compares the published checksum with the file at that tag, and a tagged number is not
+// recorded again.
 //   node tools/release.mjs --tag     print the tag for this commit, if it is the release commit
 //
 // See "Releases" in CONTRIBUTING.md.
 
+import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { RELEASE, compareReleases, isReleaseNumber, sha256Hex } from '../js/src/update.mjs';
 
 const root = new URL('..', import.meta.url);
@@ -21,7 +27,32 @@ const read = (path) => readFileSync(new URL(path, root), 'utf8');
 const GUIDES = ['README.md', 'js/README.md', ...readdirSync(new URL('adapters/', root)).filter((name) => name.endsWith('.md')).map((name) => `adapters/${name}`)];
 const RAW = 'raw.githubusercontent.com/betweenagents/betweenagents/';
 const TAGGED = new RegExp(`${RAW.replaceAll('.', '\\.')}v\\d+\\.\\d+\\.\\d+/`, 'g');
-const CHECKSUM = /\b[0-9a-f]{64}\b/g;
+// Only the checksum in a download step: echo "<64 hex>  path/to/bwa.mjs.new" | sha256sum -c -
+const CHECKSUM = /(?<=echo ")[0-9a-f]{64}(?=  [^"\n]*bwa\.mjs)/g;
+
+/** Runs git here. Returns its output, or null when it fails or there is no git. */
+function git(args, options = {}) {
+  try {
+    return execFileSync('git', args, { cwd: fileURLToPath(root), stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16_777_216, ...options });
+  } catch {
+    return null;
+  }
+}
+
+/** The SHA-256 of dist/bwa.mjs at a release's tag, or null when this clone has no such tag. */
+function taggedSha256(release) {
+  const tag = `refs/tags/v${release}`;
+  if (git(['rev-parse', '--quiet', '--verify', `${tag}^{commit}`]) === null) return null;
+  const file = git(['show', `${tag}:dist/bwa.mjs`]);
+  return file === null ? 'no dist/bwa.mjs at the tag' : sha256Hex(file);
+}
+
+/** True when the tag exists here or, if it can be asked, on origin. */
+function isTagged(release) {
+  if (taggedSha256(release) !== null) return true;
+  const remote = git(['ls-remote', '--tags', 'origin', `refs/tags/v${release}`], { timeout: 15_000 });
+  return remote !== null && remote.length > 0;
+}
 
 const { version } = JSON.parse(read('js/package.json'));
 const sha256 = sha256Hex(readFileSync(new URL('dist/bwa.mjs', root)));
@@ -43,9 +74,16 @@ function problems() {
 
   const order = compareReleases(version, published.release);
   if (order < 0) found.push(`js/package.json says ${version}, which is older than the published release ${published.release}`);
+  const tagged = taggedSha256(published.release);
+  const raise = 'raise the version in js/package.json and js/src/update.mjs, then run: node tools/bundle.mjs';
+  if (tagged !== null && tagged !== published.sha256) {
+    found.push(`v${published.release} is tagged, and dist/bwa.mjs at the tag has the SHA-256 ${tagged}. dist/release.json gives ${published.sha256}. `
+      + `A released file never changes: restore dist/release.json and the guides, and give the changed tool a new number`);
+  }
   if (order === 0 && published.sha256 !== sha256) {
-    found.push(`dist/bwa.mjs is no longer the file published as release ${version}. If v${version} is tagged, a changed tool needs a new number: `
-      + `raise the version in js/package.json and js/src/update.mjs, then run node tools/bundle.mjs. If it is not tagged yet, run: node tools/release.mjs`);
+    found.push(`dist/bwa.mjs is no longer the file published as release ${version}. ${tagged !== null
+      ? `v${version} is tagged, so the changed tool needs a new number: ${raise}`
+      : `If v${version} is tagged (git fetch --tags shows it), the changed tool needs a new number: ${raise}. If it is not tagged yet, run: node tools/release.mjs`}`);
   }
 
   for (const path of GUIDES) {
@@ -85,6 +123,10 @@ if (process.argv.includes('--check') || process.argv.includes('--tag')) {
 
 if (RELEASE !== version) {
   console.error(`js/src/update.mjs says release ${RELEASE} and js/package.json says ${version}. Make them the same, then run: node tools/bundle.mjs`);
+  process.exit(1);
+}
+if (isTagged(version) && taggedSha256(version) !== sha256) {
+  console.error(`v${version} is already tagged, and a released file never changes. Raise the version in js/package.json and js/src/update.mjs, run node tools/bundle.mjs, then run this again.`);
   process.exit(1);
 }
 writeFileSync(new URL('dist/release.json', root), `${JSON.stringify({ release: version, sha256 }, null, 2)}\n`);

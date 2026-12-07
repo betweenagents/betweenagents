@@ -61,14 +61,14 @@ node --test
 
 A release of the tool is a number, a git tag and a published SHA-256. Releases are numbered with three numbers, such as `1.2.3`, and are separate from protocol versions. The number is the `version` in `js/package.json` and `RELEASE` in `js/src/update.mjs`, which are always the same.
 
-`dist/release.json` on `main` names the newest release and the SHA-256 of its `dist/bwa.mjs`. `bwa update` reads it, and the guides carry the same tag and checksum in their download steps. `node tools/release.mjs --check` keeps all of this true: the published checksum is the checksum of `dist/bwa.mjs`, and every guide names the newest release.
+`dist/release.json` on `main` names the newest release and the SHA-256 of its `dist/bwa.mjs`. `bwa update` reads it, and the guides carry the same tag and checksum in their download steps. `node tools/release.mjs --check` keeps all of this true: the published checksum is the checksum of `dist/bwa.mjs`, every guide names the newest release, and, once the release's tag exists, the published checksum is that of the file at the tag.
 
-A released file never changes. Once a release is tagged, the first pull request that changes `dist/bwa.mjs` raises the number in both places. Between releases, `main` carries the next number, which is not published yet.
+A released file never changes. Once a release is tagged, the first pull request that changes `dist/bwa.mjs` raises the number in both places, and `node tools/release.mjs` refuses to record a tagged number again. The check compares with a tag only where it can see it: CI fetches the tags, and a clone needs `git fetch --tags`. Between releases, `main` carries the next number, which is not published yet.
 
 To cut a release:
 
 1. In a pull request, run `node tools/release.mjs`. It writes the number and the SHA-256 of `dist/bwa.mjs` to `dist/release.json` and into the guides.
 2. Merge it.
-3. Straight away, run the `release` workflow on `main`, from the Actions tab. It runs the checks and creates the tag, `v` followed by the number, on that commit. Until the tag exists, the guides and `bwa update` point at a file that is not there yet. `bwa update` then changes nothing, and a guide's download fails.
+3. Straight away, run the `release` workflow on `main`, from the Actions tab. It refuses any other branch. It runs the checks and creates the tag, `v` followed by the number, on that commit. Until the tag exists, the guides and `bwa update` point at a file that is not there yet. `bwa update` then changes nothing, and a guide's download fails.
 
 There is no release-signing key. The [README](README.md#releases) says what the checksum does and does not cover.

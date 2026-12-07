@@ -40,13 +40,18 @@ export function compareReleases(a, b) {
 export const sha256Hex = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 
 /**
- * The path of this tool when it runs as the single file, otherwise null. In the single file
- * every module is this one file, so it is the file Node was started with.
+ * The path of this tool when it runs as a downloaded single file, otherwise null. In the single
+ * file every module is this one file, so it is the file Node was started with. The dist/bwa.mjs
+ * of a clone of the repository does not count: there it is a tracked file, generated from the
+ * sources beside it.
  */
 export function singleFile(started = process.argv[1]) {
   try {
     const self = fs.realpathSync(fileURLToPath(import.meta.url));
-    return fs.realpathSync(started) === self ? self : null;
+    if (fs.realpathSync(started) !== self) return null;
+    const inClone = path.basename(path.dirname(self)) === 'dist'
+      && fs.existsSync(path.join(path.dirname(self), '..', 'js', 'src', 'update.mjs'));
+    return inClone ? null : self;
   } catch {
     return null;
   }
@@ -98,7 +103,7 @@ function replaceFile(tool, bytes) {
  */
 export async function update({ tool, current = RELEASE, fetch = globalThis.fetch }) {
   if (!tool) {
-    throw new UpdateError('"bwa update" replaces the single file bwa.mjs, and this copy runs from the sources. Update it with git');
+    throw new UpdateError('"bwa update" replaces a downloaded bwa.mjs, and this copy is part of a clone of the repository. Update it with git');
   }
   let newest;
   try {
