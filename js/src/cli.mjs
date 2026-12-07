@@ -253,17 +253,21 @@ const commands = {
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
     const moved = Boolean(address || token || noToken);
     const stated = noAvailability || availability !== undefined;
-    const told = await withAgent(context, async (agent) => {
+    const { told, untold = [] } = await withAgent(context, async (agent) => {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on' });
       const wanted = noAvailability ? null : availability;
       if (stated && !moved) return agent.setAvailability(wanted);
-      if (!moved) return 0;
+      if (!moved) return { told: 0 };
       // An update to every peer carries the availability too, so it only has to be saved first.
       if (stated) await agent.configure({ availability: wanted === null ? null : cleanAvailability(wanted) });
-      return agent.update({ address: address ?? self.address, token: noToken ? undefined : token ?? self.token ?? undefined });
+      return { told: await agent.update({ address: address ?? self.address, token: noToken ? undefined : token ?? self.token ?? undefined }) };
     });
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
+    if (untold.length) {
+      out(`Not told: ${untold.map((label) => `"${plain(label)}"`).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
+      out('They will learn it the next time you run "set --address", which sends every linked agent this agent\'s own address, or when you link again.');
+    }
   },
 
   async invite(context) {

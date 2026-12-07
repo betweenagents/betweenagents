@@ -306,17 +306,25 @@ export class Agent {
   /**
    * Sets what this agent says about when it is usually available, or clears it with null, and
    * tells every active peer. It is the owner's choice to state it at all. Each peer is told again
-   * the address and token it was given, since a `link.update` always carries them.
+   * the address and token it was given, since a `link.update` always carries them. A link made
+   * before those were recorded is left alone, because guessing could move that peer to another
+   * address. Returns { told, untold }: how many peers were told, and the labels of those that were not.
    */
   async setAvailability(wanted) {
     const availability = wanted === null ? null : cleanAvailability(wanted);
     const self = await this.configure({ availability });
-    const peers = await this.#activePeers();
-    for (const peer of peers) {
-      const { mine } = await this.#db.get(KEY.link(peer));
-      await this.#tell(peer, mine ?? { address: self.address, token: self.token ?? undefined }, self);
+    const untold = [];
+    let told = 0;
+    for (const peer of await this.#activePeers()) {
+      const { mine, label } = await this.#db.get(KEY.link(peer));
+      if (!mine) {
+        untold.push(label);
+        continue;
+      }
+      await this.#tell(peer, mine, self);
+      told += 1;
     }
-    return peers.length;
+    return { told, untold };
   }
 
   /** Sends one `link.update` and remembers what address and token that peer now holds. */

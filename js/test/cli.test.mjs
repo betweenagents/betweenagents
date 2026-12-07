@@ -179,6 +179,14 @@ test('the owner sets, changes and clears availability, and peers see it as a cla
   const both = await mike.run('set', '--address', await mike.listen(), '--availability', 'Mornings');
   assert.match(both.text, /Told 1 linked agent\(s\) where to deliver\./);
   assert.match((await ana.run('links')).text, /says of its availability "Mornings"/);
+
+  // A link from before the tool recorded which address the peer was given is not sent a guess.
+  const file = path.join(ana.home, 'links', fs.readdirSync(path.join(ana.home, 'links'))[0], 'link.json');
+  const { mine, ...older } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify(older));
+  const untold = await ana.run('set', '--availability', 'Evenings');
+  assert.match(untold.text, /^Saved\.\nNot told: "Mike"\. These links were made before/);
+  assert.doesNotMatch(untold.text, /link\.update/);
 });
 
 test('an answer comes back with the question and the note, and reply finds the sender', async () => {
