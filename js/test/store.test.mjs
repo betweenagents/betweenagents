@@ -11,7 +11,7 @@ import { b64u, idOf, sign, timestamp } from '../src/envelope.mjs';
 import { FileStorage, MemoryStorage } from '../src/storage.mjs';
 import { Store } from '../src/store.mjs';
 
-const temporaryHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'a2a2c-store-'));
+const temporaryHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-store-'));
 
 for (const [kind, make] of [['memory', () => new MemoryStorage()], ['files', () => new FileStorage(temporaryHome())]]) {
   test(`${kind}: keyed records, folders, and transactions that write all or nothing`, async () => {
@@ -103,10 +103,10 @@ function snapshot(root) {
 test('a message for one connection leaves every other connection\'s files untouched', async () => {
   const root = temporaryHome();
   const homes = {};
-  const run = (name, ...argv) => main(argv, { env: { A2A2C_HOME: (homes[name] = path.join(root, name)) }, out: () => {}, readInput: () => '' });
+  const run = (name, ...argv) => main(argv, { env: { BWA_HOME: (homes[name] = path.join(root, name)) }, out: () => {}, readInput: () => '' });
   const carry = async (from, to) => {
     const lines = [];
-    await main(['outbox'], { env: { A2A2C_HOME: homes[from] }, out: (line) => lines.push(line) });
+    await main(['outbox'], { env: { BWA_HOME: homes[from] }, out: (line) => lines.push(line) });
     for (const line of lines.filter((each) => each.startsWith('{'))) {
       fs.writeFileSync(path.join(root, 'envelope.json'), line);
       await run(to, 'receive', path.join(root, 'envelope.json'));
@@ -118,7 +118,7 @@ test('a message for one connection leaves every other connection\'s files untouc
   for (const name of ['Ana', 'Bea']) {
     await run(name, 'init', '--name', name, '--address', `https://${name.toLowerCase()}.example/in`);
     const invite = [];
-    await main(['invite'], { env: { A2A2C_HOME: homes.mike }, out: (line) => invite.push(line) });
+    await main(['invite'], { env: { BWA_HOME: homes.mike }, out: (line) => invite.push(line) });
     await carry('mike', name);
     await run(name, 'accept', invite.join('\n'));
     await carry(name, 'mike');
@@ -159,7 +159,7 @@ test('a home written by an earlier version is converted once, and keeps its link
   fs.writeFileSync(path.join(home, 'state.json'), JSON.stringify(state));
 
   const lines = [];
-  const run = (...argv) => main(argv, { env: { A2A2C_HOME: home }, out: (line) => lines.push(line) });
+  const run = (...argv) => main(argv, { env: { BWA_HOME: home }, out: (line) => lines.push(line) });
   await run('links');
   assert.match(lines.join('\n'), new RegExp(`^Daughter {2}active {2}${peer}`));
   assert.equal(fs.existsSync(path.join(home, 'state.json')), false);

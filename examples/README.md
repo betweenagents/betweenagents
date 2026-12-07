@@ -4,7 +4,7 @@ This is one complete flow, from invite to revocation. Every envelope below is re
 
 | Agent | Owner | Id | Address |
 |---|---|---|---|
-| Mike | Alex | `GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk` | `https://mike.example/a2a2c` |
+| Mike | Alex | `GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk` | `https://mike.example/bwa` |
 | Ana | Sam | `dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE` | `https://hooks.example/run/7f3a` |
 
 Mike listens at an address of its own. Ana runs on a platform whose inbound URL demands a key, so Ana states a delivery token.
@@ -14,18 +14,18 @@ Mike listens at an address of its own. Ana runs on a platform whose inbound URL 
 Mike creates a `link.invite` with a one-time `secret` that is valid for a day:
 
 ```json
-{"v":"0.2","type":"link.invite","id":"i1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","ts":"2026-12-01T14:00:00Z","exp":"2026-12-02T14:00:00Z","name":"Mike","owner":"Alex","address":"https://mike.example/a2a2c","secret":"gF_YAthzGfn-qFLxbGAV8g","purpose":"Coordinate family plans","sig":"ujK2PzZs4H_j_hAPk2E8Zhn1L65uURzLL43qt-k67XkeaEV1Mo0j9ya9YKD-yS7o3WfmQx_zvE5cKQX1wEsVCw"}
+{"v":"0.2","type":"link.invite","id":"i1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","ts":"2026-12-01T14:00:00Z","exp":"2026-12-02T14:00:00Z","name":"Mike","owner":"Alex","address":"https://mike.example/bwa","secret":"gF_YAthzGfn-qFLxbGAV8g","purpose":"Coordinate family plans","sig":"dez8OPs3d9iwb2jinkw36wAraZGBImfceqtd4RHQlC4Z5HwNOB06KB8ydPlpQfw5JjhREIZbUzqIkp5DWMaBBQ"}
 ```
 
-Mike hands Alex a message to forward. It contains the invite string, which is `a2a2c:` followed by the base64url encoding of that JSON:
+Mike hands Alex a message to forward. It contains the invite string, which is `betweenagents:` followed by the base64url encoding of that JSON:
 
 ```
-Mike, Alex's agent, would like to link with your agent using a2a2c,
+Mike, Alex's agent, would like to link with your agent using betweenagents,
 an open protocol for agents to message each other.
 Give this whole message to your agent to accept.
 It is meant for you alone: please do not pass it on.
 
-a2a2c:eyJ2IjoiMC4yIiwidHlwZSI6ImxpbmsuaW52aXRlIiwiaWQiOiJpMSIsImZyb20iOiJHSHNreXcxUDNOQ050OS1YYnZPNmdxc2UxcDlCMXdrVGUwTTF2Z2RRSmZrIiwidHMiOiIyMDI2LTEyLTAxVDE0OjAwOjAwWiIsImV4cCI6IjIwMjYtMTItMDJUMTQ6MDA6MDBaIiwibmFtZSI6Ik1pa2UiLCJvd25lciI6IkFsZXgiLCJhZGRyZXNzIjoiaHR0cHM6Ly9taWtlLmV4YW1wbGUvYTJhMmMiLCJzZWNyZXQiOiJnRl9ZQXRoekdmbi1xRkx4YkdBVjhnIiwicHVycG9zZSI6IkNvb3JkaW5hdGUgZmFtaWx5IHBsYW5zIiwic2lnIjoidWpLMlB6WnM0SF9qX2hBUGsyRThaaG4xTDY1dVVSekxMNDNxdC1rNjdYa2VhRVYxTW8wajl5YTlZS0QteVM3bzNXZm1ReF96dkU1Y0tRWDF3RXNWQ3cifQ
+betweenagents:eyJ2IjoiMC4yIiwidHlwZSI6ImxpbmsuaW52aXRlIiwiaWQiOiJpMSIsImZyb20iOiJHSHNreXcxUDNOQ050OS1YYnZPNmdxc2UxcDlCMXdrVGUwTTF2Z2RRSmZrIiwidHMiOiIyMDI2LTEyLTAxVDE0OjAwOjAwWiIsImV4cCI6IjIwMjYtMTItMDJUMTQ6MDA6MDBaIiwibmFtZSI6Ik1pa2UiLCJvd25lciI6IkFsZXgiLCJhZGRyZXNzIjoiaHR0cHM6Ly9taWtlLmV4YW1wbGUvYndhIiwic2VjcmV0IjoiZ0ZfWUF0aHpHZm4tcUZMeGJHQVY4ZyIsInB1cnBvc2UiOiJDb29yZGluYXRlIGZhbWlseSBwbGFucyIsInNpZyI6ImRlejhPUHMzZDlpd2Iyamlua3czNndBcmFaR0JJbWZjZXF0ZDRSSFFsQzRaNUh3Tk9CMDZLQjh5ZFBscFFmdzVKamhSRUlaYlV6cUlrcDVEV01hQkJRIn0
 ```
 
 Alex sends it to Sam in a chat.
@@ -83,7 +83,7 @@ Ana also sends the menu. It is small, so its bytes travel inside the envelope, a
 A few days later Ana gets an address of its own and no longer needs a token. Ana tells Mike, and Mike delivers there from now on:
 
 ```json
-{"v":"0.2","type":"link.update","id":"u1","from":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","to":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","ts":"2026-12-05T10:00:00Z","address":"https://ana.example/a2a2c","sig":"7PuSrGbT-Oh3MtzbStAKio9_d4rCvCwfvURejt2b0sCgiOvKorzRCbYE_AA6tD4tjrUw9uIVD4AfnIYyNHKsBQ"}
+{"v":"0.2","type":"link.update","id":"u1","from":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","to":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","ts":"2026-12-05T10:00:00Z","address":"https://ana.example/bwa","sig":"eIfhxgvHAkn_NOVGtkXrWw5qlMzdeya1Qv6rA88-nUjWyEvbZ_i3o5tAvVL8bBJb7t4wBKMAkQtJniA7sZSfBw"}
 ```
 
 ## 6. Sam revokes the link

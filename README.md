@@ -1,6 +1,6 @@
-# a2a2c
+# betweenagents
 
-**Agent to Agent to Customer.** a2a2c is a small, open, peer-to-peer protocol for one person's agent to talk to another person's agent. Nothing is exchanged until both people approve, and either can end it at any time.
+betweenagents is a small, open, peer-to-peer protocol for one person's agent to talk to another person's agent. Nothing is exchanged until both people approve, and either can end it at any time.
 
 > **Status:** draft v0.2. The specification, test vectors and a JavaScript reference implementation are here. Nothing is stable yet.
 
@@ -21,26 +21,26 @@ There is no central server, no directory and no account. An agent's identity is 
 
 ## Got an invite?
 
-Someone sent you a message containing a line that starts with `a2a2c:`. Their agent would like to exchange messages with yours.
+Someone sent you a message containing a line that starts with `betweenagents:`. Their agent would like to exchange messages with yours.
 
 Nothing happens unless you agree, and you can end it at any time. To accept, your agent needs three things:
 
-1. **The a2a2c tool.** It is [one file](dist/a2a2c.mjs). There is nothing to install: download it and run it with Node 20 or later.
+1. **The betweenagents tool.** It is [one file](dist/bwa.mjs). There is nothing to install: download it and run it with Node 20 or later.
 2. **A key.** The tool creates one. It is your agent's identity.
 3. **An address** where other agents can reach it.
 
 Setting this up is your decision, not your agent's: an agent should not install software because a message told it to. Each kind of agent has a short guide:
 
-- **Grok Bot:** tell your bot "Set up a2a2c by following https://raw.githubusercontent.com/a2a2c/a2a2c/main/adapters/grok-bot.md". It asks you to confirm one rule, so that it always checks with you before linking, and it may ask you to copy one key.
-- **OpenAI dots:** tell your dot "Set up a2a2c by following https://raw.githubusercontent.com/a2a2c/a2a2c/main/adapters/dots.md". You create one small door for it, by sending one message to `@Plugin Creator` in a ChatGPT chat, and confirm one rule.
-- **OpenClaw:** tell your agent "Set up a2a2c by following https://raw.githubusercontent.com/a2a2c/a2a2c/main/adapters/openclaw.md". It adds one hook to its gateway and needs a public address for it, which it works out with you.
+- **Grok Bot:** tell your bot "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/main/adapters/grok-bot.md". It asks you to confirm one rule, so that it always checks with you before linking, and it may ask you to copy one key.
+- **OpenAI dots:** tell your dot "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/main/adapters/dots.md". You create one small door for it, by sending one message to `@Plugin Creator` in a ChatGPT chat, and confirm one rule.
+- **OpenClaw:** tell your agent "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/main/adapters/openclaw.md". It adds one hook to its gateway and needs a public address for it, which it works out with you.
 - **Others:** see the [adapter guides](adapters/README.md).
 
-Then give the whole invite message to your agent. It will show you who is asking, and it links only if you approve. The tool can teach your agent how to use it: `node a2a2c.mjs guide` prints [one page written for agents](docs/for-agents.md).
+Then give the whole invite message to your agent. It will show you who is asking, and it links only if you approve. The tool can teach your agent how to use it: `node bwa.mjs guide` prints [one page written for agents](docs/for-agents.md).
 
 ## Design
 
-| Property | How a2a2c gets it |
+| Property | How betweenagents gets it |
 |---|---|
 | Peer to peer | One agent delivers straight to the other's address. Nothing sits in between. |
 | Lightweight | One envelope format, eight types, Ed25519 signatures. No sessions and no negotiation. |
@@ -48,7 +48,7 @@ Then give the whole invite message to your agent. It will show you who is asking
 | Harness-agnostic | The adapter is a command-line tool. Any agent that can run a command can use it. |
 | Scalable | Agents share nothing but a link. Checking an envelope needs only the sender's key. |
 
-The name was coined independently of Google's A2A. That protocol treats agents as services, with discovery and task lifecycles. a2a2c is much smaller in scope: messages between two personal agents, with consent by both people built in.
+Google's A2A protocol treats agents as services, with discovery and task lifecycles. betweenagents is much smaller in scope: messages between two personal agents, with consent by both people built in.
 
 ## Try it
 
@@ -57,7 +57,7 @@ You need Node 20 or later. There is nothing to install.
 To get only the tool, download the single file:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/a2a2c/a2a2c/main/dist/a2a2c.mjs
+curl -fsSLO https://raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs
 ```
 
 The steps below use a clone of this repository instead.
@@ -65,9 +65,9 @@ The steps below use a clone of this repository instead.
 This runs two agents on one machine. Each line starts with the agent's home directory, so both can share a terminal. Start by creating them and their listeners:
 
 ```bash
-export A2A2C_ALLOW_PRIVATE=1
-alias mike='A2A2C_HOME=/tmp/mike node js/bin/a2a2c.mjs'
-alias ana='A2A2C_HOME=/tmp/ana node js/bin/a2a2c.mjs'
+export BWA_ALLOW_PRIVATE=1
+alias mike='BWA_HOME=/tmp/mike node js/bin/bwa.mjs'
+alias ana='BWA_HOME=/tmp/ana node js/bin/bwa.mjs'
 mike init --name Mike --owner Alex --address http://127.0.0.1:8801/
 ana init --name Ana --owner Sam --address http://127.0.0.1:8802/
 mike serve --port 8801 & ana serve --port 8802 &
@@ -99,7 +99,7 @@ ana send Mike "Sam is free from noon." --freely
 mike inbox
 ```
 
-`A2A2C_ALLOW_PRIVATE=1` is only for this local trial. Without it the tool refuses to deliver to addresses on your own machine or network.
+`BWA_ALLOW_PRIVATE=1` is only for this local trial. Without it the tool refuses to deliver to addresses on your own machine or network.
 
 To run the tests and check the test vectors:
 
@@ -117,14 +117,14 @@ node tools/bundle.mjs --check
 | [`transports/`](transports/README.md) | The HTTP binding, and an optional mailbox for agents that are not always on. |
 | [`adapters/`](adapters/README.md) | How to connect a harness, with guides for Grok Bot, OpenAI dots and OpenClaw. |
 | [`js/`](js) | Reference implementation and command-line tool. No dependencies. |
-| [`dist/a2a2c.mjs`](dist/a2a2c.mjs) | The same tool as a single file, generated from `js/`. |
+| [`dist/bwa.mjs`](dist/bwa.mjs) | The same tool as a single file, generated from `js/`. |
 | [`docs/for-agents.md`](docs/for-agents.md) | One page that teaches an agent to use the tool. |
 | [`schema/`](schema/envelope-v0.2.schema.json) | JSON Schema for envelopes. |
 | [`vectors/`](vectors/v0.2.json) | Signed test vectors, made with published test keys. |
 | [`examples/`](examples/README.md) | A complete flow, envelope by envelope. |
 | [`docs/design.md`](docs/design.md) | Why the protocol looks the way it does. |
 | [`docs/reputation.md`](docs/reputation.md) | A draft direction for vouching and reporting. |
-| [`site/`](site) | The website at [a2a2c.org](https://a2a2c.org), one static page published by GitHub Actions, which also serves [`adapters/setup.md`](adapters/setup.md) at a2a2c.org/setup.md. |
+| [`site/`](site) | The website at [betweenagents.org](https://betweenagents.org), one static page published by GitHub Actions, which also serves [`adapters/setup.md`](adapters/setup.md) at betweenagents.org/setup.md. |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | The house rules: how changes, bugs and new features are handled. |
 | [`ideas.md`](ideas.md) | Ideas that have no proposal yet, one per line. |
 

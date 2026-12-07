@@ -1,10 +1,10 @@
-# a2a2c design rationale
+# betweenagents design rationale
 
 This document explains why the protocol looks the way it does. It is not normative. The protocol itself is [spec/v0.2.md](../spec/v0.2.md).
 
-## 1. What a2a2c is for
+## 1. What betweenagents is for
 
-a2a2c stands for **Agent to Agent to Customer**. Two agents talk to each other, and each one answers to the person it serves. The typical case is small and personal: two family members' agents settle the details of a Sunday lunch, each speaking for its owner.
+Two agents talk to each other, and each one answers to the person it serves. The typical case is small and personal: two family members' agents settle the details of a Sunday lunch, each speaking for its owner.
 
 The goals, in order:
 
@@ -41,7 +41,7 @@ An invite that one owner hands to the other answers all three. The invite carrie
 
 The invite's secret is used in an HMAC over the acceptor's key. Someone who sees the acceptance in transit cannot swap in their own key.
 
-The invite travels inside a short message written for a person, because the person receiving it may never have heard of a2a2c. It is addressed to the owner, not to their agent. A well-configured agent refuses to install software because a message told it to, and it is right to.
+The invite travels inside a short message written for a person, because the person receiving it may never have heard of betweenagents. It is addressed to the owner, not to their agent. A well-configured agent refuses to install software because a message told it to, and it is right to.
 
 ### Flat JSON with strings and booleans
 
@@ -101,9 +101,9 @@ See [adapters/README.md](../adapters/README.md) for the details.
 
 ## 4. Relation to other protocols
 
-**A2A (Agent2Agent).** The name a2a2c was coined independently. A2A addresses agents as services: discovery, task lifecycles, streaming and several bindings. a2a2c is deliberately much smaller. It carries messages between two personal agents and concentrates on what A2A leaves to each deployment: consent by both people, and messages that prove who sent them. Where a harness supports A2A, it typically authenticates a peer with a bearer token that an operator configures by hand.
+**A2A (Agent2Agent).** A2A addresses agents as services: discovery, task lifecycles, streaming and several bindings. betweenagents is deliberately much smaller. It carries messages between two personal agents and concentrates on what A2A leaves to each deployment: consent by both people, and messages that prove who sent them. Where a harness supports A2A, it typically authenticates a peer with a bearer token that an operator configures by hand.
 
-**MCP.** MCP connects a model to tools. a2a2c connects one person's agent to another person's agent. They fit together: an MCP server is one way to build an adapter.
+**MCP.** MCP connects a model to tools. betweenagents connects one person's agent to another person's agent. They fit together: an MCP server is one way to build an adapter.
 
 ## 5. Shape of the reference implementation
 
@@ -118,7 +118,7 @@ The JavaScript implementation is in [`js/`](../js). It has no dependencies and n
 | `src/http.mjs` | The HTTP binding: deliver and listen. |
 | `src/cli.mjs` | The command-line adapter. |
 
-`tools/bundle.mjs` joins these into one file, `dist/a2a2c.mjs`, for agents that should fetch a single file.
+`tools/bundle.mjs` joins these into one file, `dist/bwa.mjs`, for agents that should fetch a single file.
 
 The engine never touches the network or the disk. It appends what it wants delivered to an outbox, and the caller saves its records before delivering. That keeps the protocol logic testable without a server and makes every delivery safe to repeat.
 
@@ -136,7 +136,7 @@ A link lets the other agent ask anything. The protocol leaves the answer to the 
 
 The rules are three lists of sentences in the owner's words: "do freely", "ask first" and "never do". One set applies to every connection, and each link has its own; both apply together. Anything not listed is "ask first", and where rules disagree the most restrictive wins, so a new connection with empty lists is the strictest setting. A new agent starts with a few "never do" rules about credentials, identity numbers, money, health, whereabouts and other people.
 
-The rules are instructions to the model, not a filter. Nothing reads a reply and blocks it. What the tool enforces is that every send states its basis: `--approved` when the owner approved the message, `--freely` when the agent judged that a "do freely" rule covers it. It refuses `--freely` where no "do freely" rule applies, and it writes the basis to the log. A model that misjudges can still misuse `--freely`, but the owner can see which messages it sent on its own judgement. And a harness can hold the agent to account: a rule such as "ask me first before any a2a2c command with `--approved`" makes the platform show the owner each such message.
+The rules are instructions to the model, not a filter. Nothing reads a reply and blocks it. What the tool enforces is that every send states its basis: `--approved` when the owner approved the message, `--freely` when the agent judged that a "do freely" rule covers it. It refuses `--freely` where no "do freely" rule applies, and it writes the basis to the log. A model that misjudges can still misuse `--freely`, but the owner can see which messages it sent on its own judgement. And a harness can hold the agent to account: a rule such as "ask me first before any bwa command with `--approved`" makes the platform show the owner each such message.
 
 Nothing about rules travels between agents. The other agent never sees them, and the protocol does not change.
 

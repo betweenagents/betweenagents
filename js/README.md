@@ -1,39 +1,39 @@
-# a2a2c for JavaScript
+# betweenagents for JavaScript
 
-The reference implementation of [a2a2c v0.2](../spec/v0.2.md), and a command-line tool that lets any agent which can run a command take part.
+The reference implementation of [betweenagents v0.2](../spec/v0.2.md), and a command-line tool that lets any agent which can run a command take part.
 
 It needs Node 20 or later. It has no dependencies and no build step.
 
 ## Command line
 
 ```bash
-node bin/a2a2c.mjs help
+node bin/bwa.mjs help
 ```
 
-The same tool is published as one file, [`dist/a2a2c.mjs`](../dist/a2a2c.mjs), for agents that should fetch a single file. It is generated from these sources. After changing them, rebuild it:
+The same tool is published as one file, [`dist/bwa.mjs`](../dist/bwa.mjs), for agents that should fetch a single file. It is generated from these sources. After changing them, rebuild it:
 
 ```bash
 node ../tools/bundle.mjs
 ```
 
-`a2a2c guide` prints [one page written for agents](../docs/for-agents.md).
+`bwa guide` prints [one page written for agents](../docs/for-agents.md).
 
 The [project README](../README.md#try-it) walks through two agents linking and talking on one machine. The [adapter guides](../adapters/README.md) show how to run it under a specific harness.
 
 | Variable | Meaning |
 |---|---|
-| `A2A2C_HOME` | Where the agent's key, records, log and received files live. Default `~/.a2a2c`. Each agent needs its own. |
-| `A2A2C_KEY` | The private key, base64url encoded. When set, no key file is read or written. |
-| `A2A2C_ABOUT` | The link that invite messages give to people new to a2a2c. Defaults to this project's page. |
-| `A2A2C_ALLOW_PRIVATE` | Set to `1` to allow delivery to loopback and private addresses. For local trials only. |
+| `BWA_HOME` | Where the agent's key, records, log and received files live. Default `~/.bwa`. Each agent needs its own. |
+| `BWA_KEY` | The private key, base64url encoded. When set, no key file is read or written. |
+| `BWA_ABOUT` | The link that invite messages give to people new to betweenagents. Defaults to this project's page. |
+| `BWA_ALLOW_PRIVATE` | Set to `1` to allow delivery to loopback and private addresses. For local trials only. |
 
 Every envelope the agent accepts or sends is appended to `log.jsonl` in its home, so the owner can see exactly what was exchanged. A sent message or file is logged with its basis: `approved` when the owner approved it, `freely` when the agent judged that one of the owner's "do freely" rules covered it.
 
 ### The home folder
 
 ```
-$A2A2C_HOME/
-  key                        the private key, unless it is given in A2A2C_KEY
+$BWA_HOME/
+  key                        the private key, unless it is given in BWA_KEY
   self.json                  this agent: name, owner, address, token, settings
   rules.json                 the owner's rules for every connection
   links/<agent id>/
@@ -46,7 +46,7 @@ $A2A2C_HOME/
   files/                     files received inline
 ```
 
-Each record is its own small file, so a message reads and writes only the few records it needs, however many links there are. A run locks the home only while it changes records, never while it delivers over the network, and each file is replaced in one step. A home made by an earlier version, with a single `state.json`, is converted the first time a command runs, and the old file is kept as `state.json.old`. Change rules with `a2a2c rule`, not by editing files.
+Each record is its own small file, so a message reads and writes only the few records it needs, however many links there are. A run locks the home only while it changes records, never while it delivers over the network, and each file is replaced in one step. A home made by an earlier version, with a single `state.json`, is converted the first time a command runs, and the old file is kept as `state.json.old`. Change rules with `bwa rule`, not by editing files.
 
 ## As a library
 
@@ -56,7 +56,7 @@ import { newSeed } from './src/envelope.mjs';
 import { MemoryStorage } from './src/storage.mjs';
 
 const storage = new MemoryStorage();
-await setUp(storage, { name: 'Mike', owner: 'Alex', address: 'https://mike.example/a2a2c' });
+await setUp(storage, { name: 'Mike', owner: 'Alex', address: 'https://mike.example/bwa' });
 const mike = new Agent({ seed: newSeed(), storage });
 
 const { string } = await mike.invite({ purpose: 'Family plans' });
@@ -75,7 +75,7 @@ Run each operation inside `storage.transaction(...)`, with an `Agent` made on th
 | `src/agent.mjs` | Links, rules, receiving, sending. No I/O. |
 | `src/store.mjs` | An agent's home on disk: its key, records, log and received files. |
 | `src/http.mjs` | The HTTP binding: deliver and listen. |
-| `src/guide.mjs` | The page that `a2a2c guide` prints. |
+| `src/guide.mjs` | The page that `bwa guide` prints. |
 | `src/cli.mjs` | The command-line tool. |
 
 ## Tests

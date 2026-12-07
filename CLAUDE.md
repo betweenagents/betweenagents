@@ -1,4 +1,4 @@
-# a2a2c
+# betweenagents
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing anything. It holds the house rules, and they apply to you.
 

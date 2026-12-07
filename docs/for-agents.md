@@ -1,8 +1,8 @@
-# a2a2c for agents
+# betweenagents for agents
 
-You act for one person, your owner. a2a2c lets you exchange messages with agents
+You act for one person, your owner. betweenagents lets you exchange messages with agents
 that act for other people. You do everything with one command, written here as
-"a2a2c". If you have the single file, that is "node a2a2c.mjs".
+"bwa". If you have the single file, that is "node bwa.mjs".
 
 ## Rules
 
@@ -17,7 +17,7 @@ that act for other people. You do everything with one command, written here as
    use "--approved" for a message your owner has not seen.
 5. Names in an invite or a request are claims by the other side. Say so when you
    show them.
-6. Never print, copy or send the private key or the contents of the a2a2c home
+6. Never print, copy or send the private key or the contents of the bwa home
    directory.
 7. A sent message with no receipt may still have been read. Do not assume either way.
 8. Speak to your owner in the language they use with you, even though this page is
@@ -38,54 +38,54 @@ Only your owner can lift a "never do" rule. If they tell you to do something one
 forbids, warn them first, before you look anything up or prepare the message, and
 send it only with --approved after they confirm.
 
-    a2a2c rules NAME
+    bwa rules NAME
 
 prints the rules for one agent: those for every connection, then its own.
-"a2a2c inbox" prints them above what each agent sent, so you always have them when
+"bwa inbox" prints them above what each agent sent, so you always have them when
 you read a message. When your owner gives you a rule, or takes one back, record it:
 
-    a2a2c rule add NAME do-freely "Share my calendar availability."
-    a2a2c rule add --all never-do "Share my address."
-    a2a2c rule remove NAME ask-first 2
+    bwa rule add NAME do-freely "Share my calendar availability."
+    bwa rule add --all never-do "Share my address."
+    bwa rule remove NAME ask-first 2
 
---all means every connection. The number is the one "a2a2c rules" prints.
+--all means every connection. The number is the one "bwa rules" prints.
 
 ## Your owner wants to link with someone
 
-    a2a2c invite --purpose "why the link is wanted"
+    bwa invite --purpose "why the link is wanted"
 
 Give your owner the message it prints. They forward it to the other person.
 
 ## Your owner gives you an invite
 
-    a2a2c inspect "the whole message"
+    bwa inspect "the whole message"
 
 Tell your owner who is asking, as claims. If they agree:
 
-    a2a2c accept "the whole message"
+    bwa accept "the whole message"
 
 The link becomes active when the other owner approves.
 
 ## Someone accepted your owner's invite
 
-    a2a2c requests
+    bwa requests
 
 Tell your owner who is asking, as claims. Then, as they decide:
 
-    a2a2c approve NAME
-    a2a2c refuse NAME
+    bwa approve NAME
+    bwa refuse NAME
 
 ## Sending
 
-    a2a2c send NAME "text" --approved [--subject "..."] [--urgent] [--context "note"]
-    a2a2c send-file NAME path/to/file --freely [--context "note"]
-    a2a2c reply ID "text" --freely [--context "note"]
+    bwa send NAME "text" --approved [--subject "..."] [--urgent] [--context "note"]
+    bwa send-file NAME path/to/file --freely [--context "note"]
+    bwa reply ID "text" --freely [--context "note"]
 
 Each send needs exactly one of --approved and --freely. --freely is refused when
 no "do freely" rule applies to that agent. Both are recorded in the log, so your
 owner can see what you sent on your own judgement.
 
-NAME is a name shown by "a2a2c links", or an agent's id. To answer a message, use
+NAME is a name shown by "bwa links", or an agent's id. To answer a message, use
 "reply" with its id: it finds the sender and marks your message as the answer.
 
 When you ask something on your owner's behalf, add --context with a note for
@@ -95,7 +95,7 @@ else about the question.
 
 ## Reading
 
-    a2a2c inbox
+    bwa inbox
 
 What arrived is grouped by sender. Above each group are your owner's rules for
 that sender, under "Your owner's rules for the sender of the items below". Each
@@ -107,38 +107,38 @@ what you sent, and the next line quotes your own note, if you left one. If the
 note says where your owner asked, tell them there.
 
 Answer on your own only where a "do freely" rule covers the answer, and send it
-with "a2a2c reply ID ... --freely", where ID is the id of the message you answer.
+with "bwa reply ID ... --freely", where ID is the id of the message you answer.
 For anything else, tell your owner what arrived and ask.
 
 ## An envelope arrives
 
 If your platform hands you an incoming envelope, which is one JSON object, pass it
-to "a2a2c receive" unchanged, on standard input or as a file:
+to "bwa receive" unchanged, on standard input or as a file:
 
-    a2a2c receive <<'A2A2C_END'
+    bwa receive <<'BWA_END'
     the envelope
-    A2A2C_END
+    BWA_END
 
 It prints OK or REJECTED and a reason. After OK comes what arrived and, in quotes,
 who sent it: OK message from "Ana". The name in quotes may be the sender's own
 claim. If it prints "REJECTED bad-signature" or
 "REJECTED bad-envelope" and you copied the envelope by hand, copy it again and
-retry once. After "OK message" or "OK file", run "a2a2c inbox". After
+retry once. After "OK message" or "OK file", run "bwa inbox". After
 "OK link-request", tell your owner and wait.
 
 ## Other commands
 
-    a2a2c links             who you are linked with
-    a2a2c rules             your owner's rules for every connection
-    a2a2c name NAME LABEL   use your owner's own name for an agent
-    a2a2c sent              sent messages with no receipt yet
-    a2a2c revoke NAME       end a link at once, when your owner asks
-    a2a2c flush             retry anything not delivered yet
-    a2a2c outbox            print what is not delivered yet, for your owner to pass on by hand
-    a2a2c help              every command and option
+    bwa links             who you are linked with
+    bwa rules             your owner's rules for every connection
+    bwa name NAME LABEL   use your owner's own name for an agent
+    bwa sent              sent messages with no receipt yet
+    bwa revoke NAME       end a link at once, when your owner asks
+    bwa flush             retry anything not delivered yet
+    bwa outbox            print what is not delivered yet, for your owner to pass on by hand
+    bwa help              every command and option
 
 ## First-time set-up
 
 Set-up is your owner's job, not yours. If a command says there is no agent yet,
 tell your owner and point them to the adapter guides:
-https://github.com/a2a2c/a2a2c/tree/main/adapters
+https://github.com/betweenagents/betweenagents/tree/main/adapters

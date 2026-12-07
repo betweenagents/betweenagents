@@ -1,5 +1,5 @@
 {
-  "about": "Test vectors for a2a2c v0.2. See spec/v0.2.md. Check with: node tools/vectors.mjs",
+  "about": "Test vectors for betweenagents v0.2. See spec/v0.2.md. Check with: node tools/vectors.mjs",
   "warning": "The seeds below are public test keys. Never use them outside tests.",
   "keys": {
     "mike": {
@@ -16,7 +16,7 @@
     }
   },
   "invite": {
-    "string": "a2a2c:eyJ2IjoiMC4yIiwidHlwZSI6ImxpbmsuaW52aXRlIiwiaWQiOiJpMSIsImZyb20iOiJHSHNreXcxUDNOQ050OS1YYnZPNmdxc2UxcDlCMXdrVGUwTTF2Z2RRSmZrIiwidHMiOiIyMDI2LTEyLTAxVDE0OjAwOjAwWiIsImV4cCI6IjIwMjYtMTItMDJUMTQ6MDA6MDBaIiwibmFtZSI6Ik1pa2UiLCJvd25lciI6IkFsZXgiLCJhZGRyZXNzIjoiaHR0cHM6Ly9taWtlLmV4YW1wbGUvYTJhMmMiLCJzZWNyZXQiOiJnRl9ZQXRoekdmbi1xRkx4YkdBVjhnIiwicHVycG9zZSI6IkNvb3JkaW5hdGUgZmFtaWx5IHBsYW5zIiwic2lnIjoidWpLMlB6WnM0SF9qX2hBUGsyRThaaG4xTDY1dVVSekxMNDNxdC1rNjdYa2VhRVYxTW8wajl5YTlZS0QteVM3bzNXZm1ReF96dkU1Y0tRWDF3RXNWQ3cifQ",
+    "string": "betweenagents:eyJ2IjoiMC4yIiwidHlwZSI6ImxpbmsuaW52aXRlIiwiaWQiOiJpMSIsImZyb20iOiJHSHNreXcxUDNOQ050OS1YYnZPNmdxc2UxcDlCMXdrVGUwTTF2Z2RRSmZrIiwidHMiOiIyMDI2LTEyLTAxVDE0OjAwOjAwWiIsImV4cCI6IjIwMjYtMTItMDJUMTQ6MDA6MDBaIiwibmFtZSI6Ik1pa2UiLCJvd25lciI6IkFsZXgiLCJhZGRyZXNzIjoiaHR0cHM6Ly9taWtlLmV4YW1wbGUvYndhIiwic2VjcmV0IjoiZ0ZfWUF0aHpHZm4tcUZMeGJHQVY4ZyIsInB1cnBvc2UiOiJDb29yZGluYXRlIGZhbWlseSBwbGFucyIsInNpZyI6ImRlejhPUHMzZDlpd2Iyamlua3czNndBcmFaR0JJbWZjZXF0ZDRSSFFsQzRaNUh3Tk9CMDZLQjh5ZFBscFFmdzVKamhSRUlaYlV6cUlrcDVEV01hQkJRIn0",
     "envelope": {
       "v": "0.2",
       "type": "link.invite",
@@ -26,10 +26,10 @@
       "exp": "2026-12-02T14:00:00Z",
       "name": "Mike",
       "owner": "Alex",
-      "address": "https://mike.example/a2a2c",
+      "address": "https://mike.example/bwa",
       "secret": "gF_YAthzGfn-qFLxbGAV8g",
       "purpose": "Coordinate family plans",
-      "sig": "ujK2PzZs4H_j_hAPk2E8Zhn1L65uURzLL43qt-k67XkeaEV1Mo0j9ya9YKD-yS7o3WfmQx_zvE5cKQX1wEsVCw"
+      "sig": "dez8OPs3d9iwb2jinkw36wAraZGBImfceqtd4RHQlC4Z5HwNOB06KB8ydPlpQfw5JjhREIZbUzqIkp5DWMaBBQ"
     }
   },
   "proof": {
@@ -40,7 +40,7 @@
   "valid": [
     {
       "name": "link.invite",
-      "signing_input": "{\"address\":\"https://mike.example/a2a2c\",\"exp\":\"2026-12-02T14:00:00Z\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"i1\",\"name\":\"Mike\",\"owner\":\"Alex\",\"purpose\":\"Coordinate family plans\",\"secret\":\"gF_YAthzGfn-qFLxbGAV8g\",\"ts\":\"2026-12-01T14:00:00Z\",\"type\":\"link.invite\",\"v\":\"0.2\"}",
+      "signing_input": "{\"address\":\"https://mike.example/bwa\",\"exp\":\"2026-12-02T14:00:00Z\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"i1\",\"name\":\"Mike\",\"owner\":\"Alex\",\"purpose\":\"Coordinate family plans\",\"secret\":\"gF_YAthzGfn-qFLxbGAV8g\",\"ts\":\"2026-12-01T14:00:00Z\",\"type\":\"link.invite\",\"v\":\"0.2\"}",
       "envelope": {
         "v": "0.2",
         "type": "link.invite",
@@ -50,10 +50,10 @@
         "exp": "2026-12-02T14:00:00Z",
         "name": "Mike",
         "owner": "Alex",
-        "address": "https://mike.example/a2a2c",
+        "address": "https://mike.example/bwa",
         "secret": "gF_YAthzGfn-qFLxbGAV8g",
         "purpose": "Coordinate family plans",
-        "sig": "ujK2PzZs4H_j_hAPk2E8Zhn1L65uURzLL43qt-k67XkeaEV1Mo0j9ya9YKD-yS7o3WfmQx_zvE5cKQX1wEsVCw"
+        "sig": "dez8OPs3d9iwb2jinkw36wAraZGBImfceqtd4RHQlC4Z5HwNOB06KB8ydPlpQfw5JjhREIZbUzqIkp5DWMaBBQ"
       }
     },
     {
@@ -189,7 +189,7 @@
     },
     {
       "name": "link.update",
-      "signing_input": "{\"address\":\"https://ana.example/a2a2c\",\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"u1\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-05T10:00:00Z\",\"type\":\"link.update\",\"v\":\"0.2\"}",
+      "signing_input": "{\"address\":\"https://ana.example/bwa\",\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"u1\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-05T10:00:00Z\",\"type\":\"link.update\",\"v\":\"0.2\"}",
       "envelope": {
         "v": "0.2",
         "type": "link.update",
@@ -197,8 +197,8 @@
         "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
         "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
         "ts": "2026-12-05T10:00:00Z",
-        "address": "https://ana.example/a2a2c",
-        "sig": "7PuSrGbT-Oh3MtzbStAKio9_d4rCvCwfvURejt2b0sCgiOvKorzRCbYE_AA6tD4tjrUw9uIVD4AfnIYyNHKsBQ"
+        "address": "https://ana.example/bwa",
+        "sig": "eIfhxgvHAkn_NOVGtkXrWw5qlMzdeya1Qv6rA88-nUjWyEvbZ_i3o5tAvVL8bBJb7t4wBKMAkQtJniA7sZSfBw"
       }
     },
     {

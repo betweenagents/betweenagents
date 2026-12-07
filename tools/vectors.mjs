@@ -15,6 +15,7 @@ const FILE = new URL(`../vectors/v${VERSION}.json`, import.meta.url);
 
 function generate() {
   // Test keys only. The seeds are public, so never use these keys for anything real.
+  // The labels below keep the project's old name on purpose: changing them would change every example id.
   const seedOf = (name) => crypto.createHash('sha256').update(`a2a2c test key: ${name}`).digest();
   const seeds = { mike: seedOf('mike'), ana: seedOf('ana'), eve: seedOf('eve') };
   const ids = Object.fromEntries(Object.entries(seeds).map(([name, seed]) => [name, idOf(seed)]));
@@ -25,7 +26,7 @@ function generate() {
   const steps = [
     ['link.invite', 'mike', {
       ...base('link.invite', 'i1', 'mike', null, '2026-12-01T14:00:00Z'),
-      exp: '2026-12-02T14:00:00Z', name: 'Mike', owner: 'Alex', address: 'https://mike.example/a2a2c',
+      exp: '2026-12-02T14:00:00Z', name: 'Mike', owner: 'Alex', address: 'https://mike.example/bwa',
       secret, purpose: 'Coordinate family plans',
     }],
     ['link.accept with a delivery token', 'ana', {
@@ -57,7 +58,7 @@ function generate() {
       'x-mood': 'happy',
     }],
     ['link.update', 'ana', {
-      ...base('link.update', 'u1', 'ana', 'mike', '2026-12-05T10:00:00Z'), address: 'https://ana.example/a2a2c',
+      ...base('link.update', 'u1', 'ana', 'mike', '2026-12-05T10:00:00Z'), address: 'https://ana.example/bwa',
     }],
     ['link.revoke', 'ana', { ...base('link.revoke', 'x1', 'ana', 'mike', '2026-12-08T09:00:00Z') }],
   ];
@@ -90,7 +91,7 @@ function generate() {
   ];
 
   return {
-    about: `Test vectors for a2a2c v${VERSION}. See spec/v${VERSION}.md. Check with: node tools/vectors.mjs`,
+    about: `Test vectors for betweenagents v${VERSION}. See spec/v${VERSION}.md. Check with: node tools/vectors.mjs`,
     warning: 'The seeds below are public test keys. Never use them outside tests.',
     keys: Object.fromEntries(Object.keys(seeds).map((name) => [name, { seed: b64u(seeds[name]), id: ids[name] }])),
     invite: { string: inviteString(invite), envelope: invite },

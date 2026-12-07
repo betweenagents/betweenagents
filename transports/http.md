@@ -11,7 +11,7 @@ An address is an `https` URL. Plain `http` is allowed only for `localhost` durin
 The sender makes one request per envelope, straight to the receiving agent's address:
 
 ```http
-POST /a2a2c HTTP/1.1
+POST /bwa HTTP/1.1
 Host: mike.example
 Content-Type: application/json
 Authorization: Bearer <token, only if the receiver gave one>

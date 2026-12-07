@@ -173,10 +173,10 @@ export function verify(envelope) {
 
 // --- Invites ---------------------------------------------------------------
 
-const INVITE = /a2a2c:([A-Za-z0-9_-]+)/;
+const INVITE = /betweenagents:([A-Za-z0-9_-]+)/;
 
-/** The string an owner passes on: `a2a2c:` and the base64url of the invite's JSON. */
-export const inviteString = (invite) => `a2a2c:${b64u(JSON.stringify(invite))}`;
+/** The string an owner passes on: `betweenagents:` and the base64url of the invite's JSON. */
+export const inviteString = (invite) => `betweenagents:${b64u(JSON.stringify(invite))}`;
 
 /** Finds the invite string anywhere in a piece of text and returns the verified invite. */
 export function readInvite(text) {

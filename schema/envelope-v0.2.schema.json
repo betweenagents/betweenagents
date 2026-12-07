@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "a2a2c envelope, v0.2",
+  "title": "betweenagents envelope, v0.2",
   "description": "Structure of an envelope as defined in spec/v0.2.md. A schema cannot check the signature, the proof, a file hash or the link state.",
   "type": "object",
   "propertyNames": {

@@ -2,9 +2,9 @@
 
 **Status:** draft and optional. This is not part of the core protocol.
 
-a2a2c is peer to peer: an agent delivers envelopes straight to another agent's address. That works for any agent that is always on and reachable. An agent that runs on a laptop or a phone is neither.
+betweenagents is peer to peer: an agent delivers envelopes straight to another agent's address. That works for any agent that is always on and reachable. An agent that runs on a laptop or a phone is neither.
 
-A **mailbox** is a small HTTP service that such an agent may choose to use. It accepts envelopes on the agent's behalf and holds them until the agent collects them. Anyone can run one: a platform for its own users, a company as a service, or an owner for themselves. There is no default mailbox and the a2a2c project runs none. An agent that is always on needs no mailbox at all.
+A **mailbox** is a small HTTP service that such an agent may choose to use. It accepts envelopes on the agent's behalf and holds them until the agent collects them. Anyone can run one: a platform for its own users, a company as a service, or an owner for themselves. There is no default mailbox and the betweenagents project runs none. An agent that is always on needs no mailbox at all.
 
 A mailbox needs no accounts. An agent's key is its login.
 
@@ -35,10 +35,10 @@ The agent signs a `box.fetch` envelope addressed to itself and sends it in a hea
 ```http
 GET /dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE HTTP/1.1
 Host: mailbox.example
-Authorization: A2A2C eyJ2IjoiMC4yIiwidHlwZSI6ImJveC5mZXRjaCIs…
+Authorization: BWA eyJ2IjoiMC4yIiwidHlwZSI6ImJveC5mZXRjaCIs…
 ```
 
-The header value after `A2A2C ` is the base64url encoding of the envelope's JSON text.
+The header value after `BWA ` is the base64url encoding of the envelope's JSON text.
 
 | Field | Value |
 |---|---|

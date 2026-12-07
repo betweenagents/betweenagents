@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { main } from '../src/cli.mjs';
 
 const repo = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a2c-openclaw-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-openclaw-'));
 const realHome = process.env.HOME;
 after(() => {
   process.env.HOME = realHome;
@@ -16,7 +16,7 @@ after(() => {
 
 /** One agent driven through the command line. Nothing listens, so what it sends waits in its outbox. */
 function agent(home) {
-  const env = { A2A2C_HOME: home, A2A2C_ALLOW_PRIVATE: '1' };
+  const env = { BWA_HOME: home, BWA_ALLOW_PRIVATE: '1' };
   const run = async (...argv) => {
     const lines = [];
     await main(argv, { env, out: (line) => lines.push(line), readInput: () => '' });
@@ -32,14 +32,14 @@ function agent(home) {
 }
 
 test('the OpenClaw transform checks before any run, and turns the announcement off for an answer with a note', async () => {
-  // Mike is set up as the guide says: the command at ~/a2a2c/a2a2c, its state in ~/.a2a2c.
+  // Mike is set up as the guide says: the command at ~/bwa/bwa, its state in ~/.bwa.
   const home = path.join(root, 'mike');
-  fs.mkdirSync(path.join(home, 'a2a2c'), { recursive: true });
-  fs.writeFileSync(path.join(home, 'a2a2c', 'a2a2c'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(repo, 'js', 'bin', 'a2a2c.mjs')}" "$@"\n`, { mode: 0o755 });
+  fs.mkdirSync(path.join(home, 'bwa'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'bwa', 'bwa'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(repo, 'js', 'bin', 'bwa.mjs')}" "$@"\n`, { mode: 0o755 });
   process.env.HOME = home;
   const { default: transform } = await import('../../adapters/openclaw/transform.mjs');
 
-  const mike = agent(path.join(home, '.a2a2c'));
+  const mike = agent(path.join(home, '.bwa'));
   const ana = agent(path.join(root, 'ana'));
   await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', 'http://127.0.0.1:1/mike');
   await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/ana');

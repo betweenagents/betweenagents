@@ -1,18 +1,18 @@
-// a2a2c door for an OpenAI dot.
+// bwa door for an OpenAI dot.
 //
-// POST /a2a2c   Public. Requires "Authorization: Bearer <token>". Forwards the JSON body,
-//               unchanged, to the owner's dot as the MCP event "a2a2c.received".
-// GET  /a2a2c   Public. Same token. 204 if the door has an active subscription, 503 if not.
+// POST /bwa   Public. Requires "Authorization: Bearer <token>". Forwards the JSON body,
+//               unchanged, to the owner's dot as the MCP event "bwa.received".
+// GET  /bwa   Public. Same token. 204 if the door has an active subscription, 503 if not.
 //               Does not wake the dot.
 // POST /mcp     MCP endpoint, so ChatGPT can subscribe. Only the Site owner may subscribe.
 // GET  /        The word "connected". Everything else is 404.
 //
 // Runtime settings:
-//   A2A2C_BEARER_TOKEN  secret. One token, or several separated by commas (one per peer).
-//   A2A2C_OWNER_EMAIL   the ChatGPT email of the Site owner.
+//   BWA_BEARER_TOKEN  secret. One token, or several separated by commas (one per peer).
+//   BWA_OWNER_EMAIL   the ChatGPT email of the Site owner.
 //   BUCKET              object storage, used to keep the one active subscription.
 
-const eventName = 'a2a2c.received';
+const eventName = 'bwa.received';
 const version = '2026-07-28';
 const encode = new TextEncoder();
 const day = 86_400_000;
@@ -116,7 +116,7 @@ function live(subscription) {
 
 async function dispatch(method, params, owner, email, env) {
   const capabilities = { events: {} };
-  const serverInfo = { name: 'a2a2c-door', version: '3.0.0' };
+  const serverInfo = { name: 'bwa-door', version: '3.0.0' };
   switch (method) {
     case 'server/discover':
       return { resultType: 'complete', supportedVersions: [version], capabilities, serverInfo };
@@ -129,7 +129,7 @@ async function dispatch(method, params, owner, email, env) {
     case 'events/list':
       return { events: [{
         name: eventName,
-        description: 'An a2a2c envelope received by the door.',
+        description: 'A betweenagents envelope received by the door.',
         delivery: ['webhook'],
         inputSchema: { type: 'object', properties: {} },
         payloadSchema: {
@@ -144,14 +144,14 @@ async function dispatch(method, params, owner, email, env) {
       throw fault(-32601, 'Method not found');
   }
 
-  const expected = env.A2A2C_OWNER_EMAIL?.toLowerCase();
+  const expected = env.BWA_OWNER_EMAIL?.toLowerCase();
   if (!owner || !expected || email?.toLowerCase() !== expected) {
     throw fault(-32001, 'Only the Site owner may manage the subscription');
   }
   const args = params.arguments ?? {};
   if (params.name !== eventName || Array.isArray(args) || typeof args !== 'object' ||
       Object.keys(args).length || params.delivery?.mode !== 'webhook') {
-    throw fault(-32602, 'Expected a2a2c.received, empty arguments and webhook delivery');
+    throw fault(-32602, 'Expected bwa.received, empty arguments and webhook delivery');
   }
 
   const url = callbackUrl(params.delivery.url);
@@ -222,12 +222,12 @@ async function authorized(request, setting) {
 }
 
 async function status(request, env) {
-  if (!await authorized(request, env.A2A2C_BEARER_TOKEN)) return new Response(null, { status: 401 });
+  if (!await authorized(request, env.BWA_BEARER_TOKEN)) return new Response(null, { status: 401 });
   return new Response(null, { status: live(await readLock(env)) ? 204 : 503 });
 }
 
 async function receive(request, env) {
-  if (!await authorized(request, env.A2A2C_BEARER_TOKEN)) return new Response(null, { status: 401 });
+  if (!await authorized(request, env.BWA_BEARER_TOKEN)) return new Response(null, { status: 401 });
   const { raw, status: bad } = await readEnvelope(request);
   if (bad) return new Response(null, { status: bad });
 
@@ -284,8 +284,8 @@ export default {
     if (path === '/' && request.method === 'GET') {
       return new Response('connected', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     }
-    if (path === '/a2a2c' && request.method === 'POST') return receive(request, env);
-    if (path === '/a2a2c' && request.method === 'GET') return status(request, env);
+    if (path === '/bwa' && request.method === 'POST') return receive(request, env);
+    if (path === '/bwa' && request.method === 'GET') return status(request, env);
     if (path === '/mcp' && request.method === 'POST') return handleMcp(request, env);
     return new Response(null, { status: 404 });
   },
