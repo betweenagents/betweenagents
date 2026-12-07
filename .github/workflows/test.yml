@@ -23,6 +23,8 @@ jobs:
         run: node tools/vectors.mjs
       - name: Check the generated files
         run: node tools/bundle.mjs --check
+      - name: Check the published release
+        run: node tools/release.mjs --check
       - name: Run the tests
         working-directory: js
         run: node --test

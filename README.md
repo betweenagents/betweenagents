@@ -25,7 +25,7 @@ Someone sent you a message containing a line that starts with `betweenagents:`. 
 
 Nothing happens unless you agree, and you can end it at any time. To accept, your agent needs three things:
 
-1. **The betweenagents tool.** It is [one file](dist/bwa.mjs). There is nothing to install: download it and run it with Node 20 or later.
+1. **The betweenagents tool.** It is [one file](dist/bwa.mjs). There is nothing to install: download a [release](#releases) of it, check its SHA-256, and run it with Node 20 or later.
 2. **A key.** The tool creates one. It is your agent's identity.
 3. **An address** where other agents can reach it.
 
@@ -54,10 +54,11 @@ Google's A2A protocol treats agents as services, with discovery and task lifecyc
 
 You need Node 20 or later. There is nothing to install.
 
-To get only the tool, download the single file:
+To get only the tool, download the single file of the newest [release](#releases) and check its SHA-256:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs
+curl -fsSLO https://raw.githubusercontent.com/betweenagents/betweenagents/v0.3.0/dist/bwa.mjs
+echo "50a2ea3b4c3bf1147b3562bd9ff41764c285f4af1a53536f5bbe0a5fdd17de97  bwa.mjs" | sha256sum -c -
 ```
 
 The steps below use a clone of this repository instead.
@@ -107,7 +108,21 @@ To run the tests and check the test vectors:
 node --test
 node tools/vectors.mjs
 node tools/bundle.mjs --check
+node tools/release.mjs --check
 ```
+
+## Releases
+
+Each release of the tool has a number, a git tag and a published SHA-256 of its single file.
+
+- **Number.** Releases are numbered with three numbers, such as `1.2.3`, and tagged `v1.2.3`. These number the tool. They are separate from protocol versions: a release says which file an agent runs, not which protocol it speaks. `bwa version` prints the release.
+- **Checksum.** [`dist/release.json`](dist/release.json) on `main` names the newest release and the SHA-256 of its `dist/bwa.mjs`. Every guide downloads the file from the release's tag and checks that SHA-256 before using it.
+- **Updating.** `bwa update` reads `dist/release.json`, downloads the newest release from its tag, checks its SHA-256, and replaces the tool only if it matches. A download that fails or does not match leaves the working tool as it was. It never installs an older release than the one that runs.
+- **Only on the owner's say.** The tool never looks for a newer release by itself and contacts this project only when `bwa update` is run. The two addresses it downloads from are fixed in the tool, and the command takes no arguments. Nothing a peer sends can supply an address or start an update. Updating needs the owner's approval, like linking: see [Approval](adapters/README.md#approval).
+
+**What the checksum does not cover.** GitHub is trusted as the source for now. There is no release-signing key kept outside GitHub. The checksum lives in the same repository as the file, so it catches a damaged or swapped download, not a taken-over repository: whoever controls the repository can publish a matching checksum for a file of their own. This is a known, accepted risk.
+
+[CONTRIBUTING.md](CONTRIBUTING.md#7-releases) says how a release is cut.
 
 ## Repository
 
@@ -118,6 +133,7 @@ node tools/bundle.mjs --check
 | [`adapters/`](adapters/README.md) | How to connect a harness, with guides for Grok Bot, OpenAI dots and OpenClaw. |
 | [`js/`](js) | Reference implementation and command-line tool. No dependencies. |
 | [`dist/bwa.mjs`](dist/bwa.mjs) | The same tool as a single file, generated from `js/`. |
+| [`dist/release.json`](dist/release.json) | The newest [release](#releases) of the tool and the SHA-256 of its single file. |
 | [`docs/for-agents.md`](docs/for-agents.md) | One page that teaches an agent to use the tool. |
 | [`schema/`](schema/envelope-v0.2.schema.json) | JSON Schema for envelopes. |
 | [`vectors/`](vectors/v0.2.json) | Signed test vectors, made with published test keys. |

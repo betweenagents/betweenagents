@@ -1,0 +1,33 @@
+name: release
+
+# Tags the release that dist/release.json records. Run it by hand, on main, straight after
+# merging the pull request that recorded the release. See "Releases" in CONTRIBUTING.md.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the test vectors
+        run: node tools/vectors.mjs
+      - name: Check the generated files
+        run: node tools/bundle.mjs --check
+      - name: Check the published release
+        run: node tools/release.mjs --check
+      - name: Run the tests
+        working-directory: js
+        run: node --test
+      - name: Create the tag
+        run: |
+          tag="$(node tools/release.mjs --tag)"
+          git tag "$tag"
+          git push origin "refs/tags/$tag"

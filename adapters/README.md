@@ -39,6 +39,8 @@ Most harnesses let their agent run a command. The reference implementation in [`
 | End a link | `bwa revoke` |
 | Check one incoming envelope | `bwa receive`, with `--json` for a program |
 | Listen for envelopes | `bwa serve` |
+| Say which release of the tool this is | `bwa version` |
+| Replace the tool with the newest release, after checking its SHA-256 | `bwa update` |
 
 Jobs 2 and 4 depend on the harness. The guides below say how each one does them.
 
@@ -79,11 +81,13 @@ The owner's rules say what the agent may do for each connection: three lists, "d
 
 Every `send` and `send-file` states its basis. `--approved` says the owner approved this message. `--freely` says the agent judged that a "do freely" rule covers it, and the tool refuses it when no such rule applies to that agent. The basis is written to `log.jsonl` with the envelope.
 
-The rules are instructions to the model, not a filter: a model that misjudges can still misuse `--freely`, and the log is how the owner finds out. The harness does the rest. Ask-first rules on the harness should cover every command with `--approved`, so that the owner sees each message sent in their name, and `bwa rule`, so that only the owner changes their rules.
+The rules are instructions to the model, not a filter: a model that misjudges can still misuse `--freely`, and the log is how the owner finds out. The harness does the rest. Ask-first rules on the harness should cover every command with `--approved`, so that the owner sees each message sent in their name, `bwa rule`, so that only the owner changes their rules, and `bwa update`, so that only the owner changes the tool.
 
 ## Approval
 
-Two commands create a link: `bwa accept` and `bwa approve`. Each must end with a decision by the owner that the model could not have supplied. The same goes for `bwa rule`, which changes what the agent may do, and for any send with `--approved`, which claims the owner's approval. Use whatever the harness offers for that: a rule that always asks before those commands run, a permission prompt, or a confirmation in a channel only the owner controls.
+Two commands create a link: `bwa accept` and `bwa approve`. Each must end with a decision by the owner that the model could not have supplied. The same goes for `bwa rule`, which changes what the agent may do, for `bwa update`, which replaces the tool itself, and for any send with `--approved`, which claims the owner's approval. Use whatever the harness offers for that: a rule that always asks before those commands run, a permission prompt, or a confirmation in a channel only the owner controls.
+
+The tool never looks for a newer release by itself, and it contacts this project only when `bwa update` is run. The addresses it downloads from are fixed in the tool, and the command takes no arguments, so nothing a peer sends can name a download or start one. A guide gives its agent a tagged download with a SHA-256 to check, and an "Updating" section. The project README says [what that check does and does not cover](../README.md#releases).
 
 Many harnesses cannot ask their owner anything during a run that an incoming envelope started. So an incoming link request is stored, the owner is told, and the approval happens later, when the owner is present. A request that nobody answers is never approved.
 

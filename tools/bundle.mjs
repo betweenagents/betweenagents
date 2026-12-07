@@ -16,7 +16,7 @@ const root = new URL('..', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
 
 // In dependency order: each module comes after the ones it imports.
-const MODULES = ['envelope', 'storage', 'agent', 'store', 'http', 'guide', 'cli'];
+const MODULES = ['envelope', 'storage', 'agent', 'store', 'http', 'guide', 'update', 'cli'];
 const IMPORT = /^import\s+([\s\S]*?)\s+from\s+'([^']+)';\n/gm;
 const DECLARATION = /^(?:export\s+)?(?:async\s+)?(?:const|let|class|function)\s+([A-Za-z_$][\w$]*)/gm;
 

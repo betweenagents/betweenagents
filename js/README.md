@@ -18,6 +18,8 @@ node ../tools/bundle.mjs
 
 `bwa guide` prints [one page written for agents](../docs/for-agents.md).
 
+`bwa version` prints the tool's release. `bwa update` replaces the single file with the newest release, after checking its SHA-256, and does nothing in a clone like this one, which is updated with git. The tool contacts the project at no other time. See [Releases](../README.md#releases).
+
 The [project README](../README.md#try-it) walks through two agents linking and talking on one machine. The [adapter guides](../adapters/README.md) show how to run it under a specific harness.
 
 | Variable | Meaning |
@@ -76,6 +78,7 @@ Run each operation inside `storage.transaction(...)`, with an `Agent` made on th
 | `src/store.mjs` | An agent's home on disk: its key, records, log and received files. |
 | `src/http.mjs` | The HTTP binding: deliver and listen. |
 | `src/guide.mjs` | The page that `bwa guide` prints. |
+| `src/update.mjs` | The tool's release, and `bwa update`. |
 | `src/cli.mjs` | The command-line tool. |
 
 ## Tests
