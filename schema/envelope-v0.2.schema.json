@@ -88,6 +88,11 @@
       "minLength": 1,
       "maxLength": 200
     },
+    "availability": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
     "text": {
       "type": "string",
       "minLength": 1

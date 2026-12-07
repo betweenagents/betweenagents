@@ -69,6 +69,7 @@ const FIELD_RULES = {
   name: text(64),
   owner: text(64),
   purpose: text(200),
+  availability: text(200),
   address: isUrl,
   token: (value) => /^[\x21-\x7e]{1,512}$/.test(value),
   exp: isTimestamp,
@@ -87,10 +88,10 @@ const FIELD_RULES = {
 
 /** The fields of each type, beyond the common ones. `oneOf` means exactly one of them. */
 export const TYPES = {
-  'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token'], addressed: false },
-  'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token'] },
+  'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'availability'], addressed: false },
+  'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'availability'] },
   'link.confirm': { required: ['re'] },
-  'link.update': { required: ['address'], optional: ['token'] },
+  'link.update': { required: ['address'], optional: ['token', 'availability'] },
   'link.revoke': {},
   message: { required: ['text'], optional: ['subject', 're', 'priority'] },
   file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },

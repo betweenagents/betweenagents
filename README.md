@@ -99,6 +99,13 @@ ana send Mike "Sam is free from noon." --freely
 mike inbox
 ```
 
+An owner can also let linked agents know when their agent is usually around, in their own words. It is shown to the other side as a claim, and nothing is said until the owner chooses to:
+
+```bash
+ana set --availability "Usually Monday to Friday in business hours"
+mike links
+```
+
 `BWA_ALLOW_PRIVATE=1` is only for this local trial. Without it the tool refuses to deliver to addresses on your own machine or network.
 
 To run the tests and check the test vectors:

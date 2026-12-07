@@ -206,6 +206,63 @@ test('receipts are the receiver\'s choice, and silence means nothing', async () 
   assert.equal((await mike.unconfirmed()).length, 1, 'only the first is still unconfirmed');
 });
 
+test('availability is stated only when the owner chose to, and reaches peers old and new', async () => {
+  const { clock, mike, ana, queued, carry, link } = await world();
+  await link();
+  const said = async (holder, peer) => (await holder.links()).find((entry) => entry.id === peer.id).availability;
+  assert.equal(await said(mike, ana), undefined, 'nothing is stated by default');
+  assert.equal('availability' in (await mike.invite()).envelope, false);
+
+  clock.now += MINUTE;
+  assert.equal(await ana.setAvailability('  Usually Monday to Friday,\n in business hours '), 1);
+  const [update] = await queued(ana);
+  assert.deepEqual([update.type, update.address, update.availability], ['link.update', 'https://ana.example/bwa', 'Usually Monday to Friday, in business hours']);
+  assert.deepEqual(events(await carry(ana)), ['link-updated']);
+  assert.equal(await said(mike, ana), 'Usually Monday to Friday, in business hours');
+  assert.equal((await ana.invite()).envelope.availability, 'Usually Monday to Friday, in business hours');
+
+  // Delivery does not depend on it: the envelope is queued for the same address as before.
+  await mike.send('Ana', { text: 'hi', ...APPROVED });
+  assert.equal((await mike.outbox())[0].address, 'https://ana.example/bwa');
+  await carry(mike);
+
+  // A change of address repeats it, so the peer does not take it as withdrawn.
+  clock.now += MINUTE;
+  await ana.update({ address: 'https://new.example/in' });
+  await carry(ana);
+  assert.equal(await said(mike, ana), 'Usually Monday to Friday, in business hours');
+
+  clock.now += MINUTE;
+  await ana.setAvailability(null);
+  const [cleared] = await queued(ana);
+  assert.deepEqual(['availability' in cleared, cleared.address], [false, 'https://new.example/in']);
+  await carry(ana);
+  assert.equal(await said(mike, ana), undefined);
+
+  await assert.rejects(ana.setAvailability('x'.repeat(201)), UsageError);
+  await assert.rejects(ana.setAvailability('   '), UsageError);
+});
+
+test('a new availability goes to each peer with the address that peer was given', async () => {
+  const { clock, mike, ana, queued, carry } = await world();
+  await mike.configure({ availability: '24/7, I run in the cloud' });
+  const { string } = await mike.invite({ address: 'https://mike.example/for-ana', token: 'k-ana' });
+  assert.equal(ana.inspect(string).availability, '24/7, I run in the cloud');
+  await ana.configure({ availability: 'Evenings' });
+  await ana.accept(string);
+  // The address in this invite is not one the test world knows, so the accept is carried by hand.
+  for (const envelope of await queued(ana)) await mike.receive(envelope);
+  assert.deepEqual((await mike.requests()).map((request) => request.availability), ['Evenings']);
+  await mike.approve('Ana');
+  await carry(mike);
+  assert.deepEqual((await ana.links()).map((entry) => entry.availability), ['24/7, I run in the cloud']);
+
+  clock.now += MINUTE;
+  await mike.setAvailability('Weekdays');
+  const update = (await queued(mike)).at(-1);
+  assert.deepEqual([update.address, update.token, update.availability], ['https://mike.example/for-ana', 'k-ana', 'Weekdays']);
+});
+
 test('an update changes where later envelopes go, and an older update is ignored', async () => {
   const { clock, mike, ana, queued, carry, link } = await world();
   await link();

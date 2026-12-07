@@ -202,6 +202,58 @@
       }
     },
     {
+      "name": "link.invite with an availability hint",
+      "signing_input": "{\"address\":\"https://mike.example/bwa\",\"availability\":\"24/7, I run in the cloud\",\"exp\":\"2026-12-10T14:00:00Z\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"i2\",\"name\":\"Mike\",\"owner\":\"Alex\",\"secret\":\"gF_YAthzGfn-qFLxbGAV8g\",\"ts\":\"2026-12-09T14:00:00Z\",\"type\":\"link.invite\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.invite",
+        "id": "i2",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-09T14:00:00Z",
+        "exp": "2026-12-10T14:00:00Z",
+        "name": "Mike",
+        "owner": "Alex",
+        "address": "https://mike.example/bwa",
+        "secret": "gF_YAthzGfn-qFLxbGAV8g",
+        "availability": "24/7, I run in the cloud",
+        "sig": "QxECCd74NeL7O0DT_0APZTWvpkUaoaKK4vwnJGdv0f4fo6-8ZzQTEqA1oYgttfkVIKJJV_Ai0h5TjUs2yz2PAw"
+      }
+    },
+    {
+      "name": "link.accept with an availability hint",
+      "signing_input": "{\"address\":\"https://ana.example/bwa\",\"availability\":\"Usually Monday to Friday in business hours\",\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"a2\",\"name\":\"Ana\",\"owner\":\"Sam\",\"proof\":\"425nevS5FREgdXqNlOBGnYg1u6pSY-M9T7ykoAOnrCQ\",\"re\":\"i2\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-09T14:10:00Z\",\"type\":\"link.accept\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.accept",
+        "id": "a2",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-09T14:10:00Z",
+        "re": "i2",
+        "name": "Ana",
+        "owner": "Sam",
+        "address": "https://ana.example/bwa",
+        "availability": "Usually Monday to Friday in business hours",
+        "proof": "425nevS5FREgdXqNlOBGnYg1u6pSY-M9T7ykoAOnrCQ",
+        "sig": "6nsOb0134EhwfsVlU6kAA1widmNigYRn0c6JLlSUfaUj-cogDgxZc4v3_xOevVww7Ojq-vdhgUwWiSd0yIOzDg"
+      }
+    },
+    {
+      "name": "link.update with an availability hint",
+      "signing_input": "{\"address\":\"https://ana.example/bwa\",\"availability\":\"Usually Monday to Friday in business hours\",\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"u2\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-06T10:00:00Z\",\"type\":\"link.update\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u2",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-06T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "availability": "Usually Monday to Friday in business hours",
+        "sig": "cEPMcn5mPNcIYT48EKofoHerlntwWzNHMgotLml7hLHzHN9C7jLjPdNPCj34Ec6YidXy7rwa4ezh2ONt7rJIAw"
+      }
+    },
+    {
       "name": "link.revoke",
       "signing_input": "{\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"x1\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-08T09:00:00Z\",\"type\":\"link.revoke\",\"v\":\"0.2\"}",
       "envelope": {
@@ -365,6 +417,36 @@
         "data": "U291cApQYXN0YQpDYWtlCg",
         "url": "https://files.example/x",
         "sig": "CX3S5xBQjJ5hYjyH9gjuyFasytlqv4ObTMrIUd8jzsuKJVJWpNkx-kK-BDyk9VKpt_SwIcN1K9AI5owbxMh0CA"
+      }
+    },
+    {
+      "name": "availability longer than 200 characters",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "availability": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "sig": "e97CsOorPRw3bFij5e5jo22BTUCijint7G-cOi3vB8QKGv_aJVdx8fMNLvMKEn1p4zMe8uop0PlC4sQkdkNtCQ"
+      }
+    },
+    {
+      "name": "empty availability",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "availability": "",
+        "sig": "UFPV_pGBh4Fu_cuWRt9pDAAIv9Un3kdTdRI7ProJoQ_gPLbD-YCWLkne7vGOLscKyVcBgAJlHlULiZfO1dh6CQ"
       }
     },
     {

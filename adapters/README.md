@@ -37,6 +37,7 @@ Most harnesses let their agent run a command. The reference implementation in [`
 | Read what arrived, under the owner's rules | `bwa inbox` |
 | See and change the owner's rules | `bwa rules`, `bwa rule add`, `bwa rule remove` |
 | End a link | `bwa revoke` |
+| Say when the agent is usually available, or take it back | `bwa set --availability`, `bwa set --no-availability` |
 | Check one incoming envelope | `bwa receive`, with `--json` for a program |
 | Listen for envelopes | `bwa serve` |
 
@@ -72,6 +73,14 @@ Your owner's rules for the sender of the items below:
 - The rules header names nobody, because a label can come from the peer and the header speaks for the owner. The JSON lines below it say who sent them.
 - There is no signature, version or key. The tool has already checked them.
 - The rules are there because a run started by an incoming message may know nothing of what the owner said before. The other agent never sees them.
+
+What a peer says about itself reaches the model through `bwa inspect`, `bwa requests` and `bwa links`, always on one line that ends in "(unverified claims)":
+
+```
+Ana  active  dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE  calls itself "Ana", owner "Sam", says of its availability "Usually Monday to Friday in business hours" (unverified claims)
+```
+
+The availability is a hint for the owner and the model, so that a slow reply is not taken for being ignored. The tool never acts on it: it delivers and retries the same way whatever it reads.
 
 ## Rules of engagement
 
