@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { after, test } from 'node:test';
 import { main } from '../src/cli.mjs';
 import { b64u, idOf } from '../src/envelope.mjs';
@@ -179,6 +180,51 @@ test('the owner sets, changes and clears availability, and peers see it as a cla
   const both = await mike.run('set', '--address', await mike.listen(), '--availability', 'Mornings');
   assert.match(both.text, /Told 1 linked agent\(s\) where to deliver\./);
   assert.match((await ana.run('links')).text, /says of its availability "Mornings"/);
+});
+
+test('an agent that asks for Standard Webhooks is reached by signed requests, and its own serve refuses the rest', async () => {
+  const key = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
+  const mike = agent('mike-sw');
+  const ana = agent('ana-sw');
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', await mike.listen());
+  assert.equal((await ana.run('init', '--name', 'Ana', '--address', 'http://127.0.0.1:1/', '--token', 'k1', '--auth', 'standard-webhooks')).code, 2);
+  assert.equal((await ana.run('init', '--name', 'Ana', '--address', 'http://127.0.0.1:1/', '--auth', 'standard-webhooks')).code, 2);
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/', '--token', key, '--auth', 'standard-webhooks');
+
+  // The real "serve" command, in a process of its own.
+  const cli = new URL('../bin/bwa.mjs', import.meta.url).pathname;
+  const child = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, BWA_HOME: ana.home }, stdio: ['ignore', 'pipe', 'inherit'] });
+  servers.push({ close: () => child.kill() });
+  const printed = [];
+  const port = await new Promise((resolve) => {
+    child.stdout.on('data', (chunk) => {
+      printed.push(String(chunk));
+      const listening = /Listening on \S+:(\d+)/.exec(printed.join(''));
+      if (listening) resolve(listening[1]);
+    });
+  });
+  const address = `http://127.0.0.1:${port}/in`;
+  await ana.run('set', '--address', address);
+
+  const { text: accepted } = await ana.run('accept', (await mike.run('invite')).text);
+  assert.match(accepted, /link\.accept \S+: delivered/);
+  assert.match((await mike.run('approve', 'Ana')).text, /link\.confirm \S+: delivered/);
+  assert.match((await mike.run('send', 'Ana', 'Lunch on Sunday?', '--approved')).text, /message \S+: delivered/);
+  assert.match((await ana.run('inbox')).text, /"text":"Lunch on Sunday\?"/);
+
+  const sentTo = JSON.parse(fs.readFileSync(path.join(mike.home, 'links', fs.readdirSync(path.join(mike.home, 'links'))[0], 'link.json'), 'utf8'));
+  assert.deepEqual([sentTo.token, sentTo.auth], [key, 'standard-webhooks']);
+
+  // The same door refuses a request that is not signed, and one that shows the key as a bearer token.
+  const post = (headers) => fetch(address, { method: 'POST', headers, body: '{}' }).then((response) => response.status);
+  assert.equal(await post({}), 401);
+  assert.equal(await post({ authorization: `Bearer ${key}` }), 401);
+
+  // Back to a bearer token: peers are told, and the listener stops asking for signatures.
+  await new Promise((resolve) => { setTimeout(resolve, 1100); });
+  assert.match((await ana.run('set', '--token', 'k1', '--auth', 'bearer')).text, /link\.update \S+: delivered/);
+  assert.match((await mike.run('send', 'Ana', 'Still on?', '--approved')).text, /message \S+: delivered/);
+  assert.equal(await post({}), 400);
 });
 
 test('an answer comes back with the question and the note, and reply finds the sender', async () => {

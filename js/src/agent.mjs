@@ -7,10 +7,10 @@
 // The records, by key. Each one is read and written on its own, so the work done for one
 // envelope does not grow with the number of links or with history.
 //
-//   self                       this agent: name, owner, address, token, availability, settings
+//   self                       this agent: name, owner, address, token, auth, availability, settings
 //   rules                      the owner's rules for every connection
 //   links/<id>/link            one link: state, label, the peer's card and address, its own rules,
-//                              and `mine`: the address and token this agent gave that peer
+//                              and `mine`: the address, token and auth this agent gave that peer
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side
@@ -21,8 +21,8 @@
 
 import crypto from 'node:crypto';
 import {
-  VERSION, EnvelopeError, b64u, unb64u, checkStructure, digest, idOf, inviteString, isAgentId, proofFor, readInvite,
-  sameProof, sign, timestamp, verifySignature,
+  AUTH_KINDS, VERSION, EnvelopeError, b64u, unb64u, checkStructure, digest, idOf, inviteString, isAgentId, isWebhookKey,
+  proofFor, readInvite, sameProof, sign, timestamp, verifySignature,
 } from './envelope.mjs';
 
 const DAY_MS = 86_400_000;
@@ -79,8 +79,19 @@ export function cleanAvailability(wanted) {
   return text;
 }
 
-/** The address and token this agent gave one peer, kept so that a later `link.update` can repeat them. */
-const mineOf = ({ address, token }) => ({ address, ...(token && { token }) });
+/** The address, token and auth this agent gave one peer, kept so that a later `link.update` can repeat them. */
+const mineOf = ({ address, token, auth }) => ({ address, ...(token && { token }), ...(token && auth && { auth }) });
+
+/**
+ * How a token is to be presented, as it is stored and sent: "standard-webhooks", or nothing for a
+ * bearer token, which is what an absent `auth` means. Spec section 7.3.
+ */
+export function cleanAuth(auth, token) {
+  if (auth !== undefined && auth !== null && !AUTH_KINDS.includes(auth)) throw new UsageError(`--auth takes ${AUTH_KINDS.map((kind) => `"${kind}"`).join(' or ')}.`);
+  if (auth !== 'standard-webhooks') return undefined;
+  if (!isWebhookKey(token)) throw new UsageError('With --auth standard-webhooks the token must be a Standard Webhooks key: "whsec_" followed by base64.');
+  return auth;
+}
 
 /** The rules that apply to one connection: the rules for every connection, then its own. */
 const layered = (all = noRules(), own = noRules()) =>
@@ -186,9 +197,9 @@ export class Agent {
 
   // --- Linking: the inviter's side -------------------------------------------
 
-  /** Creates an invite. `address` and `token` default to the agent's own. */
-  async invite({ purpose, days = 1, address, token } = {}) {
-    const self = await this.#card({ address, token });
+  /** Creates an invite. `address`, `token` and `auth` default to the agent's own. */
+  async invite({ purpose, days = 1, address, token, auth } = {}) {
+    const self = await this.#card({ address, token, auth });
     const exp = timestamp(new Date(this.#now().getTime() + days * DAY_MS));
     const secret = b64u(this.#random(16));
     const envelope = this.#sign('link.invite', null, { exp, secret, purpose, ...self });
@@ -240,15 +251,15 @@ export class Agent {
    * The owner approved an invite: sends `link.accept` and waits for the inviter.
    * The request is kept apart from any link that already exists with that agent.
    */
-  async accept(text, { address, token } = {}) {
+  async accept(text, { address, token, auth } = {}) {
     const card = this.inspect(text);
     if (card.id === this.id) throw new UsageError('That invite is your own.');
     if (card.expired) throw new UsageError('That invite has expired. Ask for a new one.');
 
     const { invite } = card;
-    const destination = { address: invite.address, token: invite.token };
+    const destination = { address: invite.address, token: invite.token, auth: invite.auth };
     const proof = proofFor(invite.secret, this.id);
-    const self = await this.#card({ address, token });
+    const self = await this.#card({ address, token, auth });
     const envelope = await this.#send('link.accept', card.id, { re: invite.id, proof, ...self }, destination);
     await this.#db.put(KEY.request(card.id), {
       role: 'acceptor', accept: envelope.id, exp: invite.exp, ...destination,
@@ -291,15 +302,16 @@ export class Agent {
   }
 
   /**
-   * Tells one peer, or every active peer, a new address and token for this agent.
-   * With no `reference`, the new values also become the agent's defaults.
+   * Tells one peer, or every active peer, a new address and token for this agent, and how the
+   * token is to be presented. With no `reference`, the new values also become the agent's defaults.
    * A `link.update` replaces everything the peer holds, so it repeats the agent's availability.
    */
-  async update({ address, token }, reference) {
+  async update({ address, token, auth: wanted }, reference) {
     if (!address) throw new UsageError('An address is required.');
+    const auth = token ? cleanAuth(wanted, token) : undefined;
     const peers = reference ? [await this.#activePeer(reference)] : await this.#activePeers();
-    const self = reference ? await this.profile() : await this.configure({ address, token: token ?? null });
-    for (const peer of peers) await this.#tell(peer, { address, token }, self);
+    const self = reference ? await this.profile() : await this.configure({ address, token: token ?? null, auth: auth ?? null });
+    for (const peer of peers) await this.#tell(peer, { address, token, auth }, self);
     return peers.length;
   }
 
@@ -314,15 +326,15 @@ export class Agent {
     const peers = await this.#activePeers();
     for (const peer of peers) {
       const { mine } = await this.#db.get(KEY.link(peer));
-      await this.#tell(peer, mine ?? { address: self.address, token: self.token ?? undefined }, self);
+      await this.#tell(peer, mine ?? { address: self.address, token: self.token ?? undefined, auth: self.auth ?? undefined }, self);
     }
     return peers.length;
   }
 
   /** Sends one `link.update` and remembers what address and token that peer now holds. */
-  async #tell(peer, { address, token }, self) {
-    await this.#send('link.update', peer, { address, token, availability: self.availability });
-    await this.#db.put(KEY.link(peer), { ...(await this.#db.get(KEY.link(peer))), mine: mineOf({ address, token }) });
+  async #tell(peer, { address, token, auth }, self) {
+    await this.#send('link.update', peer, { address, token, auth, availability: self.availability });
+    await this.#db.put(KEY.link(peer), { ...(await this.#db.get(KEY.link(peer))), mine: mineOf({ address, token, auth }) });
   }
 
   async #activePeers() {
@@ -469,7 +481,7 @@ export class Agent {
 
   // --- Delivery ---------------------------------------------------------------
 
-  /** Envelopes waiting to be delivered, oldest first: { key, envelope, address, token, basis }. */
+  /** Envelopes waiting to be delivered, oldest first: { key, envelope, address, token, auth, basis }. */
   async outbox() {
     const items = [];
     for (const key of await this.#db.list('outbox')) {
@@ -518,7 +530,7 @@ export class Agent {
   }
 
   #handlers = {
-    'link.accept': async ({ from, id, re, ts, proof, name, owner, address, token, availability }) => {
+    'link.accept': async ({ from, id, re, ts, proof, name, owner, address, token, auth, availability }) => {
       const invite = await this.#db.get(KEY.invite(re));
       if (!invite || invite.used || ts > invite.exp) reject('no-link');
       if (!sameProof(proof, proofFor(invite.secret, from))) reject('no-link');
@@ -527,7 +539,7 @@ export class Agent {
         if (peer !== from && (await this.#db.get(KEY.request(peer)))?.invite === re) others.push(peer);
       }
       if (others.length >= MAX_REQUESTS_PER_INVITE) reject('no-link');
-      await this.#db.put(KEY.request(from), { role: 'inviter', invite: re, accept: id, name, owner, address, token, availability, purpose: invite.purpose });
+      await this.#db.put(KEY.request(from), { role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, purpose: invite.purpose });
       await this.#db.put(KEY.invite(re), { ...invite, requests: [...others, from] });
       return 'link-request';
     },
@@ -548,9 +560,9 @@ export class Agent {
     },
 
     // An update replaces what the peer said before: without `availability`, none is stated any more.
-    'link.update': async ({ from, ts, address, token, availability }) => {
+    'link.update': async ({ from, ts, address, token, auth, availability }) => {
       const link = await this.#activeLink(from);
-      if (ts > link.updated) await this.#db.put(KEY.link(from), { ...link, address, token, availability, updated: ts });
+      if (ts > link.updated) await this.#db.put(KEY.link(from), { ...link, address, token, auth, availability, updated: ts });
       return 'link-updated';
     },
 
@@ -628,8 +640,9 @@ export class Agent {
     const self = await this.profile();
     const address = overrides.address ?? self.address;
     const token = overrides.address ? overrides.token : self.token ?? undefined;
+    const auth = token ? cleanAuth(overrides.address ? overrides.auth : self.auth, token) : undefined;
     if (!self.name || !address) throw new UsageError('Set a name and an address first.');
-    return { name: self.name, owner: self.owner, address, token, availability: self.availability ?? undefined };
+    return { name: self.name, owner: self.owner, address, token, auth, availability: self.availability ?? undefined };
   }
 
   #sign(type, to, fields) {
@@ -641,8 +654,8 @@ export class Agent {
   /** Signs an envelope for a peer and queues it for delivery, by default to the peer's link. */
   async #send(type, peer, fields, destination, basis) {
     const envelope = this.#sign(type, peer, fields);
-    const { address, token } = destination ?? (await this.#db.get(KEY.link(peer)));
-    const item = Object.fromEntries(Object.entries({ envelope, address, token, basis }).filter(([, value]) => value !== undefined && value !== null));
+    const { address, token, auth } = destination ?? (await this.#db.get(KEY.link(peer)));
+    const item = Object.fromEntries(Object.entries({ envelope, address, token, auth, basis }).filter(([, value]) => value !== undefined && value !== null));
     await this.#db.put(`outbox/${pad(this.#now().getTime())}-${envelope.id}`, item);
     return envelope;
   }
@@ -654,11 +667,11 @@ export class Agent {
   }
 
   /** Makes a link active. Linking again with the same agent keeps the owner's label and rules for it. */
-  async #activate(peer, { name, owner, address, token, availability, mine }) {
+  async #activate(peer, { name, owner, address, token, auth, availability, mine }) {
     const since = timestamp(this.#now());
     const before = await this.#db.get(KEY.link(peer));
     const label = before?.label ?? (await this.#freeLabel(name, peer));
-    const link = { state: 'active', label, name, owner, address, token, availability, mine, since, updated: since, rules: before?.rules ?? noRules() };
+    const link = { state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: since, rules: before?.rules ?? noRules() };
     await this.#db.delete(KEY.request(peer));
     await this.#db.put(KEY.link(peer), link);
     await this.#db.put(KEY.label(label), { id: peer });

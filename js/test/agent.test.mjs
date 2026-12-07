@@ -263,6 +263,41 @@ test('a new availability goes to each peer with the address that peer was given'
   assert.deepEqual([update.address, update.token, update.availability], ['https://mike.example/for-ana', 'k-ana', 'Weekdays']);
 });
 
+test('a Standard Webhooks key travels with its kind, and every envelope to that peer is queued with it', async () => {
+  const { clock, mike, ana, queued, carry } = await world();
+  const key = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
+  await ana.configure({ token: key, auth: 'standard-webhooks' });
+  assert.equal('auth' in (await mike.invite()).envelope, false, 'an agent without a token states no kind');
+
+  await ana.accept((await mike.invite()).string);
+  const [accept] = await queued(ana);
+  assert.deepEqual([accept.token, accept.auth], [key, 'standard-webhooks']);
+  await carry(ana);
+  await mike.approve('Ana');
+  const [confirm] = await mike.outbox();
+  assert.deepEqual([confirm.envelope.type, confirm.token, confirm.auth], ['link.confirm', key, 'standard-webhooks']);
+  await carry(mike);
+  await mike.send('Ana', { text: 'hi', ...APPROVED });
+  assert.equal((await mike.outbox())[0].auth, 'standard-webhooks');
+  assert.deepEqual(events(await carry(mike)), ['message'], 'the receiving checks are the same');
+
+  // An update replaces the kind with the token: without `auth` it is a bearer token again.
+  clock.now += MINUTE;
+  await ana.update({ address: 'https://ana.example/bwa', token: 'k1' });
+  const [update] = await queued(ana);
+  assert.deepEqual([update.token, 'auth' in update], ['k1', false]);
+  await carry(ana);
+  await mike.send('Ana', { text: 'again', ...APPROVED });
+  const [item] = await mike.outbox();
+  assert.deepEqual([item.token, item.auth], ['k1', undefined]);
+
+  await assert.rejects(ana.update({ address: 'https://ana.example/bwa', token: 'k1', auth: 'standard-webhooks' }), UsageError);
+  await assert.rejects(ana.update({ address: 'https://ana.example/bwa', token: key, auth: 'basic' }), UsageError);
+  await assert.rejects(ana.invite({ address: 'https://ana.example/2', token: 'k2', auth: 'standard-webhooks' }), UsageError);
+  const own = (await ana.invite({ address: 'https://ana.example/2', token: key, auth: 'standard-webhooks' })).envelope;
+  assert.deepEqual([own.address, own.auth], ['https://ana.example/2', 'standard-webhooks']);
+});
+
 test('an update changes where later envelopes go, and an older update is ignored', async () => {
   const { clock, mike, ana, queued, carry, link } = await world();
   await link();

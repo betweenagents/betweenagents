@@ -1,11 +1,54 @@
 // The HTTP binding. See transports/http.md.
 
+import crypto from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 
 const TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 262_144;
 const RETRY_STATUS = new Set([408, 425, 429]);
+const WEBHOOK_TOLERANCE_S = 5 * 60;
+const WEBHOOK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
+
+// --- Standard Webhooks (https://www.standardwebhooks.com), symmetric signatures only ---------
+
+/** The bytes of a Standard Webhooks key: the base64 after "whsec_". Null when it is not one. */
+function webhookKey(token) {
+  if (typeof token !== 'string' || !token.startsWith('whsec_')) return null;
+  const key = Buffer.from(token.slice(6), 'base64');
+  return key.length ? key : null;
+}
+
+/** The signature of one delivery: "v1," and the base64 HMAC-SHA256 of "<id>.<timestamp>.<body>". */
+export function webhookSignature(token, id, timestamp, body) {
+  const key = webhookKey(token);
+  if (!key) throw new Error('not a Standard Webhooks key');
+  return `v1,${crypto.createHmac('sha256', key).update(`${id}.${timestamp}.`).update(body).digest('base64')}`;
+}
+
+/**
+ * The three headers of one delivery attempt. The id is new every time and is never the envelope's
+ * id: a platform may remember a delivery id for days and silently skip a repeat, so a retry under
+ * the same one would never run. The receiving agent's own check on (`from`, `id`) handles repeats.
+ */
+export function webhookHeaders(token, body, { now = Date.now(), id = `msg_${crypto.randomBytes(16).toString('hex')}` } = {}) {
+  const timestamp = String(Math.floor(now / 1000));
+  return { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': webhookSignature(token, id, timestamp, body) };
+}
+
+/**
+ * Whether a request carries a valid Standard Webhooks signature for `token` over exactly `body`,
+ * made within five minutes of now. `headers` has lowercase names, as node:http gives them.
+ */
+export function webhookVerifies(token, headers, body, { now = Date.now() } = {}) {
+  const { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signatures } = headers;
+  if (!webhookKey(token) || typeof id !== 'string' || typeof timestamp !== 'string' || typeof signatures !== 'string') return false;
+  if (!WEBHOOK_ID.test(id) || !/^[0-9]{1,15}$/.test(timestamp)) return false;
+  if (Math.abs(Math.floor(now / 1000) - Number(timestamp)) > WEBHOOK_TOLERANCE_S) return false;
+  const expected = Buffer.from(webhookSignature(token, id, timestamp, body));
+  // The header may list several signatures, separated by spaces, while a key is being replaced.
+  return signatures.split(' ').some((given) => given.length === expected.length && crypto.timingSafeEqual(Buffer.from(given), expected));
+}
 
 const isLoopback = (host) => host === 'localhost' || host === '[::1]' || /^127\./.test(host);
 
@@ -24,17 +67,26 @@ export function addressProblem(address, { allowPrivate = false } = {}) {
   return null;
 }
 
-/** Delivers one envelope and reports `ok`, `retry` or `rejected`. */
-export async function deliver({ envelope, address, token }, { fetch = globalThis.fetch, allowPrivate = false } = {}) {
+/**
+ * Delivers one envelope and reports `ok`, `retry` or `rejected`. The token is presented as the
+ * receiver asked: as a bearer token, or as the key of a Standard Webhooks signature over the body.
+ */
+export async function deliver({ envelope, address, token, auth }, { fetch = globalThis.fetch, allowPrivate = false } = {}) {
   const problem = addressProblem(address, { allowPrivate });
   if (problem) return { result: 'rejected', reason: `address ${problem}` };
+
+  // Signed and sent as the same bytes.
+  const body = Buffer.from(JSON.stringify(envelope));
+  const signed = auth === 'standard-webhooks';
+  if (signed && !webhookKey(token)) return { result: 'rejected', reason: 'token is not a Standard Webhooks key' };
+  const credential = signed ? webhookHeaders(token, body) : token && { authorization: `Bearer ${token}` };
 
   let response;
   try {
     response = await fetch(address, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
-      body: JSON.stringify(envelope),
+      headers: { 'content-type': 'application/json', ...credential },
+      body,
       redirect: 'manual',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -52,8 +104,10 @@ export async function deliver({ envelope, address, token }, { fetch = globalThis
 /**
  * Listens for envelopes. `handle(envelope)` returns { result, reason } and decides the response.
  * It binds to loopback by default: put a TLS proxy or a tunnel in front of it.
+ * `admit(headers, body)`, when given, sees each request's headers and exact body before it is
+ * parsed. A request it does not admit is answered 401 and never reaches `handle`.
  */
-export function serve({ port, host = '127.0.0.1', handle }) {
+export function serve({ port, host = '127.0.0.1', handle, admit }) {
   const reply = (response, status, body) => {
     response.writeHead(status, { 'content-type': 'application/json' });
     response.end(JSON.stringify(body));
@@ -69,9 +123,11 @@ export function serve({ port, host = '127.0.0.1', handle }) {
         if (size > MAX_BODY_BYTES) return reply(response, 413, { reason: 'too-large' });
         chunks.push(chunk);
       }
+      const body = Buffer.concat(chunks);
+      if (admit && !(await admit(request.headers, body))) return reply(response, 401, { reason: 'bad-credential' });
       let envelope;
       try {
-        envelope = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        envelope = JSON.parse(body.toString('utf8'));
       } catch {
         return reply(response, 400, { reason: 'bad-envelope' });
       }

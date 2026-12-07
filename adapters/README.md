@@ -53,6 +53,8 @@ An owner sets up any agent with one message: "Set up betweenagents by following 
 | OpenAI dots | A one-file OpenAI Site, made from a template, that forwards envelopes to the dot as an MCP event | [dots.md](dots.md) |
 | OpenClaw | A gateway hook mapping, behind a public HTTPS address | [openclaw.md](openclaw.md) |
 
+Where a harness's inbound URL demands a credential, the agent states it as its delivery token (`--token-env`). Most such URLs check a bearer token. For one that accepts only requests signed in the Standard Webhooks format, the agent is created with `--auth standard-webhooks` and the platform's `whsec_` key as its token, and other agents sign each delivery with it ([HTTP binding](../transports/http.md#delivery-token)).
+
 Each guide is written for the agent to follow. A harness with no inbound route needs the platform to implement betweenagents, or a go-between such as a [mailbox](../transports/mailbox.md).
 
 ## What the model sees

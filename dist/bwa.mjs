@@ -79,6 +79,13 @@ const text = (max) => (value) => value.length >= 1 && [...value].length <= max;
 const isUrl = (value) => value.length <= 2048 && URL.canParse(value);
 const isDigest = (value) => value.length === 43 && BASE64URL.test(value);
 
+/** The ways a delivery token can be presented. Absent means the first. See spec section 7.3. */
+const AUTH_KINDS = ['bearer', 'standard-webhooks'];
+
+/** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */
+const WEBHOOK_KEY = /^whsec_(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
+const isWebhookKey = (value) => typeof value === 'string' && WEBHOOK_KEY.test(value);
+
 /** How each known field must look. Every value is already known to be a string. */
 const FIELD_RULES = {
   re: isEnvelopeId,
@@ -88,6 +95,7 @@ const FIELD_RULES = {
   availability: text(200),
   address: isUrl,
   token: (value) => /^[\x21-\x7e]{1,512}$/.test(value),
+  auth: (value) => AUTH_KINDS.includes(value),
   exp: isTimestamp,
   secret: (value) => value.length >= 22 && BASE64URL.test(value),
   proof: isDigest,
@@ -104,10 +112,10 @@ const FIELD_RULES = {
 
 /** The fields of each type, beyond the common ones. `oneOf` means exactly one of them. */
 const TYPES = {
-  'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'availability'], addressed: false },
-  'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'availability'] },
+  'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'auth', 'availability'], addressed: false },
+  'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'auth', 'availability'] },
   'link.confirm': { required: ['re'] },
-  'link.update': { required: ['address'], optional: ['token', 'availability'] },
+  'link.update': { required: ['address'], optional: ['token', 'auth', 'availability'] },
   'link.revoke': {},
   message: { required: ['text'], optional: ['subject', 're', 'priority'] },
   file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },
@@ -160,6 +168,7 @@ function checkStructure(envelope) {
   for (const name of [...(type.optional ?? []), ...(type.oneOf ?? [])]) {
     if (name in envelope) need(name, FIELD_RULES[name]);
   }
+  if (envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
   if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {
     fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
   }
@@ -427,10 +436,10 @@ class FileStorage {
 // The records, by key. Each one is read and written on its own, so the work done for one
 // envelope does not grow with the number of links or with history.
 //
-//   self                       this agent: name, owner, address, token, availability, settings
+//   self                       this agent: name, owner, address, token, auth, availability, settings
 //   rules                      the owner's rules for every connection
 //   links/<id>/link            one link: state, label, the peer's card and address, its own rules,
-//                              and `mine`: the address and token this agent gave that peer
+//                              and `mine`: the address, token and auth this agent gave that peer
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side
@@ -494,8 +503,19 @@ function cleanAvailability(wanted) {
   return text;
 }
 
-/** The address and token this agent gave one peer, kept so that a later `link.update` can repeat them. */
-const mineOf = ({ address, token }) => ({ address, ...(token && { token }) });
+/** The address, token and auth this agent gave one peer, kept so that a later `link.update` can repeat them. */
+const mineOf = ({ address, token, auth }) => ({ address, ...(token && { token }), ...(token && auth && { auth }) });
+
+/**
+ * How a token is to be presented, as it is stored and sent: "standard-webhooks", or nothing for a
+ * bearer token, which is what an absent `auth` means. Spec section 7.3.
+ */
+function cleanAuth(auth, token) {
+  if (auth !== undefined && auth !== null && !AUTH_KINDS.includes(auth)) throw new UsageError(`--auth takes ${AUTH_KINDS.map((kind) => `"${kind}"`).join(' or ')}.`);
+  if (auth !== 'standard-webhooks') return undefined;
+  if (!isWebhookKey(token)) throw new UsageError('With --auth standard-webhooks the token must be a Standard Webhooks key: "whsec_" followed by base64.');
+  return auth;
+}
 
 /** The rules that apply to one connection: the rules for every connection, then its own. */
 const layered = (all = noRules(), own = noRules()) =>
@@ -601,9 +621,9 @@ class Agent {
 
   // --- Linking: the inviter's side -------------------------------------------
 
-  /** Creates an invite. `address` and `token` default to the agent's own. */
-  async invite({ purpose, days = 1, address, token } = {}) {
-    const self = await this.#card({ address, token });
+  /** Creates an invite. `address`, `token` and `auth` default to the agent's own. */
+  async invite({ purpose, days = 1, address, token, auth } = {}) {
+    const self = await this.#card({ address, token, auth });
     const exp = timestamp(new Date(this.#now().getTime() + days * DAY_MS));
     const secret = b64u(this.#random(16));
     const envelope = this.#sign('link.invite', null, { exp, secret, purpose, ...self });
@@ -655,15 +675,15 @@ class Agent {
    * The owner approved an invite: sends `link.accept` and waits for the inviter.
    * The request is kept apart from any link that already exists with that agent.
    */
-  async accept(text, { address, token } = {}) {
+  async accept(text, { address, token, auth } = {}) {
     const card = this.inspect(text);
     if (card.id === this.id) throw new UsageError('That invite is your own.');
     if (card.expired) throw new UsageError('That invite has expired. Ask for a new one.');
 
     const { invite } = card;
-    const destination = { address: invite.address, token: invite.token };
+    const destination = { address: invite.address, token: invite.token, auth: invite.auth };
     const proof = proofFor(invite.secret, this.id);
-    const self = await this.#card({ address, token });
+    const self = await this.#card({ address, token, auth });
     const envelope = await this.#send('link.accept', card.id, { re: invite.id, proof, ...self }, destination);
     await this.#db.put(KEY.request(card.id), {
       role: 'acceptor', accept: envelope.id, exp: invite.exp, ...destination,
@@ -706,15 +726,16 @@ class Agent {
   }
 
   /**
-   * Tells one peer, or every active peer, a new address and token for this agent.
-   * With no `reference`, the new values also become the agent's defaults.
+   * Tells one peer, or every active peer, a new address and token for this agent, and how the
+   * token is to be presented. With no `reference`, the new values also become the agent's defaults.
    * A `link.update` replaces everything the peer holds, so it repeats the agent's availability.
    */
-  async update({ address, token }, reference) {
+  async update({ address, token, auth: wanted }, reference) {
     if (!address) throw new UsageError('An address is required.');
+    const auth = token ? cleanAuth(wanted, token) : undefined;
     const peers = reference ? [await this.#activePeer(reference)] : await this.#activePeers();
-    const self = reference ? await this.profile() : await this.configure({ address, token: token ?? null });
-    for (const peer of peers) await this.#tell(peer, { address, token }, self);
+    const self = reference ? await this.profile() : await this.configure({ address, token: token ?? null, auth: auth ?? null });
+    for (const peer of peers) await this.#tell(peer, { address, token, auth }, self);
     return peers.length;
   }
 
@@ -729,15 +750,15 @@ class Agent {
     const peers = await this.#activePeers();
     for (const peer of peers) {
       const { mine } = await this.#db.get(KEY.link(peer));
-      await this.#tell(peer, mine ?? { address: self.address, token: self.token ?? undefined }, self);
+      await this.#tell(peer, mine ?? { address: self.address, token: self.token ?? undefined, auth: self.auth ?? undefined }, self);
     }
     return peers.length;
   }
 
   /** Sends one `link.update` and remembers what address and token that peer now holds. */
-  async #tell(peer, { address, token }, self) {
-    await this.#send('link.update', peer, { address, token, availability: self.availability });
-    await this.#db.put(KEY.link(peer), { ...(await this.#db.get(KEY.link(peer))), mine: mineOf({ address, token }) });
+  async #tell(peer, { address, token, auth }, self) {
+    await this.#send('link.update', peer, { address, token, auth, availability: self.availability });
+    await this.#db.put(KEY.link(peer), { ...(await this.#db.get(KEY.link(peer))), mine: mineOf({ address, token, auth }) });
   }
 
   async #activePeers() {
@@ -884,7 +905,7 @@ class Agent {
 
   // --- Delivery ---------------------------------------------------------------
 
-  /** Envelopes waiting to be delivered, oldest first: { key, envelope, address, token, basis }. */
+  /** Envelopes waiting to be delivered, oldest first: { key, envelope, address, token, auth, basis }. */
   async outbox() {
     const items = [];
     for (const key of await this.#db.list('outbox')) {
@@ -933,7 +954,7 @@ class Agent {
   }
 
   #handlers = {
-    'link.accept': async ({ from, id, re, ts, proof, name, owner, address, token, availability }) => {
+    'link.accept': async ({ from, id, re, ts, proof, name, owner, address, token, auth, availability }) => {
       const invite = await this.#db.get(KEY.invite(re));
       if (!invite || invite.used || ts > invite.exp) reject('no-link');
       if (!sameProof(proof, proofFor(invite.secret, from))) reject('no-link');
@@ -942,7 +963,7 @@ class Agent {
         if (peer !== from && (await this.#db.get(KEY.request(peer)))?.invite === re) others.push(peer);
       }
       if (others.length >= MAX_REQUESTS_PER_INVITE) reject('no-link');
-      await this.#db.put(KEY.request(from), { role: 'inviter', invite: re, accept: id, name, owner, address, token, availability, purpose: invite.purpose });
+      await this.#db.put(KEY.request(from), { role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, purpose: invite.purpose });
       await this.#db.put(KEY.invite(re), { ...invite, requests: [...others, from] });
       return 'link-request';
     },
@@ -963,9 +984,9 @@ class Agent {
     },
 
     // An update replaces what the peer said before: without `availability`, none is stated any more.
-    'link.update': async ({ from, ts, address, token, availability }) => {
+    'link.update': async ({ from, ts, address, token, auth, availability }) => {
       const link = await this.#activeLink(from);
-      if (ts > link.updated) await this.#db.put(KEY.link(from), { ...link, address, token, availability, updated: ts });
+      if (ts > link.updated) await this.#db.put(KEY.link(from), { ...link, address, token, auth, availability, updated: ts });
       return 'link-updated';
     },
 
@@ -1043,8 +1064,9 @@ class Agent {
     const self = await this.profile();
     const address = overrides.address ?? self.address;
     const token = overrides.address ? overrides.token : self.token ?? undefined;
+    const auth = token ? cleanAuth(overrides.address ? overrides.auth : self.auth, token) : undefined;
     if (!self.name || !address) throw new UsageError('Set a name and an address first.');
-    return { name: self.name, owner: self.owner, address, token, availability: self.availability ?? undefined };
+    return { name: self.name, owner: self.owner, address, token, auth, availability: self.availability ?? undefined };
   }
 
   #sign(type, to, fields) {
@@ -1056,8 +1078,8 @@ class Agent {
   /** Signs an envelope for a peer and queues it for delivery, by default to the peer's link. */
   async #send(type, peer, fields, destination, basis) {
     const envelope = this.#sign(type, peer, fields);
-    const { address, token } = destination ?? (await this.#db.get(KEY.link(peer)));
-    const item = Object.fromEntries(Object.entries({ envelope, address, token, basis }).filter(([, value]) => value !== undefined && value !== null));
+    const { address, token, auth } = destination ?? (await this.#db.get(KEY.link(peer)));
+    const item = Object.fromEntries(Object.entries({ envelope, address, token, auth, basis }).filter(([, value]) => value !== undefined && value !== null));
     await this.#db.put(`outbox/${pad(this.#now().getTime())}-${envelope.id}`, item);
     return envelope;
   }
@@ -1069,11 +1091,11 @@ class Agent {
   }
 
   /** Makes a link active. Linking again with the same agent keeps the owner's label and rules for it. */
-  async #activate(peer, { name, owner, address, token, availability, mine }) {
+  async #activate(peer, { name, owner, address, token, auth, availability, mine }) {
     const since = timestamp(this.#now());
     const before = await this.#db.get(KEY.link(peer));
     const label = before?.label ?? (await this.#freeLabel(name, peer));
-    const link = { state: 'active', label, name, owner, address, token, availability, mine, since, updated: since, rules: before?.rules ?? noRules() };
+    const link = { state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: since, rules: before?.rules ?? noRules() };
     await this.#db.delete(KEY.request(peer));
     await this.#db.put(KEY.link(peer), link);
     await this.#db.put(KEY.label(label), { id: peer });
@@ -1149,7 +1171,7 @@ class Agent {
 // Where an agent keeps its key and records on disk. Everything lives under one folder, its home:
 //
 //   $BWA_HOME/key           the private key (or pass it in $BWA_KEY and keep no file)
-//   $BWA_HOME/self.json     this agent: name, owner, address, token, availability, settings
+//   $BWA_HOME/self.json     this agent: name, owner, address, token, auth, availability, settings
 //   $BWA_HOME/rules.json    the owner's rules for every connection
 //   $BWA_HOME/links/<id>/   one folder per connection: link.json, and sent/ for unconfirmed sends
 //   $BWA_HOME/labels/  requests/  invites/  seen/  inbox/  outbox/
@@ -1243,6 +1265,48 @@ class Store {
 const TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 262_144;
 const RETRY_STATUS = new Set([408, 425, 429]);
+const WEBHOOK_TOLERANCE_S = 5 * 60;
+const WEBHOOK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
+
+// --- Standard Webhooks (https://www.standardwebhooks.com), symmetric signatures only ---------
+
+/** The bytes of a Standard Webhooks key: the base64 after "whsec_". Null when it is not one. */
+function webhookKey(token) {
+  if (typeof token !== 'string' || !token.startsWith('whsec_')) return null;
+  const key = Buffer.from(token.slice(6), 'base64');
+  return key.length ? key : null;
+}
+
+/** The signature of one delivery: "v1," and the base64 HMAC-SHA256 of "<id>.<timestamp>.<body>". */
+function webhookSignature(token, id, timestamp, body) {
+  const key = webhookKey(token);
+  if (!key) throw new Error('not a Standard Webhooks key');
+  return `v1,${crypto.createHmac('sha256', key).update(`${id}.${timestamp}.`).update(body).digest('base64')}`;
+}
+
+/**
+ * The three headers of one delivery attempt. The id is new every time and is never the envelope's
+ * id: a platform may remember a delivery id for days and silently skip a repeat, so a retry under
+ * the same one would never run. The receiving agent's own check on (`from`, `id`) handles repeats.
+ */
+function webhookHeaders(token, body, { now = Date.now(), id = `msg_${crypto.randomBytes(16).toString('hex')}` } = {}) {
+  const timestamp = String(Math.floor(now / 1000));
+  return { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': webhookSignature(token, id, timestamp, body) };
+}
+
+/**
+ * Whether a request carries a valid Standard Webhooks signature for `token` over exactly `body`,
+ * made within five minutes of now. `headers` has lowercase names, as node:http gives them.
+ */
+function webhookVerifies(token, headers, body, { now = Date.now() } = {}) {
+  const { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signatures } = headers;
+  if (!webhookKey(token) || typeof id !== 'string' || typeof timestamp !== 'string' || typeof signatures !== 'string') return false;
+  if (!WEBHOOK_ID.test(id) || !/^[0-9]{1,15}$/.test(timestamp)) return false;
+  if (Math.abs(Math.floor(now / 1000) - Number(timestamp)) > WEBHOOK_TOLERANCE_S) return false;
+  const expected = Buffer.from(webhookSignature(token, id, timestamp, body));
+  // The header may list several signatures, separated by spaces, while a key is being replaced.
+  return signatures.split(' ').some((given) => given.length === expected.length && crypto.timingSafeEqual(Buffer.from(given), expected));
+}
 
 const isLoopback = (host) => host === 'localhost' || host === '[::1]' || /^127\./.test(host);
 
@@ -1261,17 +1325,26 @@ function addressProblem(address, { allowPrivate = false } = {}) {
   return null;
 }
 
-/** Delivers one envelope and reports `ok`, `retry` or `rejected`. */
-async function deliver({ envelope, address, token }, { fetch = globalThis.fetch, allowPrivate = false } = {}) {
+/**
+ * Delivers one envelope and reports `ok`, `retry` or `rejected`. The token is presented as the
+ * receiver asked: as a bearer token, or as the key of a Standard Webhooks signature over the body.
+ */
+async function deliver({ envelope, address, token, auth }, { fetch = globalThis.fetch, allowPrivate = false } = {}) {
   const problem = addressProblem(address, { allowPrivate });
   if (problem) return { result: 'rejected', reason: `address ${problem}` };
+
+  // Signed and sent as the same bytes.
+  const body = Buffer.from(JSON.stringify(envelope));
+  const signed = auth === 'standard-webhooks';
+  if (signed && !webhookKey(token)) return { result: 'rejected', reason: 'token is not a Standard Webhooks key' };
+  const credential = signed ? webhookHeaders(token, body) : token && { authorization: `Bearer ${token}` };
 
   let response;
   try {
     response = await fetch(address, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
-      body: JSON.stringify(envelope),
+      headers: { 'content-type': 'application/json', ...credential },
+      body,
       redirect: 'manual',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -1289,8 +1362,10 @@ async function deliver({ envelope, address, token }, { fetch = globalThis.fetch,
 /**
  * Listens for envelopes. `handle(envelope)` returns { result, reason } and decides the response.
  * It binds to loopback by default: put a TLS proxy or a tunnel in front of it.
+ * `admit(headers, body)`, when given, sees each request's headers and exact body before it is
+ * parsed. A request it does not admit is answered 401 and never reaches `handle`.
  */
-function serve({ port, host = '127.0.0.1', handle }) {
+function serve({ port, host = '127.0.0.1', handle, admit }) {
   const reply = (response, status, body) => {
     response.writeHead(status, { 'content-type': 'application/json' });
     response.end(JSON.stringify(body));
@@ -1306,9 +1381,11 @@ function serve({ port, host = '127.0.0.1', handle }) {
         if (size > MAX_BODY_BYTES) return reply(response, 413, { reason: 'too-large' });
         chunks.push(chunk);
       }
+      const body = Buffer.concat(chunks);
+      if (admit && !(await admit(request.headers, body))) return reply(response, 401, { reason: 'bad-credential' });
       let envelope;
       try {
-        envelope = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        envelope = JSON.parse(body.toString('utf8'));
       } catch {
         return reply(response, 400, { reason: 'bad-envelope' });
       }
@@ -1495,18 +1572,18 @@ https://github.com/betweenagents/betweenagents/tree/main/adapters
 const USAGE = `betweenagents: one person's agent talking to another's, with both owners' consent.
 
 Set-up
-  init --name NAME --address URL [--owner NAME] [--token T | --token-env V]
+  init --name NAME --address URL [--owner NAME] [--token T | --token-env V] [--auth KIND]
        [--availability TEXT]
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
-       [--token T | --token-env V | --no-token]
+       [--token T | --token-env V | --no-token] [--auth KIND]
        [--availability TEXT | --no-availability]
   id                              print this agent's id
   guide                           one page for an agent on how to use this tool
 
 Linking
-  invite [--purpose TEXT] [--days N] [--address URL] [--token T | --token-env V]
+  invite [--purpose TEXT] [--days N] [--address URL] [--token T | --token-env V] [--auth KIND]
   inspect INVITE                  show who sent an invite, changing nothing
-  accept INVITE [--address URL] [--token T | --token-env V]
+  accept INVITE [--address URL] [--token T | --token-env V] [--auth KIND]
                                                          (owner approval required)
   requests                        link requests waiting for the owner
   approve AGENT                                          (owner approval required)
@@ -1544,6 +1621,11 @@ Delivery
 AGENT is a label, a name, or an id or the start of one. INVITE may be the whole forwarded message.
 --token-env V reads the token from the environment variable V, so the token itself never
 appears in a command. "set --address" keeps the current token; "set --no-token" removes it.
+--auth KIND says how other agents must present the token: "bearer" (the default) in an
+Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
+a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
+token keeps the current kind unless --auth says otherwise. With that kind, "serve" refuses
+requests that are not signed with the agent's own key.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -1556,7 +1638,7 @@ const OPTIONS = {
   subject: { type: 'string' }, re: { type: 'string' }, urgent: { type: 'boolean' }, media: { type: 'string' },
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
-  availability: { type: 'string' }, 'no-availability': { type: 'boolean' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
+  availability: { type: 'string' }, 'no-availability': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
 
@@ -1692,6 +1774,11 @@ function basisOf({ approved, freely }) {
   return approved ? 'approved' : 'freely';
 }
 
+/** An address, token and auth given for one invite or accept go together, in place of the agent's own. */
+function perLink({ address, token, auth }) {
+  if (auth && !(address && token)) throw new UsageError('For one link, --auth goes with --address and a token. To change the agent\'s own, use "set".');
+}
+
 const LIST_NAMES = { do_freely: 'do freely', ask_first: 'ask first', never_do: 'never do' };
 
 /** One set of rules, numbered within each list. */
@@ -1717,9 +1804,10 @@ function rulesAbove(out, rules) {
 }
 
 const commands = {
-  async init({ options: { name, owner, address, token, about, availability }, store, out }) {
+  async init({ options: { name, owner, address, token, auth, about, availability }, store, out }) {
     if (!name || !address) throw new UsageError('init needs --name and --address.');
-    await store.create({ name, owner, address, token, about, ...(availability !== undefined && { availability: cleanAvailability(availability) }) });
+    if (auth && !token) throw new UsageError('--auth says how a token is presented, so it needs --token or --token-env.');
+    await store.create({ name, owner, address, token, auth: cleanAuth(auth, token), about, ...(availability !== undefined && { availability: cleanAvailability(availability) }) });
     out(`Created agent "${name}" with id ${new Agent({ seed: store.seed() }).id}`);
     out('It starts with a few "never do" rules for every connection. See them with "bwa rules".');
   },
@@ -1729,11 +1817,11 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability }, out } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability }, out } = context;
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
-    if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
+    if (noToken && (token || auth)) throw new UsageError('Give a token or --no-token, not both.');
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
-    const moved = Boolean(address || token || noToken);
+    const moved = Boolean(address || token || noToken || auth);
     const stated = noAvailability || availability !== undefined;
     const told = await withAgent(context, async (agent) => {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on' });
@@ -1742,16 +1830,19 @@ const commands = {
       if (!moved) return 0;
       // An update to every peer carries the availability too, so it only has to be saved first.
       if (stated) await agent.configure({ availability: wanted === null ? null : cleanAvailability(wanted) });
-      return agent.update({ address: address ?? self.address, token: noToken ? undefined : token ?? self.token ?? undefined });
+      const kept = noToken ? undefined : token ?? self.token ?? undefined;
+      if (auth && !kept) throw new UsageError('--auth says how a token is presented, and this agent has none. Give --token or --token-env too.');
+      return agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined });
     });
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
   },
 
   async invite(context) {
-    const { options: { purpose, days, address, token }, env, out } = context;
+    const { options: { purpose, days, address, token, auth }, env, out } = context;
+    perLink({ address, token, auth });
     const message = await withAgent(context, async (agent) => {
-      const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token });
+      const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token, auth });
       const { name, owner, about } = await agent.profile();
       return inviteMessage({ name, owner, string, about: about ?? env.BWA_ABOUT ?? ABOUT });
     });
@@ -1768,8 +1859,9 @@ const commands = {
   },
 
   async accept(context) {
-    const { options: { address, token }, out } = context;
-    const card = await withAgent(context, (agent) => agent.accept(inviteText(context), { address, token }));
+    const { options: { address, token, auth }, out } = context;
+    perLink({ address, token, auth });
+    const card = await withAgent(context, (agent) => agent.accept(inviteText(context), { address, token, auth }));
     out(`Asked to link with the agent that ${claims(card)}. Its owner must approve before the link is active.`);
   },
 
@@ -1926,7 +2018,14 @@ const commands = {
       }
       return outcome;
     };
-    const server = await serve({ port: Number(port), host, handle });
+    // An agent that asked for Standard Webhooks signatures checks them at its own door. The key is
+    // read for each request, so a key changed with "set" counts at once. Bearer tokens belong to
+    // whatever stands in front of this listener, and are not checked here.
+    const admit = async (headers, body) => {
+      const { token, auth } = await inTransaction(context.store, (agent) => agent.profile());
+      return auth !== 'standard-webhooks' || webhookVerifies(token, headers, body);
+    };
+    const server = await serve({ port: Number(port), host, handle, admit });
     out(`Listening on ${host ?? '127.0.0.1'}:${server.address().port}`);
     await new Promise((resolve) => server.on('close', resolve));
   },
