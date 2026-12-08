@@ -79,8 +79,11 @@ export function cleanAvailability(wanted) {
   return text;
 }
 
-/** The address and token this agent gave one peer, kept so that a later `link.update` can repeat them. */
-const mineOf = ({ address, token }) => ({ address, ...(token && { token }) });
+/**
+ * What one peer holds about this agent: the address and token it was given, kept so that a later
+ * `link.update` can repeat them, and the availability it was last told.
+ */
+const mineOf = ({ address, token, availability }) => ({ address, ...(token && { token }), ...(availability && { availability }) });
 
 /** The rules that apply to one connection: the rules for every connection, then its own. */
 const layered = (all = noRules(), own = noRules()) =>
@@ -214,8 +217,9 @@ export class Agent {
       if (other !== peer && (await this.#db.get(KEY.request(other)))?.invite === request.invite) await this.#db.delete(KEY.request(other));
     }
     await this.#db.put(KEY.invite(request.invite), { ...invite, used: true, requests: [] });
-    const link = await this.#activate(peer, { ...request, mine: invite.mine });
+    const link = await this.#activate(peer, { ...request, mine: request.mine ?? invite.mine });
     await this.#send('link.confirm', peer, { re: request.accept }, link);
+    await this.#catchUp(peer);
     return this.#describe(peer, link);
   }
 
@@ -253,6 +257,7 @@ export class Agent {
     await this.#db.put(KEY.request(card.id), {
       role: 'acceptor', accept: envelope.id, exp: invite.exp, ...destination,
       name: card.name, owner: card.owner, purpose: card.purpose, availability: card.availability, mine: mineOf(self),
+      updated: invite.ts,
     });
     return card;
   }
@@ -291,8 +296,8 @@ export class Agent {
   }
 
   /**
-   * Tells one peer, or every active peer, a new address and token for this agent.
-   * With no `reference`, the new values also become the agent's defaults.
+   * Tells one peer, or every active peer and every peer of a pending link, a new address and
+   * token for this agent. With no `reference`, the new values also become the agent's defaults.
    * A `link.update` replaces everything the peer holds, so it repeats the agent's availability.
    */
   async update({ address, token }, reference) {
@@ -300,12 +305,20 @@ export class Agent {
     const peers = reference ? [await this.#activePeer(reference)] : await this.#activePeers();
     const self = reference ? await this.profile() : await this.configure({ address, token: token ?? null });
     for (const peer of peers) await this.#tell(peer, { address, token }, self);
-    return peers.length;
+    if (reference) return peers.length;
+    const waiting = await this.#pendingPeers();
+    for (const [peer, request, mine] of waiting) {
+      await this.#send('link.update', peer, { address, token, availability: self.availability }, request);
+      // What the peer was first told of the availability stays, so that activation can compare.
+      await this.#db.put(KEY.request(peer), { ...request, mine: { ...mineOf({ address, token }), ...(mine?.availability && { availability: mine.availability }) } });
+    }
+    return peers.length + waiting.length;
   }
 
   /**
    * Sets what this agent says about when it is usually available, or clears it with null, and
-   * tells every active peer. It is the owner's choice to state it at all. Each peer is told again
+   * tells every active peer and every peer of a pending link, so that an owner who is still to
+   * approve sees what holds now. It is the owner's choice to state it at all. Each peer is told again
    * the address and token it was given, since a `link.update` always carries them. A link made
    * before those were recorded is left alone, because guessing could move that peer to another
    * address. Returns { told, untold }: how many peers were told, and the labels of those that were not.
@@ -324,13 +337,47 @@ export class Agent {
       await this.#tell(peer, mine, self);
       told += 1;
     }
+    for (const [peer, request, mine] of await this.#pendingPeers()) {
+      if (!mine) {
+        untold.push(request.name);
+        continue;
+      }
+      await this.#send('link.update', peer, { address: mine.address, token: mine.token, availability }, request);
+      told += 1;
+    }
     return { told, untold };
   }
 
-  /** Sends one `link.update` and remembers what address and token that peer now holds. */
+  /** Sends one `link.update` and remembers what that peer now holds. */
   async #tell(peer, { address, token }, self) {
     await this.#send('link.update', peer, { address, token, availability: self.availability });
-    await this.#db.put(KEY.link(peer), { ...(await this.#db.get(KEY.link(peer))), mine: mineOf({ address, token }) });
+    await this.#db.put(KEY.link(peer), { ...(await this.#db.get(KEY.link(peer))), mine: mineOf({ address, token, availability: self.availability }) });
+  }
+
+  /**
+   * A link has just become active. If the availability changed since the invite or the accept
+   * carried it, the peer is told now. An update sent while the link was pending may have been
+   * refused, or there may have been nobody to send it to yet.
+   */
+  async #catchUp(peer) {
+    const self = await this.profile();
+    const { mine } = await this.#db.get(KEY.link(peer));
+    if (mine && (mine.availability ?? null) !== (self.availability ?? null)) await this.#tell(peer, mine, self);
+  }
+
+  /**
+   * The peers of pending links, on either side, that have no active link with this agent:
+   * [peer, request, mine], where `mine` is what that peer was given, if it was recorded.
+   */
+  async #pendingPeers() {
+    const waiting = [];
+    for (const peer of await this.#db.list('requests')) {
+      const request = await this.#db.get(KEY.request(peer));
+      if (!request || (await this.#db.get(KEY.link(peer)))?.state === 'active') continue;
+      const mine = request.mine ?? (request.role === 'inviter' ? (await this.#db.get(KEY.invite(request.invite)))?.mine : undefined);
+      waiting.push([peer, request, mine]);
+    }
+    return waiting;
   }
 
   async #activePeers() {
@@ -535,7 +582,7 @@ export class Agent {
         if (peer !== from && (await this.#db.get(KEY.request(peer)))?.invite === re) others.push(peer);
       }
       if (others.length >= MAX_REQUESTS_PER_INVITE) reject('no-link');
-      await this.#db.put(KEY.request(from), { role: 'inviter', invite: re, accept: id, name, owner, address, token, availability, purpose: invite.purpose });
+      await this.#db.put(KEY.request(from), { role: 'inviter', invite: re, accept: id, name, owner, address, token, availability, purpose: invite.purpose, updated: ts });
       await this.#db.put(KEY.invite(re), { ...invite, requests: [...others, from] });
       return 'link-request';
     },
@@ -544,6 +591,7 @@ export class Agent {
       const request = await this.#db.get(KEY.request(from));
       if (request?.role !== 'acceptor' || request.accept !== re) reject('no-link');
       await this.#activate(from, request);
+      await this.#catchUp(from);
       return 'link-active';
     },
 
@@ -556,9 +604,13 @@ export class Agent {
     },
 
     // An update replaces what the peer said before: without `availability`, none is stated any more.
+    // It comes from the peer of an active link or, when there is none, of a pending one, so that
+    // what a waiting owner is shown, and what the link starts with, is what holds now.
     'link.update': async ({ from, ts, address, token, availability }) => {
-      const link = await this.#activeLink(from);
-      if (ts > link.updated) await this.#db.put(KEY.link(from), { ...link, address, token, availability, updated: ts });
+      const link = await this.#db.get(KEY.link(from));
+      const key = link?.state === 'active' ? KEY.link(from) : KEY.request(from);
+      const held = link?.state === 'active' ? link : (await this.#db.get(key)) ?? reject('no-link');
+      if (ts > (held.updated ?? '')) await this.#db.put(key, { ...held, address, token, availability, updated: ts });
       return 'link-updated';
     },
 
@@ -662,11 +714,11 @@ export class Agent {
   }
 
   /** Makes a link active. Linking again with the same agent keeps the owner's label and rules for it. */
-  async #activate(peer, { name, owner, address, token, availability, mine }) {
+  async #activate(peer, { name, owner, address, token, availability, mine, updated }) {
     const since = timestamp(this.#now());
     const before = await this.#db.get(KEY.link(peer));
     const label = before?.label ?? (await this.#freeLabel(name, peer));
-    const link = { state: 'active', label, name, owner, address, token, availability, mine, since, updated: since, rules: before?.rules ?? noRules() };
+    const link = { state: 'active', label, name, owner, address, token, availability, mine, since, updated: updated ?? since, rules: before?.rules ?? noRules() };
     await this.#db.delete(KEY.request(peer));
     await this.#db.put(KEY.link(peer), link);
     await this.#db.put(KEY.label(label), { id: peer });
