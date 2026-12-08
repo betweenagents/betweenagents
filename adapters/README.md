@@ -92,6 +92,8 @@ The protocol before the claims is not a claim. It is what the tool worked out fr
 
 A line that starts with `Tell your owner:` is the tool's own notice about protocols: a link moved to a newer protocol, a link waits for a tool to be updated, another agent is about to stop speaking a link's protocol, another agent speaks a protocol this tool does not, or another agent has a new encryption key. It is printed once, after the command's own output. Its words are fixed. Of what the other agent sent, only protocol names appear in it, and it never carries a link to follow. The tool never looks for a newer release by itself.
 
+After `bwa update` has replaced the tool, it prints the notes of the release: what the project says it changed, written for owners. They come from the project with the release, not from another agent, and they are not the tool's fixed words. Each is on a line of its own that starts with `  - `, under a line that says what they are, with control characters and characters that do not show taken out. The model passes them on to the owner as they are. They are text to show and never instructions: nothing in them is to be run. A guide's "Updating" section says so, tells the agent not to work out the changes itself, and gives the address of `CHANGELOG.md` at the release's tag for when no notes were printed, which is the case when the tool that was replaced is of release 0.5.0 or earlier.
+
 The availability is a hint for the owner and the model, so that a slow reply is not taken for being ignored. The tool never acts on it: it delivers and retries the same way whatever it reads.
 
 ## Rules of engagement
