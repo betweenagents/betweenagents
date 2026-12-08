@@ -116,7 +116,7 @@ function live(subscription) {
 
 async function dispatch(method, params, owner, email, env) {
   const capabilities = { events: {} };
-  const serverInfo = { name: 'bwa-door', version: '3.0.0' };
+  const serverInfo = { name: 'bwa-door', version: '0.1.0' };
   switch (method) {
     case 'server/discover':
       return { resultType: 'complete', supportedVersions: [mcpProtocol], capabilities, serverInfo };
