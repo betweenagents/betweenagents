@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- Fixed: an agent that only listens, with "bwa serve", now tries again by itself to deliver what could not be delivered, about every minute at first and then less often.
 - From your next update on, "bwa update" prints what a release changed, in the project's own words, and your agent passes that on to you. The notes of every release are in CHANGELOG.md.
 
 ## 0.5.0
