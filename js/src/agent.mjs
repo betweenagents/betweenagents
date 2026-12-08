@@ -28,7 +28,10 @@
 //   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
 //   inbox/<arrival>            a message or file the agent has not read yet
 //   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
-//                              will say, waiting for a protocol both agents speak
+//                              will say, waiting for a protocol both agents speak. `tries` and
+//                              `tried`: how many attempts did not end it since it was last
+//                              written, and when the last was.
+//                              `after`: how long the other side then asked to be left alone
 //   notices/<raised>           something the owner is to be told, in the tool's own fixed words
 //   own/<protocol>             what one protocol keeps for this agent itself, such as its encryption
 //                              keys. Only that protocol's file reads it
@@ -47,6 +50,13 @@ const HOUR_MS = 3_600_000;
 export const RETENTION_MS = 7 * DAY_MS;
 const CLOCK_SKEW_MS = 5 * 60_000;
 const SENT_HISTORY_MS = 30 * DAY_MS;
+// How long an envelope rests after an attempt that did not end it, before it is due again: a
+// minute after the first, twice as long after each further one, and never more than an hour.
+const RETRY_FIRST_MS = 60_000;
+const RETRY_MOST_MS = HOUR_MS;
+// How long an envelope that was never tried is left to the command that queued it, which is
+// delivering it now. Longer than one delivery may take.
+const FRESH_MS = 20_000;
 const MAX_REQUESTS_PER_INVITE = 3;
 const MAX_RULE_LENGTH = 300;
 const MAX_RULES_PER_LIST = 50;
@@ -526,11 +536,12 @@ export class Agent {
       // Also what the peer answered it could not open, once another key of that peer is held.
       const resealed = item?.unopened !== undefined && item.unopened !== keptOf(link);
       if (item?.peer !== peer || !item.content || (item.envelope?.v === protocol && !resealed)) continue;
-      const { held: _held, unopened: _unopened, ...kept } = item;
+      // Written anew after an attempt, it is due at once: what kept it from being taken may be over.
+      const { held: _held, unopened: _unopened, tries, tried: _tried, after: _after, ...kept } = item;
       try {
         const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
         const { address, token, auth } = item.envelope ? item : link;
-        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth }));
+        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth, ...(tries !== undefined && { tries: 0 }) }));
         if (!item.envelope) this.#queued.add(key);
       } catch (error) {
         if (!(error instanceof EnvelopeError)) throw error;
@@ -1243,6 +1254,39 @@ export class Agent {
       items.push({ id: item.content.id, type: item.content.type, to: link?.label ?? item.peer, protocol: item.held, waits: link && (await this.#stalled(link)) });
     }
     return items;
+  }
+
+  /**
+   * Notes one more attempt to deliver an envelope that did not end it: the other side could not
+   * be reached, or gave one of the answers after which the envelope is kept. `due` reads it.
+   * `sig` is the signature of the envelope that was tried: one that was written again meanwhile
+   * is another envelope, and stays due. `after` is how many milliseconds the other side asked to
+   * be left alone, which counts for no more than the longest rest.
+   */
+  async attempted(key, { sig, after } = {}) {
+    const item = await this.#db.get(`outbox/${key}`);
+    if (!item?.envelope || (sig !== undefined && item.envelope.sig !== sig)) return;
+    const { after: _after, ...rest } = item;
+    await this.#db.put(`outbox/${key}`, { ...rest, tries: (item.tries ?? 0) + 1, tried: this.#now().getTime(), ...(after > 0 && { after: Math.min(after, RETRY_MOST_MS) }) });
+  }
+
+  /**
+   * The keys of the envelopes in the outbox that are due for an attempt, oldest first: those
+   * never tried, once the command that queued them has had its time to deliver them, those
+   * written again since their last attempt, and those whose last attempt is long enough ago. The
+   * delays grow, as section 7.1
+   * of the specification asks, and one is as long as the other side asked for when that is longer.
+   * This is for a caller that looks at the outbox on a timer. A command that an owner or a model
+   * runs tries everything, whatever this says.
+   */
+  async due() {
+    const now = this.#now().getTime();
+    const restOf = ({ tries, after = 0 }) => Math.max(Math.min(RETRY_FIRST_MS * 2 ** Math.min(tries - 1, 30), RETRY_MOST_MS), after);
+    // An attempt that the clock puts in the future says nothing: the clock was set back since.
+    const within = (time, ms) => now >= time && now - time < ms;
+    const rests = (item) => (item.tries === undefined ? within(Date.parse((item.content ?? item.envelope).ts), FRESH_MS)
+      : item.tries > 0 && within(item.tried, restOf(item)));
+    return (await this.outbox()).filter((item) => !rests(item)).map(({ key }) => key);
   }
 
   /**

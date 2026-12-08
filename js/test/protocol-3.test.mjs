@@ -887,11 +887,15 @@ test('an envelope the other agent could not open is kept, and sealed again when 
   assert.equal(await mike.unopened(first.key), true);
   assert.equal(await mike.unopened(first.key), true);
   assert.deepEqual(await noticesOf('mike'), ['unopened']);
+  // It rests after that attempt, as after any that did not end it: a timer does not try it at once.
+  await mike.attempted(first.key);
+  assert.equal((await mike.due()).includes(first.key), false);
   // Ana told her key on that envelope. When it arrives, the message is sealed again, with the same id.
   assert.deepEqual((await carry('ana')).map(([{ type }, answer]) => [type, answer]), [['sealed', 'link-updated']]);
   const [again] = (await mike.outbox()).filter(({ type }) => type === 'message');
   assert.deepEqual([again.envelope.id, again.envelope.ts, again.unopened], [id, first.envelope.ts, undefined]);
   assert.notEqual(again.envelope.box, first.envelope.box);
+  assert.equal((await mike.due()).includes(again.key), true, 'sealed again, it is due at once');
   assert.ok((await carry('mike')).some(([envelope, answer]) => envelope.id === id && answer === 'message'));
   assert.deepEqual((await run('ana').read()).map(({ text }) => text), ['Lunch on Sunday?']);
   // A handshake envelope cannot be written again, and is not kept.

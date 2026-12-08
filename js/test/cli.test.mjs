@@ -4,8 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import net from 'node:net';
 import { after, test } from 'node:test';
-import { main } from '../src/cli.mjs';
+import { loadedFiles, main } from '../src/cli.mjs';
 import { b64u, idOf, inviteString, proofFor, readInvite, sign } from '../src/envelope.mjs';
 import { serve, webhookHeaders } from '../src/http.mjs';
 import { BASELINE_RULES } from '../src/agent.mjs';
@@ -57,9 +58,9 @@ async function linked(mikeName, anaName, anaEnv, anaClaims = 'Ana') {
 }
 
 /** The real "serve" command for an agent, in a process of its own. `printed` collects what it prints. */
-async function serving({ home }, extra = {}) {
+async function serving({ home }, extra = {}, more = []) {
   const cli = new URL('../bin/bwa.mjs', import.meta.url).pathname;
-  const child = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, BWA_HOME: home, ...extra }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, [cli, 'serve', '--port', '0', ...more], { env: { ...process.env, BWA_HOME: home, ...extra }, stdio: ['ignore', 'pipe', 'inherit'] });
   servers.push({ close: () => child.kill() });
   const printed = [];
   const port = await new Promise((resolve, reject) => {
@@ -72,7 +73,7 @@ async function serving({ home }, extra = {}) {
       if (listening) resolve(listening[1]);
     });
   });
-  return { address: `http://127.0.0.1:${port}/in`, printed };
+  return { address: `http://127.0.0.1:${port}/in`, printed, child };
 }
 
 test('two agents link and talk over HTTP using only the command line', async () => {
@@ -329,6 +330,200 @@ test('serve delivers what an envelope queued, after it answered', async () => {
   for (let tries = 0; tries < 100 && !told.test(printed.join('')); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.match(printed.join(''), told);
   assert.match((await mike.run('links')).text, /says of its availability "Weekdays"/);
+});
+
+/**
+ * The "serve" command for an agent, in this process, on a clock the test moves: `clock.ahead` is
+ * how far it is ahead of the real one. It looks at the outbox every 10 ms. `stop()` ends it and
+ * returns its exit code.
+ */
+async function servingHere({ home }, extra = {}, more = {}) {
+  const clock = { ahead: 0 };
+  const printed = [];
+  const stopper = new AbortController();
+  const ended = main(['serve', '--port', '0'], {
+    env: { BWA_HOME: home, BWA_ALLOW_PRIVATE: '1', ...extra }, out: (line) => { printed.push(line); more.onLine?.(line, stopper); },
+    clock: { now: () => new Date(Date.now() + clock.ahead) }, signal: stopper.signal, every: 10, ...more,
+  });
+  const stop = () => {
+    stopper.abort();
+    return ended;
+  };
+  servers.push({ close: stop });
+  for (let tries = 0; tries < 200 && !printed.length; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  const address = `http://127.0.0.1:${/:(\d+)$/.exec(printed[0])[1]}/in`;
+  return { clock, printed, stop, address, ended };
+}
+
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+/** Mike and Ana, linked. Ana's link then points at a door that answers `answer()`, or takes the envelope when that returns nothing. */
+async function behindDoor(name, answer) {
+  const { mike, ana } = await linked(`mike-${name}`, `ana-${name}`);
+  await mike.run('approve', 'Ana');
+  const door = { hits: 0, taken: [] };
+  const server = await serve({
+    port: 0,
+    handle: async (envelope) => {
+      door.hits += 1;
+      const instead = answer();
+      if (instead) return instead;
+      door.taken.push(envelope.id);
+      return { result: 'ok' };
+    },
+  });
+  servers.push(server);
+  const records = new Store({ home: ana.home }).storage;
+  const key = `links/${(await records.list('links'))[0]}/link`;
+  await records.put(key, { ...(await records.get(key)), address: `http://127.0.0.1:${server.address().port}/in` });
+  return { mike, ana, door };
+}
+
+test('serve retries what waits in the outbox, on a timer and with a back-off', async () => {
+  const MINUTE = 60_000;
+  const down = () => { throw new Error('not now'); };
+  for (const [name, refusal, said] of [
+    ['sr', down, /not delivered yet, will retry \(http 500\)/],
+    ['su', () => ({ result: 'rejected', reason: 'unsupported-protocol' }), /Kept, and tried again/],
+  ]) {
+    let answer = refusal;
+    const { ana, door } = await behindDoor(name, () => answer());
+    assert.match((await ana.run('send', 'Mike', 'hello', '--approved')).text, said, name);
+    assert.equal(door.hits, 1, name);
+
+    // Nothing but the listener runs for Ana from here on.
+    const { clock, printed, stop } = await servingHere(ana);
+    await pause(300);
+    assert.equal(door.hits, 1, `${name}: the timer does not try again at once, however often it looks`);
+    clock.ahead += MINUTE + 1000;
+    for (let tries = 0; tries < 200 && door.hits < 2; tries += 1) await pause(10);
+    assert.equal(door.hits, 2, `${name}: a minute after the first attempt it is tried again`);
+    await pause(300);
+    clock.ahead += MINUTE + 1000;
+    await pause(300);
+    assert.equal(door.hits, 2, `${name}: the second wait is longer than the first`);
+    answer = () => undefined;
+    clock.ahead += MINUTE;
+    for (let tries = 0; tries < 200 && !/message \S+: delivered/.test(printed.join('\n')); tries += 1) await pause(10);
+    assert.match(printed.join('\n'), /message \S+: delivered/, name);
+    assert.equal(door.taken.length, 1, name);
+    assert.equal(await stop(), 0, name);
+    assert.equal((await ana.run('outbox')).text, 'Nothing is waiting to be delivered.', name);
+  }
+});
+
+test('serve does the daily housekeeping, for an agent that runs nothing else', async () => {
+  const { ana, door } = await behindDoor('sh', () => { throw new Error('not now'); });
+  await ana.run('send', 'Mike', 'hello', '--approved');
+  const { clock, stop } = await servingHere(ana);
+  // An envelope lives 7 days. The housekeeping runs once a day, so on the ninth day it is gone.
+  clock.ahead += 9 * 86_400_000;
+  const records = new Store({ home: ana.home }).storage;
+  for (let tries = 0; tries < 200 && (await records.list('outbox')).length; tries += 1) await pause(10);
+  assert.deepEqual(await records.list('outbox'), []);
+  assert.equal(await stop(), 0);
+  void door;
+});
+
+test('serve begins no other delivery once it is told to stop', async () => {
+  let release;
+  let slow = false;
+  const { ana, door } = await behindDoor('sq', () => {
+    if (!slow) throw new Error('not now');
+    return new Promise((resolve) => { release = () => resolve({ result: 'rejected', reason: 'unsupported-protocol' }); });
+  });
+  await ana.run('send', 'Mike', 'one', '--approved');
+  await ana.run('send', 'Mike', 'two', '--approved');
+  const before = door.hits;
+  slow = true;
+  const { clock, stop } = await servingHere(ana);
+  clock.ahead += 10 * 60_000;
+  for (let tries = 0; tries < 200 && !release; tries += 1) await pause(10);
+  const ended = stop();
+  await pause(50);
+  release();
+  assert.equal(await ended, 0);
+  assert.equal(door.hits, before + 1, 'the second of the two that were due is left for later');
+  // The one that was tried is noted as tried, so it rests. The other is still due.
+  const records = new Store({ home: ana.home }).storage;
+  const kept = await Promise.all((await records.list('outbox')).map((key) => records.get(`outbox/${key}`)));
+  assert.deepEqual(kept.map(({ tries }) => tries), [3, 1]);
+});
+
+test('a listener whose tool was replaced leaves the outbox and the housekeeping alone, and says so once', async () => {
+  const { ana, door } = await behindDoor('st', () => { throw new Error('not now'); });
+  await ana.run('send', 'Mike', 'hello', '--approved');
+  const tool = path.join(root, 'bwa-replaced.mjs');
+  fs.writeFileSync(tool, 'the release this listener was started from');
+  const { clock, printed, stop } = await servingHere(ana, {}, { tool });
+  fs.writeFileSync(tool, 'the release that "bwa update" put in its place');
+  clock.ahead += 10 * 60_000;
+  await pause(300);
+  assert.equal(door.hits, 1);
+  assert.equal(printed.filter((line) => /^This tool was replaced while this listener runs/.test(line)).length, 1);
+  assert.equal(await stop(), 0);
+});
+
+test('serve delivers nothing for an envelope that arrives as it is told to stop', async () => {
+  const mike = agent('mike-late');
+  const ana = agent('ana-late');
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', await mike.listen());
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/');
+  // Told to stop at the moment it has stored the envelope, before it delivers what that queued.
+  const onLine = (line, stopper) => { if (/^OK link-active/.test(line)) stopper.abort(); };
+  const { address, ended } = await servingHere(ana, {}, { onLine });
+  await ana.run('set', '--address', address);
+  await ana.run('accept', (await mike.run('invite')).text);
+  // Her availability changes while the link waits for Mike's owner: she owes Mike a link.update.
+  await ana.run('set', '--availability', 'Weekdays');
+  const before = mike.received.length;
+  assert.match((await mike.run('approve', 'Ana')).text, /link\.confirm \S+: delivered/);
+  assert.equal(await ended, 0);
+  assert.equal(mike.received.length, before, 'the update Ana owes Mike was not delivered');
+  assert.match((await ana.run('outbox')).text, /"type":"link\.update"/, 'it waits in the outbox');
+});
+
+test('a tool that runs from the sources is every module beside the command line, and a single file is itself', () => {
+  const names = loadedFiles(null).map((file) => path.basename(file));
+  for (const name of ['agent.mjs', 'cli.mjs', 'protocols.mjs']) assert.ok(names.includes(name), name);
+  assert.deepEqual(loadedFiles('/somewhere/bwa.mjs'), ['/somewhere/bwa.mjs']);
+});
+
+test('serve does not wait for a command that --on-receive started when it is told to stop', async () => {
+  const mike = agent('mike-hook');
+  const ana = agent('ana-hook');
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', await mike.listen());
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/');
+  const { address, printed, child } = await serving(ana, { BWA_ALLOW_PRIVATE: '1' }, ['--on-receive', 'sleep 20']);
+  await ana.run('set', '--address', address);
+  await ana.run('accept', (await mike.run('invite')).text);
+  await mike.run('approve', 'Ana');
+  for (let tries = 0; tries < 100 && !/OK link-active/.test(printed.join('')); tries += 1) await pause(50);
+  assert.match(printed.join(''), /OK link-active/);
+  const started = Date.now();
+  const ended = new Promise((resolve) => { child.on('exit', (code, signal) => resolve({ code, signal })); });
+  child.kill('SIGTERM');
+  assert.deepEqual(await ended, { code: 0, signal: null });
+  assert.ok(Date.now() - started < 10_000, `took ${Date.now() - started} ms`);
+});
+
+test('serve stops cleanly when it is told to', async () => {
+  const ana = agent('ana-stop');
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/');
+  const cli = new URL('../bin/bwa.mjs', import.meta.url).pathname;
+  const child = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, BWA_HOME: ana.home }, stdio: ['ignore', 'pipe', 'inherit'] });
+  servers.push({ close: () => child.kill('SIGKILL') });
+  const port = /:(\d+)\s*$/.exec(String(await new Promise((resolve) => { child.stdout.once('data', resolve); })))[1];
+  // Somebody holds a connection open and says nothing: that does not keep the listener.
+  const silent = net.connect(Number(port), '127.0.0.1');
+  await new Promise((resolve) => { silent.once('connect', resolve); });
+  silent.on('error', () => {});
+  const ended = new Promise((resolve) => { child.on('exit', (code, signal) => resolve({ code, signal })); });
+  const started = Date.now();
+  child.kill('SIGTERM');
+  assert.deepEqual(await ended, { code: 0, signal: null });
+  assert.ok(Date.now() - started < 10_000, `took ${Date.now() - started} ms`);
+  silent.destroy();
 });
 
 test('an answer comes back with the question and the note, and reply finds the sender', async () => {
