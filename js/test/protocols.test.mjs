@@ -588,6 +588,31 @@ test('an invite sent under the policy "unstable" keeps its list after going back
   assert.deepEqual((await agents.ana.setPolicy('stable')).map(({ label, state, role, protocol }) => [label, state, role, protocol]), [['Mike', 'pending', 'acceptor', '3']]);
 });
 
+test('an agent that went back to "stable" as its peer moved the link up follows it: an offer made is kept', async () => {
+  const { agents, carry, linkOf, link, clock } = await world({ mike: TRYING3, ana: TRYING3 });
+  await link();
+  clock.now += MINUTE;
+  for (const name of ['mike', 'ana']) {
+    await agents[name].setPolicy('unstable');
+    await agents[name].announce();
+  }
+  // Ana hears that Mike lists 3, and moves the link there. Before Mike reads that, his owner goes back to "stable".
+  await carry('mike');
+  assert.equal((await linkOf('ana')).protocol, '3');
+  clock.now += MINUTE;
+  assert.deepEqual(await agents.mike.setPolicy('stable'), [], 'his link is still on 0.2');
+  await agents.mike.announce();
+  // Mike listed 3 to Ana on this link, so he follows her there rather than refuse her: the link does not stall.
+  const answers = [];
+  for (let round = 0; round < 4; round += 1) answers.push(...(await carry('ana')), ...(await carry('mike')));
+  assert.ok(answers.length && !answers.includes('unsupported-protocol'), JSON.stringify(answers));
+  for (const name of ['mike', 'ana']) assert.equal((await linkOf(name)).protocol, '3', name);
+  assert.deepEqual((await agents.mike.setPolicy('stable')).map(({ label, protocol }) => [label, protocol]), [['Ana', '3']], 'and it is named among the links on an unstable protocol');
+  await agents.mike.send('Ana', { text: 'on 3', ...APPROVED });
+  assert.deepEqual((await agents.mike.outbox()).map(({ envelope }) => envelope.v), ['3']);
+  assert.deepEqual(await carry('mike'), ['message']);
+});
+
 test('an agent under the policy "unstable" follows a peer that moves the link to it', async () => {
   const { agents, link, linkOf, settle, clock, noticesOf } = await world({ mike: TRYING3, ana: OLD_AND_OPEN3 });
   await link();

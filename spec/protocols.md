@@ -91,7 +91,7 @@ An agent MAY move a link to a protocol that is higher than the one the link is o
 
 An agent that accepts, from the peer of an `active` link, an envelope written in a protocol higher than the one the link is on moves the link to that protocol, and delivers a `link.update` in it.
 
-- It MUST reject such an envelope, as `unsupported-protocol`, unless the protocol is one it lists.
+- It MUST reject such an envelope, as `unsupported-protocol`, unless it speaks the protocol and lists it, or has listed it to that peer on that link before. An offer made is kept: the peer may have moved on a list it was given before the agent sent a shorter one, and the link never moves down. A protocol the agent never listed to that peer is rejected.
 - A protocol may need something of the peer that travels in a `link.update`, such as a key. An agent that does not hold it yet accepts the envelope, keeps writing in the protocol the link was on, and follows when it does hold it. Protocol 3 needs the peer's encryption key ([protocol-3.md](protocol-3.md), section 9).
 
 Following does not depend on the `link.update` being applied. A peer's envelope in a protocol is proof that the peer speaks it, when it is newer than the link: an agent MUST NOT follow, or count as the highest protocol the peer has used (section 5.3), an envelope whose `ts` is earlier than that of the envelope that established the link, or earlier than that of the last `link.update` it applied from that peer. An envelope from before, held back on its way, would otherwise move a link to a protocol the peer has left. A protocol may let an agent count an envelope that the peer signed and that the agent could not read, here and in section 6.1: [protocol-3.md](protocol-3.md), section 2.3, does.
@@ -203,7 +203,7 @@ The policy alone decides the list. A link's own protocol is always in the list s
 
 When the list changes, by a new release or by a change of policy, the agent tells every linked agent by itself, in a `link.update`. The owner chose when they chose the policy.
 
-Going back to `stable` changes the list for new links. An invite sent before keeps the list it carries, and a link made from it may still be on an unstable protocol: the approval prompt shows which (section 7). A link that is on an unstable protocol stays on it, because a link never moves down (section 5.3), and that protocol stays in the list sent on it. The tool lists those links for the owner, and the links still pending on an unstable protocol, with the two things the owner can do with each: leave it, or make it again with a new link on a stable protocol.
+Going back to `stable` changes the list for new links. An invite sent before keeps the list it carries, and a link made from it may still be on an unstable protocol: the approval prompt shows which (section 7). A link that is on an unstable protocol stays on it, because a link never moves down (section 5.3), and that protocol stays in the list sent on it. A link whose peer moved it to an unstable protocol on the longer list, before it heard of the shorter one, is followed there (section 5.2), and is then among those links. The tool lists those links for the owner, and the links still pending on an unstable protocol, with the two things the owner can do with each: leave it, or make it again with a new link on a stable protocol.
 
 An agent set up by a release that turned unstable protocols on one by one has the policy `unstable` if any was turned on that its release still marks `unstable`.
 

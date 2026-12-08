@@ -1388,6 +1388,13 @@ const mineOf = ({ address, token, auth, availability }, hello) => ({
 });
 
 /**
+ * Every protocol this agent has listed to the peer of a link, on that link: in the list it last
+ * told, `mine`, and in those it told before, `offered`. An offer made is kept: the peer may have
+ * acted on a list it was given before the owner changed the policy. See spec/protocols.md, section 5.2.
+ */
+const offeredOf = (link) => [...new Set([...(link.offered ?? []), ...(parseProtocols(link.mine?.protocols ?? FIRST_PROTOCOL) ?? [])])].sort(compareProtocols);
+
+/**
  * One short text for what a handshake said beyond the protocol list, such as an encryption key,
  * or undefined when it said nothing more. Kept with `mine`, so that a peer is told when it changes.
  */
@@ -1966,7 +1973,7 @@ class Agent {
       const after = await this.#update(peer, { address, token, auth, availability: self.availability, ...hello, next }, link, { fixed: true });
       const { owes: _owes, next: _next, ...rest } = link;
       await this.#db.put(KEY.link(peer), defined({
-        ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability }, hello), toldLeaving: { ts: after, next },
+        ...rest, after, offered: offeredOf(link), mine: mineOf({ address, token, auth, availability: self.availability }, hello), toldLeaving: { ts: after, next },
       }));
       told.push(label);
     }
@@ -2283,7 +2290,7 @@ class Agent {
     }
     // A `link.update` replaces the one before, so this one also takes back a notice of leaving.
     const { owes: _owes, next: _next, toldLeaving: _toldLeaving, ...rest } = link;
-    await this.#db.put(KEY.link(peer), defined({ ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability }, hello) }));
+    await this.#db.put(KEY.link(peer), defined({ ...rest, after, offered: offeredOf(link), mine: mineOf({ address, token, auth, availability: self.availability }, hello) }));
     return protocols.length;
   }
 
@@ -2685,7 +2692,7 @@ class Agent {
     if (link?.state !== 'active') return;
     const { peerLeaving, owes } = link;
     const spoken = await this.#spoken();
-    if (higher(v, protocolOf(link)) && current(link, ts) && spoken.announced().includes(v) && spoken.wire(v).ready(link.kept ?? {})) {
+    if (higher(v, protocolOf(link)) && current(link, ts) && (await this.#follows(link, v)) && spoken.wire(v).ready(link.kept ?? {})) {
       // The peer writes in a higher protocol, which this agent announces and holds its key for: it
       // moved the link up, or its tool no longer speaks the old protocol. Its envelope is proof
       // that it speaks the new one, opened or not, and only there can it still be told a key.
@@ -2724,8 +2731,8 @@ class Agent {
   /**
    * The protocol an envelope on a link may be written in. See spec/protocols.md, section 5.
    * Not lower than the highest this peer has used on the link: a link never moves down.
-   * Higher than the link's only if this agent announces that protocol: the peer is then moving
-   * the link up, and this agent follows. A pending link stays on the protocol of its accept.
+   * Higher than the link's only if this agent follows the peer there (`#follows`): the peer is
+   * then moving the link up. A pending link stays on the protocol of its accept.
    * A `link.accept` starts a link, and a `link.revoke` ends one in whatever protocol it comes.
    */
   async #gate(type, v, peer) {
@@ -2738,7 +2745,18 @@ class Agent {
     }
     const protocol = protocolOf(link);
     if (higher(link.heard ?? protocol, v)) reject('unsupported-protocol');
-    if (higher(v, protocol) && !(await this.#spoken()).announced().includes(v)) reject('unsupported-protocol');
+    if (higher(v, protocol) && !(await this.#follows(link, v))) reject('unsupported-protocol');
+  }
+
+  /**
+   * Whether this agent follows the peer of an active link to protocol `v`: one its tool speaks,
+   * and that it lists now or has listed to that peer on this link. An offer made is kept, even
+   * when the owner's policy no longer gives it: the peer acted on the list it was given, and a
+   * link never moves down. A protocol never listed to that peer is not followed.
+   */
+  async #follows(link, v) {
+    const spoken = await this.#spoken();
+    return Boolean(spoken.wire(v)) && (spoken.announced().includes(v) || offeredOf(link).includes(v));
   }
 
   /**
