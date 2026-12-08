@@ -38,8 +38,10 @@ Linking
   approve AGENT                                          (owner approval required)
   refuse AGENT
   links                           linked agents, with each link's protocol
-  relink AGENT                    ask to make a link again, on the highest protocol both
+  relink AGENT [--in-clear]       ask to make a link again, on the highest protocol both
                                   tools list now               (owner approval required)
+                                  --in-clear: the owner agreed that the request travels in
+                                  clear, when this tool cannot write the link's protocol
   name AGENT LABEL                give a linked agent your own name for it
   revoke AGENT                    end a link at once
 
@@ -135,7 +137,7 @@ const OPTIONS = {
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
   short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
-  protocols: { type: 'string' }, unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, drop: { type: 'string' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
+  protocols: { type: 'string' }, unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, 'in-clear': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, drop: { type: 'string' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
 
@@ -202,8 +204,10 @@ const protocolText = ({ protocol, encrypted }) =>
  * What making a link again would change, in words an owner approves: the protocol and whether it
  * is encrypted, today and after. Said plainly when it takes encryption away.
  */
-const relinkText = ({ label, before, after }) => `to make the link with ${called(label)} again. Today: ${protocolText(before)}. It would be: ${protocolText(after)}.${
-  before.encrypted && after.encrypted === false ? ' This takes encryption away: from then on whatever carries the envelopes between the two agents can read them.' : ''}`;
+export const relinkText = ({ label, before, after }) => `to make the link with ${called(label)} again. Today: ${protocolText(before)}. It would be: ${protocolText(after)}.${
+  after.encrypted !== false || before.encrypted === false ? ''
+    : before.encrypted ? ' This takes encryption away: from then on whatever carries the envelopes between the two agents can read them.'
+      : ' This may take encryption away: this tool no longer knows whether the protocol the link is on encrypts. If it does, from then on whatever carries the envelopes between the two agents can read them.'}`;
 
 /** A label is the owner's name for a peer, or a name cut down to letters and digits. Quoted all the same. */
 const called = (label) => `"${plain(label ?? 'an agent').replaceAll('"', "'")}"`;
@@ -267,6 +271,14 @@ const NOTICES = {
     `${called(label)} answered your request to make the link again, but the new link would be on protocol ${protocol}, which is ${encrypted ? 'encrypted' : 'not encrypted'}, and not on the protocol you were shown. Nothing changes unless you approve it: see "bwa requests".`,
   late: ({ label, type, id, ts, about, why }) =>
     `the ${type} you sent to ${called(label)} at ${ts}, ${id}${about ? `, ${brief(about)}` : ''}, has not been delivered after a day. ${LATE_WHY[why] ?? 'Why is not known.'} It is ${HELD.includes(why) ? 'kept' : 'tried again by itself'} until ${timestamp(new Date(Date.parse(ts) + RETENTION_MS))}, and then dropped. The owner may leave it so, or have it dropped now. Only on the owner's word: bwa outbox --drop ${id} --approved. Without an answer it is kept.`,
+  withheld: ({ label, type, id, protocol }) =>
+    `a ${type} for ${called(label)}, ${id}, was written while the link was encrypted, and was not sent: the link was made again on protocol ${protocol}, which is not encrypted. Send it again if you still want it sent without encryption.`,
+  'relink-unconfirmed': ({ label, protocol, from }) =>
+    `the link with ${called(label)} was made again on protocol ${protocol}, but a week on that agent still writes on the old link, in protocol ${from}: it never received the confirmation, and the two agents are on different links. What it writes in protocol ${from} is refused from now on. Revoke the link and link again with a new invite.`,
+  'relink-lapsed': ({ label, protocol }) =>
+    `the link with ${called(label)} was not made again: you approved it, and the other agent never confirmed. The link stays as it was, on protocol ${protocol}. The other agent can ask again.`,
+  'relink-expired': ({ label }) =>
+    `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -813,7 +825,7 @@ const commands = {
   },
 
   async relink(context) {
-    const asked = await withAgent(context, (agent) => agent.relink(context.args[0]));
+    const asked = await withAgent(context, (agent) => agent.relink(context.args[0], { inClear: context.options['in-clear'] === true }));
     context.out(`Asked ${relinkText({ label: asked.label, before: asked, after: { protocol: asked.to, encrypted: asked.toEncrypted } })}`);
     context.out(`The link carries on as it is until the other agent's owner approves, and is then made again by itself. The request is open until ${asked.exp}.`);
   },
@@ -831,6 +843,7 @@ const commands = {
       if (link.waits) context.out(`  Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
       else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);
       if (link.relinking) context.out(`  Asked to make this link again, on ${protocolText(link.relinking)}, until ${link.relinking.exp}.`);
+      if (link.clear) context.out(`  Being made again: until that is done, this agent also takes what that agent sends in protocol ${link.clear}, which is not encrypted.`);
     }
   },
 

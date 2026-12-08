@@ -301,7 +301,8 @@
         },
         "protocols": {
           "type": "string",
-          "pattern": "^0\\.2(,([3-9]|[1-9][0-9]{1,3})){0,3}$"
+          "pattern": "^(0\\.2|[3-9]|[1-9][0-9]{1,3})(,([3-9]|[1-9][0-9]{1,3})){0,31}$",
+          "description": "The protocols the sender lists for the new link. It need not name the protocol the request is written in: see spec/protocols.md, section 4.1."
         }
       },
       "required": [

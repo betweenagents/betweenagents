@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { Agent, UsageError, noRules, setUp } from '../src/agent.mjs';
-import { main } from '../src/cli.mjs';
+import { main, relinkText } from '../src/cli.mjs';
 import { serve } from '../src/http.mjs';
 import { b64u, idOf, proofFor, timestamp } from '../src/envelope.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
@@ -103,8 +103,9 @@ test('a link is made again on a lower protocol with both owners\' approval, and 
   // Mike's owner asks. The request goes in 0.2, which both still speak, to the address the link has.
   const asked = await agents.mike.relink('Ana at work');
   assert.deepEqual([asked.protocol, asked.encrypted, asked.to, asked.toEncrypted], ['3', true, '0.2', false]);
+  // It goes on the link as it is, in 3, sealed: nothing of it, its token among it, is seen on the way.
   const request = (await agents.mike.outbox()).find(({ type }) => type === 'link.relink');
-  assert.deepEqual([request.envelope.v, request.envelope.type, request.envelope.protocols, request.address], ['0.2', 'link.relink', '0.2', 'https://ana.example/bwa']);
+  assert.deepEqual([request.envelope.v, request.envelope.type, request.address], ['3', 'sealed', 'https://ana.example/bwa']);
   assert.equal((await agents.mike.links())[0].relinking.protocol, '0.2');
   assert.deepEqual((await carry('mike', { only: (type) => type === 'link.relink' })).map(([, , answer]) => answer), ['relink-request']);
 
@@ -125,16 +126,18 @@ test('a link is made again on a lower protocol with both owners\' approval, and 
   assert.deepEqual(answered.map(([{ v }, type, answer]) => [v, type, answer]), [['0.2', 'link.accept', 'link-relinked']]);
   const confirmed = await carry('mike');
   assert.ok(confirmed.some(([{ v }, type, answer]) => v === '0.2' && type === 'link.confirm' && answer === 'link-relinked'), JSON.stringify(confirmed.map(([, t, a]) => [t, a])));
-  // What waited in Mike's outbox was written again for the new link, with the same id, and went in 0.2.
-  assert.ok(confirmed.some(([envelope, type, answer]) => type === 'message' && envelope.v === '0.2' && envelope.id === kept.id && answer === 'message'));
+  // What waited in Mike's outbox was written while the link was encrypted: it is not sent in clear.
+  assert.ok(!confirmed.some(([envelope]) => envelope.id === kept.id));
   await settle();
 
   for (const [name, peer] of [['mike', 'ana'], ['ana', 'mike']]) {
     const link = await recordOf(name, peer);
     assert.deepEqual([link.state, link.protocol, link.heard], ['active', '0.2', '0.2'], name);
     assert.equal(link.relink, undefined);
-    assert.deepEqual(await noticesOf(name), ['relinked'], name);
+    // Two notices of one moment come in either order.
+    assert.deepEqual((await noticesOf(name)).sort(), name === 'mike' ? ['relinked', 'withheld'] : ['relinked'], name);
   }
+  assert.equal(await storages.mike.get(`links/${agents.ana.id}/sent/${kept.id}`), undefined, 'and is no longer among what was sent');
   const mikeLink = await recordOf('mike', 'ana');
   // What the old link offered the peer is not carried over: the new link offers only what its handshake listed.
   assert.ok(!(mikeLink.offered ?? []).includes('3'), JSON.stringify(mikeLink.offered));
@@ -248,7 +251,7 @@ test('a request older than the link as it is now is ignored, and one that ran ou
   // Mike asks again from 0.2 up to... nothing: the link is on the highest both list now.
   await assert.rejects(agents.mike.relink('Ana'), /already/);
   // The same request under another id, signed by Mike, from the time of the first: older than the new link.
-  const replay = PROTOCOL_0_2.write({ type: 'link.relink', id: 'r-replay', to: agents.ana.id, ts: early.ts, fields: { exp: early.exp, secret: early.secret, name: 'Mike', address: early.address, protocols: '0.2' } }, { seed: SEED('mike'), from: agents.mike.id });
+  const replay = PROTOCOL_0_2.write({ type: 'link.relink', id: 'r-replay', to: agents.ana.id, ts: early.ts, fields: { exp: timestamp(new Date(Date.parse(early.ts) + DAY)), secret: b64u(crypto.randomBytes(16)), name: 'Mike', address: 'https://mike.example/bwa', protocols: '0.2' } }, { seed: SEED('mike'), from: agents.mike.id });
   assert.equal((await agents.ana.receive(replay)).event, 'ignored');
 
   // A request that is not approved in time runs out.
@@ -283,15 +286,16 @@ test('when both agents ask at once, the request of the agent whose id sorts firs
 });
 
 test('an accept of a request is taken only from the peer it went to, and not once the link was revoked', async () => {
-  const { clock, agents, carry, recordOf } = await onThree();
+  const { clock, agents, carry, recordOf, storages } = await onThree();
   await agents.mike.relink('Ana');
   const [{ envelope: request }] = await agents.mike.outbox();
   await carry('mike');
+  const { secret } = await storages.mike.get(`invites/${request.id}`);
 
   // Whoever saw the request in clear knows its secret. An accept from another agent is refused all the same.
   const eveSeed = SEED('eve');
   const eve = idOf(eveSeed);
-  const forged = PROTOCOL_0_2.write({ type: 'link.accept', id: 'a-eve', to: agents.mike.id, ts: timestamp(new Date(clock.now)), fields: { re: request.id, name: 'Ana', address: 'https://eve.example/bwa', proof: proofFor(request.secret, eve), protocols: '0.2' } }, { seed: eveSeed, from: eve });
+  const forged = PROTOCOL_0_2.write({ type: 'link.accept', id: 'a-eve', to: agents.mike.id, ts: timestamp(new Date(clock.now)), fields: { re: request.id, name: 'Ana', address: 'https://eve.example/bwa', proof: proofFor(secret, eve), protocols: '0.2' } }, { seed: eveSeed, from: eve });
   assert.deepEqual(await agents.mike.receive(forged), { result: 'rejected', reason: 'no-link' });
 
   // Mike's owner revokes the link meanwhile. Ana's answer then makes nothing again.
@@ -423,8 +427,9 @@ test('a released tool that does not know the request refuses it unharmed, and th
   await mike('set', '--protocols', 'stable');
   answers.length = 0;
   const asked = await mike('relink', 'Ana');
-  assert.deepEqual(answers, ['REJECTED bad-envelope']);
-  assert.match(asked, /^link\.relink \S+: rejected by the other side \(bad-envelope\)$/m);
+  // It goes sealed, on the link's protocol 3, and release 0.5.0 cannot read a type it does not have.
+  assert.deepEqual(answers, ['REJECTED cannot-open']);
+  assert.match(asked, /^link\.relink \S+: rejected by the other side \(cannot-open\)$/m);
   assert.match(asked, /^Tell your owner: "Ana" refused your request to make the link again\. Most likely its tool does not know such a request yet: it has to be updated first\. An ordinary invite does the same: "bwa invite", and the other owner accepts it\. If that tool is up to date, it may have a new encryption key this tool has not heard of yet: ask again in a day\. Until then the link carries on as it is\.$/m);
 
   // Unharmed: the link is as it was on both sides, and carries a message.
@@ -509,19 +514,20 @@ test('the platform guides forbid a run started by an envelope to make a link aga
   for (const file of ['adapters/grok-bot.md', 'adapters/openbot.md']) assert.match(fs.readFileSync(path.join(repo, file), 'utf8'), /"OK link-request" or "OK relink-request"/, file);
 });
 
-test('a link made again with an ordinary invite: what waited is written for it, and taken before the confirm', async () => {
-  const { agents, carry, recordOf } = await onThree();
+test('a link made again with an ordinary invite, down to a protocol in clear, sends nothing that was written while it was encrypted', async () => {
+  const { agents, carry, settle, recordOf, noticesOf } = await onThree();
   const kept = await agents.mike.send('Ana', { text: 'Waiting in the outbox.', ...APPROVED });
-  // Mike's owner, who turned 3 off, invites Ana again. The new link is on 0.2.
+  await noticesOf('mike');
+  // Mike's owner, back on the stable protocols, invites Ana again. The new link is on 0.2.
   await agents.ana.accept((await agents.mike.invite()).string);
   await carry('ana', { only: (type) => type === 'link.accept' });
   await agents.mike.approve('Ana');
-  const carried = await carry('mike');
-  const message = carried.find(([{ id }]) => id === kept.id);
-  assert.deepEqual([message[0].v, message[2]], ['0.2', 'message'], 'written again in 0.2, and taken although it came before the confirm');
-  assert.ok(carried.findIndex(([{ id }]) => id === kept.id) < carried.findIndex(([, type]) => type === 'link.confirm'));
+  const carried = [...(await carry('mike')), ...(await settle())];
+  assert.ok(!carried.some(([{ id }]) => id === kept.id), 'not written again in clear');
+  assert.deepEqual((await noticesOf('mike')).sort(), ['relinked', 'withheld']);
   for (const [name, peer] of [['mike', 'ana'], ['ana', 'mike']]) assert.equal((await recordOf(name, peer)).protocol, '0.2');
 });
+
 
 test('an address changed while the request waits is the one the new link starts with, on both sides', async () => {
   // Mike moves after asking: Ana's answer goes to where Mike is now, and Mike's queued update goes on the new link.
@@ -577,7 +583,7 @@ test('a request that ran out stands in the way of no new one', async () => {
 });
 
 test('the old link\'s protocol is taken for a week at most', async () => {
-  const { clock, agents, carry, recordOf } = await onThree();
+  const { clock, agents, carry, recordOf, noticesOf } = await onThree();
   await agents.mike.relink('Ana');
   await carry('mike');
   await agents.ana.approve('Mike');
@@ -588,7 +594,9 @@ test('the old link\'s protocol is taken for a week at most', async () => {
   const [late] = (await agents.ana.outbox()).filter(({ type }) => type === 'message');
   assert.equal(late.envelope.v, '3');
   assert.deepEqual(await agents.mike.receive(late.envelope), { result: 'rejected', reason: 'unsupported-protocol' });
-  assert.equal((await recordOf('mike', 'ana')).crossing, '3');
+  // The two agents are on different links: the owner is told, once.
+  assert.equal((await recordOf('mike', 'ana')).crossing, undefined);
+  assert.ok((await noticesOf('mike')).includes('relink-unconfirmed'));
 });
 
 test('asking again explains a request that waits for this owner, whichever it is', async () => {
@@ -629,4 +637,74 @@ test('a request that can no longer come to something stands in the way neither o
   const answers = (await carry('ana', { only: (type) => type === 'link.relink' })).map(([, , answer]) => answer);
   assert.ok(['relink-request', 'ignored'].includes(answers[0]), answers.join());
   assert.notEqual(answers[0], 'no-link');
+});
+
+test('a confirm lost on the way is sent again while the peer still writes on the old link, and the owner who answered sees the link as it is', async () => {
+  const { clock, agents, carry, recordOf, noticesOf } = await onThree();
+  await agents.mike.relink('Ana');
+  await carry('mike');
+  await agents.ana.approve('Mike');
+  // Until the confirm, Ana takes what Mike sends in clear: her link is not shown as encrypted meanwhile.
+  const shown = (await agents.ana.links())[0];
+  assert.deepEqual([shown.protocol, shown.encrypted, shown.clear], ['3', false, '0.2']);
+  await carry('ana');
+  // The confirm is lost: whatever carries it says it was delivered, and drops it.
+  for (const { key } of await agents.mike.outbox()) await agents.mike.delivered(key);
+  assert.equal((await recordOf('ana', 'mike')).protocol, '3');
+  // Ana still writes on the old link. Within the hour that is the handshake crossing; later, the confirm goes again.
+  await agents.ana.send('Mike', { text: 'Still on 3.', ...APPROVED });
+  await carry('ana');
+  assert.deepEqual((await agents.mike.outbox()).filter(({ type }) => type === 'link.confirm'), []);
+  clock.now += 2 * 3_600_000;
+  await agents.ana.send('Mike', { text: 'Still on 3, later.', ...APPROVED });
+  await carry('ana');
+  const again = (await agents.mike.outbox()).filter(({ type }) => type === 'link.confirm');
+  assert.equal(again.length, 1, 'sent again');
+  assert.deepEqual((await carry('mike')).filter(([, type]) => type === 'link.confirm').map(([, , answer]) => answer), ['link-relinked']);
+  assert.deepEqual([(await recordOf('ana', 'mike')).protocol, (await agents.ana.links())[0].encrypted], ['0.2', false]);
+  assert.equal((await agents.ana.links())[0].clear, undefined);
+  await noticesOf('mike');
+});
+
+test('an answered request that is never confirmed ends, and its owner is told', async () => {
+  const { clock, agents, carry, noticesOf } = await onThree();
+  await agents.mike.relink('Ana');
+  await carry('mike');
+  await agents.ana.approve('Mike');
+  for (const { key } of await agents.ana.outbox()) await agents.ana.delivered(key);
+  await noticesOf('ana');
+  clock.now += 15 * DAY;
+  await agents.ana.prune();
+  assert.deepEqual(await noticesOf('ana'), ['relink-lapsed']);
+  assert.equal((await agents.ana.links())[0].clear, undefined, 'and clear envelopes are taken no more');
+  // The owner who asked hears that the request ran out unanswered.
+  await noticesOf('mike');
+  await agents.mike.prune();
+  assert.deepEqual(await noticesOf('mike'), ['relink-expired']);
+  assert.equal((await agents.mike.links())[0].relinking, undefined);
+});
+
+test('a request that cannot go on the link\'s own protocol is sent in clear only with the owner\'s word, and the text says what that may cost', async () => {
+  const { clock, agents, storages, recordOf } = await onThree();
+  // Mike's tool no longer speaks protocol 3.
+  const mike = new Agent({ seed: SEED('mike'), storage: storages.mike, now: () => new Date(clock.now), wait: async () => {}, protocols: [PROTOCOLS[0]] });
+  await assert.rejects(mike.relink('Ana'), /would travel in protocol 0\.2, in clear, with this agent's address and delivery token.*Nothing was sent\. Only if the owner agrees, run "bwa relink AGENT --in-clear"/);
+  assert.deepEqual(await mike.outbox(), []);
+  const asked = await mike.relink('Ana', { inClear: true });
+  assert.deepEqual([asked.encrypted, asked.toEncrypted], [true, false], 'kept on the link: protocol 3 encrypts, though this tool no longer speaks it');
+  assert.deepEqual((await mike.outbox()).map(({ envelope: { v, type } }) => [v, type]), [['0.2', 'link.relink']]);
+  assert.match(relinkText({ label: 'Ana', before: { protocol: '3', encrypted: asked.encrypted }, after: { protocol: '0.2', encrypted: false } }), /This takes encryption away/);
+  // A link from before the tool kept that: it may.
+  await storages.mike.put(`links/${agents.ana.id}/link`, { ...(await recordOf('mike', 'ana')), encrypted: undefined });
+  assert.match(relinkText({ label: 'Ana', before: { protocol: '3', encrypted: undefined }, after: { protocol: '0.2', encrypted: false } }), /This may take encryption away: this tool no longer knows whether the protocol the link is on encrypts/);
+});
+
+test('a request to make a link again is approved by the owner\'s name for that agent, not by the name it claims', async () => {
+  const { agents, carry } = await onThree();
+  await agents.ana.rename('Mike', 'Mike at home');
+  await agents.mike.relink('Ana');
+  await carry('mike');
+  await assert.rejects(agents.ana.approve('Mike'), /No agent matches "Mike"/);
+  await assert.rejects(agents.ana.refuse('Mike'), /No agent matches "Mike"/);
+  assert.equal((await agents.ana.approve('Mike at home')).relinked.protocol, '0.2');
 });

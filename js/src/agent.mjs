@@ -580,8 +580,8 @@ export class Agent {
     // A refusal in the protocol it leaves says nothing about the one it moves to.
     // Nor does what either agent said about leaving it.
     // Nor does an old link that this one was made again in place of.
-    const { refused: _refused, peerLeaving: _peerLeaving, toldLeaving: _toldLeaving, crossing: _crossing, ...rest } = link;
-    let moved = { ...rest, protocol, heard: link.heard ?? from };
+    const { refused: _refused, peerLeaving: _peerLeaving, toldLeaving: _toldLeaving, crossing: _crossing, reconfirm: _reconfirm, ...rest } = link;
+    let moved = { ...rest, protocol, heard: link.heard ?? from, encrypted: spoken.wire(protocol).encrypted };
     await this.#notify({ kind: 'moved', peer, label: link.label, from, to: protocol, encrypted: spoken.wire(protocol).encrypted });
     moved = await this.#warn(peer, moved);
     // The peer follows when it sees an envelope in the new protocol, so it is owed one: a `link.update`.
@@ -810,7 +810,7 @@ export class Agent {
       const link = request.relink ? await this.#db.get(KEY.link(id)) : undefined;
       waiting.push(defined({
         id, name, owner, purpose, availability, protocol: protocolOf(request), encrypted: spoken.wire(protocolOf(request))?.encrypted,
-        relink: link && { label: link.label, protocol: protocolOf(link), encrypted: spoken.wire(protocolOf(link))?.encrypted },
+        relink: link && { label: link.label, protocol: protocolOf(link), encrypted: spoken.wire(protocolOf(link))?.encrypted ?? link.encrypted },
       }));
     }
     return waiting;
@@ -852,7 +852,9 @@ export class Agent {
     // A peer whose side of the link began before the tool kept the `ts` of the invite compares
     // an update with the moment the link became active, which is the second of this envelope.
     const { ts } = await this.#send('link.confirm', peer, { re: request.accept }, { record: link, fixed: true });
-    await this.#db.put(KEY.link(peer), { ...link, after: ts });
+    // In place of a link on another protocol, the confirm may be lost on the way. While the peer still
+    // writes on the old link, it is sent again, less often each time (`#reconfirm`).
+    await this.#db.put(KEY.link(peer), { ...link, after: ts, ...(link.crossing && { reconfirm: { re: request.accept, sent: ts, n: 0 } }) });
     await this.#catchUp(peer);
     return this.#describe(peer, await this.#db.get(KEY.link(peer)));
   }
@@ -880,11 +882,13 @@ export class Agent {
    * confirmed by itself, provided the new link is on the protocol this owner was shown here.
    * Until then the link carries on as it is. See spec/protocols.md, section 4.1.
    *
-   * It is written in a protocol both agents speak, which may be lower than the link's: the
-   * highest that both lists name and that this agent can write to that peer. As a rule that is
-   * the protocol the new link will be on.
+   * It is written in the protocol the link is on, sealed where that protocol seals, while this tool
+   * still writes it to that peer. Otherwise in the highest protocol both lists name that this agent
+   * can write to that peer, which may be lower. When that one is in clear and the link's protocol is
+   * not, or may not be, the request would show this agent's address and delivery token on the way:
+   * it is sent only with `inClear`, the owner's word for it.
    */
-  async relink(reference) {
+  async relink(reference, { inClear = false } = {}) {
     const peer = await this.#activePeer(reference);
     const link = await this.#db.get(KEY.link(peer));
     let request = await this.#db.get(KEY.request(peer));
@@ -907,22 +911,31 @@ export class Agent {
     if (target === protocolOf(link)) {
       throw new UsageError(`The link with ${link.label} is on protocol ${target} already, the highest both agents list. Making it again would change nothing.`);
     }
-    const v = spoken.announced().filter((name) => theirs.includes(name) && spoken.wire(name).ready(link.kept ?? {})).sort(compareProtocols).at(-1);
+    const onLink = spoken.wire(protocolOf(link));
+    const v = onLink?.ready(link.kept ?? {}) ? protocolOf(link)
+      : spoken.announced().filter((name) => theirs.includes(name) && spoken.wire(name).ready(link.kept ?? {})).sort(compareProtocols).at(-1);
     if (!v) throw new UsageError(`This tool cannot write to ${link.label} in any protocol both agents list. Link with a new invite instead.`);
+    // Whether the link's protocol encrypts. Unknown, when this tool no longer speaks it: then it may.
+    const sealed = onLink?.encrypted ?? link.encrypted;
+    if (!spoken.wire(v).encrypted && sealed !== false && !inClear) {
+      throw new UsageError(`The request would travel in protocol ${v}, in clear, with this agent's address and delivery token, although the link with ${link.label} is on protocol ${protocolOf(link)}, which ${sealed ? 'is' : 'may be'} encrypted: this tool cannot write that protocol to it any more. Nothing was sent. Only if the owner agrees, run "bwa relink AGENT --in-clear". An ordinary invite, passed on by the owners, shows nothing on the way to the other agent's address.`);
+    }
     // A request this agent made before is replaced: only the newest is answered.
     await this.#withdraw(peer);
     const longest = Math.min(RELINK_DAYS, ...spoken.announced().map((name) => spoken.wire(name).inviteDays ?? Infinity));
     const exp = timestamp(new Date(this.#now().getTime() + longest * DAY_MS));
     const secret = b64u(this.#random(16));
-    const hello = await this.#hello(v);
+    // The list is the one for the new link: what this agent announces, which need not name `v`.
+    const hello = await this.#hello();
     const self = { ...(await this.#card(link.mine ?? {})), ...hello };
     const sent = await this.#send('link.relink', peer, { exp, secret, ...self }, { record: link, protocol: v, fixed: true });
     await this.#db.put(KEY.invite(sent.id), {
       secret, exp, used: false, requests: [], mine: mineOf(self, hello), protocols: spoken.announced(), ts: sent.ts, relink: peer, target,
     });
     await this.#db.put(KEY.link(peer), { ...(await this.#db.get(KEY.link(peer))), relink: { id: sent.id, exp, protocol: target } });
-    const { label, protocol, encrypted } = await this.#describe(peer, link);
-    return { id: peer, label, protocol, encrypted, to: target, toEncrypted: spoken.wire(target).encrypted, exp };
+    const { label, protocol } = await this.#describe(peer, link);
+    // Whether the link's protocol encrypts, also when this tool no longer speaks it: kept on the link.
+    return { id: peer, label, protocol, encrypted: sealed, to: target, toEncrypted: spoken.wire(target).encrypted, exp };
   }
 
   /**
@@ -941,6 +954,8 @@ export class Agent {
     if (!(await this.#spoken()).announced().includes(protocol)) {
       throw new UsageError(`The link would be on protocol ${protocol}, which this agent no longer announces. Nothing was sent. The other agent can ask again.`);
     }
+    // The link as it is, before this answer lets the peer write on the new one.
+    const shown = await this.#describe(peer, link);
     const destination = { address: request.address, token: request.token, auth: request.auth };
     const hello = await this.#hello(protocol);
     const self = { ...(await this.#card(link.mine ?? {})), ...hello };
@@ -952,7 +967,7 @@ export class Agent {
       updated: request.updated, after: sent.ts, protocol, protocols: request.protocols, kept: request.kept, newer: request.newer,
     }));
     const spoken = await this.#spoken();
-    return { ...(await this.#describe(peer, link)), relinked: { protocol, encrypted: spoken.wire(protocol).encrypted } };
+    return { ...shown, relinked: { protocol, encrypted: spoken.wire(protocol).encrypted } };
   }
 
   /**
@@ -1747,6 +1762,12 @@ export class Agent {
     const protocol = protocolOf(link);
     // A link made again: the peer may still write on the old one until the handshake reaches it.
     if (this.#crossing(link, v, ts)) return;
+    // A week on, it still does: the confirm never reached it, and the two agents are on two links.
+    if (link.crossing === v) {
+      const { crossing: _crossing, reconfirm: _reconfirm, ...rest } = link;
+      await this.#db.put(KEY.link(peer), rest);
+      await this.#notify({ kind: 'relink-unconfirmed', peer, label: link.label, protocol, from: v });
+    }
     if (higher(link.heard ?? protocol, v)) {
       // This agent answered the peer's request to make the link again, or accepted its new invite: the
       // peer may write on the new link, in the protocol of that answer, before the confirm reaches this agent.
@@ -1793,7 +1814,10 @@ export class Agent {
     const answered = await this.#db.get(KEY.request(peer));
     if (answered?.role === 'acceptor' && answered.protocol === v) return undefined;
     if (link.crossing) {
-      if (this.#crossing(link, v, ts)) return undefined;
+      if (this.#crossing(link, v, ts)) {
+        await this.#reconfirm(peer, link);
+        return undefined;
+      }
       // In the new link's protocol, or a week on: the old link is over.
       if (v === protocol || Date.parse(ts) - Date.parse(link.since) > RETENTION_MS) {
         const { crossing: _crossing, ...rest } = link;
@@ -1817,6 +1841,20 @@ export class Agent {
    */
   #crossing(link, v, ts) {
     return link.crossing === v && Date.parse(ts) - Date.parse(link.since) <= RETENTION_MS;
+  }
+
+  /**
+   * The peer still writes on the old link: the `link.confirm` that makes the new one may not have
+   * reached it. Sent again, with a new id and the same `re`, an hour after the last at the soonest,
+   * then twice as long each time, and at most a day apart.
+   */
+  async #reconfirm(peer, link) {
+    const { reconfirm } = link;
+    if (!reconfirm) return;
+    const rest = Math.min(HOUR_MS * 2 ** reconfirm.n, DAY_MS);
+    if (this.#now().getTime() - Date.parse(reconfirm.sent) < rest) return;
+    const { ts } = await this.#send('link.confirm', peer, { re: reconfirm.re }, { record: link, fixed: true });
+    await this.#db.put(KEY.link(peer), { ...(await this.#db.get(KEY.link(peer))), reconfirm: { ...reconfirm, sent: ts, n: reconfirm.n + 1 } });
   }
 
   /**
@@ -1942,7 +1980,8 @@ export class Agent {
       if (request && ts <= (request.updated ?? '')) return 'ignored';
       // The two agents are linking again with an invite already.
       if (request && !request.relink) reject('no-link');
-      const theirs = listOf(v, fields);
+      // The list for the new link, which need not name the protocol the request is written in.
+      const theirs = 'protocols' in fields ? parseProtocols(fields.protocols) : [v];
       const spoken = await this.#spoken();
       const protocol = pickProtocol(spoken.announced(), theirs);
       // Made again on the protocol it is on, the link would change only in what an update changes.
@@ -2096,9 +2135,19 @@ export class Agent {
       // A peer's request to make a link again is open until its `exp`, and no longer.
       const expired = request.role === 'relink' ? olderThan(request.exp, 0)
         : request.role === 'acceptor' ? olderThan(request.exp, RETENTION_MS) : !invite || olderThan(invite.exp, 0);
-      if (expired) await db.delete(KEY.request(peer));
+      if (!expired) continue;
+      await db.delete(KEY.request(peer));
+      // This owner approved making an active link again, and the other agent never confirmed it.
+      const link = request.role === 'acceptor' && (await db.get(KEY.link(peer)));
+      if (link?.state === 'active') await this.#notify({ kind: 'relink-lapsed', peer, label: link.label, protocol: protocolOf(link) });
     }
     for (const peer of await db.list('links')) {
+      // This owner's own request to make the link again ran out unanswered.
+      const asked = await db.get(KEY.link(peer));
+      if (asked?.relink && olderThan(asked.relink.exp, 0)) {
+        if (!asked.relink.refused) await this.#notify({ kind: 'relink-expired', peer, label: asked.label });
+        await this.#withdraw(peer);
+      }
       for (const id of await db.list(KEY.sentFolder(peer))) {
         if (olderThan((await db.get(KEY.sent(peer, id))).ts, SENT_HISTORY_MS)) await db.delete(KEY.sent(peer, id));
       }
@@ -2225,7 +2274,7 @@ export class Agent {
     const crossing = before?.state === 'active' && protocolOf(before) !== protocol ? protocolOf(before) : undefined;
     const link = await this.#warn(peer, defined({
       state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(),
-      protocol, heard: protocol, protocols, kept, newer, began, crossing,
+      protocol, heard: protocol, protocols, kept, newer, began, crossing, encrypted: (await this.#spoken()).wire(protocol)?.encrypted,
       // Only where to deliver: what the handshake listed stays, so that the new link offers no protocol the old one did.
       ...(toldLater && { mine: defined({ ...mine, address: toldLater.address, token: toldLater.token, auth: toldLater.auth }), owes: true }),
     }));
@@ -2235,9 +2284,9 @@ export class Agent {
     // An invite of this agent's that asked for the link to be made again is done with.
     if (before?.relink) await this.#db.delete(KEY.invite(before.relink.id));
     if (before?.state === 'active') {
-      await this.#rewrite(peer, link, after);
       const spoken = await this.#spoken();
       await this.#notify({ kind: 'relinked', peer, label, from: protocolOf(before), to: protocol, encrypted: spoken.wire(protocol)?.encrypted });
+      await this.#rewrite(peer, link, after, before);
     }
     return link;
   }
@@ -2249,13 +2298,22 @@ export class Agent {
    * created before `handshake`, the `ts` of this agent's own envelope of the handshake, is dropped:
    * that envelope said all of it, later. One created since says something newer, and goes too.
    */
-  async #rewrite(peer, link, handshake = '') {
-    const wire = (await this.#spoken()).wire(protocolOf(link));
+  async #rewrite(peer, link, handshake = '', before = undefined) {
+    const spoken = await this.#spoken();
+    const wire = spoken.wire(protocolOf(link));
+    // What was written while the link was encrypted, or may have been, never goes out in clear.
+    const exposed = before && (spoken.wire(protocolOf(before))?.encrypted ?? before.encrypted) !== false && !wire.encrypted;
     for (const key of await this.#db.list('outbox')) {
       const item = await this.#db.get(`outbox/${key}`);
       if (item?.peer !== peer || !item.content) continue;
       if (item.content.type === 'link.update' && item.content.ts <= handshake) {
         await this.#db.delete(`outbox/${key}`);
+        continue;
+      }
+      if (exposed && item.content.type !== 'link.update') {
+        await this.#db.delete(`outbox/${key}`);
+        await this.#db.delete(KEY.sent(peer, item.content.id));
+        await this.#notify({ kind: 'withheld', peer, label: link.label, type: item.content.type, id: item.content.id, protocol: protocolOf(link) });
         continue;
       }
       const {
@@ -2329,8 +2387,15 @@ export class Agent {
     const next = waits === 'leaving' ? link.peerLeaving.next.split(',') : undefined;
     // This agent asked to make the link again, and the request is still open.
     const relink = state === 'active' && link.relink && !link.relink.refused && timestamp(this.#now()) <= link.relink.exp ? link.relink : undefined;
+    let encrypted = spoken.wire(protocol)?.encrypted;
+    // While the link is made again, this agent may also take what the peer writes in a protocol in clear:
+    // the one of its answer, before the confirm comes, or the old link's, before the peer has the confirm.
+    const answered = state === 'active' ? await this.#db.get(KEY.request(id)) : undefined;
+    const also = [answered?.role === 'acceptor' && answered.protocol, link.crossing].find((name) => name && spoken.wire(name)?.encrypted === false);
+    const clear = encrypted && also ? also : undefined;
+    if (clear) encrypted = false;
     return {
-      id, label, state, name, owner, availability, protocol, encrypted: spoken.wire(protocol)?.encrypted, mark: spoken.mark(protocol),
+      id, label, state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear }),
       ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
       ...(next && { next }),
       ...(relink && { relinking: { protocol: relink.protocol, encrypted: spoken.wire(relink.protocol)?.encrypted, exp: relink.exp } }),
@@ -2364,7 +2429,8 @@ export class Agent {
   #match(reference, records) {
     if (!reference) throw new UsageError('Say which agent you mean.');
     const wanted = reference.toLowerCase();
-    const matches = records.filter(([id, record]) => id === reference || record.name.toLowerCase() === wanted
+    // A request to make a link again is found by the owner's own name for that agent, never by the name it claims in the request.
+    const matches = records.filter(([id, record]) => id === reference || (!record.relink && record.name.toLowerCase() === wanted)
       || record.label?.toLowerCase() === wanted || (reference.length >= 6 && id.startsWith(reference)));
     if (matches.length === 1) return matches[0][0];
     throw new UsageError(matches.length ? `"${reference}" matches more than one agent. Use its id.` : `No agent matches "${reference}".`);

@@ -208,7 +208,8 @@ export const PROTOCOL_3 = (() => {
     'link.update': { required: ['address', 'key'], optional: ['token', 'auth', 'availability', 'protocols', 'next'] },
     'link.revoke': {},
     // A request to make an active link again: the members of an invite, sealed to the peer. Section 5.8.
-    'link.relink': { required: ['exp', 'name', 'address', 'secret', 'key'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'] },
+    // Its list is the one for the new link, and need not name the protocol the request is written in.
+    'link.relink': { required: ['exp', 'name', 'address', 'secret', 'key'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'], anyList: true },
     message: { required: ['text'], optional: ['subject', 're', 'priority'] },
     file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re', 'filekey'], oneOf: ['data', 'url'] },
     receipt: { required: ['re'] },
@@ -231,7 +232,8 @@ export const PROTOCOL_3 = (() => {
     for (const name of type.required ?? []) need(name);
     for (const name of [...(type.optional ?? []), ...(type.oneOf ?? []), 'pad']) if (name in object) need(name);
     if (type.optional?.includes('auth') && object.auth === 'standard-webhooks' && !isWebhookKey(object.token)) fail('bad-envelope', 'field "token"');
-    if (type.optional?.includes('protocols')) protocolsOf({ v, ...('protocols' in object && { protocols: object.protocols }) });
+    if (type.optional?.includes('protocols') && !type.anyList) protocolsOf({ v, ...('protocols' in object && { protocols: object.protocols }) });
+    if (type.anyList && 'protocols' in object && !parseProtocols(object.protocols)) fail('bad-envelope', 'field "protocols"');
     if (type.oneOf && type.oneOf.filter((name) => name in object).length !== 1) fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
     // A file fetched from a URL is encrypted under a key of its own. A file inside the box needs none.
     if (type === TYPES.file && ('url' in object) !== ('filekey' in object)) fail('bad-envelope', 'field "filekey"');

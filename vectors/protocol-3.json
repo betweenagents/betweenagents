@@ -628,6 +628,37 @@
       }
     },
     {
+      "name": "link.relink written on a link on protocol 3, for a new link on 0.2: its list need not name 3",
+      "content": {
+        "type": "link.relink",
+        "exp": "2027-03-11T10:00:00Z",
+        "name": "Mike",
+        "address": "https://mike.example/bwa",
+        "secret": "gF_YAthzGfn-qFLxbGAV8g",
+        "token": "test-token-not-a-secret",
+        "protocols": "0.2",
+        "key": "x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE"
+      },
+      "plaintext": "{\"address\":\"https://mike.example/bwa\",\"exp\":\"2027-03-11T10:00:00Z\",\"key\":\"x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE\",\"name\":\"Mike\",\"protocols\":\"0.2\",\"secret\":\"gF_YAthzGfn-qFLxbGAV8g\",\"token\":\"test-token-not-a-secret\",\"type\":\"link.relink\"}",
+      "sealed_to": "x25519:2qI1zrseKsaBTQOwktHvYec2yzA7DJyk_Dm1HVKrOQs",
+      "key_id": "NClMuf2UfaU",
+      "info": "betweenagents/3/sealed\nGHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\ndnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\nx25519:2qI1zrseKsaBTQOwktHvYec2yzA7DJyk_Dm1HVKrOQs",
+      "associated_data": "{\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"l2\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2027-03-04T10:00:00Z\",\"type\":\"sealed\",\"v\":\"3\"}",
+      "one_time_secret": "PMZGk1aMEkt4FYsehWNETNfxlgkXdLMh2D29D6CpxEA",
+      "enc": "C8x5uh3DpLc_xrNO3lvuhuHyxZEW7Blz75uc7xgs_1I",
+      "signing_input": "{\"box\":\"NClMuf2UfaULzHm6HcOktz_Gs07eW-6G4fLFkRbsGXPvm5zvGCz_Ul3GvRSGd0oAxO-f9y7ecbiCdnUOxdPkTH3p2yzPfQAQ0-p2oGqFVoRMtcJrhCtFEW2PMKnJmSBgwxT0Ov9kwWxQPuIsQrajOQEMF3G82I6qX6jtarn1UnsBOrXUGMd12HJr65seWq6Yjy0qsLzS_dc2V_Jtj4C94DBfWNYMAQEYY0dFwCajx9cRtNiOUDvAmIWXWlaaECUCe2qKbo2kddZbuo8KkvtUI8nGWEQr9y4UAwylpvIwTKQKPbrVaw6gIw3RiDaneqog02oXYOdjkCNvHhtSLHzmObuAP3aempeadbbyZvv5YscI-hpPAdS8qs8eZNcqOhur83OvTagH_STfC-rjPQSS\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"l2\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2027-03-04T10:00:00Z\",\"type\":\"sealed\",\"v\":\"3\"}",
+      "envelope": {
+        "v": "3",
+        "type": "sealed",
+        "id": "l2",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2027-03-04T10:00:00Z",
+        "box": "NClMuf2UfaULzHm6HcOktz_Gs07eW-6G4fLFkRbsGXPvm5zvGCz_Ul3GvRSGd0oAxO-f9y7ecbiCdnUOxdPkTH3p2yzPfQAQ0-p2oGqFVoRMtcJrhCtFEW2PMKnJmSBgwxT0Ov9kwWxQPuIsQrajOQEMF3G82I6qX6jtarn1UnsBOrXUGMd12HJr65seWq6Yjy0qsLzS_dc2V_Jtj4C94DBfWNYMAQEYY0dFwCajx9cRtNiOUDvAmIWXWlaaECUCe2qKbo2kddZbuo8KkvtUI8nGWEQr9y4UAwylpvIwTKQKPbrVaw6gIw3RiDaneqog02oXYOdjkCNvHhtSLHzmObuAP3aempeadbbyZvv5YscI-hpPAdS8qs8eZNcqOhur83OvTagH_STfC-rjPQSS",
+        "sig": "039oy5TOwH5k3DETQkDvAERMk9QdBRB31bicnmk7Yl6cnz2GQPO3lSaKRFZ8vqq-tRdGcagS6nqQPrhM2hdKCA"
+      }
+    },
+    {
       "name": "link.accept that answers a link.relink, sealed to the key in it",
       "content": {
         "type": "link.accept",
@@ -952,6 +983,20 @@
         "ts": "2026-12-01T16:00:00Z",
         "box": "PFF_d2gmU3orWTHte80hVTbf6QMbxpxpTtRuRIYTy7PCXawX265IAu_vMRLvzpTlbv_eX2IvNXYdskdcIADml1kSwgUP140qH095Kw_VSfVk27UehJoMAD9jPM3dpWX9Cc9mP1cJJInpOrbTOoYBVw_LqimIww2vYArqUIRdTohmGQGZV8Iu6wbCgk70Ol3ZAbMf05sWFFbXbddIUysnfPqWh3o3hyrvdjkxG-pGcjjq1omxTuUcrvCzcVCuE2wSrQ2WcgN5Mqq_gQLLkeRI1EDQ-QY",
         "sig": "pQEmdQbFXzKsiJUzqPYPOmTxESJ3LZgjWS-E8XymuQ6OMcDfKIy9oiFTAH2NBHtXZQ32nutofvtCUrU5yZCeAg"
+      }
+    },
+    {
+      "name": "link.relink whose list is not a protocol list",
+      "error": "cannot-open",
+      "envelope": {
+        "v": "3",
+        "type": "sealed",
+        "id": "m9",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-01T16:00:00Z",
+        "box": "PFF_d2gmU3olbgEfo7juS7mg0QCPCeMMHsxCGZwHvwT84MIGQ3rSG4YIETah-MIm2eQzE9t0vze9GhDnKYZ08ISlFskK6MHskFCvS0mWfSjxkq0Fv_vyHSNElTig_iQEO-aPX6tg8HbikcFTSlVOv0EvdnoYxYt2Kpn4zjT88LisyOGJFwUNbelVre2uq6eIAdBmVpzfYuVir9gBnJkXPR_UyMA7C7rGJ3bkY9O-7Z-V9iAMDPnhG1wFg-B84ytYOcib9-Pi6JnDoGO1-Mor_5BymCLN_NKu4olJ3Zv04i4VTyh7873IHajdnr1LBI4eWv7Yd-zzNuzVBk82TYzfhe-mAgnVPstkYDIU_Yw",
+        "sig": "cwLxsKGhjtBr3oOY9XdQfeDWLnjOy6Ie4T9_xHyvZVviWj0JaK0JTbqeXFgN0r7w8Rn9IbvHnWRoGFzudEkiAw"
       }
     },
     {

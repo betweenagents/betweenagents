@@ -144,6 +144,10 @@ function generate() {
       name: 'Ana', owner: 'Sam', address: 'https://ana.example/bwa', protocols: '0.2,3', proof: proofFor(secret, ids.ana),
       key: 'x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE',
     }],
+    ['link.relink whose list, the one for the new link, leaves out the protocol it is written in', 'mike', {
+      ...base('link.relink', 'l3', 'mike', 'ana', '2026-12-17T10:00:00Z'),
+      exp: '2026-12-24T10:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', secret, protocols: '3', key: 'x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE',
+    }],
     ['link.relink from an agent that also speaks protocol 3, with what that protocol needs', 'mike', {
       ...base('link.relink', 'l2', 'mike', 'ana', '2026-12-16T10:00:00Z'),
       exp: '2026-12-23T10:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', secret, token: 'test-token-not-a-secret',
@@ -193,7 +197,7 @@ function generate() {
     { name: 'link.relink without a secret', error: 'bad-envelope', envelope: resigned(without(relink, 'secret')) },
     { name: 'link.relink without exp', error: 'bad-envelope', envelope: resigned(without(relink, 'exp')) },
     { name: 'link.relink without to: a request goes to the peer of a link, never out of band', error: 'bad-envelope', envelope: resigned(without(relink, 'to')) },
-    { name: 'link.relink whose protocols leave out the protocol of the envelope itself', error: 'bad-envelope', envelope: resigned({ ...relink, protocols: '3' }) },
+    { name: 'link.relink whose protocols are not a protocol list', error: 'bad-envelope', envelope: resigned({ ...relink, protocols: '3,0.2' }) },
     { name: 'link.relink changed after signing', error: 'bad-signature', envelope: { ...find('link.relink: Mike asks Ana to make their link again, on protocol 0.2'), protocols: '0.2,3' } },
     { name: 'protocol this implementation does not speak', error: 'unsupported-protocol', envelope: resigned({ ...message, v: '9.0' }) },
     { name: 'no v field', error: 'bad-envelope', envelope: resigned(without(message, 'v')) },
@@ -389,6 +393,10 @@ function generateSealed() {
       type: 'link.relink', exp: '2027-03-10T10:00:00Z', name: 'Mike', owner: 'Alex', address: 'https://mike.example/bwa', secret,
       protocols: '0.2,3', key: keyOf('mike'),
     }, 'ana, second'],
+    ['link.relink written on a link on protocol 3, for a new link on 0.2: its list need not name 3', 'mike', 'ana', 'l2', '2027-03-04T10:00:00Z', {
+      type: 'link.relink', exp: '2027-03-11T10:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', secret, token: 'test-token-not-a-secret',
+      protocols: '0.2', key: keyOf('mike'),
+    }, 'ana, second'],
     ['link.accept that answers a link.relink, sealed to the key in it', 'ana', 'mike', 'a2', '2027-03-03T11:00:00Z', {
       type: 'link.accept', re: 'l1', name: 'Ana', owner: 'Sam', address: 'https://ana.example/bwa', protocols: '0.2,3',
       proof: proofFor(secret, ids.ana), key: keyOf('ana, second'),
@@ -435,6 +443,7 @@ function generateSealed() {
     inside('link.update without the sender\'s key', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2,3' })),
     inside('a list inside the box that does not name protocol 3', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2', key: keyOf('mike') })),
     inside('link.relink without the sender\'s key', JSON.stringify({ type: 'link.relink', exp: '2026-12-08T16:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', secret, protocols: '0.2,3' })),
+    inside('link.relink whose list is not a protocol list', JSON.stringify({ type: 'link.relink', exp: '2026-12-08T16:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', secret, protocols: '3,3', key: keyOf('mike') })),
     inside('link.relink without a secret', JSON.stringify({ type: 'link.relink', exp: '2026-12-08T16:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', protocols: '0.2,3', key: keyOf('mike') })),
     inside('link.update with a key of small order', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2,3', key: `x25519:${b64u(SMALL_ORDER)}` })),
     inside('a name that appears twice inside the box', '{"text":"Lunch on Sunday?","text":"Dinner on Sunday?","type":"message"}'),

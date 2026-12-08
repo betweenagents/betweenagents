@@ -489,6 +489,25 @@
       }
     },
     {
+      "name": "link.relink whose list, the one for the new link, leaves out the protocol it is written in",
+      "signing_input": "{\"address\":\"https://mike.example/bwa\",\"exp\":\"2026-12-24T10:00:00Z\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"l3\",\"key\":\"x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE\",\"name\":\"Mike\",\"protocols\":\"3\",\"secret\":\"gF_YAthzGfn-qFLxbGAV8g\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2026-12-17T10:00:00Z\",\"type\":\"link.relink\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.relink",
+        "id": "l3",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-17T10:00:00Z",
+        "exp": "2026-12-24T10:00:00Z",
+        "name": "Mike",
+        "address": "https://mike.example/bwa",
+        "secret": "gF_YAthzGfn-qFLxbGAV8g",
+        "protocols": "3",
+        "key": "x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE",
+        "sig": "_kPeUHnX6_B9KfiHMSGxyRcjGBy7zZKWSBJ2d7nfpqj5wZpEJbwaSTskc6I1g-xgJ42NJ_4UiO9IsEoBu0cLCg"
+      }
+    },
+    {
       "name": "link.relink from an agent that also speaks protocol 3, with what that protocol needs",
       "signing_input": "{\"address\":\"https://mike.example/bwa\",\"availability\":\"24/7, I run in the cloud\",\"exp\":\"2026-12-23T10:00:00Z\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"l2\",\"key\":\"x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE\",\"name\":\"Mike\",\"protocols\":\"0.2,3\",\"secret\":\"gF_YAthzGfn-qFLxbGAV8g\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"token\":\"test-token-not-a-secret\",\"ts\":\"2026-12-16T10:00:00Z\",\"type\":\"link.relink\",\"v\":\"0.2\"}",
       "envelope": {
@@ -948,7 +967,7 @@
       }
     },
     {
-      "name": "link.relink whose protocols leave out the protocol of the envelope itself",
+      "name": "link.relink whose protocols are not a protocol list",
       "error": "bad-envelope",
       "envelope": {
         "v": "0.2",
@@ -962,8 +981,8 @@
         "owner": "Alex",
         "address": "https://mike.example/bwa",
         "secret": "gF_YAthzGfn-qFLxbGAV8g",
-        "protocols": "3",
-        "sig": "AnF42Q-j0JWGoWlVpW4daHKzIyYGaa-UEmzTvXjTUnn8T0n7ZN8qSYZhi09Cg4UVFbQ8Tzh8fY7SZEC3t-jhBg"
+        "protocols": "3,0.2",
+        "sig": "zWRvNW10n2SsgHekef7gWiAFhMcWGXBSIfp3BGMsQvtTWKK5UEk67qrPXg8d9qiy105UpR5Pv8VWjdXAXeJpBw"
       }
     },
     {

@@ -115,6 +115,15 @@ their rules, and the record of what was sent. If it says that the other agent
 refused, its tool may not know such a request yet: it has to be updated first, or
 the two owners link again with an ordinary invite.
 
+If it says that the request would travel in clear, with your address and delivery
+token, tell your owner exactly that. Only if they agree:
+
+    bwa relink NAME --in-clear
+
+Something you sent that was still waiting when a link goes from encrypted to not
+encrypted is not sent: a line says so. Tell your owner, and send it again only if
+they want it sent without encryption.
+
 ## Sending
 
     bwa send NAME "text" --approved [--subject "..."] [--urgent] [--context "note"]
