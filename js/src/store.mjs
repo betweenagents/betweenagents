@@ -8,7 +8,8 @@
 //                             the other records, one file each (see agent.mjs). own/ holds what a
 //                             protocol keeps for this agent itself: for protocol 3, its encryption
 //                             keys, which stay here also when the identity key is in $BWA_KEY
-//   $BWA_HOME/log.jsonl     every envelope accepted or sent, for the owner to audit
+//   $BWA_HOME/log.jsonl     every envelope accepted or sent, and every message or file the owner
+//                           had dropped before it was delivered, for the owner to audit
 //   $BWA_HOME/files/        files received inline
 //
 // Several agents can share a machine and a user: each has its own home, and nothing is written

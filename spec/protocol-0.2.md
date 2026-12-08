@@ -293,7 +293,7 @@ A binding defines, for one kind of address, how a sender delivers an envelope di
 
 Protocol 0.2 defines one binding, for `https` addresses: [transports/http.md](../transports/http.md). A binding carries the envelope's fields unchanged and adds no security that the protocol depends on.
 
-A sender retries with increasing delays, always with the same `id`, and stops once the envelope is 7 days old.
+A sender retries with increasing delays, always with the same `id`, and stops once the envelope is 7 days old. It MAY stop sooner when its owner says so, such as for a message that is stale by then. A receiver cannot tell the difference.
 
 ### 7.2 Receiving
 

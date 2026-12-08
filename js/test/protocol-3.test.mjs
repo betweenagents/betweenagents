@@ -913,3 +913,26 @@ test('an envelope the other agent could not open is kept, and sealed again when 
   // A handshake envelope cannot be written again, and is not kept.
   void keysOf;
 });
+
+test('an envelope the other agent could not open is sealed again when the new key arrived before the refusal was recorded (#68)', async () => {
+  const { clock, run, carry } = await sealedWorld();
+  clock.now += 30 * DAY;
+  const renewing = run('ana');
+  await renewing.announce();
+  for (const { key } of await renewing.outbox()) await renewing.delivered(key);
+  clock.now += 16 * DAY;
+  run('ana');
+  const mike = run('mike', [{ wire: PROTOCOL_3, mark: 'stable' }, { wire: PROTOCOL_0_2, mark: 'stable' }]);
+  const { id } = await mike.send('Ana', { text: 'Lunch on Sunday?', ...APPROVED });
+  const [first] = await mike.outbox();
+  assert.equal((await run('ana').receive(first.envelope)).reason, 'cannot-open');
+  // Ana's update with her key arrives while the run that tried the message is still delivering others.
+  assert.deepEqual((await carry('ana')).map(([{ type }, answer]) => [type, answer]), [['sealed', 'link-updated']]);
+  // Only then is the refusal recorded. The message is sealed again at once, to the key now held.
+  assert.equal(await mike.unopened(first.key), true);
+  const [again] = (await mike.outbox()).filter(({ type }) => type === 'message');
+  assert.equal(again.envelope.id, id);
+  assert.notEqual(again.envelope.box, first.envelope.box, 'not left sealed to the key that is gone');
+  assert.ok((await carry('mike')).some(([envelope, answer]) => envelope.id === id && answer === 'message'));
+  assert.deepEqual((await run('ana').read()).map(({ text }) => text), ['Lunch on Sunday?']);
+});

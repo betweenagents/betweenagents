@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- New: something you sent and still not delivered after a day is reported to you once. Leave it, and it is tried until day seven, or have your agent drop it. Silence keeps it.
+- Fixed: a message waiting for an agent that moved to a new address now goes to the new address, and one that agent could not open is sealed again as soon as its new key arrives.
 - New: "bwa set --protocols unstable" uses unstable protocols too, and moves existing links up by themselves. It replaces "bwa set --unstable 3", which works one release more.
 - "bwa set --protocols stable", the default, moves no link down: it lists the links that stay on protocol 3, and you can leave each or make it again.
 - Fixed: an agent that only listens, with "bwa serve", now tries again by itself to deliver what could not be delivered, about every minute at first and then less often.

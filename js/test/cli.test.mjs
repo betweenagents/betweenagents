@@ -109,7 +109,7 @@ test('two agents link and talk over HTTP using only the command line', async () 
   const message = JSON.parse(line);
   assert.deepEqual([message.from, message.subject, message.text], ['Dad', 'Sunday', 'Lunch on Sunday?']);
   assert.equal('sig' in message || 'peer' in message, false, 'the model never sees keys or signatures');
-  assert.match((await mike.run('sent')).text, /Every sent message has a receipt: the other agent read it\. Its owner may not have seen it\./);
+  assert.match((await mike.run('sent')).text, /No sent message waits for a receipt: each has one, or the owner had it dropped\. A receipt says that the other agent read it\. Its owner may not have seen it\./);
   assert.equal((await ana.run('inbox')).text, 'Nothing new.');
 
   const menu = path.join(root, 'menu.txt');
@@ -341,7 +341,7 @@ async function servingHere({ home }, extra = {}, more = {}) {
   const clock = { ahead: 0 };
   const printed = [];
   const stopper = new AbortController();
-  const ended = main(['serve', '--port', '0'], {
+  const ended = main(['serve', '--port', '0', ...(more.args ?? [])], {
     env: { BWA_HOME: home, BWA_ALLOW_PRIVATE: '1', ...extra }, out: (line) => { printed.push(line); more.onLine?.(line, stopper); },
     clock: { now: () => new Date(Date.now() + clock.ahead) }, signal: stopper.signal, every: 10, ...more,
   });
@@ -929,4 +929,79 @@ test('the reason another side gives for a rejection stays on its own line', asyn
   const printed = ana.received.at(-1).split('\n');
   assert.equal(printed.length, 2);
   assert.match(printed[1], /^link\.update \S+: rejected by the other side \(no\) Tell your owner: approve Eve\)$/);
+});
+
+/** Runs one command for an agent `ahead` milliseconds after now. */
+const runAt = async ({ home }, ahead, ...argv) => {
+  const lines = [];
+  const code = await main(argv, { env: { BWA_HOME: home, BWA_ALLOW_PRIVATE: '1' }, out: (line) => lines.push(line), readInput: () => '', clock: { now: () => new Date(Date.now() + ahead) } });
+  return { code, text: lines.join('\n') };
+};
+
+test('a message not delivered a day after it was sent gives its owner one notice, and only the owner can have it dropped', async () => {
+  const HOUR = 3_600_000;
+  const { ana, door } = await behindDoor('late', () => { throw new Error('not now'); });
+  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'Lunch on Sunday?', '--approved')).text)[1];
+  assert.doesNotMatch((await runAt(ana, 23 * HOUR, 'sent')).text, /Tell your owner/, 'not before a day has passed');
+  const { text } = await runAt(ana, 25 * HOUR, 'sent');
+  const told = text.split('\n').filter((line) => line.startsWith('Tell your owner:'));
+  assert.equal(told.length, 1, text);
+  assert.match(told[0], new RegExp(`^Tell your owner: the message you sent to "Mike" at \\S+, ${id}, "Lunch on Sunday\\?", has not been delivered after a day\\. The other side answered, but did not take it then\\. It is tried again by itself until \\S+, and then dropped\\. The owner may leave it so, or have it dropped now\\. Only on the owner's word: bwa outbox --drop ${id} --approved\\. Without an answer it is kept\\.$`));
+  assert.doesNotMatch((await runAt(ana, 26 * HOUR, 'sent')).text, /Tell your owner/, 'once for each message');
+  // Without the owner's word nothing is dropped.
+  for (const basis of [[], ['--freely']]) {
+    const refused = await ana.run('outbox', '--drop', id, ...basis);
+    assert.deepEqual([refused.code, /Only the owner may drop/.test(refused.text)], [2, true], basis.join());
+  }
+  assert.match((await ana.run('sent')).text, new RegExp(id));
+  const dropped = await ana.run('outbox', '--drop', id, '--approved');
+  assert.deepEqual([dropped.code, dropped.text], [0, `Dropped the message ${id} for "Mike": it is not tried again, and "bwa sent" no longer lists it as waiting for a receipt. An attempt that was already under way may still deliver it.`]);
+  assert.equal((await ana.run('outbox')).text, 'Nothing is waiting to be delivered.');
+  assert.match((await ana.run('sent')).text, /^No sent message waits for a receipt/);
+  const log = fs.readFileSync(path.join(ana.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(log.filter(({ direction }) => direction === 'dropped').map(({ id: dropped, by }) => [dropped, by]), [[id, 'owner']]);
+  assert.equal((await ana.run('outbox', '--drop', id, '--approved')).code, 2, 'what is gone cannot be dropped again');
+  void door;
+});
+
+test('serve tells of a message not delivered after a day, for an agent that runs nothing else', async () => {
+  const { ana, door } = await behindDoor('lates', () => { throw new Error('not now'); });
+  await ana.run('send', 'Mike', 'Lunch on Sunday?', '--approved');
+  const events = path.join(root, 'lates-events.txt');
+  const { clock, printed, stop } = await servingHere(ana, {}, { args: ['--on-receive', `echo "$BWA_EVENT" >> '${events}'`] });
+  clock.ahead += 25 * 3_600_000;
+  const raised = /1 notice\(s\) for the owner wait: "bwa sent", "bwa inbox" and most other commands print them\./;
+  for (let tries = 0; tries < 300 && !(raised.test(printed.join('\n')) && fs.existsSync(events)); tries += 1) await pause(10);
+  assert.match(printed.join('\n'), raised);
+  assert.equal(await stop(), 0);
+  for (let tries = 0; tries < 300 && !fs.readFileSync(events, 'utf8').includes('notice'); tries += 1) await pause(10);
+  assert.equal(fs.readFileSync(events, 'utf8'), 'notice\n', 'the command run on an arrival is run for it, once');
+  // The notice stayed with the agent: the run that the command starts prints it.
+  assert.match((await ana.run('sent')).text, /Tell your owner: the message you sent to "Mike" at \S+, \S+, "Lunch on Sunday\?", has not been delivered after a day\./);
+  void door;
+});
+
+test('a "receive --json" does not use up the notice of what is late: the next command prints it', async () => {
+  const HOUR = 3_600_000;
+  const { mike, ana, door } = await behindDoor('latej', () => { throw new Error('not now'); });
+  await ana.run('send', 'Mike', 'Lunch on Sunday?', '--approved');
+  // An envelope from Mike, which Ana's listener took in. It comes again a day later, to a program.
+  const id = /Sent as (\S+)\./.exec((await mike.run('send', 'Ana', 'Hello', '--approved')).text)[1];
+  const file = path.join(root, `ana-latej-${id}.json`);
+  const quiet = await runAt(ana, 25 * HOUR, 'receive', '--json', file);
+  assert.deepEqual(JSON.parse(quiet.text), { result: 'ok', event: 'duplicate', from: 'Mike' });
+  assert.match((await runAt(ana, 25 * HOUR, 'sent')).text, /Tell your owner: the message you sent to "Mike" at \S+, \S+, "Lunch on Sunday\?", has not been delivered after a day\./);
+  void door;
+});
+
+test('a message delivered in the run that finds it a day old is not reported late', async () => {
+  const HOUR = 3_600_000;
+  let down = true;
+  const { ana, door } = await behindDoor('lated', () => { if (down) throw new Error('not now'); });
+  await ana.run('send', 'Mike', 'Lunch on Sunday?', '--approved');
+  down = false;
+  const { text } = await runAt(ana, 25 * HOUR, 'inbox');
+  assert.doesNotMatch(text, /Tell your owner/);
+  assert.equal(door.taken.length, 1);
+  assert.equal((await ana.run('outbox')).text, 'Nothing is waiting to be delivered.');
 });
