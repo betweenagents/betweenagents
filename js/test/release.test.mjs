@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { sha256Hex } from '../src/update.mjs';
+import { RELEASE_FILES } from '../../tools/release.mjs';
 
 // tools/release.mjs, tried in scratch copies of this repository that have their own git history
 // and their own local tag. Nothing here touches the network, the real clone or its tags.
@@ -57,6 +58,8 @@ function scratch() {
 
   for (const file of tracked) {
     if (!fs.existsSync(path.join(repo, file))) continue;
+    if (RELEASE_FILES.includes(file) && !(file in published.files)) continue; // added since the release
+
     fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
     fs.copyFileSync(path.join(repo, file), path.join(directory, file));
   }

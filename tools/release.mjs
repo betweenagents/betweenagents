@@ -45,7 +45,7 @@ const GUIDES = readdirSync(new URL('adapters/', root))
 // What a guide installs beside the tool.
 const SIDE_FILES = ['adapters/openclaw/transform.mjs', ...filesUnder('adapters/dots/site')];
 /** The release: every file an agent installs or follows. */
-const RELEASE_FILES = [TOOL, ...GUIDES, ...SIDE_FILES].sort();
+export const RELEASE_FILES = [TOOL, ...GUIDES, ...SIDE_FILES].sort();
 // Pages read from main that send a person or an agent to the release. They name its tag and are
 // not part of it.
 const POINTERS = ['README.md', 'js/README.md', 'adapters/README.md', 'adapters/setup.md', 'site/index.html'];
@@ -249,7 +249,9 @@ function release(part) {
   console.log(`\nRelease ${next} is committed and tagged v${next} in this clone, and nothing is pushed. The release workflow pushes the commit and the tag together.`);
 }
 
-const [mode, ...rest] = process.argv.slice(2);
+// Only a run of this file acts on its arguments: a test that imports RELEASE_FILES does not.
+const run = process.argv[1] === fileURLToPath(import.meta.url);
+const [mode, ...rest] = run ? process.argv.slice(2) : [];
 const usage = () => {
   console.error(`Usage: node tools/release.mjs --check [--need-tag]\n       node tools/release.mjs --release [${PARTS.toReversed().join(' | ')}]`);
   process.exit(2);
@@ -280,6 +282,6 @@ if (mode === '--check') {
     console.error(`\n${failure.message}\nNo release was made.`);
     process.exit(1);
   }
-} else {
+} else if (run) {
   usage();
 }
