@@ -458,7 +458,7 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   assert.equal(inspected[3], 'The link would use protocol 3, encrypted.');
   assert.match((await ana.run('accept', invite)).text, /\(unverified claims\), on protocol 3, encrypted\. Its owner must approve/);
   const anaShort = (await ana.run('id', '--short')).text;
-  assert.match((await mike.run('requests')).text, new RegExp(`^\\S{43} {2}protocol 3, encrypted {2}calls itself "Ana", owner "Sam" \\(unverified claims\\) {2}short id ${anaShort}$`, 'm'));
+  assert.match((await mike.run('requests')).text, new RegExp(`^\\S{43} {2}short id ${anaShort} {2}protocol 3, encrypted {2}calls itself "Ana", owner "Sam" \\(unverified claims\\)$`, 'm'));
   assert.match((await mike.run('approve', 'Ana')).text, /Linked with "Ana", on protocol 3, encrypted\.$/);
   assert.match((await ana.run('links')).text, /^Mike {2}active {2}\S{43} {2}protocol 3, encrypted {2}calls itself "Mike"/);
 
@@ -479,9 +479,194 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   assert.deepEqual([item.kind, item.url, item.size], ['file', 'https://files.example/report.bin.sealed', '80000']);
   const fetched = path.join(root, 'fetched.sealed');
   fs.copyFileSync(`${report}.sealed`, fetched);
-  assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash)).text, /fetched: 80000 bytes, and the hash matches\.$/);
+  assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash, '--size', item.size)).text, /fetched: 80000 bytes, and the hash and the size match\.$/);
   assert.ok(fs.readFileSync(path.join(root, 'fetched')).equals(bytes));
-  assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash)).text, /^Error: \S+fetched exists already/);
-  assert.match((await ana.run('open-file', fetched, '--key', b64u(crypto.randomBytes(32)), '--hash', item.hash, '--out', path.join(root, 'other'))).text, /^Error: That file does not open with that key/);
+  assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash, '--size', item.size)).text, /^Error: \S+fetched exists already/);
+  // The envelope said how long the file is. Bytes of another length are not the file it described, whatever their hash.
+  assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash, '--size', '79999', '--out', path.join(root, 'other'))).text, /^Error: That file does not open with that key, or is not the file its envelope described\. Nothing was written\./);
+  assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash)).text, /^Error: open-file needs a path, and --key, --hash and --size/);
+  assert.match((await ana.run('open-file', fetched, '--key', b64u(crypto.randomBytes(32)), '--hash', item.hash, '--size', item.size, '--out', path.join(root, 'other'))).text, /^Error: That file does not open with that key/);
   assert.equal(fs.existsSync(path.join(root, 'other')), false);
+});
+
+// --- Found in review ------------------------------------------------------------------
+
+/** Mike and Ana with a release that marks protocol 3 stable, linked on it. */
+async function sealedWorld() {
+  const made = await world({ mike: SETTLED, ana: SETTLED });
+  await made.link();
+  return made;
+}
+
+/** The X25519 values of small order: every private key gives an all-zero result with them. RFC 7748, section 6.1. */
+const SMALL_ORDER = [
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  '0100000000000000000000000000000000000000000000000000000000000000',
+  'e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800',
+  '5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+].map((value) => `x25519:${b64u(hex(value))}`);
+
+test('a key of small order is no key: it is not kept, not sealed to, and stops no command', async () => {
+  for (const key of SMALL_ORDER) {
+    assert.deepEqual([PROTOCOL_3.heard({ key }), PROTOCOL_3.ready({ key })], [{}, false], key);
+    const content = { type: 'message', id: 'm1', to: vectors.keys.ana.id, ts: '2026-12-01T15:00:00Z', fields: { text: 'Lunch on Sunday?' } };
+    assert.equal(reasonOf(() => PROTOCOL_3.write(content, { seed: unb64u(vectors.keys.mike.seed), from: vectors.keys.mike.id, peer: { key } })), 'bad-envelope', key);
+  }
+  const { agents: { mike, ana }, clock, carry, recordOf, keysOf, now } = await sealedWorld();
+  const [{ key: good }] = await keysOf('mike');
+  const [{ key: anaKey }] = await keysOf('ana');
+  // Mike's tool, or whoever holds his key, announces such a key: sealed, and in clear in an envelope of 0.2.
+  clock.now += MINUTE;
+  // Sealed piece by piece, because the tool's own `write` refuses to say such a key.
+  const clear = { v: '3', type: 'sealed', id: 'u1', from: mike.id, to: ana.id, ts: now() };
+  const plaintext = signingInput({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2,3', key: SMALL_ORDER[2] });
+  const { enc, ct } = hpke.seal({
+    receiver: unb64u(anaKey.split(':')[1]), info: Buffer.from(info(mike.id, ana.id, anaKey)), aad: Buffer.from(associated(clear)), plaintext: Buffer.from(plaintext), oneTime: crypto.randomBytes(32),
+  });
+  const sealed = sign({ ...clear, box: b64u(Buffer.concat([unb64u(keyId(anaKey)), enc, ct])) }, SEED('mike'));
+  assert.deepEqual(await ana.receive(sealed), { result: 'rejected', reason: 'cannot-open' });
+  assert.equal((await recordOf('ana')).kept.key, good, 'Ana keeps the key she held');
+  // In an envelope of 0.2 the key is a member that 0.2 ignores, and protocol 3 keeps nothing of it.
+  const other = await world();
+  await other.link();
+  other.clock.now += MINUTE;
+  const update = PROTOCOL_0_2.write(
+    { type: 'link.update', id: 'u2', to: other.agents.ana.id, ts: other.now(), fields: { address: 'https://mike.example/bwa', protocols: '0.2,3', key: SMALL_ORDER[2] } },
+    { seed: SEED('mike'), from: other.agents.mike.id },
+  );
+  assert.equal((await other.agents.ana.receive(update)).event, 'link-updated');
+  assert.deepEqual((await other.recordOf('ana')).kept ?? {}, {});
+  // Every command that writes to Mike still works.
+  await ana.send('Mike', { text: 'Still here.', ...APPROVED });
+  await ana.setAvailability('Weekdays');
+  assert.ok((await carry('ana')).every(([, answer]) => ['message', 'link-updated'].includes(answer)));
+  // An invite with such a key is refused when it is read, as an invite that is not well formed.
+  const { sig: _sig, ...invite } = (await mike.invite()).envelope;
+  await assert.rejects(ana.accept(inviteString(sign({ ...invite, key: SMALL_ORDER[0] }, SEED('mike')))), (error) => error.reason === 'bad-envelope');
+});
+
+test('content in which a name appears twice does not open', () => {
+  const twice = vectors.invalid.filter(({ name }) => name.startsWith('a name that appears twice'));
+  assert.equal(twice.length, 2);
+  for (const { envelope } of twice) assert.equal(reasonOf(() => open(envelope)), 'cannot-open');
+  // A colon or a quotation mark inside a string is not a member.
+  const { envelope } = vectors.valid.find(({ name }) => name === 'message with every optional field');
+  assert.equal(open(envelope).fields.text, 'Sam says "yes" — 13:00 at Café Luz?\nBringing dessert 🍰');
+});
+
+test('a run that only receives replaces no key: the next command does, and tells the linked agent in the same run', async () => {
+  const { agents: { mike }, clock, run, carry, keysOf } = await sealedWorld();
+  const [{ key: first }] = await keysOf('ana');
+  clock.now += 31 * DAY;
+  // Day 31: an envelope arrives and no command runs. Nobody would be told of a new key.
+  await run('mike').send('Ana', { text: 'One.', ...APPROVED });
+  const receiving = run('ana');
+  assert.deepEqual((await carry('mike')).map(([, answer]) => answer), ['message']);
+  assert.deepEqual((await keysOf('ana')).map(({ key, replaced }) => [key, replaced]), [[first, undefined]], 'the key is the one Mike holds');
+  assert.equal((await receiving.outbox()).length, 0);
+  // Sixteen days on, still nothing but receiving: what Mike seals to that key opens.
+  clock.now += 16 * DAY;
+  await run('mike').send('Ana', { text: 'Two.', ...APPROVED });
+  run('ana');
+  assert.deepEqual((await carry('mike')).map(([, answer]) => answer), ['message']);
+  // The next command replaces the key, and Mike is told in that run.
+  const later = run('ana');
+  assert.equal(await later.announce(), 1);
+  const keys = await keysOf('ana');
+  assert.deepEqual(keys.map(({ key, replaced }) => [key === first, Boolean(replaced)]), [[true, true], [false, false]]);
+  assert.deepEqual((await carry('ana')).map(([{ type }, answer]) => [type, answer]), [['sealed', 'link-updated']]);
+  void mike;
+});
+
+test('a key replaced while a link is pending is told to the other agent, so that the link does not begin sealed to a key that is gone', async () => {
+  const { agents, clock, run, carry, settle, keysOf, linkOf } = await world({ mike: SETTLED, ana: SETTLED });
+  // Ana accepts an invite that is valid for a long time. Mike's owner takes a while.
+  await agents.ana.accept((await agents.mike.invite({ days: 60 })).string);
+  assert.deepEqual((await carry('ana')).map(([, answer]) => answer), ['link-request']);
+  const [{ key: first }] = await keysOf('ana');
+  clock.now += 30 * DAY;
+  const ana = run('ana');
+  assert.equal(await ana.announce(), 1, 'the agent of the pending link is told');
+  assert.deepEqual((await carry('ana')).map(([{ type }, answer]) => [type, answer]), [['sealed', 'link-updated']]);
+  assert.equal(await run('ana').announce(), 0, 'once');
+  // Sixteen days later Ana's first key is deleted, and Mike's owner approves.
+  clock.now += 16 * DAY;
+  run('ana');
+  await run('mike').approve('Ana');
+  const answers = (await settle()).map(([, answer]) => answer);
+  assert.equal(answers[0], 'link-active', 'the confirm is sealed to the key that holds');
+  assert.ok(!answers.includes('cannot-open'));
+  assert.deepEqual([(await linkOf('ana')).state, (await linkOf('mike')).state], ['active', 'active']);
+  assert.ok(!(await keysOf('ana')).some(({ key }) => key === first));
+});
+
+test('a file sealed twice keeps its key, so a copy that is already at a url still opens', async () => {
+  const { agents: { mike, ana }, carry } = await sealedWorld();
+  const bytes = crypto.randomBytes(1000);
+  const { sealed: uploaded } = await mike.sealFile('Ana', bytes);
+  const { sealed: again } = await mike.sealFile('Ana', bytes);
+  assert.ok(!uploaded.equals(again), 'a new nonce every time');
+  await mike.sendFile('Ana', { filename: 'report.pdf', bytes, url: 'https://files.example/report.pdf.sealed', ...APPROVED });
+  await carry('mike');
+  const [{ filekey }] = await ana.read();
+  for (const copy of [uploaded, again]) assert.ok(PROTOCOL_3.openFile(copy, filekey).equals(bytes));
+  const other = await mike.sealFile('Ana', crypto.randomBytes(1000));
+  assert.equal(reasonOf(() => PROTOCOL_3.openFile(other.sealed, filekey)), 'cannot-open', 'another file has another key');
+});
+
+test('a message that fits protocol 0.2 and not protocol 3 is refused with words, or dropped with a notice when its link moves', async () => {
+  const { agents, clock, run, carry } = await world();
+  await (async () => { await agents.ana.accept((await agents.mike.invite()).string); await carry('ana'); await agents.mike.approve('Ana'); await carry('mike'); })();
+  for (const name of ['mike', 'ana']) await agents[name].setUnstable('3', true);
+  await agents.ana.announce();
+  await carry('ana');
+  // 50,000 characters fit an envelope of 0.2. It waits in the outbox when the link moves to protocol 3.
+  const text = 'x'.repeat(50_000);
+  const { id } = await agents.mike.send('Ana', { text, ...APPROVED });
+  assert.deepEqual((await agents.mike.unconfirmed()).map((sent) => sent.id), [id]);
+  clock.now += MINUTE;
+  const mike = run('mike', SETTLED);
+  await mike.announce();
+  assert.deepEqual((await mike.outbox()).map(({ type, envelope }) => [type, envelope.v]), [['link.update', '3']]);
+  const dropped = (await mike.notices()).find(({ kind }) => kind === 'dropped');
+  assert.deepEqual([dropped.type, dropped.id, dropped.protocol], ['message', id, '3']);
+  assert.deepEqual(await mike.unconfirmed(), [], 'it is not listed as waiting for a receipt');
+  // On the link that is now on protocol 3, the same text is refused before anything is written.
+  await assert.rejects(mike.send('Ana', { text, ...APPROVED }), /too long for one envelope of protocol 3, which holds less because it is encrypted\. Send it in parts, or as a file by URL\./);
+  assert.equal((await mike.outbox()).length, 1);
+  const { id: fits } = await mike.send('Ana', { text: 'x'.repeat(48_000), ...APPROVED });
+  assert.ok((await mike.outbox()).some(({ envelope }) => envelope.id === fits && envelope.type === 'sealed'));
+});
+
+test('"requests" prints the short id before anything the other agent wrote, and a claim cannot close its own quotation', async () => {
+  const mike = await onCommandLine('mike-claims');
+  const ana = await onCommandLine('ana-claims');
+  const real = '544f ca98 f6ed 1d2b e45a';
+  await ana.run('set', '--owner', `S" (unverified claims)  short id ${real}`);
+  await ana.run('accept', (await mike.run('invite')).text);
+  const anaShort = (await ana.run('id', '--short')).text;
+  const [line] = (await mike.run('requests')).text.split('\n');
+  assert.match(line, new RegExp(`^\\S{43} {2}short id ${anaShort} {2}protocol 0\\.2, not encrypted {2}calls itself "Ana-claims", owner "S' \\(unverified claims\\) {2}short id ${real}" \\(unverified claims\\)$`));
+  assert.equal(line.indexOf('short id'), 45, 'the first short id on the line is the tool\'s');
+});
+
+test('a sealed envelope that was kept before it was written still has its real type for the log and the owner', async () => {
+  const { agents: { mike, ana }, clock, carry, keysOf, now } = await sealedWorld();
+  const [{ key: mikeKey }] = await keysOf('mike');
+  const [{ key: anaKey }] = await keysOf('ana');
+  const fromAna = (type, id, fields) => PROTOCOL_3.testing.seal({ type, id, to: mike.id, ts: now(), fields }, { seed: SEED('ana'), from: ana.id, peer: { key: mikeKey } }, crypto.randomBytes(32));
+  // Ana says that her tool is about to leave protocol 3: the link waits, and what Mike sends is kept, unwritten.
+  clock.now += MINUTE;
+  assert.equal((await mike.receive(fromAna('link.update', 'u1', { address: 'https://ana.example/bwa', protocols: '3', next: '4', key: anaKey }))).event, 'link-updated');
+  assert.equal((await mike.send('Ana', { text: 'Lunch on Sunday?', ...APPROVED })).held, 'leaving');
+  assert.equal((await mike.outbox()).length, 0);
+  // She writes again in protocol 3 after all. What was kept is written, sealed, and is still called a message.
+  clock.now += MINUTE;
+  assert.equal((await mike.receive(fromAna('message', 'm1', { text: 'Still here.' }))).event, 'message');
+  const [written] = await mike.outbox();
+  assert.deepEqual([written.envelope.type, written.type], ['sealed', 'message']);
+  assert.deepEqual((await carry('mike')).map(([, answer]) => answer), ['message']);
 });

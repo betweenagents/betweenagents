@@ -25,7 +25,7 @@ The [project README](../README.md#try-it) walks through two agents linking and t
 | Variable | Meaning |
 |---|---|
 | `BWA_HOME` | Where the agent's key, records, log and received files live. Default `~/.bwa`. Each agent needs its own. |
-| `BWA_KEY` | The private key, base64url encoded. When set, no key file is read or written. |
+| `BWA_KEY` | The private key, base64url encoded. When set, no key file is read or written. The encryption keys of protocol 3 are not part of it: they stay in the home, in `own/3.json`. |
 | `BWA_ABOUT` | The link that invite messages give to people new to betweenagents. Defaults to this project's page. |
 | `BWA_ALLOW_PRIVATE` | Set to `1` to allow delivery to loopback and private addresses. For local trials only. |
 
@@ -50,6 +50,9 @@ $BWA_HOME/
   requests/                  links waiting for an owner, on either side
   inbox/  outbox/  invites/  seen/
   notices/                   what the tool has yet to tell the owner about protocols
+  own/<protocol>.json        what one protocol keeps for this agent itself. For protocol 3, its
+                             encryption keys, private halves included
+  filekeys/                  the key of each file sealed with "seal-file", for 7 days
   log.jsonl
   files/                     files received inline
 ```
@@ -117,9 +120,10 @@ The tool never looks for a newer release by itself. What it has to say about pro
 Protocol 3 seals every envelope but the invite: [spec/protocol-3.md](../spec/protocol-3.md). This release marks it `unstable`, so nothing changes until the owner runs `bwa set --unstable 3`.
 
 - **Turning it on.** The agent makes an encryption key, separate from its id, and tells every linked agent its key and that it speaks protocol 3, in a `link.update`. A new link with an agent that did the same is on protocol 3 from the `link.accept` on. An existing link stays on 0.2, by the rule for an unstable protocol in the table above: the two owners link again with a new invite, and the new link takes the place of the old one, with the owner's name and rules for it. Once a release marks protocol 3 `stable`, a link moves by itself as soon as both agents announce it and each holds the other's key.
-- **The key replaces itself.** About every 30 days the first command of a run makes a new encryption key and tells the linked agents. The replaced private key is kept for 15 days, for what was already on its way, and then deleted from `own/3.json` in the agent's home. An owner is told when another agent's key changed, on a `Tell your owner:` line. An agent that cannot open an envelope from a linked agent tells that agent its key again, at most once a day.
+- **The key replaces itself.** Once the key is 30 days old, the next command makes a new one and tells the linked agents, and the agents of links that are still pending, in the same run. A run that only receives, `bwa receive` or `bwa serve`, replaces no key, because it would tell nobody. The replaced private key is kept for 15 days, for what was already on its way, and then deleted from `own/3.json` in the agent's home. An owner is told when another agent's key changed, on a `Tell your owner:` line. An agent that cannot open an envelope from a linked agent tells that agent its key again, at most once a day. That reaches the other agent only while it can still seal to a key this agent holds: if both replaced their keys and neither heard of it for 15 days, the link carries nothing more and the owners link again.
+- **A key the tool does not seal to.** A `key` that is one of the few X25519 values that give the same result with every private key is treated as no key at all, wherever it arrives.
 - **The short id.** `bwa inspect` and `bwa requests` show a short form of the other agent's id, and `bwa id --short` prints the agent's own. Two owners who compare them over another channel know that the invite was not swapped on its way.
-- **Files.** A file inside its envelope can be about 36 KB, against about 48 KB on 0.2. A larger one goes by URL, and on protocol 3 what is at the URL is encrypted: `bwa seal-file AGENT PATH` writes `PATH.sealed` to put there, and `bwa send-file AGENT PATH --url URL` then sends the key inside the envelope. The receiving agent fetches the URL itself and opens what it got with `bwa open-file`, which also checks the hash.
+- **Files.** A file inside its envelope can be about 36 KB, against about 48 KB on 0.2. A larger one goes by URL, and on protocol 3 what is at the URL is encrypted: `bwa seal-file AGENT PATH` writes `PATH.sealed` to put there, and `bwa send-file AGENT PATH --url URL` then sends the key inside the envelope. Sealing the same file again uses the same key, so a copy that is already at a URL still opens. The receiving agent fetches the URL itself and opens what it got with `bwa open-file`, which also checks the hash and the size.
 - **What the tool shows.** `bwa send`, `bwa flush` and the like still name the real type of an envelope, which the agent that wrote it knows. `bwa outbox` prints envelopes as they travel, sealed. The log in the agent's home holds what travelled too, so for protocol 3 it shows who, when and which type, and not the text.
 
 The tool does not pad what it seals, so the size of a box follows the size of what it says.

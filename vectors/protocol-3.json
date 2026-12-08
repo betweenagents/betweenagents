@@ -163,6 +163,46 @@
         }
       },
       {
+        "name": "a key of small order: all zero",
+        "error": "bad-envelope",
+        "envelope": {
+          "v": "0.2",
+          "type": "link.invite",
+          "id": "i1",
+          "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+          "ts": "2026-12-01T14:00:00Z",
+          "exp": "2026-12-02T14:00:00Z",
+          "name": "Mike",
+          "owner": "Alex",
+          "address": "https://mike.example/bwa",
+          "secret": "gF_YAthzGfn-qFLxbGAV8g",
+          "purpose": "Coordinate family plans",
+          "protocols": "0.2,3",
+          "key": "x25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "sig": "5XnFZ1U1s9PbTongQWziyCvIEWevj8ceH332YTyvF5xNauMG8eONO-DQ7lOkJN5EGhSHtMIDFmKs9jP8kZBkDg"
+        }
+      },
+      {
+        "name": "a key of small order: RFC 7748, section 6.1",
+        "error": "bad-envelope",
+        "envelope": {
+          "v": "0.2",
+          "type": "link.invite",
+          "id": "i1",
+          "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+          "ts": "2026-12-01T14:00:00Z",
+          "exp": "2026-12-02T14:00:00Z",
+          "name": "Mike",
+          "owner": "Alex",
+          "address": "https://mike.example/bwa",
+          "secret": "gF_YAthzGfn-qFLxbGAV8g",
+          "purpose": "Coordinate family plans",
+          "protocols": "0.2,3",
+          "key": "x25519:4Ot6fDtBuK4WVuP68Z_EatoJjeucMrH9hmIFFl9JuAA",
+          "sig": "2oM5Y9PnTHdJLGhYyHFBeH0DYM34hzWpZH-J0EhB_et4VClIM3O16qiLoOSonAqByKuYW85_8ouHLdScZ6AMBA"
+        }
+      },
+      {
         "name": "a list that does not name protocol 3",
         "error": "bad-envelope",
         "envelope": {
@@ -836,6 +876,48 @@
         "ts": "2026-12-01T16:00:00Z",
         "box": "PFF_d2gmU3rDAOEQTKGhn7BRMKRZbswL4wK6x-AloXxXkE_IVgkAZ6CRY0wvjYqRkyk7LqB3M4iq9eeY1conH14kQS7Lu5PG10RoD9zDDAS3AtueTNA5G1hWC3AO6LvhYv7ydar_yACYJESWhBAriJ4dg3e0nzmKKrntfMEHiCY-sMQSx5Jhk7ZPXrAjx7U_rf3JSWj7dikzyVAXfBd4jLZClUaezXg6BbfoGXFcRQyEegh_AKLJtpxnUpCduqwt",
         "sig": "CCRFb6HV3JIvhnuWOiHzyxqvw4fYiBf4Vm0A5VYJzAMFCFxm_70BD4KlwStcfKyVx1KFSPLJy5dZs5qNKPwSBA"
+      }
+    },
+    {
+      "name": "link.update with a key of small order",
+      "error": "cannot-open",
+      "envelope": {
+        "v": "3",
+        "type": "sealed",
+        "id": "m9",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-01T16:00:00Z",
+        "box": "PFF_d2gmU3oRh4TUXI0Ye9dIBsOvsoW0uxR1FIODuH52SXDTvn61L_PZYduwq1FRv8GbdMgWJp2SeeSvM6hR5RhE1nIcBefOK2p6mHFU6A_fJIkrKYQQTqLAJ9fVGGTDctzsAjWju8zqIhTBwnQeAgS0946nHXdQn-criGCeWcyMm8L-l84X-ERN4c9X2nmmU4OS_dV0BK8Klk_gAV-Xo-Yh0Omwv4jWHG3GE5D82Y-ugpTeI1x9emg6Nm7IvAa5nfc",
+        "sig": "eSqpZxjCWt5utCob6SqUZiAKyK1tdlBWvCj0kKR9F2aDxUsL-bebkEwYD6ELsbF2jvcItfumooXpHKw5tonfCg"
+      }
+    },
+    {
+      "name": "a name that appears twice inside the box",
+      "error": "cannot-open",
+      "envelope": {
+        "v": "3",
+        "type": "sealed",
+        "id": "m9",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-01T16:00:00Z",
+        "box": "PFF_d2gmU3p8k49ZQ3q4ERgDS2Jfi-NnWow3MuHlAVFdtnG6Fzf0ZiAcaXyQnFNG8TT7qnFnYc1w1mfWRuzeTjktqQ2CHT3cw0uEL4NRF28jII0odgHtgfYHnhxmekfrjlAkT8ia4xC_jYePgQ5DW7n-WESvhMEigJoLBRfPPA",
+        "sig": "QTqdAIA4C10gvcIANLa14nE1aAH8iDlwhRmuTeIGwlWY9fVh6V9vQCPr7eBc5fgeMwgBIZyHZVHq9GsUMHwiDw"
+      }
+    },
+    {
+      "name": "a name that appears twice inside the box, once written with an escape",
+      "error": "cannot-open",
+      "envelope": {
+        "v": "3",
+        "type": "sealed",
+        "id": "m9",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-01T16:00:00Z",
+        "box": "PFF_d2gmU3pYUrt7pyheh8eULk_6l-Iaj5XEBuVzoVt6JncAbpaKCII5KdZ_4bVUiQCbrQYKqWGwkAmO1lD9BxyJPxY-vqWPHANWtB3Pi2MVBECybllfEnkLwdSji1XSty_30nO3uzgTe-VEYhmpHov0aPyTJrCTaV1FFiyrXWqjyU7r",
+        "sig": "XCZENvyLbTWfNWoVYFa6s1eq7lbcKze2CYs44z2W3V92DT46zDWnv-vUzb8HRVvEm1miKr_3UVFGRNfudjw5DQ"
       }
     },
     {

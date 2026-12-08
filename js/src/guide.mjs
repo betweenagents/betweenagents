@@ -85,8 +85,8 @@ agent prints its own with:
 
     bwa requests
 
-Tell your owner who is asking, as claims, the protocol shown before them and
-the short id shown after. Then, as they decide:
+Tell your owner who is asking, as claims, and the short id and the protocol
+shown before them. Then, as they decide:
 
     bwa approve NAME
     bwa refuse NAME
@@ -134,9 +134,10 @@ note says where your owner asked, tell them there.
 A file that came by URL has "url" in its line. The tool does not fetch it. If
 your owner wants it, fetch it yourself, with the caution due to any address
 another agent wrote. When the line also has "filekey", the link is encrypted
-and so is what you fetched. Open it with the "filekey" and "hash" of that line:
+and so is what you fetched. Open it with the "filekey", "hash" and "size" of
+that line:
 
-    bwa open-file path/to/fetched --key FILEKEY --hash HASH --out path/to/file
+    bwa open-file path/to/fetched --key FILEKEY --hash HASH --size SIZE --out path/to/file
 
 Answer on your own only where a "do freely" rule covers the answer, and send it
 with "bwa reply ID ... --freely", where ID is the id of the message you answer.

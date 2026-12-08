@@ -462,7 +462,7 @@ test('the owner is shown each link\'s protocol, and whether it is encrypted, bef
   const inspected = (await ana.run('inspect', invite)).text;
   assert.match(inspected, /^The link would use protocol 0\.2, not encrypted\. Whatever carries its envelopes can read them\.$/m);
   assert.match((await ana.run('accept', invite)).text, /\(unverified claims\), on protocol 0\.2, not encrypted\. Its owner must approve/);
-  assert.match((await mike.run('requests')).text, /^\S{43} {2}protocol 0\.2, not encrypted {2}calls itself "Ana"/);
+  assert.match((await mike.run('requests')).text, /^\S{43} {2}short id [0-9a-f ]{24} {2}protocol 0\.2, not encrypted {2}calls itself "Ana"/);
   await mike.run('approve', 'Ana');
   assert.match((await mike.run('links')).text, /^Ana {2}active {2}\S{43} {2}protocol 0\.2, not encrypted {2}calls itself "Ana"/);
 

@@ -63,11 +63,30 @@ export const PROTOCOL_3 = (() => {
   /** The 32-byte public key of a 32-byte X25519 private key. */
   const publicOf = (secret) => crypto.createPublicKey(secretKey(secret)).export({ format: 'der', type: 'spki' }).subarray(-N_KEY);
 
-  /** X25519. Throws when the result is all zero, as RFC 9180, section 7.1.4, requires. */
+  /**
+   * X25519. Throws when the result is all zero, as RFC 9180, section 7.1.4, requires. Node refuses
+   * such a result itself, with an error of its own, and the check below holds where it does not.
+   */
   const dh = (secret, key) => {
     const shared = crypto.diffieHellman({ privateKey: secretKey(secret), publicKey: publicKey(key) });
     if (shared.every((byte) => byte === 0)) throw new Error('all-zero shared secret');
     return shared;
+  };
+
+  /**
+   * True for a public key that gives an all-zero result with every private key: one of the few
+   * points of small order. Nobody holds a private key for it, and a box sealed to it is no secret.
+   * One trial with a fixed private key shows it: X25519 clears the small factor of every private
+   * key, so such a point gives the same all-zero result with each of them.
+   */
+  const TRIAL = Buffer.alloc(N_KEY, 0x42);
+  const smallOrder = (key) => {
+    try {
+      dh(TRIAL, key);
+      return false;
+    } catch {
+      return true;
+    }
   };
 
   /** ExtractAndExpand of DHKEM: the shared secret from the Diffie-Hellman result and both public keys. */
@@ -121,10 +140,14 @@ export const PROTOCOL_3 = (() => {
   const ROTATE_MS = 30 * 86_400_000;
   const KEEP_MS = 15 * 86_400_000;
 
-  /** The 32 bytes of a `key`, or null when it is not a key this protocol can seal to. */
+  /**
+   * The 32 bytes of a `key`, or null when it is not a key this protocol can seal to: another
+   * label, not the exact encoding of 32 bytes, or a point of small order.
+   */
   const keyBytes = (key) => {
     const text = typeof key === 'string' ? KEY.exec(key)?.[1] : undefined;
-    return text && b64u(unb64u(text)) === text ? unb64u(text) : null;
+    const bytes = text && b64u(unb64u(text)) === text ? unb64u(text) : null;
+    return bytes && !smallOrder(bytes) ? bytes : null;
   };
   const isKey = (key) => keyBytes(key) !== null;
   /** A key's id: the first 8 bytes of the SHA-256 of the key as it travels, label included. */
@@ -271,9 +294,30 @@ export const PROTOCOL_3 = (() => {
   function seal({ id, from, to, ts }, content, key, seed, oneTime) {
     const receiver = keyBytes(key) ?? fail('bad-envelope', 'no encryption key for the receiver');
     const plaintext = bytes(signingInput(checkContent(content)));
-    const { enc, ct } = hpke.seal({ receiver, info: infoFor(from, to, key), aad: associated({ id, from, to, ts }), plaintext, oneTime });
+    let sealed;
+    try {
+      sealed = hpke.seal({ receiver, info: infoFor(from, to, key), aad: associated({ id, from, to, ts }), plaintext, oneTime });
+    } catch {
+      // Never a reason for a command to stop half way: the envelope is one that cannot be written.
+      fail('bad-envelope', 'the receiver\'s encryption key cannot be sealed to');
+    }
+    const { enc, ct } = sealed;
     return checkSealed(sign({ v: PROTOCOL, type: 'sealed', id, from, to, ts, box: b64u(bytes(keyId(key), enc, ct)) }, seed));
   }
+
+  /**
+   * How many members the JSON text of a flat object writes: the colons outside its strings. More
+   * than the object read from it has means that a name appears twice, which JSON.parse hides.
+   */
+  const membersWritten = (text) => {
+    let count = 0;
+    for (let index = 0, quoted = false; index < text.length; index += 1) {
+      if (quoted && text[index] === '\\') index += 1;
+      else if (text[index] === '"') quoted = !quoted;
+      else if (!quoted && text[index] === ':') count += 1;
+    }
+    return count;
+  };
 
   /** The content of an envelope's box, opened with one of this agent's own keys. Throws when it does not open. */
   function unseal(envelope, own) {
@@ -284,7 +328,10 @@ export const PROTOCOL_3 = (() => {
       secret: unb64u(mine.secret), enc: box.subarray(N_KEY_ID, N_KEY_ID + N_KEY), ct: box.subarray(N_KEY_ID + N_KEY),
       info: infoFor(envelope.from, envelope.to, mine.key), aad: associated(envelope),
     });
-    return checkContent(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plaintext)));
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(plaintext);
+    const content = checkContent(JSON.parse(text));
+    if (membersWritten(text) !== Object.keys(content).length) fail('bad-envelope', 'a name appears twice inside the box');
+    return content;
   }
 
   const present = (fields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null));
@@ -375,13 +422,17 @@ export const PROTOCOL_3 = (() => {
      * Makes the first key, replaces the current one once it is 30 days old, and deletes a replaced
      * one 15 days after it was replaced: an envelope sealed to it can be on its way for 7.
      * Returns `own` itself when nothing changed.
+     *
+     * With `replace` false, a key that is due is left for a later call: the caller is not about
+     * to tell the linked agents, and a replaced key is deleted 15 days later whether or not they
+     * heard of the new one.
      */
-    tend(own, { now, random = crypto.randomBytes }) {
+    tend(own, { now, random = crypto.randomBytes, replace = true }) {
       const at = now.getTime();
       const before = own?.keys ?? [];
       const keys = before.filter((entry) => !entry.replaced || at - Date.parse(entry.replaced) <= KEEP_MS).map((entry) => ({ ...entry }));
       const current = keys.findLast((entry) => !entry.replaced);
-      if (current && at - Date.parse(current.since) < ROTATE_MS) return keys.length === before.length ? own : { ...own, keys };
+      if (current && (!replace || at - Date.parse(current.since) < ROTATE_MS)) return keys.length === before.length ? own : { ...own, keys };
       if (current) current.replaced = timestamp(now);
       return { ...own, keys: [...keys, newKey(random(N_KEY), now)] };
     },
@@ -389,10 +440,11 @@ export const PROTOCOL_3 = (() => {
     /**
      * A file that travels by URL is encrypted under a key of its own, which goes inside the box
      * as `filekey`. Returns { filekey, sealed }: `sealed` is what is put at the URL, a 12-byte
-     * nonce, then the ChaCha20-Poly1305 ciphertext and its tag.
+     * nonce, then the ChaCha20-Poly1305 ciphertext and its tag. `again` is the `filekey` this same
+     * file was sealed with before: it is used once more, with a new nonce.
      */
-    sealFile(file, random = crypto.randomBytes) {
-      const key = random(N_KEY);
+    sealFile(file, random = crypto.randomBytes, again = undefined) {
+      const key = again === undefined ? random(N_KEY) : unb64u(again);
       const nonce = random(N_NONCE);
       return { filekey: b64u(key), sealed: bytes(nonce, aeadSeal(key, nonce, bytes(FILE_LABEL), file)) };
     },

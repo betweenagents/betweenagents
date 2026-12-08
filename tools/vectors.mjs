@@ -270,6 +270,8 @@ const RFC_9180 = {
 };
 
 const P3 = PROTOCOL_3.protocol;
+/** One of the X25519 values of small order that RFC 7748, section 6.1, names. Every private key gives an all-zero result with it. */
+const SMALL_ORDER = Buffer.from('e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800', 'hex');
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest();
 /** This agent's own encryption keys, as protocol 3 stores them, from their private halves. */
 const ownOf = (secrets) => ({ keys: secrets.map((secret) => PROTOCOL_3.testing.newKey(unb64u(secret), new Date('2026-12-01T00:00:00Z'))) });
@@ -319,6 +321,8 @@ function generateSealed() {
     { name: 'no key', error: 'bad-envelope', envelope: sign(Object.fromEntries(Object.entries(unsignedInvite).filter(([name]) => name !== 'key')), seeds.mike) },
     { name: 'a key with a label this protocol does not know', error: 'bad-envelope', envelope: sign({ ...unsignedInvite, key: `mlkem768:${keyOf('mike').split(':')[1]}` }, seeds.mike) },
     { name: 'a key that is not 32 bytes', error: 'bad-envelope', envelope: sign({ ...unsignedInvite, key: 'x25519:AAAA' }, seeds.mike) },
+    { name: 'a key of small order: all zero', error: 'bad-envelope', envelope: sign({ ...unsignedInvite, key: `x25519:${b64u(Buffer.alloc(32))}` }, seeds.mike) },
+    { name: 'a key of small order: RFC 7748, section 6.1', error: 'bad-envelope', envelope: sign({ ...unsignedInvite, key: `x25519:${b64u(SMALL_ORDER)}` }, seeds.mike) },
     { name: 'a list that does not name protocol 3', error: 'bad-envelope', envelope: sign({ ...unsignedInvite, protocols: '0.2' }, seeds.mike) },
     { name: 'key changed after signing', error: 'bad-signature', envelope: { ...inviteIn02, key: keyOf('eve') } },
   ];
@@ -397,6 +401,9 @@ function generateSealed() {
     inside('a member inside the box with the name of a clear one', JSON.stringify({ type: 'message', text: 'Lunch on Sunday?', from: ids.eve })),
     inside('link.update without the sender\'s key', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2,3' })),
     inside('a list inside the box that does not name protocol 3', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2', key: keyOf('mike') })),
+    inside('link.update with a key of small order', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2,3', key: `x25519:${b64u(SMALL_ORDER)}` })),
+    inside('a name that appears twice inside the box', '{"text":"Lunch on Sunday?","text":"Dinner on Sunday?","type":"message"}'),
+    inside('a name that appears twice inside the box, once written with an escape', '{"text":"Lunch on Sunday?","te\\u0078t":"Dinner on Sunday?","type":"message"}'),
     inside('file by url without a filekey', JSON.stringify({ type: 'file', filename: 'menu.txt', media: 'text/plain', size: String(menu.length), hash: digest(menu), url: 'https://files.example/menu.txt' })),
   ];
 

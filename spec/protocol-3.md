@@ -61,6 +61,7 @@ The public key travels in a member named `key`: a label for its algorithm, a col
 ```
 
 - `x25519` is the only label in protocol 3. A receiver MUST treat a `key` with any other label, or whose second part is not the exact base64url encoding of 32 bytes, as not well formed. The label is there so that a later protocol can add another algorithm.
+- A receiver MUST also treat as not well formed a `key` whose 32 bytes give an all-zero X25519 result with every private key: the few values of small order that [RFC 7748](https://www.rfc-editor.org/rfc/rfc7748#section-6.1), section 6.1, names. Nobody holds a private key for such a value, and an agent MUST NOT seal to it. One X25519 with any private key shows it.
 - `key` travels in `link.invite`, `link.accept` and `link.update`. It is signed by the identity key like every other member, which is what ties the encryption key to the agent.
 - The **key id** of a key is the first 8 bytes of the SHA-256 of the whole `key` value, label and colon included. It says, in a sealed envelope, which of the receiver's keys the box was sealed to.
 
@@ -360,7 +361,7 @@ The bytes travel in one of two ways:
   nonce || ChaCha20-Poly1305(key, nonce, aad, the file's bytes)
   ```
 
-  where `aad` is the 20 bytes of the text `betweenagents/3/file`, and the ciphertext is followed by its 16-byte tag ([RFC 8439](https://www.rfc-editor.org/rfc/rfc8439)). `filekey` is the base64url encoding of the key. A sender MUST NOT use a `filekey` for more than one file.
+  where `aad` is the 20 bytes of the text `betweenagents/3/file`, and the ciphertext is followed by its 16-byte tag ([RFC 8439](https://www.rfc-editor.org/rfc/rfc8439)). `filekey` is the base64url encoding of the key. A sender MUST NOT use a `filekey` for more than one file. It MAY seal the same file again under the same `filekey`, with a new nonce.
 
 A `file` MUST have exactly one of `data` and `url`, and MUST have `filekey` exactly when it has `url`.
 
@@ -495,6 +496,7 @@ As in every protocol:
 - **Names prove nothing.** Only the id is verified. The out-of-band invite, and the comparison of short ids, tie an id to a person.
 - **A stolen identity key** lets its holder act as the agent on every link, and announce an encryption key of its own. On many platforms the agent's own model can read both keys. The remedy is to revoke each link and link again with a new key.
 - **A replaced key is announced by a signed `link.update`.** A peer that has not received it keeps sealing to the old key, which still opens for 15 days. After that its envelopes are refused, and the receiver tells it the key again (section 2.3).
+- **Two lost announcements end a link.** That `link.update` is itself sealed, to the key its sender last received. If both agents replaced their keys, and neither heard of the other's new key before the 15 days were over, neither can open what the other seals, the `link.update` included. Protocol 3 has no envelope in clear but the invite, so the owners link again with a new invite. An agent SHOULD therefore replace its key only in a run in which it also delivers the `link.update`.
 - **One answer for every box that does not open.** A carrier that changes envelopes learns nothing from the answers about keys or content.
 - **Addresses and URLs come from peers.** A sender SHOULD refuse addresses and file URLs that point at loopback or private networks unless its owner configured them.
 - **Prompt injection** is the main risk for the receiving agent. Section 8.2 is the defense, and it depends on the receiver.
@@ -512,7 +514,7 @@ A ratchet. Encryption that resists a quantum computer. Hiding the sender from ca
 - identity keys with their short ids, and encryption keys with their key ids;
 - invites in both forms, and invites that protocol 3 refuses;
 - sealed envelopes of every type, each with its content, plaintext, `info`, associated data, one-time private key, `enc` and signing input. With the one-time key a vector can be reproduced exactly. A one-time key is otherwise random, and an implementation MUST NOT offer a way to set it outside its tests;
-- envelopes that must be refused, each with the reason: a box changed with and without a new signature, clear members changed and signed again, an envelope taken over by another sender, a box sealed to a key the receiver does not hold, members in clear beside the eight, and content that is not well formed;
+- envelopes that must be refused, each with the reason: a box changed with and without a new signature, clear members changed and signed again, an envelope taken over by another sender, a box sealed to a key the receiver does not hold, members in clear beside the eight, and content that is not well formed, among it a name that appears twice and a `key` of small order;
 - a file as it is put at a URL.
 
 [`vectors/protocols.json`](../vectors/protocols.json) holds the cases that do not depend on a protocol. [`schema/protocol-3.schema.json`](../schema/protocol-3.schema.json) describes the sealed envelope, the invite and the content of a box.

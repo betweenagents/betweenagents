@@ -476,7 +476,7 @@
       ]
     },
     "key": {
-      "description": "An encryption key as it travels: a label for its algorithm, a colon, and base64url of the 32-byte X25519 public key.",
+      "description": "An encryption key as it travels: a label for its algorithm, a colon, and base64url of the 32-byte X25519 public key. A schema cannot say the rest: a value of small order, which gives an all-zero X25519 result with every private key, is not well formed either (spec section 2.2).",
       "type": "string",
       "pattern": "^x25519:[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
     },
