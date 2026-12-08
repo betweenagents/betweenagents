@@ -2,3 +2,5 @@
 # change their line endings.
 dist/bwa.mjs text eol=lf
 adapters/** text eol=lf
+# Read line by line, by tools/release.mjs and its tests.
+CHANGELOG.md text eol=lf
