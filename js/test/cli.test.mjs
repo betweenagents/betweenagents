@@ -704,11 +704,19 @@ test('the owner is shown each link\'s protocol, and whether it is encrypted, bef
 
   assert.equal((await mike.run('protocols')).text, [
     '0.2  stable  not encrypted  announced',
-    '3  unstable  encrypted  not announced: turn it on with "set --unstable 3"',
-    'unstable: used only if the owner turns it on. phase-out: a coming release can remove it.',
+    '3  unstable  encrypted  not announced: listed under "set --protocols unstable"',
+    'Protocol policy: stable. unstable: listed only under the policy "unstable". phase-out: a coming release can remove it.',
   ].join('\n'));
+  assert.deepEqual(await mike.run('set', '--protocols', 'newest'), { code: 2, text: 'Error: --protocols takes "stable" or "unstable".' });
+  assert.deepEqual(await mike.run('set', '--protocols', 'stable', '--unstable', '3'), { code: 2, text: 'Error: Give --protocols alone: it replaces --unstable and --no-unstable.' });
+  // The old options still name a protocol this release marks unstable, and are refused as before for any other.
   assert.deepEqual(await mike.run('set', '--unstable', '4'), { code: 2, text: 'Error: This tool does not speak protocol "4". It speaks: 0.2, 3.' });
   assert.match((await mike.run('set', '--no-unstable', '0.2')).text, /^Error: Protocol 0\.2 is not marked unstable in this release\./);
+  assert.match((await mike.run('protocols')).text, /^Protocol policy: stable\./m, 'nothing was saved');
+  assert.equal((await mike.run('set', '--protocols', 'stable')).text, [
+    'Saved.',
+    'Protocol policy: stable. This agent lists only the protocols this release marks stable, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.',
+  ].join('\n'));
 
   // Every handshake envelope says which protocols the agent speaks.
   const sent = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));

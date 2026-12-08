@@ -16,7 +16,7 @@ import {
 } from '../src/envelope.mjs';
 import { MemoryStorage } from '../src/storage.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
-import { Spoken, PROTOCOLS, publishedProtocols, readPublishedProtocols, reasonNow } from '../src/protocols.mjs';
+import { Spoken, PROTOCOLS, policyOf, publishedProtocols, readPublishedProtocols, reasonNow } from '../src/protocols.mjs';
 
 const START = Date.parse('2026-12-01T12:00:00Z');
 const MINUTE = 60_000;
@@ -124,10 +124,12 @@ async function world(releases) {
 
 // --- Names and lists ----------------------------------------------------------
 
-test('a protocol list is one to four names in ascending order', () => {
+test('a protocol list is one to 32 names in ascending order', () => {
+  const names = (count) => ['0.2', ...Array.from({ length: count - 1 }, (_, index) => String(index + 3))].join(',');
   assert.deepEqual(parseProtocols('0.2'), ['0.2']);
   assert.deepEqual(parseProtocols('0.2,3,4,12'), ['0.2', '3', '4', '12']);
-  for (const text of ['', '3,0.2', '3,3', '0.2,3,4,5,6', '0.2, 3', '0.3', '03', '1', '2', '3.0', 'v3', '0.2,', '10000']) {
+  assert.equal(parseProtocols(names(32)).length, 32);
+  for (const text of ['', '3,0.2', '3,3', names(33), '0.2, 3', '0.3', '03', '1', '2', '3.0', 'v3', '0.2,', '10000']) {
     assert.equal(parseProtocols(text), null, JSON.stringify(text));
   }
   assert.equal(parseProtocols(3), null);
@@ -148,16 +150,34 @@ test('without a list, a sender speaks only the protocol it wrote in', () => {
   assert.throws(() => protocolsOf({ v: '0.2', protocols: '0.2,x' }), /bad-envelope/);
 });
 
-test('this release speaks 0.2, stable, and 3, unstable, and announces 3 only once the owner turned it on', () => {
+test('this release speaks 0.2, stable, and 3, unstable, and announces 3 only under the policy "unstable"', () => {
   assert.deepEqual(PROTOCOLS.map(({ wire, mark }) => [wire.protocol, mark, wire.encrypted]), [['0.2', 'stable', false], ['3', 'unstable', true]]);
   assert.deepEqual(new Spoken().announced(), ['0.2']);
-  assert.deepEqual(new Spoken(PROTOCOLS, ['3']).announced(), ['0.2', '3']);
+  assert.deepEqual(new Spoken(PROTOCOLS, 'stable').announced(), ['0.2']);
+  assert.deepEqual(new Spoken(PROTOCOLS, 'unstable').announced(), ['0.2', '3']);
+  assert.throws(() => new Spoken(PROTOCOLS, 'newest'), /stable or unstable/);
 });
 
-test('a release cannot announce more than four protocols or leave one unmarked', () => {
-  const five = ['0.2', '3', '4', '5', '6'].map((name) => ({ wire: boxed(name), mark: 'stable' }));
-  assert.throws(() => new Spoken(five), /at most 4/);
-  assert.doesNotThrow(() => new Spoken([...five.slice(0, 4), { wire: boxed('6'), mark: 'unstable' }]), 'an unstable one that is off is not announced');
+test('an agent set up when unstable protocols were turned on one by one has the policy "unstable" if it turned any on', () => {
+  assert.equal(policyOf({}), 'stable');
+  assert.equal(policyOf({ unstable: [] }), 'stable');
+  assert.equal(policyOf({ unstable: ['3'] }), 'unstable');
+  assert.equal(policyOf({ unstable: ['3'], policy: 'stable' }), 'stable', 'a policy set since counts');
+  assert.equal(policyOf({ policy: 'unstable' }), 'unstable');
+  // An entry this release no longer marks unstable turns nothing on, as before: the owner never chose the protocols marked unstable now.
+  const later = [{ wire: PROTOCOL_0_2, mark: 'stable' }, { wire: V3, mark: 'stable' }, { wire: V4, mark: 'unstable' }];
+  assert.equal(policyOf({ unstable: ['3'] }, later), 'stable');
+  assert.equal(policyOf({ unstable: ['3', '4'] }, later), 'unstable');
+  // The signature of an agent that turned on every unstable protocol is what it was, so it is not told anything anew.
+  assert.equal(new Spoken(PROTOCOLS, 'unstable').signature(), '0.2:stable,3:unstable+');
+  assert.equal(new Spoken(PROTOCOLS, 'stable').signature(), '0.2:stable,3:unstable');
+});
+
+test('a release cannot announce more than 32 protocols or leave one unmarked', () => {
+  const many = ['0.2', ...Array.from({ length: 32 }, (_, index) => String(index + 3))].map((name) => ({ wire: boxed(name), mark: 'stable' }));
+  assert.throws(() => new Spoken(many), /at most 32/);
+  assert.doesNotThrow(() => new Spoken([...many.slice(0, 32), { ...many[32], mark: 'unstable' }]), 'an unstable one is not announced under the policy "stable"');
+  assert.throws(() => new Spoken([...many.slice(0, 32), { ...many[32], mark: 'unstable' }], 'unstable'), /at most 32/);
   assert.throws(() => new Spoken([{ wire: V3, mark: 'lts' }]), /needs a mark/);
   assert.throws(() => new Spoken([{ wire: V3, mark: 'stable' }, { wire: V3, mark: 'stable' }]), /repeated/);
 });
@@ -483,9 +503,10 @@ test('a protocol that needs something of the peer cannot be reached once the com
 
 const TRYING3 = [{ wire: PROTOCOL_0_2, mark: 'stable' }, { wire: OPEN3[0].wire, mark: 'unstable' }];
 
-test('an unstable protocol is spoken, but announced only when the owner turned it on', async () => {
+test('an unstable protocol is spoken, but announced only under the policy "unstable"', async () => {
   const { agents, link, linkOf } = await world({ mike: TRYING3, ana: TRYING3 });
   const mike = agents.mike;
+  assert.equal(await mike.policy(), 'stable');
   assert.deepEqual(await mike.protocols(), [
     { protocol: '0.2', mark: 'stable', encrypted: false, announced: true },
     { protocol: '3', mark: 'unstable', encrypted: true, announced: false },
@@ -494,47 +515,119 @@ test('an unstable protocol is spoken, but announced only when the owner turned i
   await link();
   assert.equal((await linkOf('mike')).protocol, '0.2', 'both speak 3, and neither said so');
 
-  await assert.rejects(mike.setUnstable('4', true), /does not speak protocol "4"\. It speaks: 0\.2, 3\./);
-  await assert.rejects(mike.setUnstable('0.2', true), /not marked unstable/);
-  await mike.setUnstable('3', true);
+  await assert.rejects(mike.setPolicy('newest'), (error) => error instanceof UsageError && /"stable" or "unstable"/.test(error.message));
+  assert.deepEqual(await mike.setPolicy('unstable'), []);
+  assert.equal(await mike.policy(), 'unstable');
   assert.deepEqual((await mike.protocols()).map(({ announced }) => announced), [true, true]);
   assert.equal((await mike.invite()).envelope.protocols, '0.2,3');
-  await mike.setUnstable('3', false);
+  assert.deepEqual(await mike.setPolicy('stable'), []);
   assert.equal((await mike.invite()).envelope.protocols, '0.2');
 });
 
-test('a link does not move to an unstable protocol by itself, but a new link uses it', async () => {
+test('a link moves to an unstable protocol by itself once both agents list it, and both are told', async () => {
   const { agents, link, linkOf, settle, clock, noticesOf } = await world({ mike: TRYING3, ana: TRYING3 });
   await link();
   clock.now += MINUTE;
   for (const name of ['mike', 'ana']) {
-    await agents[name].setUnstable('3', true);
-    assert.equal(await agents[name].announce(), 1, 'linked agents are told');
+    await agents[name].setPolicy('unstable');
+    assert.equal(await agents[name].announce(), 1, 'linked agents are told by the agent itself');
   }
   await settle();
-  for (const name of ['mike', 'ana']) assert.equal((await linkOf(name)).protocol, '0.2', 'both announce 3, and the link stays');
-  assert.deepEqual(await noticesOf('mike'), []);
-
-  await link();
-  for (const name of ['mike', 'ana']) assert.equal((await linkOf(name)).protocol, '3', 'linking again is the owners\' own doing');
+  for (const name of ['mike', 'ana']) assert.equal((await linkOf(name)).protocol, '3', name);
+  assert.deepEqual(await noticesOf('mike'), ['moved']);
+  assert.deepEqual(await noticesOf('ana'), ['moved']);
 });
 
-test('an agent that turned an unstable protocol on follows a peer that moves the link to it', async () => {
+test('an agent set up before with an unstable protocol turned on lists it, and moves its links up', async () => {
+  const { agents, link, linkOf, settle, clock, release } = await world({ mike: TRYING3, ana: TRYING3 });
+  await link();
+  clock.now += MINUTE;
+  // As release 0.5.0 left the record of an owner who ran "bwa set --unstable 3". The next command runs the new tool.
+  for (const name of ['mike', 'ana']) await agents[name].configure({ unstable: ['3'] });
+  for (const name of ['mike', 'ana']) release(name, TRYING3);
+  assert.equal(await agents.mike.policy(), 'unstable');
+  for (const name of ['mike', 'ana']) await agents[name].announce();
+  await settle();
+  for (const name of ['mike', 'ana']) assert.equal((await linkOf(name)).protocol, '3', name);
+});
+
+test('going back to "stable" changes the list for new links, keeps a link on an unstable protocol where it is, and names it', async () => {
+  const { agents, link, linkOf, settle, clock, carry } = await world({ mike: TRYING3, ana: TRYING3, sam: TRYING3 });
+  for (const name of ['mike', 'ana']) await agents[name].setPolicy('unstable');
+  await link('mike', 'ana');
+  await link('mike', 'sam');
+  assert.equal((await agents.mike.links()).find(({ label }) => label === 'Ana').protocol, '3');
+  assert.equal((await agents.mike.links()).find(({ label }) => label === 'Sam').protocol, '0.2');
+  clock.now += MINUTE;
+  const onUnstable = await agents.mike.setPolicy('stable');
+  assert.deepEqual(onUnstable.map(({ label, protocol, mark }) => [label, protocol, mark]), [['Ana', '3', 'unstable']]);
+  assert.equal((await agents.mike.invite()).envelope.protocols, '0.2', 'new links');
+  // Sam heard 0.2,3 before. Ana's link is on 3, so 3 stays in what is told on it: Ana is told nothing anew.
+  assert.equal(await agents.mike.announce(), 1);
+  await carry('mike');
+  await settle();
+  assert.equal((await linkOf('ana')).protocol, '3', 'a link never moves down');
+  assert.deepEqual(await agents.mike.setPolicy('stable'), onUnstable, 'asked again, the same links');
+  await agents.mike.send('Ana', { text: 'still on 3', ...APPROVED });
+  assert.deepEqual((await agents.mike.outbox()).map(({ envelope }) => envelope.v), ['3']);
+});
+
+test('an invite sent under the policy "unstable" keeps its list after going back to "stable", and the approval shows the protocol', async () => {
+  const { agents, carry, clock } = await world({ mike: TRYING3, ana: TRYING3 });
+  for (const name of ['mike', 'ana']) await agents[name].setPolicy('unstable');
+  const { string } = await agents.mike.invite();
+  clock.now += MINUTE;
+  await agents.mike.setPolicy('stable');
+  assert.equal((await agents.mike.invite()).envelope.protocols, '0.2', 'a new invite');
+  await agents.ana.accept(string);
+  await carry('ana');
+  const [request] = await agents.mike.requests();
+  assert.deepEqual([request.protocol, request.encrypted], ['3', true], 'the owner sees it before approving');
+  // Going back to "stable" again names the request too, as one that waits for approval, on either side.
+  assert.deepEqual((await agents.mike.setPolicy('stable')).map(({ label, state, role, protocol }) => [label, state, role, protocol]), [['Ana', 'pending', 'inviter', '3']]);
+  assert.deepEqual((await agents.ana.setPolicy('stable')).map(({ label, state, role, protocol }) => [label, state, role, protocol]), [['Mike', 'pending', 'acceptor', '3']]);
+});
+
+test('an agent that went back to "stable" as its peer moved the link up follows it: an offer made is kept', async () => {
+  const { agents, carry, linkOf, link, clock } = await world({ mike: TRYING3, ana: TRYING3 });
+  await link();
+  clock.now += MINUTE;
+  for (const name of ['mike', 'ana']) {
+    await agents[name].setPolicy('unstable');
+    await agents[name].announce();
+  }
+  // Ana hears that Mike lists 3, and moves the link there. Before Mike reads that, his owner goes back to "stable".
+  await carry('mike');
+  assert.equal((await linkOf('ana')).protocol, '3');
+  clock.now += MINUTE;
+  assert.deepEqual(await agents.mike.setPolicy('stable'), [], 'his link is still on 0.2');
+  await agents.mike.announce();
+  // Mike listed 3 to Ana on this link, so he follows her there rather than refuse her: the link does not stall.
+  const answers = [];
+  for (let round = 0; round < 4; round += 1) answers.push(...(await carry('ana')), ...(await carry('mike')));
+  assert.ok(answers.length && !answers.includes('unsupported-protocol'), JSON.stringify(answers));
+  for (const name of ['mike', 'ana']) assert.equal((await linkOf(name)).protocol, '3', name);
+  assert.deepEqual((await agents.mike.setPolicy('stable')).map(({ label, protocol }) => [label, protocol]), [['Ana', '3']], 'and it is named among the links on an unstable protocol');
+  await agents.mike.send('Ana', { text: 'on 3', ...APPROVED });
+  assert.deepEqual((await agents.mike.outbox()).map(({ envelope }) => envelope.v), ['3']);
+  assert.deepEqual(await carry('mike'), ['message']);
+});
+
+test('an agent under the policy "unstable" follows a peer that moves the link to it', async () => {
   const { agents, link, linkOf, settle, clock, noticesOf } = await world({ mike: TRYING3, ana: OLD_AND_OPEN3 });
   await link();
   assert.equal((await linkOf('ana')).protocol, '0.2');
   clock.now += MINUTE;
-  await agents.mike.setUnstable('3', true);
+  await agents.mike.setPolicy('unstable');
   await agents.mike.announce();
-  assert.equal((await linkOf('mike')).protocol, '0.2', 'not by itself');
   await settle();
-  // For Ana's tool 3 is stable, so Ana moves, and Mike, who announced it, follows.
+  // For Ana's tool 3 is stable, and for Mike's unstable. The marks stay at home: the link moves all the same.
   for (const name of ['mike', 'ana']) assert.equal((await linkOf(name)).protocol, '3', name);
   assert.deepEqual(await noticesOf('mike'), ['moved']);
 
-  // Turned off again, it is no longer announced. The link stays where it is.
+  // Back to "stable", the link stays where it is.
   clock.now += MINUTE;
-  await agents.mike.setUnstable('3', false);
+  await agents.mike.setPolicy('stable');
   await agents.mike.announce();
   await settle();
   assert.equal((await linkOf('mike')).protocol, '3');
@@ -690,12 +783,11 @@ test('on linking again, a confirm is opened with what the pending request kept, 
   assert.deepEqual(seen.map(({ peer, pending }) => [peer?.key, pending?.key])[0], [key, key], 'both are handed over: the link\'s and the pending request\'s');
 });
 
-test('a fifth announced protocol is refused when the owner turns it on, and nothing is saved', async () => {
-  const FIVE = [...['0.2', '3', '4', '5'].map((name) => ({ wire: boxed(name, { keyed: false }), mark: 'stable' })), { wire: boxed('6', { keyed: false }), mark: 'unstable' }];
-  FIVE[0] = { wire: PROTOCOL_0_2, mark: 'stable' };
-  const { agents, release } = await world({ mike: FIVE });
-  await assert.rejects(agents.mike.setUnstable('6', true), (error) => error instanceof UsageError && /at most 4/.test(error.message));
-  assert.deepEqual((await release('mike', FIVE).protocols()).map(({ announced }) => announced), [true, true, true, true, false]);
+test('a 33rd announced protocol is refused when the owner sets the policy, and nothing is saved', async () => {
+  const MANY = [{ wire: PROTOCOL_0_2, mark: 'stable' }, ...Array.from({ length: 32 }, (_, index) => ({ wire: boxed(String(index + 3), { keyed: false }), mark: index === 31 ? 'unstable' : 'stable' }))];
+  const { agents, release } = await world({ mike: MANY });
+  await assert.rejects(agents.mike.setPolicy('unstable'), (error) => error instanceof UsageError && /at most 32/.test(error.message));
+  assert.equal(await release('mike', MANY).policy(), 'stable');
 });
 
 test('updating a pending link whose protocol this tool no longer speaks sends nothing and records nothing', async () => {
@@ -798,6 +890,8 @@ test('an agent says which linked agents are owed an update that could not be wri
 
 /** What a release publishes of itself, for a list of the shape the tests use. */
 const releaseOf = (list) => list.map(({ wire, mark }) => ({ protocol: wire.protocol, mark }));
+/** A published list in which each of these protocols is marked stable. */
+const stable = (...names) => names.map((protocol) => ({ protocol, mark: 'stable' }));
 
 test('an agent tells its peer before it drops the link\'s protocol, and the peer keeps what it would send', async () => {
   const { agents, release, carry, settle, link, linkOf, clock } = await world({ mike: OLD, ana: OLD });
@@ -805,8 +899,8 @@ test('an agent tells its peer before it drops the link\'s protocol, and the peer
   const { mike, ana } = agents;
 
   // Looking changes nothing. Only a release that no longer speaks the link's protocol counts.
-  assert.deepEqual(await mike.wouldWait(['0.2', '3']), []);
-  assert.deepEqual((await mike.wouldWait(['3'])).map(({ label, protocol }) => [label, protocol]), [['Ana', '0.2']]);
+  assert.deepEqual(await mike.wouldWait(stable('0.2', '3')), []);
+  assert.deepEqual((await mike.wouldWait(stable('3'))).map(({ label, protocol }) => [label, protocol]), [['Ana', '0.2']]);
   assert.deepEqual(await mike.outbox(), []);
 
   // The owner went ahead: the notice is an ordinary signed envelope in the outbox, in the link's protocol.
@@ -974,14 +1068,16 @@ test('a link that waits because its peer is leaving can still be revoked, and th
   assert.deepEqual((await ana.outbox()).map(({ envelope }) => envelope.v).sort(), ['0.2', '3'], 'in the protocol it may not have left yet, and in the one it will speak');
 });
 
-test('the unstable protocols an owner turned on are among those the notice names', async () => {
+test('the notice names what the new release will list under the owner\'s policy', async () => {
   const { agents, link } = await world({ mike: OLD, ana: OLD });
   await link();
   const { mike } = agents;
   const coming = [{ protocol: '3', mark: 'stable' }, { protocol: '4', mark: 'unstable' }, { protocol: '5', mark: 'unstable' }];
   assert.deepEqual((await mike.leave(coming)).next, ['3']);
-  await mike.configure({ unstable: ['5'] });
-  assert.deepEqual((await mike.leave(coming)).next, ['3', '5']);
+  await mike.setPolicy('unstable');
+  assert.deepEqual((await mike.leave(coming)).next, ['3', '4', '5']);
+  await mike.configure({ policy: null, unstable: ['5'] });
+  assert.deepEqual((await mike.leave(coming)).next, ['3'], 'set up before, with a protocol turned on that this release does not mark unstable');
 });
 
 test('a release publishes its protocols, and reads back only a list it understands', () => {
@@ -1047,6 +1143,11 @@ test('links are compared without the agent\'s key, and a link whose peer already
   const { agents, link, storages } = await world({ mike: OLD, ana: OLD_AND_OPEN3 });
   await link();
   const keyless = new Agent({ storage: storages.mike, protocols: OLD });
-  assert.deepEqual((await keyless.wouldWait(['3'])).map(({ label, protocol, peerSpeaks }) => [label, protocol, peerSpeaks]), [['Ana', '0.2', ['3']]]);
-  assert.deepEqual((await agents.mike.wouldWait(['4'])).map(({ peerSpeaks }) => peerSpeaks), [[]]);
+  assert.deepEqual((await keyless.wouldWait(stable('3'))).map(({ label, protocol, peerSpeaks }) => [label, protocol, peerSpeaks]), [['Ana', '0.2', ['3']]]);
+  assert.deepEqual((await agents.mike.wouldWait(stable('4'))).map(({ peerSpeaks }) => peerSpeaks), [[]]);
+  // What the new release will list follows the policy: under "stable", an unstable protocol is not one the link may move to.
+  const trying = [{ protocol: '3', mark: 'unstable' }];
+  assert.deepEqual((await keyless.wouldWait(trying)).map(({ peerSpeaks }) => peerSpeaks), [[]]);
+  await agents.mike.setPolicy('unstable');
+  assert.deepEqual((await agents.mike.wouldWait(trying)).map(({ peerSpeaks }) => peerSpeaks), [['3']]);
 });

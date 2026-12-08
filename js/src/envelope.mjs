@@ -113,8 +113,8 @@ export function verifySignature(envelope) {
 /** A link made before links recorded their protocol is on this one. Only a name: no code is needed to say it. */
 export const FIRST_PROTOCOL = '0.2';
 
-/** How many protocols an agent may announce. */
-export const MAX_PROTOCOLS = 4;
+/** How many protocols a list may name. */
+export const MAX_PROTOCOLS = 32;
 
 const PROTOCOL_NAME = /^(?:0\.2|[3-9]|[1-9][0-9]{1,3})$/;
 
@@ -128,7 +128,7 @@ export const compareProtocols = (a, b) => Number(a) - Number(b);
 export const formatProtocols = (protocols) => [...protocols].sort(compareProtocols).join(',');
 
 /**
- * Reads a protocol list as it travels. Null unless it is one to four different names, in
+ * Reads a protocol list as it travels. Null unless it is one to 32 different names, in
  * ascending order, joined by commas and nothing else.
  */
 export function parseProtocols(text) {
@@ -155,7 +155,7 @@ export function protocolsOf(envelope) {
  * The protocols the sender of a `link.update` says it is about to speak, in place of the ones
  * it lists: the member `next`. Null when it says no such thing. Unlike the list, it need not
  * name the protocol of its own envelope, and may name protocols the sender does not speak yet.
- * Throws unless it is one to four different names in ascending order.
+ * Throws unless it is one to 32 different names in ascending order.
  */
 export function nextOf(fields) {
   if (!('next' in fields)) return null;

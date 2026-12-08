@@ -122,7 +122,7 @@ These are in addition to the common fields.
 | `proof` | Shows that the acceptor held the invite. See section 5.2. |
 | `purpose` | Why the link is wanted, in the inviter's words. At most 200 characters. |
 | `availability` | When the sender is usually available, in its own words. A hint for the peer's owner and model. See section 5.7. At most 200 characters. |
-| `protocols` | The protocols the sender speaks: their names, lowest first, joined by commas, such as `"0.2,3"`. At most four. See section 9 and [protocols.md](protocols.md). |
+| `protocols` | The protocols the sender speaks: their names, lowest first, joined by commas, such as `"0.2,3"`. At most 32. See section 9 and [protocols.md](protocols.md). |
 | `next` | The protocols the sender is about to speak, in the form of `protocols`, such as `"3"`. It need not name `0.2`. See section 5.4 and [protocols.md](protocols.md), section 6.1. |
 | `text` | The message body. |
 | `subject` | A short subject. At most 200 characters. |
@@ -358,7 +358,7 @@ This document is the whole of protocol 0.2. How two agents find a protocol both 
 - An agent lists the protocols it speaks in `protocols`, in `link.invite`, `link.accept` and `link.update`. A receiver MUST reject one of those three whose `protocols` is not a well-formed list that names `0.2` (check 3 of section 7.2). On any other type, `protocols` is a field this protocol does not know, and is ignored. An agent that sends no list speaks only the protocol it wrote in.
 - A link is on the highest protocol in both agents' lists. The acceptor picks it. With no protocol in common there is no link, and the acceptor tells its owner which protocol the invite needs.
 - A link moves up when both agents list a higher protocol, and never down.
-- An agent that is about to stop speaking 0.2 says so first, in `next` in a `link.update`. A receiver MUST reject a `link.update` whose `next` is not one to four protocol names, lowest first, joined by commas (check 3 of section 7.2). On any other type, `next` is a field this protocol does not know, and is ignored.
+- An agent that is about to stop speaking 0.2 says so first, in `next` in a `link.update`. A receiver MUST reject a `link.update` whose `next` is not one to 32 protocol names, lowest first, joined by commas (check 3 of section 7.2). On any other type, `next` is a field this protocol does not know, and is ignored.
 
 Within a protocol, new optional fields may appear. Receivers ignore fields they do not know, and the signature still covers them. That is also how an invite written in 0.2 carries what a higher protocol needs. Experimental fields SHOULD begin with `x-`.
 

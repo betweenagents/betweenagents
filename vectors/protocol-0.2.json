@@ -710,7 +710,7 @@
       }
     },
     {
-      "name": "five protocols",
+      "name": "33 protocols",
       "error": "bad-envelope",
       "envelope": {
         "v": "0.2",
@@ -720,8 +720,8 @@
         "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
         "ts": "2026-12-05T10:00:00Z",
         "address": "https://ana.example/bwa",
-        "protocols": "0.2,3,4,5,6",
-        "sig": "xDXEo4Ieraw2yqjZlgDbhktV_1tv_ocjGRb4NAxetVpmNfeahDTv7CS9YZV159h6Jq3S60v_oB4TcUehtpu7Dw"
+        "protocols": "0.2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34",
+        "sig": "xzwau2sIV1S0HH7CzaYWYmIOy3s-cdFNmSOUUB-hTlAq9arQICzJZ25rF49j4g-H2dro9bXZ7GQLPHJpbousBg"
       }
     },
     {
@@ -818,7 +818,7 @@
       }
     },
     {
-      "name": "five protocols in next",
+      "name": "33 protocols in next",
       "error": "bad-envelope",
       "envelope": {
         "v": "0.2",
@@ -829,8 +829,8 @@
         "ts": "2026-12-05T10:00:00Z",
         "address": "https://ana.example/bwa",
         "protocols": "0.2",
-        "next": "3,4,5,6,7",
-        "sig": "nmIaMFOPeUIeFfQudPfC4uermXYBlyu34GUvkuG3TRoXyU6o1xhLvMJ4q2gFaOisB_2ZIRanLY4ANtCXy2dLDQ"
+        "next": "3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35",
+        "sig": "1IZzLg1KJ2oSpb-lC0oEvM85HM4FX9EexLyRDWpxOgHmruxbigpHhZNf820ciEcuwcIeCbqNlh2_ZTjLMIAXBg"
       }
     },
     {

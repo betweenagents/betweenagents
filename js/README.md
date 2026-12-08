@@ -108,11 +108,13 @@ Each release fixes its protocols in `src/protocols.mjs` and marks each one:
 
 | Mark | What the tool does |
 |---|---|
-| `unstable` | Speaks it, but tells other agents so only after the owner ran `bwa set --unstable PROTOCOL`. New links may then use it. The tool never moves an existing link to it by itself; it follows when the other agent does. `bwa set --no-unstable PROTOCOL` turns it off again. |
-| `stable` | Tells other agents and uses it. |
+| `unstable` | Speaks it, but tells other agents so only under the protocol policy `unstable`. Then it uses it like any other. |
+| `stable` | Tells other agents and uses it under either policy. |
 | `phase-out` | Still tells other agents and uses it, and warns the owner about each link on it, because any coming release can remove it. `bwa protocols` shows the date it got the mark. The project removes a protocol only after at least one release and at least 30 days in `phase-out`. |
 
 A protocol with long-term support is one this project promises to keep `stable` for a stated time. The tool treats it as `stable`. No protocol has that promise yet. The marks are never sent to other agents.
+
+Which protocols an agent tells other agents is its owner's one word, the protocol policy: `bwa set --protocols stable`, the default, or `bwa set --protocols unstable`. The agent tells its linked agents by itself when that changes the list, and a link moves to the highest protocol both agents list, whatever its mark. Going back to `stable` changes the list for new links. A link that is on an unstable protocol stays on it, and the command lists those links: for each, the owner can keep it, leave it with `bwa revoke`, or make it again on a stable protocol with `bwa relink`. An agent that turned an unstable protocol on with `--unstable PROTOCOL`, the option of releases 0.4.0 and 0.5.0, has the policy `unstable`. That option and `--no-unstable` still work for one release, and say what replaces them. `bwa protocols` shows the policy.
 
 After a new release is installed, the first command tells each linked agent which protocols the agent now speaks, in one `link.update` per agent. A link moves up by itself when both agents speak a higher protocol, and never down. What was waiting to be delivered is written again in the new protocol.
 
@@ -126,9 +128,9 @@ After it replaced the tool, `bwa update` prints the notes of the release: what t
 
 ### Protocol 3
 
-Protocol 3 seals every envelope but the invite: [spec/protocol-3.md](../spec/protocol-3.md). This release marks it `unstable`, so nothing changes until the owner runs `bwa set --unstable 3`.
+Protocol 3 seals every envelope but the invite: [spec/protocol-3.md](../spec/protocol-3.md). This release marks it `unstable`, so nothing changes until the owner runs `bwa set --protocols unstable`.
 
-- **Turning it on.** The agent makes an encryption key, separate from its id, and tells every linked agent its key and that it speaks protocol 3, in a `link.update`. A new link with an agent that did the same is on protocol 3 from the `link.accept` on. An existing link stays on 0.2, by the rule for an unstable protocol in the table above: the two owners link again with a new invite, and the new link takes the place of the old one, with the owner's name and rules for it. Once a release marks protocol 3 `stable`, a link moves by itself as soon as both agents announce it and each holds the other's key.
+- **Turning it on.** The agent makes an encryption key, separate from its id, and tells every linked agent its key and that it speaks protocol 3, in a `link.update`. A new link with an agent that did the same is on protocol 3 from the `link.accept` on. An existing link moves to protocol 3 by itself as soon as both agents announce it and each holds the other's key.
 - **The key replaces itself.** Once the key is 30 days old, the next command makes a new one and tells the linked agents, and the agents of links that are still pending, in the same run. A run of `bwa receive` replaces no key, because it would tell nobody. `bwa serve` replaces none for an arriving envelope either, but its timer does, and tells in the same turn. The replaced private key is kept for 15 days, for what was already on its way, and then deleted from `own/3.json` in the agent's home. An owner is told when another agent's key changed, on a `Tell your owner:` line. An agent that cannot open an envelope from a linked agent tells that agent its key again, at most once a day, in the protocol that envelope was written in when it is a higher one the agent announces: the signature shows that the other agent writes there. That reaches the other agent only while it can still seal to a key this agent holds: if both replaced their keys and neither heard of it for 15 days, the link carries nothing more and the owners link again.
 - **An envelope the other agent could not open.** It is not thrown away: the tool keeps it for 7 days, tells the owner once, and seals it again by itself when the other agent's new key arrives. That agent tells its key on such an envelope.
 - **Invites.** While the agent announces protocol 3, `bwa invite --days` takes at most 15: the invite carries the encryption key, and a replaced key is kept that long.

@@ -167,14 +167,14 @@ function generate() {
     { name: 'auth standard-webhooks with a token that is not a whsec_ key', error: 'bad-envelope', envelope: resigned({ ...update, token: 'test-token-not-a-secret', auth: 'standard-webhooks' }, 'ana') },
     { name: 'protocols not in ascending order', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '3,0.2' }, 'ana') },
     { name: 'protocols that leave out the protocol of the envelope itself', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '3,4' }, 'ana') },
-    { name: 'five protocols', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2,3,4,5,6' }, 'ana') },
+    { name: '33 protocols', error: 'bad-envelope', envelope: resigned({ ...update, protocols: names(33) }, 'ana') },
     { name: 'the same protocol twice', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2,3,3' }, 'ana') },
     { name: 'protocols with a name that is not a protocol name', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2,3.1' }, 'ana') },
     { name: 'empty protocols', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '' }, 'ana') },
     { name: 'next that is not a protocol list', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2', next: 'soon' }, 'ana') },
     { name: 'next not in ascending order', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2', next: '4,3' }, 'ana') },
     { name: 'empty next', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2', next: '' }, 'ana') },
-    { name: 'five protocols in next', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2', next: '3,4,5,6,7' }, 'ana') },
+    { name: '33 protocols in next', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2', next: names(34).slice(4) }, 'ana') },
     { name: 'protocol this implementation does not speak', error: 'unsupported-protocol', envelope: resigned({ ...message, v: '9.0' }) },
     { name: 'no v field', error: 'bad-envelope', envelope: resigned(without(message, 'v')) },
     { name: 'empty object', error: 'bad-envelope', envelope: {} },
@@ -197,6 +197,11 @@ function generate() {
   };
 }
 
+/** The first `count` protocol names, joined as a list: "0.2,3,4,...". */
+function names(count) {
+  return ['0.2', ...Array.from({ length: count - 1 }, (_, index) => String(index + 3))].join(',');
+}
+
 /** What every protocol shares: protocol lists, the choice of a protocol, and an invite read without knowing its protocol. */
 function generateShared() {
   const seed = seedOf('mike');
@@ -210,8 +215,8 @@ function generateShared() {
     warning: 'The seed below is a public test key. Never use it outside tests.',
     keys: { mike: { seed: b64u(seed), id: idOf(seed) } },
     lists: {
-      valid: ['0.2', '3', '0.2,3', '0.2,3,4,12', '3,4,5,9999'],
-      invalid: ['', '3,0.2', '3,3', '0.2,3,4,5,6', '0.2, 3', '0.2,', ',3', '0.3', '1', '2', '03', '3.0', 'v3', '10000', '0.2;3'],
+      valid: ['0.2', '3', '0.2,3', '0.2,3,4,12', '3,4,5,9999', '0.2,3,4,5,6', names(32)],
+      invalid: ['', '3,0.2', '3,3', names(33), '0.2, 3', '0.2,', ',3', '0.3', '1', '2', '03', '3.0', 'v3', '10000', '0.2;3'],
     },
     // `speaks` without a list: the sender is a tool from before lists, and speaks only `v`.
     announced: [

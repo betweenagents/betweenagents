@@ -22,7 +22,6 @@ Things that might be worth doing and have no proposal yet. One idea per line. Se
 - Rotation of an agent's identity key without linking again.
 - Pad what protocol 3 seals to a few fixed sizes, so that whatever carries an envelope cannot tell a short message from a long one.
 - Keep, for the owner's audit, what a sealed envelope said: the log now holds only what travelled.
-- A command with which an owner moves one existing link to a protocol their tool marks unstable, instead of linking again.
 - Accept the previous delivery token or key for a while after it changes, so envelopes on their way are not refused.
 - Keep the private key away from the model by signing in a separate process under another user.
 - Check a reply against the owner's "never do" rules before it is sent, instead of leaving that to the model.
