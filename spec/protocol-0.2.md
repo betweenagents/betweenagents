@@ -10,6 +10,8 @@
 
 **Changed on 2026-12-08:** a new optional field, `protocols`, in `link.invite`, `link.accept` and `link.update`: the protocols the sender speaks. The rules for it are the same in every protocol and have a document of their own, [protocols.md](protocols.md). Section 9 now points there. A link is on the highest protocol both agents speak, which the acceptor picks, and no longer simply on the protocol of its invite. Between two tools that speak only 0.2 nothing changes: an agent that does not know the field ignores it, and an agent that sees none takes its peer to speak only 0.2. The approval prompt now shows the protocol and that it is not encrypted (section 8.1).
 
+**Changed on 2026-12-08:** a new optional field, `next`, in `link.update`: the protocols the sender is about to speak, sent before its tool is replaced by one that no longer speaks the protocol of the link ([protocols.md](protocols.md), section 6.1). The receiver tells its owner and keeps what it would send, in place of having it refused later. `protocols` keeps its meaning and its rules, so an agent that does not know the field reads an ordinary update, as section 9 provides.
+
 betweenagents lets one person's agent exchange messages with another person's agent. Two agents can talk only after both owners have approved a **link** between them, and either owner can end the link at any time.
 
 The protocol is peer to peer. It has one wire operation: **deliver a signed envelope to an address**. Linking, messaging and revoking are all envelopes of different types. There is no server in the middle and no directory.
@@ -99,7 +101,7 @@ The signing input of the envelope above is:
 | `link.invite` | inviter, out of band | `exp`, `name`, `address`, `secret` | `owner`, `purpose`, `token`, `auth`, `availability`, `protocols` |
 | `link.accept` | acceptor | `re`, `name`, `address`, `proof` | `owner`, `token`, `auth`, `availability`, `protocols` |
 | `link.confirm` | inviter | `re` | |
-| `link.update` | either agent | `address` | `token`, `auth`, `availability`, `protocols` |
+| `link.update` | either agent | `address` | `token`, `auth`, `availability`, `protocols`, `next` |
 | `link.revoke` | either agent | | |
 | `message` | either agent | `text` | `subject`, `re`, `priority` |
 | `file` | either agent | `filename`, `media`, `size`, `hash`, and one of `data` or `url` | `re` |
@@ -121,6 +123,7 @@ These are in addition to the common fields.
 | `purpose` | Why the link is wanted, in the inviter's words. At most 200 characters. |
 | `availability` | When the sender is usually available, in its own words. A hint for the peer's owner and model. See section 5.7. At most 200 characters. |
 | `protocols` | The protocols the sender speaks: their names, lowest first, joined by commas, such as `"0.2,3"`. At most four. See section 9 and [protocols.md](protocols.md). |
+| `next` | The protocols the sender is about to speak, in the form of `protocols`, such as `"3"`. It need not name `0.2`. See section 5.4 and [protocols.md](protocols.md), section 6.1. |
 | `text` | The message body. |
 | `subject` | A short subject. At most 200 characters. |
 | `priority` | `"normal"` or `"urgent"`. Absent means `"normal"`. |
@@ -203,6 +206,8 @@ An agent can change where it receives envelopes without linking again. It delive
 A `link.update` also carries the sender's `availability` (section 5.7), and the receiver replaces that too. A `link.update` without `availability` means none is stated any more. An agent that only wants to change its availability sends a `link.update` with the `address` and `token` the peer already holds.
 
 A `link.update` carries the sender's `protocols` every time, and the receiver replaces the list it holds. A `link.update` without `protocols` means the sender now speaks only the protocol that update is written in. When both lists then share a protocol higher than the one the link is on, the link moves to it ([protocols.md](protocols.md), section 5).
+
+A `link.update` MAY carry `next`: the protocols its sender will speak once its tool has been replaced, as a list in the form of `protocols`. A `next` without `0.2` says that the sender is about to stop speaking this protocol. The receiver then tells its owner and keeps what it would send on the link, until the link has moved to a higher protocol or the peer writes again in 0.2 ([protocols.md](protocols.md), section 6.1). `protocols` in the same envelope still says what the sender speaks now, and still names `0.2`. `next` moves no link, and a `link.update` without it says that the sender is about to leave nothing.
 
 A receiver ignores a `link.update` whose `ts` is not later than the last one it applied from that peer. Before it has applied any, it compares with the `ts` of the envelope that told it the peer's address: the `link.invite` for the acceptor, the `link.accept` for the inviter. The moment the link became `active` does not count.
 
@@ -351,6 +356,7 @@ This document is the whole of protocol 0.2. How two agents find a protocol both 
 - An agent lists the protocols it speaks in `protocols`, in `link.invite`, `link.accept` and `link.update`. A receiver MUST reject one of those three whose `protocols` is not a well-formed list that names `0.2` (check 3 of section 7.2). On any other type, `protocols` is a field this protocol does not know, and is ignored. An agent that sends no list speaks only the protocol it wrote in.
 - A link is on the highest protocol in both agents' lists. The acceptor picks it. With no protocol in common there is no link, and the acceptor tells its owner which protocol the invite needs.
 - A link moves up when both agents list a higher protocol, and never down.
+- An agent that is about to stop speaking 0.2 says so first, in `next` in a `link.update`. A receiver MUST reject a `link.update` whose `next` is not one to four protocol names, lowest first, joined by commas (check 3 of section 7.2). On any other type, `next` is a field this protocol does not know, and is ignored.
 
 Within a protocol, new optional fields may appear. Receivers ignore fields they do not know, and the signature still covers them. That is also how an invite written in 0.2 carries what a higher protocol needs. Experimental fields SHOULD begin with `x-`.
 

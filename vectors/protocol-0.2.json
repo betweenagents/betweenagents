@@ -401,6 +401,53 @@
         "protocols": "all of them",
         "sig": "tHNz3pCtKo1M3H-5x7jeVJ5_6PVn44_eX4EDCuURIu4h4KDGk-JqCaK4zAJ9RSu_wqwiUVxE7JrAsfrFiC4_Aw"
       }
+    },
+    {
+      "name": "link.update from an agent that is about to stop speaking protocol 0.2, and will speak 3",
+      "signing_input": "{\"address\":\"https://ana.example/bwa\",\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"u5\",\"next\":\"3\",\"protocols\":\"0.2\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-13T10:00:00Z\",\"type\":\"link.update\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u5",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-13T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "protocols": "0.2",
+        "next": "3",
+        "sig": "fzAn-VgCMNJX5yjg8GWqw7J26n5q15bkgoxJdGkQvlj_mI0JojCRfrQOGM5Pj8LQOcF8QrKhJ9eyUh-ttusKDg"
+      }
+    },
+    {
+      "name": "link.update whose next keeps a protocol and adds ones the sender does not speak yet",
+      "signing_input": "{\"address\":\"https://ana.example/bwa\",\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"u6\",\"next\":\"3,4,5\",\"protocols\":\"0.2,3\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-14T10:00:00Z\",\"type\":\"link.update\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u6",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-14T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "protocols": "0.2,3",
+        "next": "3,4,5",
+        "sig": "knuntSSdBcCJbh7Gi1HmhFN1acBcOVDhJ0JInSAmNiOIA2qXUucRNYgjl9m3zdidsPYzhSd8DOA9TH1JzpNXCA"
+      }
+    },
+    {
+      "name": "message with a field named next, which this protocol does not know on a message",
+      "signing_input": "{\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"m6\",\"next\":\"week\",\"text\":\"And after that?\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2026-12-14T11:00:00Z\",\"type\":\"message\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "message",
+        "id": "m6",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-14T11:00:00Z",
+        "text": "And after that?",
+        "next": "week",
+        "sig": "pjgIC5JyXt9xPieGoqQrf1pHa1C6-YC823sPAF8uAJD64l1v5moLtIVbzXlkmuZm_4w5olGFqZaDTDCfs7D6DQ"
+      }
     }
   ],
   "invalid": [
@@ -720,6 +767,70 @@
         "address": "https://ana.example/bwa",
         "protocols": "",
         "sig": "Ob-veWRwnDOlhDwjYV9_7AWA0iXO5CaBZ1Cp5hEXpNukwJAQacsHq_CUDWbdgwQqNcWNkfcoZV8hzwotZ52LDA"
+      }
+    },
+    {
+      "name": "next that is not a protocol list",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "protocols": "0.2",
+        "next": "soon",
+        "sig": "TMsNyG58Ii_4tB36Wm9GSGR30Vpy2Nzr13H0EN8B1jvQjnpaORg4KKgt47-woKE4GzN0voxdgvQX6w4xE1CHBA"
+      }
+    },
+    {
+      "name": "next not in ascending order",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "protocols": "0.2",
+        "next": "4,3",
+        "sig": "H4xHTvkUMusF1d-V50NwocM7oPc0ZBKcf9PWDQJ9DU8qlo1VCu37YKPAiTirN7ELhVMEAKst2IUl1iWGJ_4qDg"
+      }
+    },
+    {
+      "name": "empty next",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "protocols": "0.2",
+        "next": "",
+        "sig": "v_cQwU6wKYuwRBjhbs0fmEol2VVVoxsi7g_O6TLNnQUC33Ohtoxd9L_TOWD3jdOoNNoSta0Oqwt_YnoBKpIpBA"
+      }
+    },
+    {
+      "name": "five protocols in next",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "protocols": "0.2",
+        "next": "3,4,5,6,7",
+        "sig": "nmIaMFOPeUIeFfQudPfC4uermXYBlyu34GUvkuG3TRoXyU6o1xhLvMJ4q2gFaOisB_2ZIRanLY4ANtCXy2dLDQ"
       }
     },
     {

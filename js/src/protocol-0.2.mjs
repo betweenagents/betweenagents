@@ -9,7 +9,7 @@
 // same thing. A protocol file imports only what every protocol shares, never another protocol.
 
 import {
-  AUTH_KINDS, EnvelopeError, isAgentId, isTimestamp, isWebhookKey, sign, signingInput, verifySignature, protocolsOf,
+  AUTH_KINDS, EnvelopeError, isAgentId, isTimestamp, isWebhookKey, parseProtocols, sign, signingInput, verifySignature, protocolsOf,
 } from './envelope.mjs';
 
 export const PROTOCOL_0_2 = (() => {
@@ -39,6 +39,8 @@ export const PROTOCOL_0_2 = (() => {
     auth: (value) => AUTH_KINDS.includes(value),
     // Checked as a whole further down, because it must name the envelope's own protocol.
     protocols: () => true,
+    // The protocols the sender is about to speak. A list of the same form, which need not name this protocol.
+    next: (value) => parseProtocols(value) !== null,
     exp: isTimestamp,
     secret: (value) => value.length >= 22 && BASE64URL.test(value),
     proof: isDigest,
@@ -58,7 +60,7 @@ export const PROTOCOL_0_2 = (() => {
     'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'auth', 'availability', 'protocols'], addressed: false },
     'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'] },
     'link.confirm': { required: ['re'] },
-    'link.update': { required: ['address'], optional: ['token', 'auth', 'availability', 'protocols'] },
+    'link.update': { required: ['address'], optional: ['token', 'auth', 'availability', 'protocols', 'next'] },
     'link.revoke': {},
     message: { required: ['text'], optional: ['subject', 're', 'priority'] },
     file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },

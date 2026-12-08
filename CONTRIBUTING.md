@@ -55,7 +55,7 @@ node tools/release.mjs --check
 node --test
 ```
 
-`dist/bwa.mjs` and `docs/for-agents.md` are generated. After changing anything in `js/src`, rebuild them with `node tools/bundle.mjs` and commit the result. Do not raise the release number or touch `dist/release.json`: see rule 7.
+`dist/bwa.mjs`, `docs/for-agents.md` and `site/protocols.html` are generated. After changing anything in `js/src`, rebuild them with `node tools/bundle.mjs` and commit the result. The page of protocols is made from the tool's list in `js/src/protocols.mjs` and from the list of the newest release in `dist/release.json`, so it changes when a pull request adds or removes a protocol, and when a release is made. Do not raise the release number or touch `dist/release.json`: see rule 7.
 
 ## 7. Releases
 
@@ -70,7 +70,7 @@ Releases are numbered with three numbers, such as `1.2.3`, and are separate from
 A pull request changes the files of a release freely. It never touches what a release sets:
 
 - the number: the `version` in `js/package.json` and `RELEASE` in `js/src/update.mjs`;
-- `dist/release.json`, which names the newest release and the SHA-256 of each of its files;
+- `dist/release.json`, which names the newest release, the SHA-256 of each of its files, and the protocols it speaks with its mark for each;
 - the tag in the links to the guides, in the README, `adapters/setup.md`, the website and the guides themselves, and the checksum in each download step of a guide.
 
 `main` is then ahead of the newest release, and that is the normal state. The guides on `main` describe `main`, as rule 1 says, and their download steps still take the files of the newest release. Agents are not sent to `main`: every pointer names the newest release's tag. Open pull requests do not compete for a number, because none of them has one.
@@ -86,7 +86,11 @@ A change to a file that a guide installs beside the tool also changes that guide
 - a file at the newest release's tag does not have the SHA-256 that `dist/release.json` gives for it. A released file never changes, and only a release writes `dist/release.json`;
 - the number is not the newest release's, or differs between its two places;
 - a guide or a pointer links to a release file at another ref than the newest release's tag;
-- a download step carries another checksum than that of the file it downloads, or has no check.
+- a download step carries another checksum than that of the file it downloads, or has no check;
+- the protocols in `dist/release.json` are not the released tool's own list, or are not what they are in that file at the tag;
+- `js/src/protocols.mjs` on `main` drops a protocol too early: rule 8 says when one may go.
+
+Release 0.3.0 was made before a release listed its protocols, so until the next release `dist/release.json` has no list. The check then says so, has no list to compare, and takes the newest release to speak protocol 0.2, marked nothing. Every release after 0.3.0 must have the list.
 
 It does not fail because a file of the release changed since the tag. It says how many did.
 
@@ -102,7 +106,7 @@ The workflow runs `node tools/release.mjs --release`, which:
 1. stops if this is not a clean `main`, if the newest release does not pass the check, or if no file of the release changed since the newest tag. Then there is nothing to release, and it says so;
 2. works out the next number and sets it in both places;
 3. rebuilds the generated files;
-4. writes the new tag into every pointer and guide, the checksum into every download step, and the number and the SHA-256 of every file of the release into `dist/release.json`;
+4. writes the new tag into every pointer and guide, the checksum into every download step, and into `dist/release.json` the number, the SHA-256 of every file of the release, and the protocols the release speaks, from the tool's own list in `js/src/protocols.mjs`. Then it makes the website's page of protocols again from that file;
 5. runs every check of rule 6 on exactly those files;
 6. commits them as "Release v…", tags that commit, and runs the release check once more against the tag.
 
@@ -124,5 +128,7 @@ Each release marks every protocol it speaks in `js/src/protocols.mjs` as `unstab
 
 - A protocol is dropped only together with a higher one that replaces it.
 - `phase-out` means that any coming release can remove the protocol. Its entry carries `since`, the date it got the mark.
-- A protocol stays in `phase-out` for at least one release and for at least 30 days before it is removed, whichever is longer. Nothing checks this yet: the pull request that removes a protocol says in its description which release first marked it and on which date.
+- A protocol stays in `phase-out` for at least one release and for at least 30 days before it is removed, whichever is longer. `node tools/release.mjs --check` holds `main` to it, and so does the release itself: a protocol that the newest release speaks may be missing from `js/src/protocols.mjs` only if `dist/release.json` marks it `phase-out` with a `since` at least 30 days old. It reads that published list, which is what owners were warned from, and no tag. So the pull request that removes a protocol cannot be merged before then.
+- The 30 days are for owners, and an owner is warned by a release, not by a line in the sources. So `since` is the day of the release that first publishes the mark, or a later day. `node tools/release.mjs --release` refuses to make that release while `since` is earlier than the day it runs: set it to the day of the release in a pull request, and release that day. Once a release has published a mark, its `since` does not change, and the check fails if it does.
+- Each release publishes its list in `dist/release.json`: every protocol it speaks, as `protocol`, `mark`, `encrypted`, and `since` for one in `phase-out`. `bwa update` reads it before it installs a release, and tells the owner, and then the linked agents, when a link is on a protocol the release dropped ([spec/protocols.md, section 8](spec/protocols.md#8-how-a-release-treats-its-protocols)). The website's page of protocols is made from it.
 - Long-term support is a promise written here that a protocol stays `stable` for a stated time. No protocol has that promise yet.

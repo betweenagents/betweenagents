@@ -118,6 +118,70 @@
       "protocol": null
     }
   ],
+  "next": [
+    {
+      "name": "no next",
+      "fields": {
+        "protocols": "0.2"
+      },
+      "link": "0.2",
+      "leaves": false
+    },
+    {
+      "name": "the protocol of the link is not named",
+      "fields": {
+        "protocols": "0.2",
+        "next": "3"
+      },
+      "link": "0.2",
+      "leaves": true
+    },
+    {
+      "name": "the protocol of the link is named",
+      "fields": {
+        "protocols": "0.2,3",
+        "next": "0.2,3,4"
+      },
+      "link": "0.2",
+      "leaves": false
+    },
+    {
+      "name": "a link on a higher protocol, which stays",
+      "fields": {
+        "protocols": "0.2,3",
+        "next": "3,4"
+      },
+      "link": "3",
+      "leaves": false
+    },
+    {
+      "name": "a link on a higher protocol, which goes",
+      "fields": {
+        "protocols": "0.2,3",
+        "next": "4"
+      },
+      "link": "3",
+      "leaves": true
+    },
+    {
+      "name": "a next with a name twice",
+      "fields": {
+        "protocols": "0.2",
+        "next": "3,3"
+      },
+      "link": "0.2",
+      "leaves": null
+    },
+    {
+      "name": "a next that is not a list",
+      "fields": {
+        "protocols": "0.2",
+        "next": "none"
+      },
+      "link": "0.2",
+      "leaves": null
+    }
+  ],
   "invite_in_a_later_protocol": {
     "string": "betweenagents:eyJ2IjoiMyIsInR5cGUiOiJsaW5rLmludml0ZSIsImlkIjoiaTkiLCJmcm9tIjoiR0hza3l3MVAzTkNOdDktWGJ2TzZncXNlMXA5QjF3a1RlME0xdmdkUUpmayIsInRzIjoiMjAyNy0wNi0wMVQxNDowMDowMFoiLCJwcm90b2NvbHMiOiIzLDQiLCJzaGFwZSI6Im5vdCBrbm93biB0byBhIDAuMiB0b29sIiwic2lnIjoiTW4xbDN4MzJfMTA4RXZzZzlla3VrRjE5SWFtWTRpamxIalVlMVB0UmwtTHdnSDNVWTl3WDVUbml5U0tNa3ZUdWtTN1JYcVk1SzliY19NUW1iWm1OQ1EifQ",
     "envelope": {

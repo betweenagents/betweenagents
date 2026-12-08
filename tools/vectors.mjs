@@ -12,7 +12,7 @@
 import crypto from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
-  b64u, unb64u, digest, idOf, inviteString, parseProtocols, pickProtocol, proofFor, readInvite, sign, signingInput, protocolsOf,
+  b64u, unb64u, digest, idOf, inviteString, nextOf, parseProtocols, pickProtocol, proofFor, readInvite, sign, signingInput, protocolsOf,
 } from '../js/src/envelope.mjs';
 import { PROTOCOL_0_2 } from '../js/src/protocol-0.2.mjs';
 import { webhookSignature } from '../js/src/http.mjs';
@@ -121,6 +121,17 @@ function generate() {
     ['message with a field named protocols, which this protocol does not know on a message', 'mike', {
       ...base('message', 'm5', 'mike', 'ana', '2026-12-12T11:00:00Z'), text: 'Which do you speak?', protocols: 'all of them',
     }],
+    ['link.update from an agent that is about to stop speaking protocol 0.2, and will speak 3', 'ana', {
+      ...base('link.update', 'u5', 'ana', 'mike', '2026-12-13T10:00:00Z'), address: 'https://ana.example/bwa',
+      protocols: '0.2', next: '3',
+    }],
+    ['link.update whose next keeps a protocol and adds ones the sender does not speak yet', 'ana', {
+      ...base('link.update', 'u6', 'ana', 'mike', '2026-12-14T10:00:00Z'), address: 'https://ana.example/bwa',
+      protocols: '0.2,3', next: '3,4,5',
+    }],
+    ['message with a field named next, which this protocol does not know on a message', 'mike', {
+      ...base('message', 'm6', 'mike', 'ana', '2026-12-14T11:00:00Z'), text: 'And after that?', next: 'week',
+    }],
   ];
 
   const valid = steps.map(([name, signer, unsigned]) => {
@@ -157,6 +168,10 @@ function generate() {
     { name: 'the same protocol twice', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2,3,3' }, 'ana') },
     { name: 'protocols with a name that is not a protocol name', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2,3.1' }, 'ana') },
     { name: 'empty protocols', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '' }, 'ana') },
+    { name: 'next that is not a protocol list', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2', next: 'soon' }, 'ana') },
+    { name: 'next not in ascending order', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2', next: '4,3' }, 'ana') },
+    { name: 'empty next', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2', next: '' }, 'ana') },
+    { name: 'five protocols in next', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2', next: '3,4,5,6,7' }, 'ana') },
     { name: 'protocol this implementation does not speak', error: 'unsupported-protocol', envelope: resigned({ ...message, v: '9.0' }) },
     { name: 'no v field', error: 'bad-envelope', envelope: resigned(without(message, 'v')) },
     { name: 'empty object', error: 'bad-envelope', envelope: {} },
@@ -214,6 +229,18 @@ function generateShared() {
       { inviter: '3,4', acceptor: '0.2', protocol: null },
       { inviter: '0.2', acceptor: '3', protocol: null },
     ],
+    // `next` in a `link.update`: the protocols its sender is about to speak. `leaves` says whether
+    // the sender is about to stop speaking the protocol `link`, which a link with it is on.
+    // null: the member is not a list, and the envelope is rejected.
+    next: [
+      { name: 'no next', fields: { protocols: '0.2' }, link: '0.2', leaves: false },
+      { name: 'the protocol of the link is not named', fields: { protocols: '0.2', next: '3' }, link: '0.2', leaves: true },
+      { name: 'the protocol of the link is named', fields: { protocols: '0.2,3', next: '0.2,3,4' }, link: '0.2', leaves: false },
+      { name: 'a link on a higher protocol, which stays', fields: { protocols: '0.2,3', next: '3,4' }, link: '3', leaves: false },
+      { name: 'a link on a higher protocol, which goes', fields: { protocols: '0.2,3', next: '4' }, link: '3', leaves: true },
+      { name: 'a next with a name twice', fields: { protocols: '0.2', next: '3,3' }, link: '0.2', leaves: null },
+      { name: 'a next that is not a list', fields: { protocols: '0.2', next: 'none' }, link: '0.2', leaves: null },
+    ],
     // A tool that speaks only 0.2 still finds this invite, checks its signature and reads its
     // `v` and list. It then knows that no link is possible, and which protocols would be needed.
     invite_in_a_later_protocol: { string: inviteString(later), envelope: later, signing_input: signingInput(later), from: later.from, speaks: ['3', '4'] },
@@ -231,6 +258,11 @@ function checkShared(shared) {
   }
   for (const { inviter, acceptor, protocol } of shared.picks) {
     expect(pickProtocol(parseProtocols(acceptor), parseProtocols(inviter)) === protocol, `pick ${inviter} / ${acceptor}`);
+  }
+  for (const { name, fields, link, leaves } of shared.next) {
+    const next = quiet(() => [nextOf(fields)]);
+    const actual = next === null ? null : next[0] !== null && !next[0].includes(link);
+    expect(actual === leaves, `next "${name}"`);
   }
   const { string, envelope, signing_input, from, speaks } = shared.invite_in_a_later_protocol;
   const read = quiet(() => readInvite(`Hello! ${string} Bye`));
@@ -289,6 +321,6 @@ console.log(
   failures.length
     ? `${failures.length} failure(s)`
     : `ok: ${vectors.valid.length} valid and ${vectors.invalid.length} invalid vectors, invite, proof and ${vectors.standard_webhooks.length} Standard Webhooks signatures; `
-      + `${shared.lists.valid.length + shared.lists.invalid.length} protocol lists, ${shared.picks.length} picks and an invite in a later protocol`,
+      + `${shared.lists.valid.length + shared.lists.invalid.length} protocol lists, ${shared.picks.length} picks, ${shared.next.length} cases of "next" and an invite in a later protocol`,
 );
 process.exit(failures.length ? 1 : 0);

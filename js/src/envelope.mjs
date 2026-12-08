@@ -145,6 +145,17 @@ export function protocolsOf(envelope) {
   return protocols;
 }
 
+/**
+ * The protocols the sender of a `link.update` says it is about to speak, in place of the ones
+ * it lists: the member `next`. Null when it says no such thing. Unlike the list, it need not
+ * name the protocol of its own envelope, and may name protocols the sender does not speak yet.
+ * Throws unless it is one to four different names in ascending order.
+ */
+export function nextOf(fields) {
+  if (!('next' in fields)) return null;
+  return parseProtocols(fields.next) ?? fail('bad-envelope', 'field "next"');
+}
+
 /** The highest protocol in both lists, or null when they share none. */
 export const pickProtocol = (mine, theirs) => mine.filter((protocol) => theirs.includes(protocol)).sort(compareProtocols).at(-1) ?? null;
 

@@ -27,6 +27,45 @@ export const PROTOCOLS = [
   { wire: PROTOCOL_0_2, mark: 'stable' },
 ];
 
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** Far more than any release speaks. A published list longer than this is not read. */
+const MAX_PUBLISHED = 64;
+/** What a mark looks like, whether or not this release knows it. */
+const MARK = /^[a-z][a-z-]{0,31}$/;
+
+/**
+ * The list as a release publishes it, in "protocols" of dist/release.json: every protocol the
+ * release speaks, lowest first, as { protocol, mark, encrypted }, and `since` for one in
+ * phase-out. tools/release.mjs writes it when a release is made. "bwa update" reads the one of
+ * the newest release before it installs it, and the website's page of protocols is made from it.
+ */
+export function publishedProtocols(list = PROTOCOLS) {
+  const spoken = new Spoken(list);
+  return spoken.all().map((protocol) => ({
+    protocol, mark: spoken.mark(protocol), ...(spoken.since(protocol) && { since: spoken.since(protocol) }), encrypted: spoken.wire(protocol).encrypted,
+  }));
+}
+
+/**
+ * Reads a published list. Null unless it is such a list: at least one protocol, none twice,
+ * each with a mark, and a date for each one in phase-out. Members it does not know are left out.
+ *
+ * A mark this release does not know is kept as it is. A later release may add one, and a tool
+ * that then refused the list could never be updated again. What the tool does with the list
+ * needs the names, and of the marks only "unstable".
+ */
+export function readPublishedProtocols(value) {
+  if (!Array.isArray(value) || !value.length || value.length > MAX_PUBLISHED) return null;
+  const read = [];
+  for (const entry of value) {
+    const { protocol, mark, since, encrypted } = entry ?? {};
+    if (!isProtocol(protocol) || read.some((earlier) => earlier.protocol === protocol) || typeof mark !== 'string' || !MARK.test(mark)) return null;
+    if (mark === 'phase-out' && !(typeof since === 'string' && DATE.test(since))) return null;
+    read.push({ protocol, mark, ...(mark === 'phase-out' && { since }), ...(typeof encrypted === 'boolean' && { encrypted }) });
+  }
+  return read.sort((a, b) => compareProtocols(a.protocol, b.protocol));
+}
+
 /**
  * A reason for a refusal in the spelling used now. The older spellings come from the protocols
  * this release speaks: each brings those of the releases that spoke only it.
@@ -49,7 +88,7 @@ export class Spoken {
     for (const { wire, mark, since } of list) {
       if (!isProtocol(wire.protocol) || this.#byName.has(wire.protocol)) throw new Error(`Bad or repeated protocol "${wire.protocol}".`);
       if (!MARKS.includes(mark)) throw new Error(`Protocol ${wire.protocol} needs a mark: ${MARKS.join(', ')}.`);
-      if (mark === 'phase-out' && !/^\d{4}-\d{2}-\d{2}$/.test(since ?? '')) throw new Error(`Protocol ${wire.protocol} is in phase-out and needs "since", the date it got the mark.`);
+      if (mark === 'phase-out' && !DATE.test(since ?? '')) throw new Error(`Protocol ${wire.protocol} is in phase-out and needs "since", the date it got the mark.`);
       this.#byName.set(wire.protocol, { wire, mark, since });
     }
     this.#enabled = enabled.filter((protocol) => this.mark(protocol) === 'unstable');

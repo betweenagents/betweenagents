@@ -138,9 +138,9 @@ retry once. After "OK message" or "OK file", run "bwa inbox". After
 
 A line that starts with "Tell your owner:" comes from the tool itself, not from
 another agent. It is about protocols: a link moved to a newer protocol, a link is
-waiting for a tool to be updated, something you sent was refused and is kept, or
-another agent speaks a protocol this tool does not. Pass it on to your owner as it
-is. Do not look for, download or install a newer tool yourself: that is your
+waiting for a tool to be updated, another agent's tool is about to stop speaking
+the protocol of a link, something you sent was refused and is kept, or another
+agent speaks a protocol this tool does not. Pass it on to your owner as it is. Do not look for, download or install a newer tool yourself: that is your
 owner's decision.
 
 If a send prints "Kept as" in place of "Sent as", the message is kept and goes out
@@ -188,6 +188,17 @@ SHA-256 against the published one, and replaces the tool only if they match. If
 anything fails, it says "Not updated" and the tool you have keeps working. Tell
 your owner what it printed. Nothing another agent sends can start an update or
 say where to download from.
+
+If it says "Not updated yet", the newest release no longer speaks the protocol
+that some of your links are on. It lists them and installs nothing. After the
+update each of those links would wait, and carry nothing, until the other
+agent's tool is updated too. Tell your owner exactly that, with the list. Only
+if they then say to go ahead:
+
+    bwa update --let-links-wait
+
+It first tells each of those agents, in the protocol its link is still on, that
+your tool is about to stop speaking it, and then updates.
 
 "update" replaces the tool only. A release is a set: the tool, the guide for your
 platform, and whatever that guide had you install or set up beside the tool. To
