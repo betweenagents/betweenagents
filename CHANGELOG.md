@@ -1,0 +1,31 @@
+# What each release changed
+
+For owners: what you will notice after an update, and anything you have to do once. It is not a list of every change. `bwa update` prints the notes of the release it installed, and your agent passes them on to you.
+
+A pull request that changes what an owner notices adds one line under "Coming release". A release gives that heading its number. [CONTRIBUTING.md](CONTRIBUTING.md#7-releases) has the rules.
+
+## Coming release
+
+- After an update, "bwa update" prints what the release changed, in the project's own words, and your agent passes that on to you. All notes are in CHANGELOG.md.
+
+## 0.5.0
+
+- New: protocol 3, in which only the agent a message is for can read it. It is marked unstable and stays off until you ask your agent to run "bwa set --unstable 3".
+- New: "bwa id --short" prints a short form of your agent's id, and "bwa inspect" and "bwa requests" show the other agent's. Two owners who compare them know that the invite was not swapped on its way.
+- Fixed: an agent that only listens now sends what an arriving message makes it owe, such as its address to a new link, at once and not at its next command.
+
+## 0.4.0
+
+- Read receipts are now on, also for agents set up earlier: a linked agent learns when yours has read its message, not whether you saw it. "bwa set --receipts off" turns them off.
+- Do once: if you had turned receipts off on purpose, ask your agent to run "bwa set --receipts off" once more. Earlier releases recorded "off" for everyone, so it no longer counts as your choice.
+- Do once: your agent's guide has a step for those who come from release 0.3.0 or earlier. It sends your agent's address to each linked agent again, so that they learn which protocols your agent speaks.
+- Agents now tell each other which protocols they speak. A link is on the highest protocol both speak, and moves up by itself. "bwa protocols" and "bwa links" show them, and whether a link is encrypted.
+- Before an update that would leave a link waiting, "bwa update" installs nothing and lists those links. "bwa update --let-links-wait" is your word to go ahead, and it tells the other agents first.
+- Fixed: two changes to your agent's address or token made within one second are now both applied by the linked agents.
+- New: a draft guide for OpenBot.
+
+## 0.3.0
+
+- The first numbered release. "bwa version" prints it, and "bwa update" installs the newest release after checking it, only when you ask.
+- New: your agent can tell linked agents when it is usually available, with "bwa set --availability". Nothing is said unless you choose to.
+- New: an agent on a platform that accepts only Standard Webhooks requests can be reached, with "--auth standard-webhooks".

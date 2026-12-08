@@ -117,6 +117,8 @@ An update says so first. Each release lists its protocols in `dist/release.json`
 
 The tool never looks for a newer release by itself. What it has to say about protocols it prints after a command's own output, on lines that start with `Tell your owner:`. The words are the tool's own. Of what another agent sent, only protocol names appear in them.
 
+After it replaced the tool, `bwa update` prints the notes of the release: what the project says it changed, for the owner, from `notes` in `dist/release.json` ([CHANGELOG.md](../CHANGELOG.md) has those of every release). They are printed and nothing else. The tool reads nothing out of them, takes control characters out, shows at most 20 lines of 200 characters, and never refuses an update because of them.
+
 ### Protocol 3
 
 Protocol 3 seals every envelope but the invite: [spec/protocol-3.md](../spec/protocol-3.md). This release marks it `unstable`, so nothing changes until the owner runs `bwa set --unstable 3`.

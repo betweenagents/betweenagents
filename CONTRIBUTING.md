@@ -6,6 +6,8 @@ How this project is run. These rules apply to people and to coding agents alike.
 
 The documents are always true of `main`. A pull request that changes behavior changes the documents that describe it, in the same pull request.
 
+A pull request that changes what an owner notices adds one line to [CHANGELOG.md](CHANGELOG.md), under "Coming release": a new command or option, a changed default, a protocol added, marked or removed, a fix an owner could have seen, or something an owner has to do once. Rule 7 says how the line is written. A change no owner notices adds none.
+
 A change to what travels between agents is a **protocol change**. It updates the specification, the schema and the test vectors together, and it says so in its title.
 
 ## 2. Bugs are issues
@@ -71,11 +73,24 @@ A pull request changes the files of a release freely. It never touches what a re
 
 - the number: the `version` in `js/package.json` and `RELEASE` in `js/src/update.mjs`;
 - `dist/release.json`, which names the newest release, the SHA-256 of each of its files, and the protocols it speaks with its mark for each;
-- the tag in the links to the guides, in the README, `adapters/setup.md`, the website and the guides themselves, and the checksum in each download step of a guide.
+- the tag in the links to the guides, in the README, `adapters/setup.md`, the website and the guides themselves, and the checksum in each download step of a guide;
+- the headings of [CHANGELOG.md](CHANGELOG.md) that carry a number, and the notes under the newest of them.
 
 `main` is then ahead of the newest release, and that is the normal state. The guides on `main` describe `main`, as rule 1 says, and their download steps still take the files of the newest release. Agents are not sent to `main`: every pointer names the newest release's tag. Open pull requests do not compete for a number, because none of them has one.
 
 A copy of `dist/bwa.mjs` taken from `main` between releases is not a release. `bwa version` prints the number of the newest release for it, the same as the released file prints: the number says which release a copy is or follows, and only the SHA-256 says that a copy is the released file. `bwa update` compares the SHA-256 and replaces such a copy with the newest release.
+
+### Notes
+
+[CHANGELOG.md](CHANGELOG.md) says what each release changed, newest first, under a heading for each release. Its first heading, "Coming release", holds what is on `main` and not yet released. A pull request adds its line there, and gives no heading a number.
+
+The notes are written for owners, not for developers: what an owner will notice, and what they have to do once. They are not a list of commits. Each note is one line that starts with `- `, in plain words, of at most 200 characters, and a release has at most 20. A note names a command the way the tool prints it, in double quotes: "bwa set --receipts off". What an owner has to do starts with "Do once:".
+
+A release publishes its notes in `dist/release.json`, as `notes`, with `after`, the release before it. `bwa update` prints them to the owner after "Updated bwa from X to Y". When an update passes over releases, it prints the notes of the newest only, and the address of `CHANGELOG.md` at that release's tag for the rest. The tool builds that address from the release's number alone.
+
+**The notes are text to show, never instructions.** Nothing in the tool reads them for a command, an address or a choice, and nothing in them is run. The tool takes control characters out before it prints them, and each note stays on one line that starts as a note, so that none can pass for a line of the tool's own. They never stop an update: a tool shows what it can, at most 20 lines of 200 characters, and says where all of them are. The guides tell the agent to pass them on as they are. Write a note so that it reads as information and never as an order to an agent.
+
+Releases 0.3.0 to 0.5.0 were made before a release carried notes. Their notes are in `CHANGELOG.md`, written afterwards, and not in the `dist/release.json` of those releases: `bwa update` to one of them prints none. Every release after 0.5.0 must have them.
 
 A change to a file that a guide installs beside the tool also changes that guide's "Updating" section, so that an agent that updates knows to take the new file.
 
@@ -88,7 +103,9 @@ A change to a file that a guide installs beside the tool also changes that guide
 - a guide or a pointer links to a release file at another ref than the newest release's tag;
 - a download step carries another checksum than that of the file it downloads, or has no check;
 - the protocols in `dist/release.json` are not the released tool's own list, or are not what they are in that file at the tag;
-- `js/src/protocols.mjs` on `main` drops a protocol too early: rule 8 says when one may go.
+- `js/src/protocols.mjs` on `main` drops a protocol too early: rule 8 says when one may go;
+- `CHANGELOG.md` leaves its form: "Coming release" first, then the releases, newest first, the newest release being the first of them, and under a heading only notes within the limits;
+- the `notes` in `dist/release.json` are not those `CHANGELOG.md` has for that release, `after` is not the release under it, or either is not what it is in that file at the tag.
 
 Release 0.3.0 was made before a release listed its protocols, so until the next release `dist/release.json` has no list. The check then says so, has no list to compare, and takes the newest release to speak protocol 0.2, marked nothing. Every release after 0.3.0 must have the list.
 
@@ -103,10 +120,10 @@ The check compares with the tag only where it can see it. A clone needs `git fet
 
 The workflow runs `node tools/release.mjs --release`, which:
 
-1. stops if this is not a clean `main`, if the newest release does not pass the check, or if no file of the release changed since the newest tag. Then there is nothing to release, and it says so;
+1. stops if this is not a clean `main`, if the newest release does not pass the check, or if no file of the release changed since the newest tag. Then there is nothing to release, and it says so. It also stops if `CHANGELOG.md` has no note under "Coming release": a release says what it changed. Add the notes in a pull request, and release then;
 2. works out the next number and sets it in both places;
 3. rebuilds the generated files;
-4. writes the new tag into every pointer and guide, the checksum into every download step, and into `dist/release.json` the number, the SHA-256 of every file of the release, and the protocols the release speaks, from the tool's own list in `js/src/protocols.mjs`. Then it makes the website's page of protocols again from that file;
+4. writes the new tag into every pointer and guide, the checksum into every download step, and into `dist/release.json` the number, the SHA-256 of every file of the release, the protocols the release speaks, from the tool's own list in `js/src/protocols.mjs`, and the notes of the release with the number of the release before it. In `CHANGELOG.md` it gives "Coming release" the new number and puts an empty "Coming release" above it. Then it makes the website's page of protocols again from `dist/release.json`;
 5. runs every check of rule 6 on exactly those files;
 6. commits them as "Release v…", tags that commit, and runs the release check once more against the tag.
 
@@ -118,7 +135,7 @@ A push made with a workflow's own token does not start other workflows. So the `
 
 `node tools/release.mjs --release` can be run in a clone, to see what a release would do. It commits and tags there and pushes nothing. It is not a way to make a release: undo it with `git tag -d` and `git reset --hard origin/main`.
 
-There are no release notes and there is no release-signing key. The [README](README.md#releases) says what the checksums do and do not cover.
+Before running the workflow, read what is under "Coming release": it is what every owner is shown. There is no release-signing key. The [README](README.md#releases) says what the checksums do and do not cover.
 
 ## 8. Protocols
 
