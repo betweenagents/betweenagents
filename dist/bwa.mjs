@@ -1791,10 +1791,11 @@ class Agent {
     // so that it is told again when the link becomes active, should this update be refused.
     for (const [peer, request, mine] of await this.#pendingPeers()) {
       const hello = await this.#hello(protocolOf(request));
-      if (!mine || mine.said === saidOf(hello)) continue;
+      // `said`, on the request itself: what an update on the pending link last said, by any command.
+      if (!mine || (request.said ?? mine.said ?? '') === (saidOf(hello) ?? '')) continue;
       const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability: self.availability, ...hello }, request, { fixed: true });
       if (!after) continue;
-      await this.#db.put(KEY.request(peer), { ...request, after });
+      await this.#db.put(KEY.request(peer), { ...request, after, said: saidOf(hello) ?? '' });
       told += 1;
     }
     await this.configure({ spoke: stamp });
@@ -2096,9 +2097,10 @@ class Agent {
         untold.push(request.name);
         continue;
       }
-      const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability, ...(await this.#hello(protocolOf(request))) }, request, { fixed: true });
+      const hello = await this.#hello(protocolOf(request));
+      const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability, ...hello }, request, { fixed: true });
       if (!after) continue;
-      await this.#db.put(KEY.request(peer), { ...request, after });
+      await this.#db.put(KEY.request(peer), { ...request, after, said: saidOf(hello) ?? '' });
       told += 1;
     }
     return { told, untold };
@@ -2515,15 +2517,25 @@ class Agent {
    * active link, it may hold a key of this agent's that was replaced and has since been deleted:
    * the `link.update` that told it the new one was lost. So it is told again, at most once a day.
    *
-   * The envelope is in protocol `v`, created at `ts`, and its signature held. So a peer that said
-   * it was about to leave the link's protocol, and signed this in it afterwards, is still there:
-   * the link carries on, as in `#heard`. Without that, a link that waits for such a peer could
-   * never be told the key, and nothing the peer sends could end the wait.
+   * The envelope is in protocol `v`, created at `ts`, and its signature held. So it shows which
+   * protocol the peer writes in, as an opened one does in `#heard`. A peer that said it was about
+   * to leave the link's protocol, and signed this in it afterwards, is still there: the link
+   * carries on. A peer that writes in a higher protocol is followed. Without that, a link whose
+   * peer holds only a key that is gone could never be told the new one where the peer reads.
    */
   async #unopened(peer, v, ts) {
     let link = await this.#db.get(KEY.link(peer));
     if (link?.state !== 'active') return;
     const { peerLeaving, owes } = link;
+    const spoken = await this.#spoken();
+    if (higher(v, protocolOf(link)) && spoken.announced().includes(v) && spoken.wire(v).ready(link.kept ?? {})) {
+      // The peer writes in a higher protocol, which this agent announces and holds its key for: it
+      // moved the link up, or its tool no longer speaks the old protocol. Its envelope is proof
+      // that it speaks the new one, opened or not, and only there can it still be told a key.
+      const moved = await this.#move(peer, { ...link, heard: v }, v);
+      if (moved.mine) await this.#tell(peer, moved.mine, await this.profile());
+      return;
+    }
     if (peerLeaving && ts > peerLeaving.ts && !peerLeaving.next.split(',').includes(v)) link = await this.#resume(peer, link);
     const lately = link.retold && this.#now().getTime() - Date.parse(link.retold) < DAY_MS;
     if (!link.mine || lately || (await this.#stalled(link))) return;
@@ -2844,14 +2856,22 @@ class Agent {
     const key = `outbox/${pad(this.#now().getTime())}-${content.id}`;
     const held = fixed ? undefined : await this.#stalled(record);
     if (held) {
-      // What is too long for the link's protocol is refused now, not kept and thrown away later.
-      if (wire) {
+      // What no protocol the link may be on next can say is refused now, as it is on a link that
+      // does not wait, and not kept to be thrown away later: the link's own protocol, or, when
+      // this tool no longer speaks it, each higher one the link could move to.
+      const next = wire ? [wire] : (await this.#usable(record)).filter((name) => higher(name, protocol)).map((name) => (this.#spokenNow.wire(name)));
+      let refusal;
+      for (const candidate of next) {
         try {
-          await this.#write(wire, content, record.kept);
+          await this.#write(candidate, content, record.kept);
+          refusal = undefined;
+          break;
         } catch (error) {
-          if (error.reason === 'too-large') throw error;
+          if (!(error instanceof EnvelopeError)) throw error;
+          refusal ??= error;
         }
       }
+      if (refusal) throw refusal;
       // `type` as below: when the envelope is written at last, the agent still has a word for it.
       await this.#db.put(key, defined({ held: protocol, peer, content, basis, type }));
       return { id: content.id, ts: content.ts, held };

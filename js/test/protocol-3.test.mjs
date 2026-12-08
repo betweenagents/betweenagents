@@ -730,6 +730,7 @@ test('a sealed envelope that was kept before it was written still has its real t
   assert.equal((await mike.outbox()).length, 0);
   // What would not fit an envelope of the link's protocol is refused now, not kept and dropped later.
   await assert.rejects(mike.send('Ana', { text: 'x'.repeat(60_000), ...APPROVED }), /too long for one envelope of protocol 3/);
+  await assert.rejects(mike.send('Ana', { text: 'Lunch?', subject: 's'.repeat(300), ...APPROVED }), (error) => error.reason === 'bad-envelope', 'as on a link that does not wait');
   assert.equal((await mike.waiting()).length, 1);
   // She writes again in protocol 3 after all. What was kept is written, sealed, and is still called a message.
   clock.now += MINUTE;
@@ -737,4 +738,65 @@ test('a sealed envelope that was kept before it was written still has its real t
   const [written] = await mike.outbox();
   assert.deepEqual([written.envelope.type, written.type], ['sealed', 'message']);
   assert.deepEqual((await carry('mike')).map(([, answer]) => answer), ['message']);
+});
+
+test('an agent that writes in a higher protocol to a key that is gone is followed there, and told the key', async () => {
+  const { agents, clock, run, carry, settle, link, keysOf, recordOf, linkOf, now } = await world();
+  await link();
+  for (const name of ['mike', 'ana']) {
+    await agents[name].setUnstable('3', true);
+    await agents[name].announce();
+  }
+  await settle();
+  const [{ key: mikeFirst }] = await keysOf('mike');
+  const [{ key: anaKey }] = await keysOf('ana');
+  // Mike's key is replaced, and the update that says so never arrives.
+  clock.now += 30 * DAY;
+  const renewing = run('mike');
+  assert.equal(await renewing.announce(), 1);
+  for (const { key } of await renewing.outbox()) await renewing.delivered(key);
+  clock.now += 16 * DAY;
+  const mike = run('mike');
+  // Ana's tool now writes protocol 3 only, to the one key of Mike's she was told.
+  const probe = PROTOCOL_3.testing.seal(
+    { type: 'link.update', id: 'u9', to: mike.id, ts: now(), fields: { address: 'https://ana.example/bwa', protocols: '3', key: anaKey } },
+    { seed: SEED('ana'), from: agents.ana.id, peer: { key: mikeFirst } }, crypto.randomBytes(32),
+  );
+  assert.deepEqual(await mike.receive(probe), { result: 'rejected', reason: 'cannot-open' });
+  assert.equal((await linkOf('mike')).protocol, '3', 'she signed it in protocol 3, which Mike announces and holds her key for');
+  assert.deepEqual((await mike.outbox()).map(({ type, envelope }) => [type, envelope.v]), [['link.update', '3']]);
+  assert.deepEqual((await carry('mike')).map(([, answer]) => answer), ['link-updated']);
+  assert.equal((await recordOf('ana')).kept.key, (await keysOf('mike')).at(-1).key);
+  // An agent that does not announce protocol 3 follows nobody there.
+  const off = await world();
+  await off.link();
+  const stray = PROTOCOL_3.testing.seal({ type: 'message', id: 'm9', to: off.agents.mike.id, ts: off.now(), fields: { text: 'x' } }, { seed: SEED('ana'), from: off.agents.ana.id, peer: { key: mikeFirst } }, crypto.randomBytes(32));
+  assert.deepEqual(await off.agents.mike.receive(stray), { result: 'rejected', reason: 'cannot-open' });
+  assert.equal((await off.linkOf('mike')).protocol, '0.2');
+});
+
+test('what no protocol can carry is refused also on a link that waits for the other tool, and a pending agent is told a key once', async () => {
+  const { agents, clock, run, settle, link, carry } = await world();
+  await link();
+  for (const name of ['mike', 'ana']) {
+    await agents[name].setUnstable('3', true);
+    await agents[name].announce();
+  }
+  await settle();
+  // Mike's tool is replaced by one that speaks protocol 3 only: the link, on 0.2, waits for Ana's tool.
+  const mike = run('mike', [{ wire: PROTOCOL_3, mark: 'stable' }]);
+  await assert.rejects(mike.send('Ana', { text: 'x'.repeat(200_000), ...APPROVED }), /too long for one envelope/);
+  assert.equal((await mike.send('Ana', { text: 'Lunch on Sunday?', ...APPROVED })).held, 'peer');
+  assert.equal((await mike.waiting()).length, 1);
+
+  const pending = await world({ mike: SETTLED, ana: SETTLED });
+  await pending.agents.ana.accept((await pending.agents.mike.invite({ days: 15 })).string);
+  await pending.carry('ana');
+  pending.clock.now += 30 * DAY;
+  const ana = pending.run('ana');
+  await ana.renew();
+  assert.deepEqual(await ana.setAvailability('Weekdays'), { told: 1, untold: [] });
+  assert.equal(await ana.announce(), 0, 'the command told the pending agent the new key already');
+  assert.equal((await ana.outbox()).length, 1);
+  void clock; void carry;
 });

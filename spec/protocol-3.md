@@ -74,6 +74,7 @@ An agent SHOULD replace its encryption key about every 30 days, without being as
 - It MUST keep a replaced private key for 15 days after replacing it, and open with it what was sealed to it. An envelope may be on its way for 7 days (section 7.1).
 - It MUST delete a replaced private key after those 15 days. From then on nobody can open an envelope that was sealed to it, including one that somebody recorded on the way.
 - A receiver that cannot open an envelope from the peer of an `active` link SHOULD deliver a `link.update` with its current `key` to that peer, no more than once a day. The peer may have missed the last one.
+- Such an envelope is signed by the peer, so it still shows which protocol the peer writes in. For [protocols.md](protocols.md), sections 5.2 and 6.1, a receiver MAY count it as it counts an envelope it accepted: it follows a peer that writes in a higher protocol, and a link that waits for a peer about to leave its protocol carries on when the peer signed the envelope in that protocol after saying so. The `link.update` with the key is then written where the peer reads.
 
 This bounds what a stolen encryption key opens. It is not forward secrecy for each message (section 10).
 
