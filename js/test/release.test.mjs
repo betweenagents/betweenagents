@@ -35,6 +35,13 @@ const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: repo, encoding: '
 const published = JSON.parse(fs.readFileSync(path.join(repo, 'dist/release.json'), 'utf8'));
 const [first, middle, last] = published.release.split('.').map(Number);
 
+// Which files belong to a release, by the rules of tools/release.mjs: the tool, each guide, and
+// what a guide installs beside the tool.
+const inRelease = (file) => file === 'dist/bwa.mjs'
+  || (/^adapters\/[^/]+\.md$/.test(file) && !['adapters/README.md', 'adapters/setup.md'].includes(file))
+  || file === 'adapters/openclaw/transform.mjs'
+  || file.startsWith('adapters/dots/site/');
+
 let count = 0;
 /**
  * A copy of this repository as it would be just after a release: on main, with one commit, the
@@ -57,6 +64,8 @@ function scratch() {
 
   for (const file of tracked) {
     if (!fs.existsSync(path.join(repo, file))) continue;
+    if (inRelease(file) && !(file in published.files)) continue; // added since the release
+
     fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
     fs.copyFileSync(path.join(repo, file), path.join(directory, file));
   }
