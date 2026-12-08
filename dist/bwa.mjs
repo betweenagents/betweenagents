@@ -1461,6 +1461,7 @@ class Agent {
   #db;
   #list;
   #spokenNow;
+  #queued = new Set();
 
   /**
    * `storage` is anything with the interface of storage.mjs, usually a transaction. `wait(ms)`
@@ -1735,6 +1736,7 @@ class Agent {
         const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
         const { address, token, auth } = item.envelope ? item : link;
         await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth }));
+        if (!item.envelope) this.#queued.add(key);
       } catch (error) {
         if (!(error instanceof EnvelopeError)) throw error;
         // What it says does not fit an envelope of the new protocol, so it can never be delivered:
@@ -2445,6 +2447,16 @@ class Agent {
     return items;
   }
 
+  /**
+   * The keys of the envelopes that became ready for delivery since this agent was made: those it
+   * queued, and those it had held and has now written. One that was already written and only
+   * written again in another protocol is not among them. It reads no record: a caller that
+   * delivers only what one envelope queued need not read the whole outbox to find it.
+   */
+  queued() {
+    return [...this.#queued];
+  }
+
   /** Forgets an envelope that needs no more delivery attempts. `ok` says that the peer accepted it. */
   async delivered(key, { ok = false } = {}) {
     const item = await this.#db.get(`outbox/${key}`);
@@ -2862,6 +2874,7 @@ class Agent {
     const { address, token, auth } = record;
     // `type` is what the envelope is, for this agent's own words about it: a sealed one does not show it.
     await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, type, ...(!fixed && { content }), ...(probe && { probe }) }));
+    this.#queued.add(key.slice('outbox/'.length));
     return { id: content.id, ts: content.ts, envelope };
   }
 
@@ -3162,7 +3175,7 @@ function addressProblem(address, { allowPrivate = false } = {}) {
  * Delivers one envelope and reports `ok`, `retry` or `rejected`. The token is presented as the
  * receiver asked: as a bearer token, or as the key of a Standard Webhooks signature over the body.
  */
-async function deliver({ envelope, address, token, auth }, { fetch = globalThis.fetch, allowPrivate = false } = {}) {
+async function deliver({ envelope, address, token, auth }, { fetch = globalThis.fetch, allowPrivate = false, timeout = TIMEOUT_MS } = {}) {
   const problem = addressProblem(address, { allowPrivate });
   if (problem) return { result: 'rejected', reason: `address ${problem}` };
 
@@ -3179,7 +3192,7 @@ async function deliver({ envelope, address, token, auth }, { fetch = globalThis.
       headers: { 'content-type': 'application/json', ...credential },
       body,
       redirect: 'manual',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(Math.max(1, Math.min(timeout, TIMEOUT_MS))),
     });
   } catch (error) {
     return { result: 'retry', reason: error.cause?.code ?? error.name };
@@ -3393,6 +3406,13 @@ claim. If it prints "REJECTED bad-signature" or
 "REJECTED bad-envelope" and you copied the envelope by hand, copy it again and
 retry once. After "OK message" or "OK file", run "bwa inbox". After
 "OK link-request", tell your owner and wait.
+
+An envelope can make the tool owe the other agent one of its own, such as an
+update after a link became active. "bwa receive" delivers that itself and prints
+a line for it after the first, like "link.update ID: delivered". It needs nothing
+from you. It waits at most a few seconds for the other side. If it says "not
+delivered yet", a later "bwa receive" does not try again: "bwa flush" does,
+and so does "bwa inbox".
 
 ## "Tell your owner:"
 
@@ -3735,9 +3755,11 @@ Messages
                                   other agent read a message, not that its owner saw it
 
 Delivery
-  receive [FILE] [--json]         check and store one envelope (default: standard input);
+  receive [FILE] [--json]         check and store one envelope (default: standard input),
+                                  then deliver what it made this agent queue;
                                   --json prints the result as one JSON object
   serve [--port N] [--host H] [--on-receive COMMAND]
+                                  listen, and do the same for each envelope that arrives
   flush                           retry envelopes that could not be delivered
   outbox                          print undelivered envelopes, to carry to the other agent by hand
 
@@ -4035,6 +4057,13 @@ async function updateTool({ args, argv, options, env, out, fetch, tool, clock })
   }
 }
 
+/**
+ * How long `receive` may take to deliver what its envelope queued. Where a platform runs it inside
+ * the sender's request, the sender waits meanwhile, and transports/http.md asks a receiver not to
+ * make it wait. It is also well inside the 10 seconds the OpenClaw transform gives the command.
+ */
+const RECEIVE_DELIVERS_WITHIN_MS = 5_000;
+
 /** Reads a delivery token from an environment variable, so that it never appears in a command. */
 function tokenFromEnvironment(variable, env) {
   if (!variable) return undefined;
@@ -4064,19 +4093,27 @@ async function withAgent(context, use, { quiet = false } = {}) {
 }
 
 /**
- * Tries to deliver everything in the outbox. Returns one line per envelope.
+ * Tries to deliver everything in the outbox, or of it only the envelopes with the keys in `only`.
+ * Returns one line per envelope, and with `tell` what the owner is to be told about a refusal.
  * The home is not locked while delivering: other runs can carry on meanwhile.
+ * `within` is how many milliseconds all of it may take. What is not delivered by then stays queued.
  */
-async function flush({ store, env }) {
-  const queued = await inTransaction(store, (agent) => agent.outbox());
+async function flush({ store, env, only, tell = true, within }) {
+  const until = within && Date.now() + within;
+  const queued = (await inTransaction(store, (agent) => agent.outbox())).filter(({ key }) => !only || only.includes(key));
   const lines = [];
   const finished = [];
   const refused = [];
   for (const { key, basis, ...item } of queued) {
-    const outcome = await deliver(item, { allowPrivate: env.BWA_ALLOW_PRIVATE === '1' });
-    // The log holds what travelled. Of a sealed envelope that is the box, so its type is noted beside it.
+    // A sealed envelope does not show what it is. The agent that wrote it knows.
     // An envelope that was kept before it was written has its type with what it says.
     const type = item.type ?? item.content?.type ?? item.envelope.type;
+    if (until && Date.now() >= until) {
+      lines.push(`${type} ${item.envelope.id}: not delivered yet, will retry (no time left)`);
+      continue;
+    }
+    const outcome = await deliver(item, { allowPrivate: env.BWA_ALLOW_PRIVATE === '1', ...(until && { timeout: until - Date.now() }) });
+    // The log holds what travelled. Of a sealed envelope that is the box, so its type is noted beside it.
     store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(type !== item.envelope.type && { type }) });
     // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
     // reason is unsigned text from whoever answered at the address. See transports/http.md.
@@ -4084,17 +4121,17 @@ async function flush({ store, env }) {
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
     const detail = {
+      // The reason of a rejection is unsigned text from whoever answered: it stays on this one line.
       ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
-      rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again` : `rejected by the other side (${outcome.reason})`,
+      rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again` : `rejected by the other side (${plain(outcome.reason ?? '')})`,
     };
-    // A sealed envelope does not show what it is. The agent that wrote it knows.
     lines.push(`${type} ${item.envelope.id}: ${detail[outcome.result]}`);
   }
   if (!finished.length && !refused.length) return { lines, later: [] };
   const later = await inTransaction(store, async (agent) => {
     for (const { key, ok } of finished) await agent.delivered(key, { ok });
     for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
-    return refused.length ? (await agent.notices()).map(noticeLine) : [];
+    return refused.length && tell ? (await agent.notices()).map(noticeLine) : [];
   });
   return { lines, later };
 }
@@ -4103,19 +4140,30 @@ async function flush({ store, env }) {
  * Checks one incoming envelope, stores the outcome, and describes it in one line.
  * With `tell`, what the owner is to be told comes back too, as lines. Without, it stays with the
  * agent for its next command: a program or a listener's log is not somebody who passes it on.
+ *
+ * `deliverQueued` delivers what the envelope made this agent queue, such as the `link.update` it
+ * owes a link that has just become active, and returns what `flush` does. The caller runs it once
+ * it has said the outcome, and may say how long it may take. It leaves the rest of the outbox to
+ * the next command: the sender may still be waiting for the answer to this envelope, with its own
+ * outbox not yet cleared, and two agents that each retried everything on every arrival would hand
+ * the same envelopes back and forth. A duplicate queues nothing, so nothing is delivered for one.
  */
-async function receiveOne({ store }, envelope, { tell = false } = {}) {
-  const { notices, ...outcome } = await inTransaction(store, async (agent) => ({ ...(await agent.receive(envelope)), notices: tell ? (await agent.notices()).map(noticeLine) : [] }));
+async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
+  const { notices, queued, ...outcome } = await inTransaction(store, async (agent) => {
+    const result = await agent.receive(envelope);
+    return { ...result, queued: agent.queued(), notices: tell ? (await agent.notices()).map(noticeLine) : [] };
+  });
+  const deliverQueued = async ({ within } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within }) : { lines: [], later: [] });
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
     const unspoken = outcome.reason === 'unsupported-protocol' && isProtocol(envelope?.v) ? ` (written in protocol ${envelope.v})` : '';
-    return { outcome, notices, line: `REJECTED ${outcome.reason}${unspoken}` };
+    return { outcome, notices, deliverQueued, line: `REJECTED ${outcome.reason}${unspoken}` };
   }
   // Quoted, because a name may be one the peer chose. The words before it stay fixed.
   const who = `"${plain(outcome.label ?? outcome.peer).replaceAll('"', "'")}"`;
   const hint = { 'link-request': '. Waiting for the owner: see "bwa requests"', message: '. Read it with "bwa inbox"', file: '. Read it with "bwa inbox"' };
-  return { outcome, notices, line: `OK ${outcome.event} from ${who}${hint[outcome.event] ?? ''}` };
+  return { outcome, notices, deliverQueued, line: `OK ${outcome.event} from ${who}${hint[outcome.event] ?? ''}` };
 }
 
 /** This agent's own earlier words, shortened and on one line. */
@@ -4422,8 +4470,8 @@ const commands = {
 
   async receive(context) {
     const { args: [file], options: { json }, out, readInput } = context;
-    const report = ({ result, reason, event, label, peer, note }, line, notices = []) => {
-      if (!json) return void [line, ...notices].forEach((text) => out(text));
+    const report = ({ result, reason, event, label, peer, note }, line) => {
+      if (!json) return void out(line);
       out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: 'rejected', reason }));
     };
     let envelope;
@@ -4433,8 +4481,20 @@ const commands = {
       report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
       return 1;
     }
-    const { outcome, line, notices } = await receiveOne(context, envelope, { tell: !json });
-    report(outcome, line, notices);
+    const { outcome, line, notices, deliverQueued } = await receiveOne(context, envelope, { tell: !json });
+    // The outcome is said first, and with it what the owner is to be told: a notice is handed out
+    // once, so it does not wait for a delivery that may be cut short. A program gets that one line
+    // and nothing after it.
+    report(outcome, line);
+    if (!json) for (const text of notices) out(text);
+    // The envelope is stored whatever happens from here on, so the result stays what was said.
+    try {
+      const { lines, later } = await deliverQueued({ within: RECEIVE_DELIVERS_WITHIN_MS });
+      if (!json) for (const text of [...lines, ...later]) out(text);
+    } catch (error) {
+      // Not "not delivered": the other side may have taken it before this failed. It then gets a duplicate.
+      if (!json) out(`Delivering what this made the agent queue did not finish (${error.message}). A later command tries again.`);
+    }
     return outcome.result === 'ok' ? 0 : 1;
   },
 
@@ -4457,8 +4517,10 @@ const commands = {
   async serve(context) {
     const { options: { port = '8722', host, 'on-receive': onReceive }, env, out } = context;
     const handle = async (envelope) => {
-      const { outcome, line } = await receiveOne(context, envelope);
+      const { outcome, line, deliverQueued } = await receiveOne(context, envelope);
       out(line);
+      // Once the sender has its answer: it does not wait while this agent delivers.
+      setImmediate(() => deliverQueued().then(({ lines }) => lines.forEach((text) => out(text)), (error) => out(`Error: ${error.message}`)));
       if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') {
         const hookEnv = { ...env, BWA_EVENT: outcome.event, BWA_PEER: outcome.peer };
         spawn(onReceive, { shell: true, stdio: 'ignore', env: hookEnv }).on('error', () => {});

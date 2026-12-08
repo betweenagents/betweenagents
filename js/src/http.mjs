@@ -93,7 +93,7 @@ export function addressProblem(address, { allowPrivate = false } = {}) {
  * Delivers one envelope and reports `ok`, `retry` or `rejected`. The token is presented as the
  * receiver asked: as a bearer token, or as the key of a Standard Webhooks signature over the body.
  */
-export async function deliver({ envelope, address, token, auth }, { fetch = globalThis.fetch, allowPrivate = false } = {}) {
+export async function deliver({ envelope, address, token, auth }, { fetch = globalThis.fetch, allowPrivate = false, timeout = TIMEOUT_MS } = {}) {
   const problem = addressProblem(address, { allowPrivate });
   if (problem) return { result: 'rejected', reason: `address ${problem}` };
 
@@ -110,7 +110,7 @@ export async function deliver({ envelope, address, token, auth }, { fetch = glob
       headers: { 'content-type': 'application/json', ...credential },
       body,
       redirect: 'manual',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(Math.max(1, Math.min(timeout, TIMEOUT_MS))),
     });
   } catch (error) {
     return { result: 'retry', reason: error.cause?.code ?? error.name };
