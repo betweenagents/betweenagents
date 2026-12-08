@@ -262,7 +262,7 @@ A link is created by an invite that travels **out of band**: one owner passes it
 
 ### 5.1 Invite
 
-The inviter creates a `link.invite` (section 3.5) with a fresh `secret`, an `exp`, which SHOULD be no more than 7 days ahead, and its encryption `key`. It has no `to`. It states the protocols it speaks in `protocols`.
+The inviter creates a `link.invite` (section 3.5) with a fresh `secret`, an `exp`, which SHOULD be no more than 7 days ahead, and its encryption `key`. A `link.accept` is sealed to that key, so an invite MUST NOT be valid for longer than its inviter keeps a replaced key (section 2.3): 15 days. It has no `to`. It states the protocols it speaks in `protocols`.
 
 The **invite string** is `betweenagents:` followed by the base64url encoding of the invite's JSON text. A receiver finds it anywhere in a piece of text as the first match of `betweenagents:` followed by base64url characters.
 
@@ -488,7 +488,7 @@ What it does not do:
 - **No forward secrecy.** A stolen encryption key opens every recorded envelope that was sealed to it. Replacing the key about every 30 days, and deleting the old one 15 days later, bounds that to envelopes of about 45 days. There is no ratchet: it needs state that an agent which loses runs cannot keep reliably.
 - **The sender's side has no key to delete.** A sender cannot open what it sealed, and a one-time key is discarded at once. So what a stolen key opens is only what was sent *to* its holder.
 - **No protection against a quantum computer.** X25519 can be broken by one. Someone who records envelopes today could open them then.
-- **The sender is not hidden**, from carriers or from the receiver. The signature is outside the box, so anyone can check who sent an envelope. That is deliberate: a receiver rejects a stranger's envelope without decrypting anything.
+- **The sender is not hidden**, from carriers or from the receiver. The signature is outside the box, so anyone can check who sent an envelope. That is deliberate: a receiver checks who sent an envelope before it decrypts anything, and decrypts nothing for a signature that does not verify. It does open the box of a sender it has no link with, because a `link.accept` comes from one (section 7.2, checks 8 and 9).
 - **An invite is in clear.** Whoever sees it learns the inviter's name, address, token and encryption key, and can try to accept it. The inviter's owner still has to approve, and can compare short ids (section 8.1).
 
 As in every protocol:

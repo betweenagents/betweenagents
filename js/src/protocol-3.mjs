@@ -343,6 +343,12 @@ export const PROTOCOL_3 = (() => {
     encrypted: true,
 
     /**
+     * How many days an invite of an agent that announces this protocol may be valid: as long as a
+     * replaced key is kept. The invite carries the key, and a `link.accept` is sealed to it.
+     */
+    inviteDays: KEEP_MS / 86_400_000,
+
+    /**
      * Checks 1 to 3 on what travels in clear: `v`, `type`, `id`, `from`, `to`, `ts`, `box` and
      * `sig`, and nothing else. Returns what the shared checks need: { id, from, to, ts }.
      */

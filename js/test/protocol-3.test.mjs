@@ -581,26 +581,91 @@ test('a run that only receives replaces no key: the next command does, and tells
   void mike;
 });
 
-test('a key replaced while a link is pending is told to the other agent, so that the link does not begin sealed to a key that is gone', async () => {
-  const { agents, clock, run, carry, settle, keysOf, linkOf } = await world({ mike: SETTLED, ana: SETTLED });
-  // Ana accepts an invite that is valid for a long time. Mike's owner takes a while.
-  await agents.ana.accept((await agents.mike.invite({ days: 60 })).string);
-  assert.deepEqual((await carry('ana')).map(([, answer]) => answer), ['link-request']);
-  const [{ key: first }] = await keysOf('ana');
+test('a key replaced while a link is pending is told to the other agent, also when the two have an active link already', async () => {
+  // Without a link: Ana accepted, and Mike's owner takes a while.
+  const fresh = await world({ mike: SETTLED, ana: SETTLED });
+  await fresh.agents.ana.protocols();
+  const [{ key: first }] = await fresh.keysOf('ana');
+  fresh.clock.now += 20 * DAY;
+  await fresh.run('ana').accept((await fresh.run('mike').invite({ days: 15 })).string);
+  assert.deepEqual((await fresh.carry('ana')).map(([, answer]) => answer), ['link-request']);
+  fresh.clock.now += 10 * DAY;
+  assert.equal(await fresh.run('ana').announce(), 1, 'the agent of the pending link is told');
+  assert.deepEqual((await fresh.carry('ana')).map(([{ type }, answer]) => [type, answer]), [['sealed', 'link-updated']]);
+  const [, { key: second }] = await fresh.keysOf('ana');
+  assert.notEqual(second, first);
+  assert.equal((await fresh.storages.mike.get(`requests/${fresh.agents.ana.id}`)).kept.key, second);
+  assert.equal(await fresh.run('ana').announce(), 0, 'once');
+  await fresh.run('mike').approve('Ana');
+  assert.deepEqual((await fresh.settle()).map(([, answer]) => answer).slice(0, 1), ['link-active']);
+
+  // With a link on 0.2: both turned protocol 3 on, and link again to have an encrypted link.
+  const again = await world();
+  await again.link();
+  for (const name of ['mike', 'ana']) {
+    await again.agents[name].setUnstable('3', true);
+    await again.agents[name].announce();
+  }
+  await again.settle();
+  again.clock.now += 20 * DAY;
+  await again.run('ana').accept((await again.run('mike').invite({ days: 15 })).string);
+  assert.deepEqual((await again.carry('ana')).map(([{ v }, answer]) => [v, answer]), [['3', 'link-request']]);
+  again.clock.now += 10 * DAY;
+  assert.equal(await again.run('ana').announce(), 1);
+  // The update travels on the active link, in 0.2. What Mike keeps for the pending one follows.
+  assert.deepEqual((await again.carry('ana')).map(([{ v, type }, answer]) => [v, type, answer]), [['0.2', 'link.update', 'link-updated']]);
+  const [, { key: replaced }] = await again.keysOf('ana');
+  assert.equal((await again.storages.mike.get(`requests/${again.agents.ana.id}`)).kept.key, replaced);
+  assert.deepEqual(await again.noticesOf('mike'), [], 'no word to the owner about a key that the link in clear does not use');
+  await again.run('mike').approve('Ana');
+  const answers = (await again.settle()).map(([, answer]) => answer);
+  assert.equal(answers[0], 'link-active');
+  assert.ok(!answers.includes('cannot-open'));
+  assert.deepEqual([(await again.linkOf('mike')).protocol, (await again.linkOf('ana')).protocol], ['3', '3']);
+});
+
+test('an invite is valid for no longer than a replaced key is kept', async () => {
+  const { agents: { mike, ana } } = await world();
+  assert.equal((await mike.invite({ days: 60 })).envelope.protocols, '0.2', 'an agent that announces only 0.2 is not held to it');
+  await ana.setUnstable('3', true);
+  await assert.rejects(ana.invite({ days: 16 }), /An invite can be valid for at most 15 days while this agent announces an encrypted protocol/);
+  assert.equal((await ana.invite({ days: 15 })).envelope.protocols, '0.2,3');
+});
+
+test('a command on the day a key is due writes with the new key, and tells each linked agent once', async () => {
+  const { clock, run, carry, keysOf, recordOf } = await sealedWorld();
   clock.now += 30 * DAY;
   const ana = run('ana');
-  assert.equal(await ana.announce(), 1, 'the agent of the pending link is told');
+  await ana.renew();
+  const [, { key: fresh }] = await keysOf('ana');
+  await ana.setAvailability('Weekdays');
+  assert.equal(await ana.announce(), 0, 'the command told Mike the key already');
   assert.deepEqual((await carry('ana')).map(([{ type }, answer]) => [type, answer]), [['sealed', 'link-updated']]);
-  assert.equal(await run('ana').announce(), 0, 'once');
-  // Sixteen days later Ana's first key is deleted, and Mike's owner approves.
+  assert.equal((await recordOf('mike')).kept.key, fresh);
+  assert.equal((await ana.invite()).envelope.key, fresh);
+});
+
+test('a link that waits for an agent that said it would leave is told a new key when that agent writes again', async () => {
+  const { agents, clock, run, carry, keysOf, recordOf, linkOf, now } = await sealedWorld();
+  const { ana } = agents;
+  const [{ key: mikeFirst }] = await keysOf('mike');
+  const [{ key: anaKey }] = await keysOf('ana');
+  const fromAna = (type, id, fields) => PROTOCOL_3.testing.seal({ type, id, to: agents.mike.id, ts: now(), fields }, { seed: SEED('ana'), from: ana.id, peer: { key: mikeFirst } }, crypto.randomBytes(32));
+  clock.now += MINUTE;
+  assert.equal((await agents.mike.receive(fromAna('link.update', 'u1', { address: 'https://ana.example/bwa', protocols: '3', next: '4', key: anaKey }))).event, 'link-updated');
+  assert.equal((await linkOf('mike')).waits, 'leaving');
+  // Mike's key is replaced while the link waits. Nothing can be written to Ana, so she is owed the new one.
+  clock.now += 30 * DAY;
+  assert.equal(await run('mike').announce(), 0);
+  assert.equal((await recordOf('mike')).owes, true);
   clock.now += 16 * DAY;
-  run('ana');
-  await run('mike').approve('Ana');
-  const answers = (await settle()).map(([, answer]) => answer);
-  assert.equal(answers[0], 'link-active', 'the confirm is sealed to the key that holds');
-  assert.ok(!answers.includes('cannot-open'));
-  assert.deepEqual([(await linkOf('ana')).state, (await linkOf('mike')).state], ['active', 'active']);
-  assert.ok(!(await keysOf('ana')).some(({ key }) => key === first));
+  const mike = run('mike');
+  // Ana's tool was not replaced after all. She writes, sealed to the only key of Mike's she knows, which is gone.
+  assert.deepEqual(await mike.receive(fromAna('message', 'm1', { text: 'Still here.' })), { result: 'rejected', reason: 'cannot-open' });
+  assert.equal((await linkOf('mike')).waits, undefined, 'she signed it in protocol 3 after saying she would leave: the link carries on');
+  assert.deepEqual((await mike.outbox()).map(({ type }) => type), ['link.update']);
+  assert.deepEqual((await carry('mike')).map(([, answer]) => answer), ['link-updated']);
+  assert.equal((await recordOf('ana')).kept.key, (await keysOf('mike')).at(-1).key);
 });
 
 test('a file sealed twice keeps its key, so a copy that is already at a url still opens', async () => {
@@ -663,6 +728,9 @@ test('a sealed envelope that was kept before it was written still has its real t
   assert.equal((await mike.receive(fromAna('link.update', 'u1', { address: 'https://ana.example/bwa', protocols: '3', next: '4', key: anaKey }))).event, 'link-updated');
   assert.equal((await mike.send('Ana', { text: 'Lunch on Sunday?', ...APPROVED })).held, 'leaving');
   assert.equal((await mike.outbox()).length, 0);
+  // What would not fit an envelope of the link's protocol is refused now, not kept and dropped later.
+  await assert.rejects(mike.send('Ana', { text: 'x'.repeat(60_000), ...APPROVED }), /too long for one envelope of protocol 3/);
+  assert.equal((await mike.waiting()).length, 1);
   // She writes again in protocol 3 after all. What was kept is written, sealed, and is still called a message.
   clock.now += MINUTE;
   assert.equal((await mike.receive(fromAna('message', 'm1', { text: 'Still here.' }))).event, 'message');

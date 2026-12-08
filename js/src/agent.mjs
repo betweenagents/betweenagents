@@ -297,6 +297,15 @@ export class Agent {
     }
   }
 
+  /**
+   * Replaces what a protocol keeps for this agent when it is due, such as an encryption key. For
+   * the start of a run that ends with `announce`: what the run writes then carries the new key
+   * already, and no agent is told twice.
+   */
+  async renew() {
+    await this.#tend(await this.#spoken(), true);
+  }
+
   /** What a protocol's file is handed with every call: this agent's key and id, what that protocol keeps for it, and `more`. */
   async #context(wire, more = {}) {
     return { seed: this.#seed, from: this.id, own: await this.#db.get(KEY.own(wire.protocol)), ...more };
@@ -508,8 +517,9 @@ export class Agent {
    *
    * It looks at every link, so it does so only when the protocols changed.
    *
-   * This is also where a protocol replaces what it keeps for this agent, such as an encryption
-   * key that is due: here, and nowhere else, the linked agents are told in the same run.
+   * A protocol replaces what it keeps for this agent, such as an encryption key that is due, only
+   * in a run that ends here: the linked agents are then told in the same run. `renew` does it at
+   * the start of such a run, and this does it for a caller that did not.
    */
   async announce() {
     const spoken = await this.#spoken();
@@ -645,6 +655,11 @@ export class Agent {
   async invite({ purpose, days = 1, address, token, auth } = {}) {
     const spoken = await this.#spoken();
     const [oldest] = spoken.announced();
+    // A protocol may carry something in the invite that this agent does not keep for ever, such as an encryption key.
+    const longest = Math.min(...spoken.announced().map((name) => spoken.wire(name).inviteDays ?? Infinity));
+    if (days > longest) {
+      throw new UsageError(`An invite can be valid for at most ${longest} days while this agent announces an encrypted protocol. It carries the agent's encryption key, and a key that is replaced is kept for that long and no longer.`);
+    }
     const hello = await this.#hello();
     const self = { ...(await this.#card({ address, token, auth })), ...hello };
     const exp = timestamp(new Date(this.#now().getTime() + days * DAY_MS));
@@ -1244,7 +1259,7 @@ export class Agent {
     try {
       opened = wire.open(envelope, context);
     } catch (error) {
-      if (error.reason === 'cannot-open') await this.#unopened(from);
+      if (error.reason === 'cannot-open') await this.#unopened(from, v, ts);
       throw error;
     }
     const { type, fields } = opened;
@@ -1262,13 +1277,22 @@ export class Agent {
    * An envelope that its sender signed could not be opened. When the sender is the peer of an
    * active link, it may hold a key of this agent's that was replaced and has since been deleted:
    * the `link.update` that told it the new one was lost. So it is told again, at most once a day.
+   *
+   * The envelope is in protocol `v`, created at `ts`, and its signature held. So a peer that said
+   * it was about to leave the link's protocol, and signed this in it afterwards, is still there:
+   * the link carries on, as in `#heard`. Without that, a link that waits for such a peer could
+   * never be told the key, and nothing the peer sends could end the wait.
    */
-  async #unopened(peer) {
-    const link = await this.#db.get(KEY.link(peer));
-    const lately = link?.retold && this.#now().getTime() - Date.parse(link.retold) < DAY_MS;
-    if (link?.state !== 'active' || !link.mine || lately || (await this.#stalled(link))) return;
+  async #unopened(peer, v, ts) {
+    let link = await this.#db.get(KEY.link(peer));
+    if (link?.state !== 'active') return;
+    const { peerLeaving, owes } = link;
+    if (peerLeaving && ts > peerLeaving.ts && !peerLeaving.next.split(',').includes(v)) link = await this.#resume(peer, link);
+    const lately = link.retold && this.#now().getTime() - Date.parse(link.retold) < DAY_MS;
+    if (!link.mine || lately || (await this.#stalled(link))) return;
     await this.#db.put(KEY.link(peer), { ...link, retold: timestamp(this.#now()) });
-    await this.#tell(peer, link.mine, await this.profile());
+    // `#resume` has told a peer that was owed an update already.
+    if (!(owes && !link.owes)) await this.#tell(peer, link.mine, await this.profile());
   }
 
   /** What this agent holds for a peer that may write to it: an active link, or else a pending one. */
@@ -1407,11 +1431,15 @@ export class Agent {
       const leaving = (link) => (active && next && !next.includes(protocolOf(link)) ? { ts, next: formatProtocols(next) } : undefined);
       // What a protocol keeps of the peer is replaced piece by piece: an update that leaves a
       // piece out, such as the key of a protocol the peer no longer announces, does not take it away.
-      const kept = { ...held.kept, ...(await this.#kept(fields)) };
-      const spoken = await this.#spoken();
-      for (const protocol of active ? spoken.all() : []) {
-        if (spoken.wire(protocol).rekeyed?.(held.kept, kept)) await this.#notify({ kind: 'rekeyed', peer: from, label: held.label, protocol });
-      }
+      const heard = await this.#kept(fields);
+      const kept = { ...held.kept, ...heard };
+      // The owner is told of a new key only for the protocol the link is on: no other key is in use on it.
+      const wire = (await this.#spoken()).wire(protocolOf(held));
+      if (active && wire?.rekeyed?.(held.kept, kept)) await this.#notify({ kind: 'rekeyed', peer: from, label: held.label, protocol: protocolOf(held) });
+      // Two agents that link again have a pending link beside the active one, and the update comes
+      // on the active one. The pending link begins with what was kept for it, so it is kept there too.
+      const request = active && Object.keys(heard).length ? await this.#db.get(KEY.request(from)) : undefined;
+      if (request) await this.#db.put(KEY.request(from), { ...request, kept: { ...request.kept, ...heard } });
       const updated = { ...rest, address, token, auth, availability, protocols, kept, newer, updated: ts, peerLeaving: leaving(rest) };
       await this.#db.put(key, updated);
       if (!active) return 'link-updated';
@@ -1579,6 +1607,14 @@ export class Agent {
     const key = `outbox/${pad(this.#now().getTime())}-${content.id}`;
     const held = fixed ? undefined : await this.#stalled(record);
     if (held) {
+      // What is too long for the link's protocol is refused now, not kept and thrown away later.
+      if (wire) {
+        try {
+          await this.#write(wire, content, record.kept);
+        } catch (error) {
+          if (error.reason === 'too-large') throw error;
+        }
+      }
       // `type` as below: when the envelope is written at last, the agent still has a word for it.
       await this.#db.put(key, defined({ held: protocol, peer, content, basis, type }));
       return { id: content.id, ts: content.ts, held };

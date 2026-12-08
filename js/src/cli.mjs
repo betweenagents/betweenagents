@@ -228,7 +228,7 @@ const NOTICES = {
   rekeyed: ({ label, protocol }) =>
     `${called(label)} has a new encryption key for protocol ${protocol}. A tool replaces that key by itself about every 30 days, and the new one is signed with the id you approved, so nothing has to be done. If it happens much more often, ask the other owner.`,
   dropped: ({ label, type, id, protocol }) =>
-    `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link moved to, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
+    `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
 
 const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice) ?? 'something about protocols changed. Run "bwa links".'}`;
@@ -380,6 +380,8 @@ const inTransaction = (store, use) => store.transaction((records) => use(new Age
 async function withAgent(context, use, { quiet = false } = {}) {
   const { store, env, out } = context;
   const result = await inTransaction(store, async (agent) => {
+    // First, so that what the command writes carries a key that was due to be replaced no longer.
+    await agent.renew();
     const value = await use(agent);
     await agent.prune();
     // After the command's own work: an agent it has just told is not told a second time.
