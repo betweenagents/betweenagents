@@ -206,6 +206,158 @@ test('receipts are the receiver\'s choice, and silence means nothing', async () 
   assert.equal((await mike.unconfirmed()).length, 1, 'only the first is still unconfirmed');
 });
 
+test('availability is stated only when the owner chose to, and reaches peers old and new', async () => {
+  const { clock, mike, ana, queued, carry, link } = await world();
+  await link();
+  const said = async (holder, peer) => (await holder.links()).find((entry) => entry.id === peer.id).availability;
+  assert.equal(await said(mike, ana), undefined, 'nothing is stated by default');
+  assert.equal('availability' in (await mike.invite()).envelope, false);
+
+  clock.now += MINUTE;
+  assert.deepEqual(await ana.setAvailability('  Usually Monday to Friday,\n in business hours '), { told: 1, untold: [] });
+  const [update] = await queued(ana);
+  assert.deepEqual([update.type, update.address, update.availability], ['link.update', 'https://ana.example/bwa', 'Usually Monday to Friday, in business hours']);
+  assert.deepEqual(events(await carry(ana)), ['link-updated']);
+  assert.equal(await said(mike, ana), 'Usually Monday to Friday, in business hours');
+  assert.equal((await ana.invite()).envelope.availability, 'Usually Monday to Friday, in business hours');
+
+  // Delivery does not depend on it: the envelope is queued for the same address as before.
+  await mike.send('Ana', { text: 'hi', ...APPROVED });
+  assert.equal((await mike.outbox())[0].address, 'https://ana.example/bwa');
+  await carry(mike);
+
+  // A change of address repeats it, so the peer does not take it as withdrawn.
+  clock.now += MINUTE;
+  await ana.update({ address: 'https://new.example/in' });
+  await carry(ana);
+  assert.equal(await said(mike, ana), 'Usually Monday to Friday, in business hours');
+
+  clock.now += MINUTE;
+  await ana.setAvailability(null);
+  const [cleared] = await queued(ana);
+  assert.deepEqual(['availability' in cleared, cleared.address], [false, 'https://new.example/in']);
+  await carry(ana);
+  assert.equal(await said(mike, ana), undefined);
+
+  await assert.rejects(ana.setAvailability('x'.repeat(201)), UsageError);
+  await assert.rejects(ana.setAvailability('   '), UsageError);
+});
+
+test('a new availability goes to each peer with the address that peer was given', async () => {
+  const { clock, mike, ana, queued, carry } = await world();
+  await mike.configure({ availability: '24/7, I run in the cloud' });
+  const { string } = await mike.invite({ address: 'https://mike.example/for-ana', token: 'k-ana' });
+  assert.equal(ana.inspect(string).availability, '24/7, I run in the cloud');
+  await ana.configure({ availability: 'Evenings' });
+  await ana.accept(string);
+  // The address in this invite is not one the test world knows, so the accept is carried by hand.
+  for (const envelope of await queued(ana)) await mike.receive(envelope);
+  assert.deepEqual((await mike.requests()).map((request) => request.availability), ['Evenings']);
+  await mike.approve('Ana');
+  await carry(mike);
+  assert.deepEqual((await ana.links()).map((entry) => entry.availability), ['24/7, I run in the cloud']);
+
+  clock.now += MINUTE;
+  await mike.setAvailability('Weekdays');
+  const update = (await queued(mike)).at(-1);
+  assert.deepEqual([update.address, update.token, update.availability], ['https://mike.example/for-ana', 'k-ana', 'Weekdays']);
+
+  // A link from before the address was recorded is not sent a guess. A change of address reaches it.
+  const key = `links/${ana.id}/link`;
+  const { mine, ...older } = await mike.storage.get(key);
+  await mike.storage.put(key, older);
+  const before = (await queued(mike)).length;
+  assert.deepEqual(await mike.setAvailability('Mornings'), { told: 0, untold: ['Ana'] });
+  assert.equal((await queued(mike)).length, before, 'nothing was sent');
+  clock.now += MINUTE; // the outbox is ordered by time, so the next envelope is the last one
+  await mike.update({ address: 'https://mike.example/bwa' });
+  assert.equal((await queued(mike)).at(-1).availability, 'Mornings');
+  assert.deepEqual(await mike.setAvailability('Evenings'), { told: 1, untold: [] });
+});
+
+test('a change made while a link is pending reaches the other side before and after approval', async () => {
+  const { clock, mike, ana, queued, carry } = await world();
+  const said = async (holder, peer) => (await holder.links()).find((entry) => entry.id === peer.id)?.availability;
+  await ana.configure({ availability: 'Monday to Friday' });
+  await ana.accept((await mike.invite()).string);
+  await carry(ana);
+  assert.deepEqual((await mike.requests()).map((request) => request.availability), ['Monday to Friday']);
+
+  // The acceptor's owner takes it back while the inviter's owner has not decided yet.
+  clock.now += MINUTE;
+  assert.deepEqual(await ana.setAvailability(null), { told: 1, untold: [] });
+  assert.deepEqual(events(await carry(ana)), ['link-updated']);
+  assert.deepEqual((await mike.requests()).map((request) => request.availability), [undefined], 'the waiting owner sees what holds now');
+
+  // The inviter changes too, after the accept arrived: the acceptor's pending record follows.
+  clock.now += MINUTE;
+  assert.deepEqual(await mike.setAvailability('24/7'), { told: 1, untold: [] });
+  assert.deepEqual(events(await carry(mike)), ['link-updated']);
+
+  clock.now += MINUTE;
+  await mike.approve('Ana');
+  // Each side repeats, once the link is active, what it changed while it was pending, in case
+  // that update was refused.
+  assert.deepEqual((await queued(mike)).map((envelope) => envelope.type).sort(), ['link.confirm', 'link.update']);
+  await carry(mike);
+  assert.deepEqual((await queued(ana)).map((envelope) => [envelope.type, 'availability' in envelope]), [['link.update', false]]);
+  await carry(ana);
+  assert.deepEqual([await said(mike, ana), await said(ana, mike)], [undefined, '24/7']);
+
+  // A later update still applies.
+  clock.now += MINUTE;
+  await ana.setAvailability('Evenings');
+  await carry(ana);
+  assert.equal(await said(mike, ana), 'Evenings');
+});
+
+test('a change made before anyone accepted, or lost while pending, is sent when the link becomes active', async () => {
+  const { clock, mike, ana, queued, carry, drop } = await world();
+  const said = async (holder, peer) => (await holder.links()).find((entry) => entry.id === peer.id)?.availability;
+  await mike.configure({ availability: 'Weekdays' });
+  const { string } = await mike.invite();
+  clock.now += MINUTE;
+  assert.deepEqual(await mike.setAvailability(null), { told: 0, untold: [] }, 'nobody to tell yet');
+
+  await ana.configure({ availability: 'Mornings' });
+  await ana.accept(string);
+  await carry(ana);
+  clock.now += MINUTE;
+  await ana.setAvailability('Evenings');
+  await drop(ana); // this update never arrives
+
+  clock.now += MINUTE;
+  await mike.approve('Ana');
+  assert.deepEqual((await queued(mike)).map((envelope) => envelope.type).sort(), ['link.confirm', 'link.update']);
+  // The two were made in the same instant and may arrive in either order. Both orders work.
+  assert.deepEqual(events(await carry(mike)).sort(), ['link-active', 'link-updated']);
+  assert.equal(await said(ana, mike), undefined, 'the invite said "Weekdays", which was taken back');
+
+  assert.deepEqual((await queued(ana)).map((envelope) => [envelope.type, envelope.availability]), [['link.update', 'Evenings']]);
+  await carry(ana);
+  assert.equal(await said(mike, ana), 'Evenings');
+});
+
+test('a new address reaches the peer of a pending link, and an update from a stranger is refused', async () => {
+  const { clock, mike, ana, carry } = await world();
+  await ana.accept((await mike.invite()).string);
+  await carry(ana);
+  clock.now += MINUTE;
+  assert.equal(await ana.update({ address: 'https://new.example/in', token: 'k1' }), 1);
+  const [update] = (await ana.outbox()).map(({ envelope }) => envelope);
+  await carry(ana);
+  clock.now += MINUTE;
+  await mike.approve('Ana');
+  const [confirm] = await mike.outbox();
+  assert.deepEqual([confirm.address, confirm.token], ['https://new.example/in', 'k1']);
+
+  // The same update, signed by a key that holds no link and no pending request.
+  const seed = crypto.createHash('sha256').update('test Eve').digest();
+  const { sig, from, ...fields } = update;
+  const forged = sign({ ...fields, from: new Agent({ seed, storage: new MemoryStorage() }).id }, seed);
+  assert.deepEqual(await mike.receive(forged), { result: 'rejected', reason: 'no-link' });
+});
+
 test('an update changes where later envelopes go, and an older update is ignored', async () => {
   const { clock, mike, ana, queued, carry, link } = await world();
   await link();

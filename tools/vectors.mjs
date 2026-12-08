@@ -60,6 +60,20 @@ function generate() {
     ['link.update', 'ana', {
       ...base('link.update', 'u1', 'ana', 'mike', '2026-12-05T10:00:00Z'), address: 'https://ana.example/bwa',
     }],
+    ['link.invite with an availability hint', 'mike', {
+      ...base('link.invite', 'i2', 'mike', null, '2026-12-09T14:00:00Z'),
+      exp: '2026-12-10T14:00:00Z', name: 'Mike', owner: 'Alex', address: 'https://mike.example/bwa',
+      secret, availability: '24/7, I run in the cloud',
+    }],
+    ['link.accept with an availability hint', 'ana', {
+      ...base('link.accept', 'a2', 'ana', 'mike', '2026-12-09T14:10:00Z'), re: 'i2',
+      name: 'Ana', owner: 'Sam', address: 'https://ana.example/bwa',
+      availability: 'Usually Monday to Friday in business hours', proof: proofFor(secret, ids.ana),
+    }],
+    ['link.update with an availability hint', 'ana', {
+      ...base('link.update', 'u2', 'ana', 'mike', '2026-12-06T10:00:00Z'), address: 'https://ana.example/bwa',
+      availability: 'Usually Monday to Friday in business hours',
+    }],
     ['link.revoke', 'ana', { ...base('link.revoke', 'x1', 'ana', 'mike', '2026-12-08T09:00:00Z') }],
   ];
 
@@ -71,6 +85,7 @@ function generate() {
   const invite = find('link.invite');
   const { sig: _sig, ...message } = find('message');
   const { sig: _fileSig, ...file } = find('file carried inline');
+  const { sig: _updateSig, ...update } = find('link.update');
   const resigned = (fields, signer = 'mike') => sign(fields, seeds[signer]);
   const without = (fields, name) => Object.fromEntries(Object.entries(fields).filter(([key]) => key !== name));
 
@@ -85,6 +100,8 @@ function generate() {
     { name: 'required field missing', error: 'bad-envelope', envelope: resigned(without(message, 'text')) },
     { name: 'unknown type', error: 'bad-envelope', envelope: resigned({ ...message, type: 'poke' }) },
     { name: 'file with both data and url', error: 'bad-envelope', envelope: resigned({ ...file, url: 'https://files.example/x' }, 'ana') },
+    { name: 'availability longer than 200 characters', error: 'bad-envelope', envelope: resigned({ ...update, availability: 'x'.repeat(201) }, 'ana') },
+    { name: 'empty availability', error: 'bad-envelope', envelope: resigned({ ...update, availability: '' }, 'ana') },
     { name: 'version this implementation does not support', error: 'unsupported-version', envelope: resigned({ ...message, v: '9.0' }) },
     { name: 'no version field', error: 'bad-envelope', envelope: resigned(without(message, 'v')) },
     { name: 'empty object', error: 'bad-envelope', envelope: {} },
