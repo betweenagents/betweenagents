@@ -139,10 +139,11 @@ const claims = ({ name, owner, purpose, availability }) =>
 
 /**
  * Runs one command. Returns the process exit code.
- * `fetch` and `tool` are what "update" downloads with and the file it replaces.
+ * `fetch` and `tool` are what "update" downloads with and the file it replaces. `clock` is
+ * { now, wait } for the agent to tell and pass the time with, in place of the real clock.
  */
 export async function main(argv, {
-  env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(),
+  env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(), clock,
 } = {}) {
   try {
     const { options, positionals: [command, ...args] } = parseArguments(argv);
@@ -153,7 +154,7 @@ export async function main(argv, {
     const run = commands[command];
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
-    const store = new Store({ env });
+    const store = new Store({ env, clock });
     return (await run({ args, options, store, env, out, readInput })) ?? 0;
   } catch (error) {
     const expected = error instanceof UsageError || error instanceof EnvelopeError
@@ -196,7 +197,7 @@ function tokenFromEnvironment(variable, env) {
 }
 
 /** Runs `use(agent)` on the stored agent in one transaction. */
-const inTransaction = (store, use) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records })));
+const inTransaction = (store, use) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent({ store, env, out }, use, { quiet = false } = {}) {
