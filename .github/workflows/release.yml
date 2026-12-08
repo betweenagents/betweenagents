@@ -6,7 +6,9 @@ name: release
 #
 # The work is done by "node tools/release.mjs --release": it works out the next number, sets it
 # everywhere, rebuilds the generated files, records the SHA-256 of every file of the release,
-# moves every pointer to the new tag, runs every check, commits and tags. This workflow only
+# gives the notes under "Coming release" in CHANGELOG.md the number and publishes them, moves
+# every pointer to the new tag, runs every check, commits and tags. It makes no release while
+# CHANGELOG.md has no notes for it. This workflow only
 # pushes the commit and the tag, together or not at all, and then publishes the site.
 
 on:

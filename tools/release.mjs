@@ -15,6 +15,12 @@
 // first to publish a phase-out mark with a date before its own day. See "Protocols" in
 // CONTRIBUTING.md.
 //
+// CHANGELOG.md says what each release changed, in a few lines written for owners. Pull requests
+// add their line under its heading for the coming release. A release gives that heading its
+// number and writes the lines into dist/release.json as "notes", with "after", the release
+// before it. "bwa update" prints them. A release with no notes is refused. The check keeps the
+// file in its form and the published notes equal to the file's.
+//
 //   node tools/release.mjs --check             fail if any of that is untrue
 //   node tools/release.mjs --check --need-tag  the same, and fail if the release's tag is not
 //                                              in this clone. CI runs this one.
@@ -36,7 +42,7 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FIRST_PROTOCOL } from '../js/src/envelope.mjs';
 import { MARKS, publishedProtocols, readPublishedProtocols } from '../js/src/protocols.mjs';
-import { compareReleases, isReleaseNumber, sha256Hex } from '../js/src/update.mjs';
+import { MAX_NOTES, MAX_NOTE_LENGTH, compareReleases, isReleaseNumber, sha256Hex } from '../js/src/update.mjs';
 
 const root = new URL('..', import.meta.url);
 const here = fileURLToPath(root);
@@ -65,6 +71,12 @@ const PUBLISHED = 'dist/release.json';
 const PAGE = 'site/protocols.html';
 // The last release made before a release published its protocols. Every later one has the list.
 const LAST_WITHOUT_PROTOCOLS = '0.3.0';
+// What each release changed, for owners. Not a file of the release: nothing installs it.
+const NOTES = 'CHANGELOG.md';
+// Its heading for what is on main and not yet released.
+const COMING = 'Coming release';
+// The last release made before a release carried notes. Every later one has them.
+const LAST_WITHOUT_NOTES = '0.5.0';
 // How long a protocol stays in phase-out, at the least, before a release may remove it.
 const PHASE_OUT_DAYS = 30;
 // Where the number lives, besides dist/release.json and the files generated from these two.
@@ -76,8 +88,9 @@ const numberIn = (path) => NUMBER_IN[path].exec(read(path))?.[2];
 const PARTS = ['first', 'middle', 'last'];
 
 const PROJECT = 'betweenagents\\/betweenagents';
-// A link to a file of the release: the ref in it must be the release's tag.
-const LINK = new RegExp(`((?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/)(main|v\\d+\\.\\d+\\.\\d+)(?=\\/(?:adapters\\/|dist\\/bwa\\.mjs))`, 'g');
+// A link to a file of the release, or to the notes as they were in it: the ref in it must be the
+// release's tag.
+const LINK = new RegExp(`((?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/)(main|v\\d+\\.\\d+\\.\\d+)(?=\\/(?:adapters\\/|dist\\/bwa\\.mjs|CHANGELOG\\.md))`, 'g');
 // A download step: a curl line, then the line that checks what it downloaded.
 //   curl ... https://raw.githubusercontent.com/betweenagents/betweenagents/v1.2.3/dist/bwa.mjs
 //   echo "<64 hex>  path/to/bwa.mjs.new" | sha256sum -c - ...
@@ -147,6 +160,9 @@ function problems({ needTag = false } = {}) {
   // What main would release next may not drop a protocol too early.
   found.push(...removedTooEarly(listed, own), ...phaseOutDates(listed, own));
 
+  // What each release changed, and what the newest release published of it.
+  found.push(...notesProblems(published));
+
   // The number is that of the newest release until the next release is made.
   if (packageRelease !== release) {
     found.push(`js/package.json says ${packageRelease}, and the newest release is ${release}. Nobody raises the number by hand: put ${release} back, then run: node tools/bundle.mjs. The release workflow sets the next number`);
@@ -157,13 +173,32 @@ function problems({ needTag = false } = {}) {
   if (tagged) {
     const then = git(['show', `refs/tags/v${release}:${PUBLISHED}`]);
     let thenListed = null;
+    let thenNotes = null;
     try {
-      thenListed = JSON.parse(then).protocols;
+      const { protocols, notes, after } = JSON.parse(then);
+      thenListed = protocols;
+      thenNotes = [notes, after];
     } catch {
-      // No such file at the tag, or not JSON: reported as a list that differs.
+      // No such file at the tag, or not JSON: reported as a list and as notes that differ.
     }
     if (then === null || JSON.stringify(thenListed) !== JSON.stringify(published.protocols)) {
       found.push(`"protocols" in ${PUBLISHED} is not what it is at the tag v${release}. A release's list never changes, and only a release writes ${PUBLISHED}: restore it`);
+    }
+    if (then === null || JSON.stringify(thenNotes) !== JSON.stringify([published.notes, published.after])) {
+      found.push(`"notes" or "after" in ${PUBLISHED} is not what it is at the tag v${release}. A release's notes never change, and only a release writes ${PUBLISHED}: restore it`);
+    }
+    // What the file said of each release when this one was made, it says still. A tag from
+    // before the file has nothing to compare.
+    const numbered = (text) => JSON.stringify(readChangelog(text).sections.filter((section) => section.release !== null));
+    const loggedThen = git(['show', `refs/tags/v${release}:${NOTES}`])?.toString('utf8');
+    let loggedNow = null;
+    try {
+      loggedNow = read(NOTES);
+    } catch {
+      // Missing: said above.
+    }
+    if (loggedThen != null && loggedNow !== null && numbered(loggedThen) !== numbered(loggedNow)) {
+      found.push(`${NOTES} does not say of the releases what it says at the tag v${release}. The notes of a release never change, and only a release gives a heading its number: restore them, and put what is new under "## ${COMING}"`);
     }
     for (const path of Object.keys(files)) {
       if (tagged[path] !== files[path]) {
@@ -187,6 +222,104 @@ function problems({ needTag = false } = {}) {
     if (unchecked) found.push(`${path} has ${unchecked} download(s) of a release file with no SHA-256 check on the next line`);
   }
   return found;
+}
+
+// What no note has: characters that move a cursor, break the line or do not show.
+// The last of these is what a reader of the file would not see and a model would: fillers and
+// variation selectors, which can carry text of their own.
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]/gu;
+
+/** Why `note` cannot be a note of a release, or null when it can: one line of plain text. */
+function noteProblem(note) {
+  if (typeof note !== 'string' || !note.trim()) return 'is empty';
+  if (note !== note.trim()) return 'starts or ends with a space';
+  if (note.replace(HIDDEN, '') !== note) return 'has a control character or one that does not show';
+  if ([...note].length > MAX_NOTE_LENGTH) return `has ${[...note].length} characters, and a note has at most ${MAX_NOTE_LENGTH}`;
+  return null;
+}
+
+/**
+ * CHANGELOG.md, read: { sections, problems }. `sections` are its headings in order, each as
+ * { release, notes }, where `release` is null for the coming release. `problems` says, one line
+ * each, where the file leaves its form:
+ *
+ *   ## Coming release        first, and once
+ *   - one line for each thing an owner will notice, or has to do once
+ *   ## 1.2.3                 then every release that has notes, newest first
+ *   - ...
+ *
+ * What stands before the first "## " heading is free. Under a heading there are only notes, at
+ * most 20, each one line of at most 200 characters, and empty lines.
+ */
+export function readChangelog(text) {
+  const sections = [];
+  const problems = [];
+  text.split(/\r?\n/).forEach((line, index) => {
+    const at = `line ${index + 1}`;
+    const heading = /^## (.*)$/.exec(line);
+    if (heading) {
+      const release = heading[1] === COMING ? null : heading[1];
+      if (release !== null && !isReleaseNumber(release)) problems.push(`${at}: "${line}" is not "## ${COMING}" and not a release, like "## 1.2.3"`);
+      else if (release === null && sections.length) problems.push(`${at}: "## ${COMING}" is the first heading, and there is one`);
+      else if (release !== null && !sections.length) problems.push(`${at}: the first heading is "## ${COMING}", and "${line}" comes before it`);
+      else if (release !== null && sections.at(-1).release !== null && compareReleases(release, sections.at(-1).release) >= 0) problems.push(`${at}: release ${release} comes after ${sections.at(-1).release}, and the releases stand newest first`);
+      sections.push({ release, notes: [] });
+    } else if (sections.length && line.trim()) {
+      const note = /^- ([^]*)$/.exec(line);
+      const wrong = note ? noteProblem(note[1]) : 'is not a note. Under a heading each note is one line that starts with "- "';
+      // Said without what it may hide: a problem is read in a terminal too.
+      const shown = line.replace(HIDDEN, '?');
+      if (wrong) problems.push(`${at}: "${shown.length > 60 ? `${shown.slice(0, 60)}...` : shown}" ${wrong}`);
+      else sections.at(-1).notes.push(note[1]);
+    }
+  });
+  if (!sections.length) problems.push(`it has no "## ${COMING}" heading`);
+  for (const { release, notes } of sections) {
+    if (notes.length > MAX_NOTES) problems.push(`"## ${release ?? COMING}" has ${notes.length} notes, and a release has at most ${MAX_NOTES}`);
+  }
+  return { sections, problems };
+}
+
+/**
+ * What is untrue of the notes, one line each: of CHANGELOG.md, and of the "notes" and "after"
+ * that `published`, dist/release.json, carries for the newest release.
+ */
+function notesProblems(published) {
+  let text;
+  try {
+    text = read(NOTES);
+  } catch {
+    return [`${NOTES} is missing. It says what each release changed: restore it`];
+  }
+  const { sections, problems: found } = readChangelog(text);
+  if (found.length) return found.map((problem) => `${NOTES}: ${problem}`);
+  const { release, notes, after } = published;
+  const [newest, before] = sections.filter((section) => section.release !== null);
+  if (newest?.release !== release) {
+    return [`${NOTES}: the first release under "## ${COMING}" is ${newest?.release ?? 'missing'}, and the newest release is ${release}. Only a release gives a heading its number: put the notes under "## ${COMING}"`];
+  }
+  if (notes === undefined) {
+    return compareReleases(release, LAST_WITHOUT_NOTES) > 0
+      ? [`${PUBLISHED} needs "notes": what release ${release} changed, as ${NOTES} has it. Restore it: only a release writes it`]
+      : [];
+  }
+  const wellFormed = Array.isArray(notes) && notes.length > 0 && notes.length <= MAX_NOTES && notes.every((note) => noteProblem(note) === null)
+    && isReleaseNumber(after) && compareReleases(after, release) < 0;
+  if (!wellFormed) {
+    return [`${PUBLISHED} needs "notes", 1 to ${MAX_NOTES} lines of at most ${MAX_NOTE_LENGTH} characters, and "after", the release before ${release}. Restore it: only a release writes it`];
+  }
+  const untrue = [];
+  if (JSON.stringify(notes) !== JSON.stringify(newest.notes)) {
+    // A pull request that was open during the release, and merged its line where the list ended.
+    const added = notes.every((note) => newest.notes.includes(note)) && newest.notes.length > notes.length;
+    untrue.push(`"notes" in ${PUBLISHED} are not the notes that ${NOTES} has under "## ${release}". They are always the same, and the notes of a release do not change: ${added
+      ? `${NOTES} has ${newest.notes.length - notes.length} more. A line added after release ${release} was made belongs under "## ${COMING}": move it there`
+      : 'restore the one that was changed'}`);
+  }
+  if (after !== (before?.release ?? after)) {
+    untrue.push(`"after" in ${PUBLISHED} is ${after}, and the release under "## ${release}" in ${NOTES} is ${before.release}. They are always the same: restore the one that was changed`);
+  }
+  return untrue;
 }
 
 /**
@@ -279,6 +412,11 @@ function release(part) {
   if (!changed.length) {
     throw new Stop(`Nothing to release: every file of the release is as it is in v${published.release}, the newest release.`);
   }
+  // A release says what it changed. The check above found the file in its form.
+  const { notes } = readChangelog(read(NOTES)).sections[0];
+  if (!notes.length) {
+    throw new Stop(`${NOTES} has no notes under "## ${COMING}", and a release says what it changed. Add one line for each thing an owner will notice or has to do once, in a pull request, and release then.`);
+  }
   const next = raised(published.release, part);
   if (!isReleaseNumber(next)) throw new Stop(`The number after ${published.release} would be ${next}, which is not a release number.`);
   if (hasTag(next) || isTaggedOnOrigin(next)) throw new Stop(`v${next} is a tag already. Run git fetch --tags and look at what it is.`);
@@ -308,12 +446,14 @@ function release(part) {
         .replaceAll(LINK, `$1v${next}`)
         .replaceAll(DOWNLOAD, (download, upToChecksum, file) => (GUIDES.includes(file) || !files[file] ? download : `${upToChecksum}${files[file]}`)));
     }
+    // The notes get their number, and an empty heading waits for the release after this one.
+    write(NOTES, read(NOTES).replace(new RegExp(`^## ${COMING}$`, 'm'), `## ${COMING}\n\n## ${next}`));
     written.add(PUBLISHED);
     const recorded = current();
     // The protocols this release speaks, from the tool's own list: the one dist/bwa.mjs was just built from.
     const protocols = publishedProtocols();
-    writeFileSync(new URL(PUBLISHED, root), `${JSON.stringify({ release: next, sha256: recorded[TOOL], protocols, files: recorded }, null, 2)}\n`);
-    console.log(`wrote ${PUBLISHED}: release ${next}, ${RELEASE_FILES.length} files, protocols ${protocols.map(({ protocol, mark }) => `${protocol} (${mark})`).join(', ')}`);
+    writeFileSync(new URL(PUBLISHED, root), `${JSON.stringify({ release: next, sha256: recorded[TOOL], after: published.release, notes, protocols, files: recorded }, null, 2)}\n`);
+    console.log(`wrote ${PUBLISHED}: release ${next}, ${RELEASE_FILES.length} files, ${notes.length} note(s), protocols ${protocols.map(({ protocol, mark }) => `${protocol} (${mark})`).join(', ')}`);
     // The page of protocols is made from what was just written.
     written.add(PAGE);
     step('Rebuild the page of protocols', process.execPath, ['tools/bundle.mjs']);
@@ -368,9 +508,11 @@ if (mode === '--check') {
   const speaks = published.protocols
     ? ` It speaks protocol ${published.protocols.map(({ protocol, mark }) => `${protocol} (${mark})`).join(', ')}.`
     : ' It was made before a release published its protocols: the next release writes the list.';
+  const waiting = readChangelog(read(NOTES)).sections[0].notes.length;
+  const says = `${published.notes ? '' : ' It was made before a release carried notes.'} ${NOTES} has ${waiting} note(s) for the coming release.`;
   console.log(`ok: the newest release is ${published.release}${hasTag(published.release) ? ', and its files at the tag have the published SHA-256' : `. Its tag is not in this clone, so the files at the tag were not compared: git fetch --tags brings it`}. ${ahead
     ? `${ahead} file(s) of the release have changed since, and will be in the next release`
-    : 'No file of the release has changed since'}.${speaks}`);
+    : 'No file of the release has changed since'}.${speaks}${says}`);
 } else if (mode === '--release') {
   const [part = 'last'] = rest;
   if (rest.length > 1 || !PARTS.includes(part)) usage();
