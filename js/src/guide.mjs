@@ -164,7 +164,7 @@ update after a link became active. "bwa receive" delivers that itself and prints
 a line for it after the first, like "link.update ID: delivered". It needs nothing
 from you. It waits at most a few seconds for the other side. If it says "not
 delivered yet", a later "bwa receive" does not try again: "bwa flush" does,
-and so does "bwa inbox".
+and so does "bwa inbox". Where "bwa serve" runs, it tries again by itself.
 
 ## "Tell your owner:"
 

@@ -20,6 +20,18 @@ test('delivery presents the token and maps responses to results', async () => {
   assert.deepEqual(seen, ['Bearer k1', undefined, 'Bearer k1', 'Bearer k1']);
 });
 
+test('a retry says how long the other side asked to be left alone, when it did', async () => {
+  const item = { envelope: { id: 'm1' }, address: 'https://peer.example/in' };
+  const answer = (status, headers) => async () => new Response('{}', { status, headers });
+  assert.deepEqual(await deliver(item, { fetch: answer(429, { 'retry-after': '120' }) }), { result: 'retry', reason: 'http 429', after: 120_000 });
+  const dated = await deliver(item, { fetch: answer(503, { 'retry-after': new Date(Date.now() + 300_000).toUTCString() }) });
+  assert.ok(dated.after > 290_000 && dated.after <= 300_000, `${dated.after}`);
+  for (const asked of ['0', 'soon', '-5', new Date(Date.now() - 60_000).toUTCString()]) {
+    assert.deepEqual(await deliver(item, { fetch: answer(503, { 'retry-after': asked }) }), { result: 'retry', reason: 'http 503' }, asked);
+  }
+  assert.deepEqual(await deliver(item, { fetch: answer(400, { 'retry-after': '120' }) }), { result: 'rejected', reason: 'http 400' });
+});
+
 test('addresses on private networks are refused unless the owner allows them', () => {
   assert.equal(addressProblem('https://peer.example/in'), null);
   assert.equal(addressProblem('http://peer.example/in'), 'not https');
