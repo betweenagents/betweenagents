@@ -10,7 +10,8 @@
 //   self                       this agent: name, owner, address, token, auth, availability, settings
 //   rules                      the owner's rules for every connection
 //   links/<id>/link            one link: state, label, the peer's card and address, its own rules,
-//                              and `mine`: the address, token and auth this agent gave that peer
+//                              `mine`: the address, token and auth this agent gave that peer, and
+//                              `after`: the `ts` a `link.update` to that peer has to be later than
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side
@@ -173,14 +174,19 @@ export function inviteMessage({ name, owner, string, about }) {
 export class Agent {
   #seed;
   #now;
+  #wait;
   #random;
   #db;
 
-  /** `storage` is anything with the interface of storage.mjs, usually a transaction. */
-  constructor({ seed, storage, now = () => new Date(), random = crypto.randomBytes }) {
+  /**
+   * `storage` is anything with the interface of storage.mjs, usually a transaction. `wait(ms)`
+   * lets that much time pass. A caller that gives its own `now` gives the `wait` that moves it.
+   */
+  constructor({ seed, storage, now = () => new Date(), wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), random = crypto.randomBytes }) {
     this.#seed = seed;
     this.#db = storage;
     this.#now = now;
+    this.#wait = wait;
     this.#random = random;
     this.id = idOf(seed);
   }
@@ -207,7 +213,7 @@ export class Agent {
     const exp = timestamp(new Date(this.#now().getTime() + days * DAY_MS));
     const secret = b64u(this.#random(16));
     const envelope = this.#sign('link.invite', null, { exp, secret, purpose, ...self });
-    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self) });
+    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self), ts: envelope.ts });
     return { envelope, string: inviteString(envelope) };
   }
 
@@ -230,7 +236,10 @@ export class Agent {
     }
     await this.#db.put(KEY.invite(request.invite), { ...invite, used: true, requests: [] });
     const link = await this.#activate(peer, { ...request, mine: request.mine ?? invite.mine });
-    await this.#send('link.confirm', peer, { re: request.accept }, link);
+    // A peer whose side of the link began before the tool kept the `ts` of the invite compares
+    // an update with the moment the link became active, which is the second of this envelope.
+    const { ts } = await this.#send('link.confirm', peer, { re: request.accept }, link);
+    await this.#db.put(KEY.link(peer), { ...link, after: ts });
     await this.#catchUp(peer);
     return this.#describe(peer, link);
   }
@@ -269,7 +278,7 @@ export class Agent {
     await this.#db.put(KEY.request(card.id), {
       role: 'acceptor', accept: envelope.id, exp: invite.exp, ...destination,
       name: card.name, owner: card.owner, purpose: card.purpose, availability: card.availability, mine: mineOf(self),
-      updated: invite.ts,
+      updated: invite.ts, after: envelope.ts,
     });
     return card;
   }
@@ -322,9 +331,9 @@ export class Agent {
     if (reference) return peers.length;
     const waiting = await this.#pendingPeers();
     for (const [peer, request, mine] of waiting) {
-      await this.#send('link.update', peer, { address, token, auth, availability: self.availability }, request);
+      const after = await this.#update(peer, { address, token, auth, availability: self.availability }, request);
       // What the peer was first told of the availability stays, so that activation can compare.
-      await this.#db.put(KEY.request(peer), { ...request, mine: { ...mineOf({ address, token, auth }), ...(mine?.availability && { availability: mine.availability }) } });
+      await this.#db.put(KEY.request(peer), { ...request, after, mine: { ...mineOf({ address, token, auth }), ...(mine?.availability && { availability: mine.availability }) } });
     }
     return peers.length + waiting.length;
   }
@@ -356,7 +365,8 @@ export class Agent {
         untold.push(request.name);
         continue;
       }
-      await this.#send('link.update', peer, { address: mine.address, token: mine.token, auth: mine.auth, availability }, request);
+      const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability }, request);
+      await this.#db.put(KEY.request(peer), { ...request, after });
       told += 1;
     }
     return { told, untold };
@@ -386,8 +396,21 @@ export class Agent {
 
   /** Sends one `link.update` and remembers what that peer now holds. */
   async #tell(peer, { address, token, auth }, self) {
-    await this.#send('link.update', peer, { address, token, auth, availability: self.availability });
-    await this.#db.put(KEY.link(peer), { ...(await this.#db.get(KEY.link(peer))), mine: mineOf({ address, token, auth, availability: self.availability }) });
+    const link = await this.#db.get(KEY.link(peer));
+    const after = await this.#update(peer, { address, token, auth, availability: self.availability }, link);
+    await this.#db.put(KEY.link(peer), { ...link, after, mine: mineOf({ address, token, auth, availability: self.availability }) });
+  }
+
+  /**
+   * Creates one `link.update` for the peer of `held`, a link or a pending request, and returns its
+   * `ts` for the caller to keep as `after`. Timestamps count whole seconds, and the peer ignores an
+   * update whose `ts` is not later than the last one it applied, or than the envelope that told it
+   * this agent's address (spec section 5.4). So when the last of those this agent created carries
+   * the current second, it waits for the next second. A `ts` is always the true time: never set ahead.
+   */
+  async #update(peer, fields, held) {
+    while (held.after && held.after === timestamp(this.#now())) await this.#wait(1000 - (this.#now().getTime() % 1000));
+    return (await this.#send('link.update', peer, fields, held)).ts;
   }
 
   /**
@@ -618,7 +641,7 @@ export class Agent {
         if (peer !== from && (await this.#db.get(KEY.request(peer)))?.invite === re) others.push(peer);
       }
       if (others.length >= MAX_REQUESTS_PER_INVITE) reject('no-link');
-      await this.#db.put(KEY.request(from), { role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, purpose: invite.purpose, updated: ts });
+      await this.#db.put(KEY.request(from), { role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, purpose: invite.purpose, updated: ts, after: invite.ts });
       await this.#db.put(KEY.invite(re), { ...invite, requests: [...others, from] });
       return 'link-request';
     },
@@ -751,11 +774,11 @@ export class Agent {
   }
 
   /** Makes a link active. Linking again with the same agent keeps the owner's label and rules for it. */
-  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated }) {
+  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated, after }) {
     const since = timestamp(this.#now());
     const before = await this.#db.get(KEY.link(peer));
     const label = before?.label ?? (await this.#freeLabel(name, peer));
-    const link = { state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, rules: before?.rules ?? noRules() };
+    const link = { state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules() };
     await this.#db.delete(KEY.request(peer));
     await this.#db.put(KEY.link(peer), link);
     await this.#db.put(KEY.label(label), { id: peer });

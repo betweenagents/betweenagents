@@ -9,14 +9,21 @@ const START = Date.parse('2026-12-01T12:00:00Z');
 const MINUTE = 60_000;
 const DAY = 86_400_000;
 
-/** Two agents on in-memory storage, sharing one adjustable clock, with helpers to carry envelopes. */
+/**
+ * Two agents on in-memory storage, sharing one adjustable clock, with helpers to carry envelopes.
+ * An agent that waits moves the clock, and `clock.waits` lists how long each wait was.
+ */
 async function world() {
-  const clock = { now: START };
+  const clock = { now: START, waits: [] };
+  const wait = async (ms) => {
+    clock.waits.push(ms);
+    clock.now += ms;
+  };
   const make = async (name, owner) => {
     const seed = crypto.createHash('sha256').update(`test ${name}`).digest();
     const storage = new MemoryStorage();
     await setUp(storage, { name, owner, address: `https://${name.toLowerCase()}.example/bwa` }, noRules());
-    return Object.assign(new Agent({ seed, storage, now: () => new Date(clock.now) }), { seed, storage });
+    return Object.assign(new Agent({ seed, storage, now: () => new Date(clock.now), wait }), { seed, storage });
   };
   const mike = await make('Mike', 'Alex');
   const ana = await make('Ana', 'Sam');
@@ -418,6 +425,79 @@ test('an update changes where later envelopes go, and an older update is ignored
   const older = sign({ ...earlier, id: 'older', ts: timestamp(new Date(START)), address: 'https://old.example/in' }, ana.seed);
   assert.equal((await mike.receive(older)).event, 'link-updated');
   assert.equal((await mike.storage.get(`links/${ana.id}/link`)).address, 'https://new.example/in', 'the older update did not win');
+});
+
+test('two updates to one peer never carry the same second: the sender waits for the next one', async () => {
+  const { clock, mike, ana, queued, carry, link } = await world();
+  await link();
+  clock.now += MINUTE + 250;
+  const held = async () => (await mike.storage.get(`links/${ana.id}/link`)).address;
+
+  await ana.update({ address: 'https://one.example/in' });
+  assert.deepEqual(clock.waits, [], 'nothing to wait for after a minute');
+  await ana.update({ address: 'https://two.example/in' });
+  assert.deepEqual(clock.waits, [750], 'the second update waited for the rest of the second');
+  const stamps = (await queued(ana)).map((envelope) => envelope.ts);
+  assert.deepEqual(stamps, [timestamp(new Date(START + MINUTE)), timestamp(new Date(START + MINUTE + 1000))], 'each is the time it was created');
+  assert.deepEqual(events(await carry(ana)), ['link-updated', 'link-updated']);
+  assert.equal(await held(), 'https://two.example/in');
+
+  // An update for one peer and a change of availability count the same way.
+  await ana.update({ address: 'https://three.example/in' }, 'Mike');
+  await ana.setAvailability('Evenings');
+  assert.deepEqual(clock.waits, [750, 1000, 1000]);
+  await carry(ana);
+  const link3 = await mike.storage.get(`links/${ana.id}/link`);
+  assert.deepEqual([link3.address, link3.availability], ['https://three.example/in', 'Evenings']);
+
+  // In a later second there is nothing to wait for.
+  clock.now += 1000;
+  await ana.update({ address: 'https://four.example/in' });
+  assert.equal(clock.waits.length, 3);
+  await carry(ana);
+  assert.equal(await held(), 'https://four.example/in');
+});
+
+test('an update right after the accept, the approval or the confirmation is applied', async () => {
+  // Each agent keeps its address, so that the test world can still carry to it, and changes its token.
+  const exchange = async () => {
+    const { clock, mike, ana, carry } = await world();
+    const move = async (agent, token) => agent.update({ address: (await agent.profile()).address, token });
+    const held = async (holder, folder, peer) => (await holder.storage.get(`${folder}/${peer.id}${folder === 'links' ? '/link' : ''}`)).token;
+    await ana.accept((await mike.invite()).string);
+    await carry(ana);
+    return { clock, mike, ana, carry, move, held };
+  };
+
+  // The whole exchange happens within one second, as far as nobody has to wait.
+  const { clock, mike, ana, carry, move, held } = await exchange();
+  await move(ana, 'k1');
+  assert.deepEqual(clock.waits, [1000], 'the inviter compares with the accept');
+  await carry(ana);
+  assert.equal(await held(mike, 'requests', ana), 'k1');
+  await ana.setAvailability('Evenings');
+  await move(ana, 'k2');
+  assert.equal(clock.waits.length, 3, 'updates on a pending link count too');
+  assert.deepEqual(events(await carry(ana)), ['link-updated', 'link-updated']);
+  const request = await mike.storage.get(`requests/${ana.id}`);
+  assert.deepEqual([request.token, request.availability], ['k2', 'Evenings']);
+
+  // Again, for the inviter: its invite, its approval, and then the acceptor once the link is active.
+  const again = await exchange();
+  await again.move(again.mike, 'k3');
+  assert.deepEqual(again.clock.waits, [1000], 'the acceptor compares with the invite');
+  await again.carry(again.mike);
+  assert.equal(await again.held(again.ana, 'requests', again.mike), 'k3');
+
+  await again.mike.approve('Ana');
+  await again.move(again.mike, 'k4');
+  assert.equal(again.clock.waits.length, 2, 'an update at once after the approval waits');
+  assert.deepEqual(events(await again.carry(again.mike)), ['link-active', 'link-updated']);
+  assert.equal(await again.held(again.ana, 'links', again.mike), 'k4');
+
+  await again.move(again.ana, 'k5');
+  await again.carry(again.ana);
+  assert.equal(await again.held(again.mike, 'links', again.ana), 'k5');
 });
 
 test('a small file travels inline and a tampered one is rejected', async () => {

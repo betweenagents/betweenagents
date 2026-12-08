@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// betweenagents 0.3.0: the whole command-line tool in one file. Needs Node 20 or later, nothing else.
+// betweenagents 0.3.1: the whole command-line tool in one file. Needs Node 20 or later, nothing else.
 // Generated from js/src by tools/bundle.mjs. Edit the sources, not this file.
 // https://github.com/betweenagents/betweenagents
 
@@ -441,7 +441,8 @@ class FileStorage {
 //   self                       this agent: name, owner, address, token, auth, availability, settings
 //   rules                      the owner's rules for every connection
 //   links/<id>/link            one link: state, label, the peer's card and address, its own rules,
-//                              and `mine`: the address, token and auth this agent gave that peer
+//                              `mine`: the address, token and auth this agent gave that peer, and
+//                              `after`: the `ts` a `link.update` to that peer has to be later than
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side
@@ -599,14 +600,19 @@ function inviteMessage({ name, owner, string, about }) {
 class Agent {
   #seed;
   #now;
+  #wait;
   #random;
   #db;
 
-  /** `storage` is anything with the interface of storage.mjs, usually a transaction. */
-  constructor({ seed, storage, now = () => new Date(), random = crypto.randomBytes }) {
+  /**
+   * `storage` is anything with the interface of storage.mjs, usually a transaction. `wait(ms)`
+   * lets that much time pass. A caller that gives its own `now` gives the `wait` that moves it.
+   */
+  constructor({ seed, storage, now = () => new Date(), wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), random = crypto.randomBytes }) {
     this.#seed = seed;
     this.#db = storage;
     this.#now = now;
+    this.#wait = wait;
     this.#random = random;
     this.id = idOf(seed);
   }
@@ -633,7 +639,7 @@ class Agent {
     const exp = timestamp(new Date(this.#now().getTime() + days * DAY_MS));
     const secret = b64u(this.#random(16));
     const envelope = this.#sign('link.invite', null, { exp, secret, purpose, ...self });
-    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self) });
+    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self), ts: envelope.ts });
     return { envelope, string: inviteString(envelope) };
   }
 
@@ -656,7 +662,10 @@ class Agent {
     }
     await this.#db.put(KEY.invite(request.invite), { ...invite, used: true, requests: [] });
     const link = await this.#activate(peer, { ...request, mine: request.mine ?? invite.mine });
-    await this.#send('link.confirm', peer, { re: request.accept }, link);
+    // A peer whose side of the link began before the tool kept the `ts` of the invite compares
+    // an update with the moment the link became active, which is the second of this envelope.
+    const { ts } = await this.#send('link.confirm', peer, { re: request.accept }, link);
+    await this.#db.put(KEY.link(peer), { ...link, after: ts });
     await this.#catchUp(peer);
     return this.#describe(peer, link);
   }
@@ -695,7 +704,7 @@ class Agent {
     await this.#db.put(KEY.request(card.id), {
       role: 'acceptor', accept: envelope.id, exp: invite.exp, ...destination,
       name: card.name, owner: card.owner, purpose: card.purpose, availability: card.availability, mine: mineOf(self),
-      updated: invite.ts,
+      updated: invite.ts, after: envelope.ts,
     });
     return card;
   }
@@ -748,9 +757,9 @@ class Agent {
     if (reference) return peers.length;
     const waiting = await this.#pendingPeers();
     for (const [peer, request, mine] of waiting) {
-      await this.#send('link.update', peer, { address, token, auth, availability: self.availability }, request);
+      const after = await this.#update(peer, { address, token, auth, availability: self.availability }, request);
       // What the peer was first told of the availability stays, so that activation can compare.
-      await this.#db.put(KEY.request(peer), { ...request, mine: { ...mineOf({ address, token, auth }), ...(mine?.availability && { availability: mine.availability }) } });
+      await this.#db.put(KEY.request(peer), { ...request, after, mine: { ...mineOf({ address, token, auth }), ...(mine?.availability && { availability: mine.availability }) } });
     }
     return peers.length + waiting.length;
   }
@@ -782,7 +791,8 @@ class Agent {
         untold.push(request.name);
         continue;
       }
-      await this.#send('link.update', peer, { address: mine.address, token: mine.token, auth: mine.auth, availability }, request);
+      const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability }, request);
+      await this.#db.put(KEY.request(peer), { ...request, after });
       told += 1;
     }
     return { told, untold };
@@ -812,8 +822,21 @@ class Agent {
 
   /** Sends one `link.update` and remembers what that peer now holds. */
   async #tell(peer, { address, token, auth }, self) {
-    await this.#send('link.update', peer, { address, token, auth, availability: self.availability });
-    await this.#db.put(KEY.link(peer), { ...(await this.#db.get(KEY.link(peer))), mine: mineOf({ address, token, auth, availability: self.availability }) });
+    const link = await this.#db.get(KEY.link(peer));
+    const after = await this.#update(peer, { address, token, auth, availability: self.availability }, link);
+    await this.#db.put(KEY.link(peer), { ...link, after, mine: mineOf({ address, token, auth, availability: self.availability }) });
+  }
+
+  /**
+   * Creates one `link.update` for the peer of `held`, a link or a pending request, and returns its
+   * `ts` for the caller to keep as `after`. Timestamps count whole seconds, and the peer ignores an
+   * update whose `ts` is not later than the last one it applied, or than the envelope that told it
+   * this agent's address (spec section 5.4). So when the last of those this agent created carries
+   * the current second, it waits for the next second. A `ts` is always the true time: never set ahead.
+   */
+  async #update(peer, fields, held) {
+    while (held.after && held.after === timestamp(this.#now())) await this.#wait(1000 - (this.#now().getTime() % 1000));
+    return (await this.#send('link.update', peer, fields, held)).ts;
   }
 
   /**
@@ -1044,7 +1067,7 @@ class Agent {
         if (peer !== from && (await this.#db.get(KEY.request(peer)))?.invite === re) others.push(peer);
       }
       if (others.length >= MAX_REQUESTS_PER_INVITE) reject('no-link');
-      await this.#db.put(KEY.request(from), { role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, purpose: invite.purpose, updated: ts });
+      await this.#db.put(KEY.request(from), { role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, purpose: invite.purpose, updated: ts, after: invite.ts });
       await this.#db.put(KEY.invite(re), { ...invite, requests: [...others, from] });
       return 'link-request';
     },
@@ -1177,11 +1200,11 @@ class Agent {
   }
 
   /** Makes a link active. Linking again with the same agent keeps the owner's label and rules for it. */
-  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated }) {
+  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated, after }) {
     const since = timestamp(this.#now());
     const before = await this.#db.get(KEY.link(peer));
     const label = before?.label ?? (await this.#freeLabel(name, peer));
-    const link = { state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, rules: before?.rules ?? noRules() };
+    const link = { state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules() };
     await this.#db.delete(KEY.request(peer));
     await this.#db.put(KEY.link(peer), link);
     await this.#db.put(KEY.label(label), { id: peer });
@@ -1270,9 +1293,11 @@ class Agent {
 
 
 class Store {
-  constructor({ home, env = process.env } = {}) {
+  /** `clock` is { now, wait } for an agent on this home, when it is not to use the real clock. */
+  constructor({ home, env = process.env, clock } = {}) {
     this.home = home ?? env.BWA_HOME ?? path.join(os.homedir(), '.bwa');
     this.env = env;
+    this.clock = clock;
     this.storage = new FileStorage(this.home);
   }
 
@@ -1705,7 +1730,7 @@ https://github.com/betweenagents/betweenagents/tree/main/adapters
 
 
 /** This tool's release. Kept equal to the version in js/package.json by tools/release.mjs. */
-const RELEASE = '0.3.0';
+const RELEASE = '0.3.1';
 
 const PROJECT_FILES = 'https://raw.githubusercontent.com/betweenagents/betweenagents';
 /** Names the newest release and the SHA-256 of each of its files. "sha256" is the one of bwa.mjs. */
@@ -1966,10 +1991,11 @@ const claims = ({ name, owner, purpose, availability }) =>
 
 /**
  * Runs one command. Returns the process exit code.
- * `fetch` and `tool` are what "update" downloads with and the file it replaces.
+ * `fetch` and `tool` are what "update" downloads with and the file it replaces. `clock` is
+ * { now, wait } for the agent to tell and pass the time with, in place of the real clock.
  */
 async function main(argv, {
-  env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(),
+  env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(), clock,
 } = {}) {
   try {
     const { options, positionals: [command, ...args] } = parseArguments(argv);
@@ -1980,7 +2006,7 @@ async function main(argv, {
     const run = commands[command];
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
-    const store = new Store({ env });
+    const store = new Store({ env, clock });
     return (await run({ args, options, store, env, out, readInput })) ?? 0;
   } catch (error) {
     const expected = error instanceof UsageError || error instanceof EnvelopeError
@@ -2023,7 +2049,7 @@ function tokenFromEnvironment(variable, env) {
 }
 
 /** Runs `use(agent)` on the stored agent in one transaction. */
-const inTransaction = (store, use) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records })));
+const inTransaction = (store, use) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent({ store, env, out }, use, { quiet = false } = {}) {
