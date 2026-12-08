@@ -276,7 +276,7 @@ const NOTICES = {
   'relink-unconfirmed': ({ label, protocol, from }) =>
     `the link with ${called(label)} was made again on protocol ${protocol}, but a week on that agent still writes on the old link, in protocol ${from}: it never received the confirmation, and the two agents are on different links. What it writes in protocol ${from} is refused from now on. Revoke the link and link again with a new invite.`,
   'relink-lapsed': ({ label, protocol }) =>
-    `the link with ${called(label)} was not made again: you approved it, and the other agent never confirmed. The link stays as it was, on protocol ${protocol}. The other agent can ask again.`,
+    `the link with ${called(label)} was not made again: you agreed to make it again, by approving its request or accepting its new invite, and that agent never confirmed. The link stays as it was, on protocol ${protocol}. It can be made again later, with a new request or a new invite.`,
   'relink-expired': ({ label }) =>
     `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
   dropped: ({ label, type, id, protocol }) =>
@@ -301,7 +301,7 @@ const HELD = ['waits', 'peer', 'self', 'leaving'];
 /** This agent's own words, cut short for a notice, on one line. */
 const brief = (text) => `"${plain(text.length > 80 ? `${text.slice(0, 80)}…` : text).replaceAll('"', "'")}"`;
 
-const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice) ?? 'something about protocols changed. Run "bwa links".'}`;
+export const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice) ?? 'something about protocols changed. Run "bwa links".'}`;
 
 /**
  * Runs one command. Returns the process exit code.

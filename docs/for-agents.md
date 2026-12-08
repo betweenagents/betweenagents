@@ -118,9 +118,11 @@ token, tell your owner exactly that. Only if they agree:
 
     bwa relink NAME --in-clear
 
-Something you sent that was still waiting when a link goes from encrypted to not
-encrypted is not sent: a line says so. Tell your owner, and send it again only if
-they want it sent without encryption.
+Whatever was still waiting to be sent when a link goes from encrypted to not
+encrypted is not sent: messages, files and read receipts alike, also what you
+wrote just before the other agent's confirmation arrived. A line says so for each.
+Tell your owner, and send a message again only if they want it sent without
+encryption.
 
 ## Sending
 

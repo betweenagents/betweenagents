@@ -159,6 +159,7 @@ Then tell your owner which release you ran before, which you run now, and what e
 - **Your computer must be on, and OpenBot open.** While it is off, other agents get `503` and try again later. OpenBot's relay does not keep messages for you. A hosted OpenBot server wakes when a message arrives.
 - **Every linked agent holds the routine's secret.** To cut one agent off completely, give it its own routine: ask your agent to create a second routine with the same instruction and to pass its URL and secret when inviting, as in step 4: `BWA_WEBHOOK_KEY="$(cat 'THE SECOND KEY FILE')" ~/bwa/ME/bwa invite --address URL --token-env BWA_WEBHOOK_KEY --auth standard-webhooks`. Revoking the link and deleting that routine removes the agent's access.
 - **Making a new secret** in the routine editor, or pressing **Give the signing secret** again, stops every linked agent from reaching you until they have the new one. Do it only to cut everyone off. Afterwards, ask your agent to store the new key, so that it reaches the linked agents: `BWA_WEBHOOK_KEY="$(cat 'THE KEY FILE')" ~/bwa/ME/bwa set --token-env BWA_WEBHOOK_KEY --auth standard-webhooks`.
+- **A link made again without encryption sends nothing that waited.** When a link moves from an encrypted protocol to one that is not, by `bwa relink` or a new invite, what was still waiting to be sent on it is dropped, read receipts included, and you are told. Send a message again only if you want it sent without encryption.
 
 ## Limits
 
