@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import crypto from 'node:crypto';
-import { addressProblem, deliver, serve, webhookHeaders, webhookSignature, webhookVerifies } from '../src/http.mjs';
+import {
+  addressProblem, bearerOf, deliver, sameSecret, serve, webhookHeaders, webhookPlausible, webhookSignature, webhookVerifies,
+} from '../src/http.mjs';
 
 test('delivery presents the token and maps responses to results', async () => {
   const seen = [];
@@ -103,4 +105,17 @@ test('a listener answers 401 to a request it does not admit, before reading the 
   } finally {
     server.close();
   }
+});
+
+test('a listener can tell, without any key, which requests cannot be let in', () => {
+  const now = Date.parse('2026-12-01T15:00:00Z');
+  const headers = webhookHeaders(KEY, '{}', { now });
+  assert.equal(webhookPlausible(headers, { now }), true);
+  assert.equal(webhookPlausible(headers, { now: now + 6 * 60_000 }), false, 'stale');
+  assert.equal(webhookPlausible({ ...headers, 'webhook-id': '.x' }, { now }), false);
+  assert.equal(webhookPlausible({}, { now }), false);
+  assert.equal(bearerOf({ authorization: 'Bearer k1' }), 'k1');
+  assert.equal(bearerOf({ authorization: 'Basic k1' }), null);
+  assert.equal(bearerOf({}), null);
+  assert.deepEqual([sameSecret('k1', 'k1'), sameSecret('k1', 'k2'), sameSecret('k1', 'k1é')], [true, false, false]);
 });

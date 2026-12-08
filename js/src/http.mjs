@@ -37,14 +37,35 @@ export function webhookHeaders(token, body, { now = Date.now(), id = `msg_${cryp
 }
 
 /**
+ * Whether a request could carry a valid Standard Webhooks signature at all: the three headers are
+ * there, well formed, and made within five minutes of now. It needs no key, so a listener can
+ * refuse everything else before it looks anything up.
+ */
+export function webhookPlausible(headers, { now = Date.now() } = {}) {
+  const { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signatures } = headers;
+  if (typeof id !== 'string' || typeof timestamp !== 'string' || typeof signatures !== 'string') return false;
+  if (!WEBHOOK_ID.test(id) || !/^[0-9]{1,15}$/.test(timestamp)) return false;
+  return Math.abs(Math.floor(now / 1000) - Number(timestamp)) <= WEBHOOK_TOLERANCE_S;
+}
+
+/** The token of an "Authorization: Bearer" header, or null. */
+export function bearerOf(headers) {
+  return /^Bearer ([\x21-\x7e]{1,512})$/.exec(headers.authorization ?? '')?.[1] ?? null;
+}
+
+/** Compares two secrets without giving away, through timing, where they differ. */
+export function sameSecret(a, b) {
+  const hash = (text) => crypto.createHash('sha256').update(String(text)).digest();
+  return crypto.timingSafeEqual(hash(a), hash(b));
+}
+
+/**
  * Whether a request carries a valid Standard Webhooks signature for `token` over exactly `body`,
  * made within five minutes of now. `headers` has lowercase names, as node:http gives them.
  */
 export function webhookVerifies(token, headers, body, { now = Date.now() } = {}) {
+  if (!webhookKey(token) || !webhookPlausible(headers, { now })) return false;
   const { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signatures } = headers;
-  if (!webhookKey(token) || typeof id !== 'string' || typeof timestamp !== 'string' || typeof signatures !== 'string') return false;
-  if (!WEBHOOK_ID.test(id) || !/^[0-9]{1,15}$/.test(timestamp)) return false;
-  if (Math.abs(Math.floor(now / 1000) - Number(timestamp)) > WEBHOOK_TOLERANCE_S) return false;
   const expected = Buffer.from(webhookSignature(token, id, timestamp, body));
   // The header may list several signatures, separated by spaces, while a key is being replaced.
   // Compared as bytes: a header may hold characters that are longer as bytes than as text.

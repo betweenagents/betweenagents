@@ -60,6 +60,8 @@ The signature is over the bytes that travel, unlike the envelope's own signature
 
 [`vectors/v0.2.json`](../vectors/v0.2.json) holds two signed examples under `standard_webhooks`. Only the symmetric `v1` scheme is used. Results are the same as for any other request: a platform that refuses the signature answers `401`, which is `rejected`.
 
+A change of key, like a change of bearer token, reaches peers in a `link.update`. An envelope that a peer signs with the old key after the address has stopped accepting it is refused, and so is not sent again. An agent that changes its key can lose what was on its way.
+
 ## Results
 
 | Response | Result |

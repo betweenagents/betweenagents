@@ -239,6 +239,12 @@ test('an agent that asks for Standard Webhooks is reached by signed requests, an
   assert.equal(await signedWith(other), 400, 'let in, then refused as an envelope');
   assert.equal(await signedWith('whsec_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'), 401);
 
+  // So does a peer that was given a bearer token of its own.
+  assert.equal(await post({ authorization: 'Bearer per-link-token' }), 401);
+  await ana.run('invite', '--address', address, '--token', 'per-link-token');
+  assert.equal(await post({ authorization: 'Bearer per-link-token' }), 400, 'let in, then refused as an envelope');
+  assert.equal(await post({ authorization: 'Bearer per-link-tokeN' }), 401);
+
   // A new token that is not a key needs the kind to be changed too, and the error says so.
   const refused = await ana.run('set', '--token', 'k1');
   assert.deepEqual([refused.code, /add --auth bearer/.test(refused.text)], [2, true]);

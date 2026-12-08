@@ -340,13 +340,15 @@ export class Agent {
   }
 
   /**
-   * The Standard Webhooks keys this agent gave out for single links, invites and requests, apart
-   * from its own. A listener needs them to let those peers in. A revoked link's key is left out,
-   * which is how one peer is cut off. It reads every link, so call it only when the own key failed.
+   * What this agent gave out for single links, invites and requests, apart from its own key:
+   * { keys, tokens }, the Standard Webhooks keys and the bearer tokens. A listener needs them to
+   * let those peers in. A revoked link's is left out, which is how one peer is cut off. It reads
+   * every link, so call it only when the agent's own key did not open the door.
    */
-  async handedOutKeys() {
+  async handedOut() {
     const keys = new Set();
-    const add = (mine) => { if (mine?.auth === 'standard-webhooks') keys.add(mine.token); };
+    const tokens = new Set();
+    const add = (mine) => { if (mine?.token) (mine.auth === 'standard-webhooks' ? keys : tokens).add(mine.token); };
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state === 'active') add(link.mine);
@@ -356,7 +358,7 @@ export class Agent {
       if (invite && !invite.used) add(invite.mine);
     }
     for (const peer of await this.#db.list('requests')) add((await this.#db.get(KEY.request(peer)))?.mine);
-    return [...keys];
+    return { keys: [...keys], tokens: [...tokens] };
   }
 
   /** Sends one `link.update` and remembers what address and token that peer now holds. */
