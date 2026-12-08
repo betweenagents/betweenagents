@@ -643,3 +643,76 @@ test('an envelope refused because the other side does not speak its protocol is 
   assert.doesNotMatch((await mike.run('outbox')).text, /"text":"again"/);
   void ana;
 });
+
+/** A door for `to` that can be told to do something else than receive, once, with the next envelope. */
+async function doorOf(to) {
+  const door = { next: undefined };
+  const server = await serve({
+    port: 0,
+    handle: async (envelope) => {
+      const instead = door.next;
+      door.next = undefined;
+      if (instead) return instead();
+      const file = path.join(root, `door-${envelope.id}.json`);
+      fs.writeFileSync(file, JSON.stringify(envelope));
+      return (await to.run('receive', file)).code === 0 ? { result: 'ok' } : { result: 'rejected', reason: 'no' };
+    },
+  });
+  servers.push(server);
+  door.address = `http://127.0.0.1:${server.address().port}/in`;
+  return door;
+}
+
+/** Ana has accepted Mike's invite and owes him a link.update once he approves. Mike listens at a door that can misbehave. */
+async function owing(name, options) {
+  const mike = agent(`mike-${name}`);
+  const ana = agent(`ana-${name}`);
+  const door = await doorOf(mike);
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', door.address);
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', await ana.listen());
+  ana.receiveOptions.push(...options);
+  await ana.run('accept', (await mike.run('invite')).text);
+  await ana.run('set', '--availability', 'Weekdays');
+  return { mike, ana, door };
+}
+
+test('receive does not keep the sender waiting long for a delivery of its own', async () => {
+  const { mike, ana, door } = await owing('slow', []);
+  let release;
+  door.next = () => new Promise((resolve) => { release = () => resolve({ result: 'ok' }); });
+  const started = Date.now();
+  // Mike's approval waits for Ana's "receive", which delivers to a door that does not answer.
+  assert.match((await mike.run('approve', 'Ana')).text, /link\.confirm \S+: delivered/);
+  release();
+  assert.ok(Date.now() - started < 9_000, `took ${Date.now() - started} ms`);
+  assert.match(ana.received.at(-1), /^OK link-active from "Mike"\nlink\.update \S+: not delivered yet, will retry \(\w+\)$/);
+  assert.match((await ana.run('outbox')).text, /"type":"link.update"/, 'kept for later');
+  assert.match((await ana.run('flush')).text, /link\.update \S+: delivered/);
+});
+
+test('receive reports the envelope it stored as stored, also when its own delivery fails', async () => {
+  for (const [name, options] of [['fr', []], ['fj', ['--json']]]) {
+    const { mike, ana, door } = await owing(name, options);
+    // While Ana delivers, her home cannot be written: the delivery cannot be recorded.
+    const away = `${ana.home}-away`;
+    let codeSeen;
+    door.next = async () => {
+      fs.renameSync(ana.home, away);
+      return { result: 'ok' };
+    };
+    try {
+      codeSeen = (await mike.run('approve', 'Ana')).text;
+    } finally {
+      fs.renameSync(away, ana.home);
+    }
+    // Mike's delivery was answered as accepted, which is what Ana's "receive" exited with.
+    assert.match(codeSeen, /link\.confirm \S+: delivered/, name);
+    const printed = ana.received.at(-1).split('\n');
+    if (options.length) assert.deepEqual(printed.map((line) => JSON.parse(line)), [{ result: 'ok', event: 'link-active', from: 'Mike' }], name);
+    else {
+      assert.equal(printed[0], 'OK link-active from "Mike"', name);
+      assert.match(printed[1], /^What this made the agent queue was not delivered \(.+\)\. A later command tries again\.$/, name);
+    }
+    assert.match((await ana.run('links')).text, /Mike/, name);
+  }
+});

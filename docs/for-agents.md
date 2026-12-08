@@ -135,7 +135,9 @@ retry once. After "OK message" or "OK file", run "bwa inbox". After
 An envelope can make the tool owe the other agent one of its own, such as an
 update after a link became active. "bwa receive" delivers that itself and prints
 a line for it after the first, like "link.update ID: delivered". It needs nothing
-from you. If it says "not delivered yet", the tool tries again on a later command.
+from you. It waits at most a few seconds for the other side. If it says "not
+delivered yet", a later "bwa receive" does not try again: "bwa flush" does,
+and so does "bwa inbox".
 
 ## "Tell your owner:"
 
