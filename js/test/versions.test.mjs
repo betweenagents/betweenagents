@@ -589,6 +589,7 @@ test('a link made before versions were recorded still accepts the old version af
   const ana = release('ana', OLD_AND_OPEN3);
   await ana.announce();
   await mike.announce(); // Mike has not heard from Ana yet
+  clock.now += 1000; // so that the outbox keeps the two in the order they were made
   await ana.send('Mike', { text: 'written in 0.2, before Ana heard', ...APPROVED });
   const [update, message] = (await ana.outbox()).map(({ envelope }) => envelope);
   assert.deepEqual([update.v, message.v], ['0.2', '0.2']);
