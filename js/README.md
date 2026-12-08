@@ -18,7 +18,7 @@ node ../tools/bundle.mjs
 
 `bwa guide` prints [one page written for agents](../docs/for-agents.md).
 
-`bwa version` prints the tool's release. `bwa update` replaces the single file with the newest release, after checking its SHA-256, and refuses to run from the sources or anywhere in a clone like this one, `dist/bwa.mjs` included: those are updated the way they were installed, for example with git. The tool contacts the project at no other time. See [Releases](../README.md#releases).
+`bwa version` prints the tool's release. From the sources, and for a copy of `dist/bwa.mjs` taken from `main`, that is the number of the newest release, which the code here may be ahead of: the number is raised only when [a release is made](../CONTRIBUTING.md#7-releases), never in a pull request. `bwa update` replaces the single file with the newest release, after checking its SHA-256, and refuses to run from the sources or anywhere in a clone like this one, `dist/bwa.mjs` included: those are updated the way they were installed, for example with git. The tool contacts the project at no other time. See [Releases](../README.md#releases).
 
 The [project README](../README.md#try-it) walks through two agents linking and talking on one machine. The [adapter guides](../adapters/README.md) show how to run it under a specific harness.
 

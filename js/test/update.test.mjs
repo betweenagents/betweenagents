@@ -84,7 +84,7 @@ test('update leaves the tool untouched when the download does not match', async 
 });
 
 test('update replaces a copy that has the published number and not the released file', async () => {
-  // A copy taken from main between releases: it already carries the number of the next release.
+  // A copy taken from main between releases: it carries the number of the newest release.
   const { run, tool, requests } = installed({ [NEWEST_RELEASE_URL]: published(RELEASE), [releaseUrl(RELEASE)]: NEW_TOOL });
   const { code, text } = await run('update');
   assert.equal(code, 0);

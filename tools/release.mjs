@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Keeps the published release true to the files an agent installs.
+// Makes a release, and keeps the published release true.
 //
 // A release is everything an agent installs, taken from one git tag: the tool (dist/bwa.mjs),
 // the guide for each platform, and the files a guide installs beside the tool. dist/release.json
@@ -7,31 +7,35 @@
 // guides, and the pages that send an agent to a guide, name the same tag, and each download
 // step in them carries the checksum of the file it downloads.
 //
-//   node tools/release.mjs           record js/package.json's version as the newest release:
-//                                    write dist/release.json, and the tag and checksums in the
-//                                    guides and the pages that point to them
-//   node tools/release.mjs --check   fail if any of them is untrue
-//   node tools/release.mjs --tag     print the tag for this commit, if it is the release commit
+//   node tools/release.mjs --check             fail if any of that is untrue
+//   node tools/release.mjs --check --need-tag  the same, and fail if the release's tag is not
+//                                              in this clone. CI runs this one.
+//   node tools/release.mjs --release [part]    make the next release in this clone: a commit
+//                                              and a tag, neither of them pushed
 //
-// A released file never changes. Where the tag of the published release can be seen, --check
-// compares the published checksums with the files at that tag, and a tagged number is not
-// recorded again.
+// "part" is the part of the number to raise: last (0.3.0 to 0.3.1, the default), middle (to
+// 0.4.0) or first (to 1.0.0). Nobody types a number.
+//
+// Between releases the number and dist/release.json stay as the last release left them, while
+// the files of the release change freely on main. Only --release changes them, and only the
+// "release" workflow, started by hand on main, pushes what it made.
 //
 // See "Releases" in CONTRIBUTING.md.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RELEASE, compareReleases, isReleaseNumber, sha256Hex } from '../js/src/update.mjs';
+import { isReleaseNumber, sha256Hex } from '../js/src/update.mjs';
 
 const root = new URL('..', import.meta.url);
+const here = fileURLToPath(root);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
 
 /** Every file under a folder, as paths from the root of the repository. */
 const filesUnder = (folder) => readdirSync(new URL(`${folder}/`, root), { withFileTypes: true, recursive: true })
   .filter((entry) => entry.isFile())
-  .map((entry) => relative(fileURLToPath(root), join(entry.parentPath ?? entry.path, entry.name)).replaceAll(sep, '/'));
+  .map((entry) => relative(here, join(entry.parentPath ?? entry.path, entry.name)).replaceAll(sep, '/'));
 
 const TOOL = 'dist/bwa.mjs';
 // One guide per platform. README.md and setup.md in that folder are not guides: see POINTERS.
@@ -40,12 +44,20 @@ const GUIDES = readdirSync(new URL('adapters/', root))
   .map((name) => `adapters/${name}`);
 // What a guide installs beside the tool.
 const SIDE_FILES = ['adapters/openclaw/transform.mjs', ...filesUnder('adapters/dots/site')];
-/** The release: every file an agent installs or follows. A change to one of them is a new release. */
+/** The release: every file an agent installs or follows. */
 const RELEASE_FILES = [TOOL, ...GUIDES, ...SIDE_FILES].sort();
 // Pages read from main that send a person or an agent to the release. They name its tag and are
 // not part of it.
 const POINTERS = ['README.md', 'js/README.md', 'adapters/README.md', 'adapters/setup.md', 'site/index.html'];
 const NAMING_THE_TAG = [...POINTERS, ...GUIDES];
+const PUBLISHED = 'dist/release.json';
+// Where the number lives, besides dist/release.json and the files generated from these two.
+const NUMBER_IN = {
+  'js/package.json': /("version":\s*")([^"]*)(")/,
+  'js/src/update.mjs': /(export const RELEASE = ')([^']*)(')/,
+};
+const numberIn = (path) => NUMBER_IN[path].exec(read(path))?.[2];
+const PARTS = ['first', 'middle', 'last'];
 
 const PROJECT = 'betweenagents\\/betweenagents';
 // A link to a file of the release: the ref in it must be the release's tag.
@@ -60,18 +72,19 @@ const FETCHES = new RegExp(FETCH, 'g');
 /** Runs git here. Returns its output, or null when it fails or there is no git. */
 function git(args, options = {}) {
   try {
-    return execFileSync('git', args, { cwd: fileURLToPath(root), stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16_777_216, ...options });
+    return execFileSync('git', args, { cwd: here, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16_777_216, ...options });
   } catch {
     return null;
   }
 }
 
+const hasTag = (release) => git(['rev-parse', '--quiet', '--verify', `refs/tags/v${release}^{commit}`]) !== null;
+
 /** The SHA-256 of each of `paths` at a release's tag, or null when this clone has no such tag. */
 function atTag(release, paths) {
-  const tag = `refs/tags/v${release}`;
-  if (git(['rev-parse', '--quiet', '--verify', `${tag}^{commit}`]) === null) return null;
+  if (!hasTag(release)) return null;
   return Object.fromEntries(paths.map((path) => {
-    const file = git(['show', `${tag}:${path}`]);
+    const file = git(['show', `refs/tags/v${release}:${path}`]);
     return [path, file === null ? 'not in the tag' : sha256Hex(file)];
   }));
 }
@@ -82,48 +95,43 @@ function isTaggedOnOrigin(release) {
   return remote !== null && remote.length > 0;
 }
 
-const { version } = JSON.parse(read('js/package.json'));
+/** The SHA-256 of each file of the release, as it is in this folder now. */
 const current = () => Object.fromEntries(RELEASE_FILES.map((path) => [path, sha256Hex(readFileSync(new URL(path, root)))]));
-const RAISE = 'raise the version in js/package.json and js/src/update.mjs, then run: node tools/bundle.mjs';
 
-function problems() {
+/** What is untrue of the published release, one line each. With `needTag`, a tag that cannot be seen is one of them. */
+function problems({ needTag = false } = {}) {
   const found = [];
+  const version = numberIn('js/package.json');
   if (!isReleaseNumber(version)) return [`js/package.json: the version "${version}" is not three numbers, like 1.2.3`];
-  if (RELEASE !== version) found.push(`js/src/update.mjs says release ${RELEASE} and js/package.json says ${version}. Make them the same, then run: node tools/bundle.mjs`);
+  if (numberIn('js/src/update.mjs') !== version) found.push(`js/src/update.mjs says release ${numberIn('js/src/update.mjs')} and js/package.json says ${version}. They are always the same`);
 
   let published;
   try {
-    published = JSON.parse(read('dist/release.json'));
+    published = JSON.parse(read(PUBLISHED));
   } catch {
-    return [...found, 'dist/release.json is missing or is not JSON. Run: node tools/release.mjs'];
+    return [...found, `${PUBLISHED} is missing or is not JSON. Restore it: only a release writes it`];
   }
   const isChecksum = (text) => typeof text === 'string' && /^[0-9a-f]{64}$/.test(text);
   const { release, sha256, files } = published;
   if (!isReleaseNumber(release) || !isChecksum(sha256) || !files || !Object.values(files).every(isChecksum) || files[TOOL] !== sha256) {
-    return [...found, `dist/release.json needs "release", like 1.2.3, "files", with the SHA-256 of each file of the release, and "sha256", the one of ${TOOL}. Run: node tools/release.mjs`];
+    return [...found, `${PUBLISHED} needs "release", like 1.2.3, "files", with the SHA-256 of each file of the release, and "sha256", the one of ${TOOL}. Restore it: only a release writes it`];
   }
 
-  const order = compareReleases(version, release);
-  if (order < 0) found.push(`js/package.json says ${version}, which is older than the published release ${release}`);
+  // The number is that of the newest release until the next release is made.
+  if (version !== release) {
+    found.push(`js/package.json says ${version}, and the newest release is ${release}. Nobody raises the number by hand: put ${release} back, then run: node tools/bundle.mjs. The release workflow sets the next number`);
+  }
 
-  // A released file never changes.
+  // The files at the tag are the published ones.
   const tagged = atTag(release, Object.keys(files));
   if (tagged) {
     for (const path of Object.keys(files)) {
       if (tagged[path] !== files[path]) {
-        found.push(`v${release} is tagged, and ${path} at the tag is not the file dist/release.json gives for it. A released file never changes: restore dist/release.json, and give the changed files a new number`);
+        found.push(`${path} at the tag v${release} is not the file ${PUBLISHED} gives for it. A released file never changes, and only a release writes ${PUBLISHED}: restore it`);
       }
     }
-  }
-  // Until the number is raised, main is the release.
-  if (order === 0) {
-    const now = current();
-    const changed = [...new Set([...Object.keys(files), ...RELEASE_FILES])].filter((path) => now[path] !== files[path]);
-    if (changed.length) {
-      found.push(`No longer as published in release ${version}: ${changed.join(', ')}. ${tagged
-        ? `v${version} is tagged, so the change needs a new number: ${RAISE}`
-        : `If v${version} is tagged (git fetch --tags shows it), the change needs a new number: ${RAISE}. If it is not tagged yet, run: node tools/release.mjs`}`);
-    }
+  } else if (needTag) {
+    found.push(`${PUBLISHED} names release ${release}, and this clone has no tag v${release} to compare it with. Run: git fetch --tags. If there is no such tag, restore ${PUBLISHED}: only a release writes it`);
   }
 
   for (const path of NAMING_THE_TAG) {
@@ -141,73 +149,137 @@ function problems() {
   return found;
 }
 
-const [mode, ...extra] = process.argv.slice(2);
-if (extra.length || ![undefined, '--check', '--tag'].includes(mode)) {
-  console.error('Usage: node tools/release.mjs [--check | --tag]');
-  process.exit(2);
+/** The number after `release`, with the given part raised and the parts after it at zero. */
+function raised(release, part) {
+  const numbers = release.split('.').map(Number);
+  const index = PARTS.indexOf(part);
+  return numbers.map((number, at) => (at < index ? number : at === index ? number + 1 : 0)).join('.');
 }
 
-if (mode) {
-  const found = problems();
+/** A reason no release was made. */
+class Stop extends Error {}
+
+/** Runs one step of a release, with its output shown. Throws Stop when it fails. */
+function step(name, command, args, cwd = here) {
+  console.log(`\n== ${name}`);
+  const { status, error } = spawnSync(command, args, { cwd, stdio: 'inherit' });
+  if (status !== 0) throw new Stop(`Failed: ${name}${error ? ` (${error.message})` : ''}.`);
+}
+
+/**
+ * Makes the next release in this clone: sets the number, rebuilds the generated files, moves
+ * every pointer and checksum, runs every check, commits, and tags the commit. Nothing is
+ * pushed. When any step fails, the clone is put back as it was: no commit and no tag.
+ */
+function release(part) {
+  if (git(['symbolic-ref', '--quiet', '--short', 'HEAD'])?.toString().trim() !== 'main') {
+    throw new Stop('A release is made on main, and this is not the branch main.');
+  }
+  if (git(['status', '--porcelain'])?.length !== 0) {
+    throw new Stop('A release is made from a clean clone of main: this one has changes that are not committed, or git cannot be asked.');
+  }
+  // The newest release must be in order, with its tag here to compare against.
+  const before = problems({ needTag: true });
+  if (before.length) throw new Stop(`${before.join('\n')}\nmain does not pass the release check, so it cannot be released.`);
+
+  const published = JSON.parse(read(PUBLISHED));
+  const now = current();
+  const changed = [...new Set([...Object.keys(published.files), ...RELEASE_FILES])].filter((path) => now[path] !== published.files[path]);
+  if (!changed.length) {
+    throw new Stop(`Nothing to release: every file of the release is as it is in v${published.release}, the newest release.`);
+  }
+  const next = raised(published.release, part);
+  if (!isReleaseNumber(next)) throw new Stop(`The number after ${published.release} would be ${next}, which is not a release number.`);
+  if (hasTag(next) || isTaggedOnOrigin(next)) throw new Stop(`v${next} is a tag already. Run git fetch --tags and look at what it is.`);
+  console.log(`Release ${next}, after ${published.release}. Changed since v${published.release}: ${changed.join(', ')}`);
+
+  const start = git(['rev-parse', 'HEAD']).toString().trim();
+  const written = new Set();
+  const write = (path, text) => {
+    if (text === read(path)) return;
+    written.add(path);
+    writeFileSync(new URL(path, root), text);
+    console.log(`wrote ${path}`);
+  };
+  let committed = false;
+  let tagged = false;
+  try {
+    // The number, everywhere it lives.
+    for (const [path, place] of Object.entries(NUMBER_IN)) write(path, read(path).replace(place, `$1${next}$3`));
+    for (const path of [TOOL, 'docs/for-agents.md']) written.add(path);
+    step('Rebuild the generated files', process.execPath, ['tools/bundle.mjs']);
+
+    // The pointers and the download steps. The guides carry the checksums of what they
+    // download, so they are written first and hashed after.
+    const files = current();
+    for (const path of NAMING_THE_TAG) {
+      write(path, read(path)
+        .replaceAll(LINK, `$1v${next}`)
+        .replaceAll(DOWNLOAD, (download, upToChecksum, file) => (GUIDES.includes(file) || !files[file] ? download : `${upToChecksum}${files[file]}`)));
+    }
+    written.add(PUBLISHED);
+    const recorded = current();
+    writeFileSync(new URL(PUBLISHED, root), `${JSON.stringify({ release: next, sha256: recorded[TOOL], files: recorded }, null, 2)}\n`);
+    console.log(`wrote ${PUBLISHED}: release ${next}, ${RELEASE_FILES.length} files`);
+
+    // Every check, on exactly what will be committed.
+    step('Check the test vectors', process.execPath, ['tools/vectors.mjs']);
+    step('Check the generated files', process.execPath, ['tools/bundle.mjs', '--check']);
+    step('Check the release', process.execPath, ['tools/release.mjs', '--check']);
+    step('Run the tests', process.execPath, ['--test'], join(here, 'js'));
+
+    step('Stage what the release changed', 'git', ['add', '--', ...written]);
+    committed = true; // from here on, putting the clone back means going back to the commit before
+    step(`Commit release ${next}`, 'git', ['commit', '--quiet', '-m', `Release v${next}`]);
+    step(`Tag v${next}`, 'git', ['tag', `v${next}`]);
+    tagged = true;
+    const left = problems({ needTag: true });
+    if (left.length) throw new Stop(`${left.join('\n')}\nFailed: the release check on the tagged commit.`);
+  } catch (failure) {
+    if (tagged) git(['tag', '-d', `v${next}`]);
+    // The clone was clean at the start, so this loses nothing.
+    const back = committed ? git(['reset', '--hard', start]) : git(['checkout', start, '--', ...written]);
+    const state = back === null
+      ? `The clone could not be put back as it was: look at git status. There is no tag v${next}.`
+      : `The clone is as it was: nothing is committed and there is no tag v${next}.`;
+    if (failure instanceof Stop) throw new Stop(`${failure.message}\n${state}`);
+    console.error(state);
+    throw failure;
+  }
+  console.log(`\nRelease ${next} is committed and tagged v${next} in this clone, and nothing is pushed. The release workflow pushes the commit and the tag together.`);
+}
+
+const [mode, ...rest] = process.argv.slice(2);
+const usage = () => {
+  console.error(`Usage: node tools/release.mjs --check [--need-tag]\n       node tools/release.mjs --release [${PARTS.toReversed().join(' | ')}]`);
+  process.exit(2);
+};
+
+if (mode === '--check') {
+  const needTag = rest[0] === '--need-tag';
+  if (rest.length > (needTag ? 1 : 0)) usage();
+  const found = problems({ needTag });
   for (const problem of found) console.error(problem);
   if (found.length) {
     console.log(`${found.length} problem(s) with the published release`);
     process.exit(1);
   }
-  const published = JSON.parse(read('dist/release.json'));
-  if (mode === '--tag') {
-    if (published.release !== version) {
-      console.error(`Release ${version} is not recorded in dist/release.json, so this commit is not a release. Run: node tools/release.mjs`);
-      process.exit(1);
-    }
-    console.log(`v${version}`);
-  } else {
-    console.log(published.release === version
-      ? `ok: release ${version} is published with the SHA-256 of each of its ${RELEASE_FILES.length} files`
-      : `ok: ${version} is not released yet, and the guides name the newest release, ${published.release}`);
+  const published = JSON.parse(read(PUBLISHED));
+  const now = current();
+  const ahead = [...new Set([...Object.keys(published.files), ...RELEASE_FILES])].filter((path) => now[path] !== published.files[path]).length;
+  console.log(`ok: the newest release is ${published.release}${hasTag(published.release) ? ', and its files at the tag have the published SHA-256' : `. Its tag is not in this clone, so the files at the tag were not compared: git fetch --tags brings it`}. ${ahead
+    ? `${ahead} file(s) of the release have changed since, and will be in the next release`
+    : 'No file of the release has changed since'}`);
+} else if (mode === '--release') {
+  const [part = 'last'] = rest;
+  if (rest.length > 1 || !PARTS.includes(part)) usage();
+  try {
+    release(part);
+  } catch (failure) {
+    if (!(failure instanceof Stop)) throw failure;
+    console.error(`\n${failure.message}\nNo release was made.`);
+    process.exit(1);
   }
-  process.exit(0);
+} else {
+  usage();
 }
-
-// Recording. Nothing is written until the number is known to be recordable.
-const refuse = (reason) => {
-  console.error(reason);
-  process.exit(1);
-};
-if (!isReleaseNumber(version)) refuse(`js/package.json: the version "${version}" is not three numbers, like 1.2.3`);
-if (RELEASE !== version) refuse(`js/src/update.mjs says release ${RELEASE} and js/package.json says ${version}. Make them the same, then run: node tools/bundle.mjs`);
-let recorded;
-try {
-  recorded = JSON.parse(read('dist/release.json')).release;
-} catch {
-  // No release is recorded yet.
-}
-if (isReleaseNumber(recorded) && compareReleases(version, recorded) < 0) {
-  refuse(`js/package.json says ${version}, which is older than the published release ${recorded}. Nothing was written.`);
-}
-
-// The guides carry the checksums of what they download, so they are written first and hashed after.
-const files = current();
-const texts = new Map(NAMING_THE_TAG.map((path) => [path, read(path)
-  .replaceAll(LINK, `$1v${version}`)
-  .replaceAll(DOWNLOAD, (step, before, file) => (GUIDES.includes(file) || !files[file] ? step : `${before}${files[file]}`))]));
-for (const path of GUIDES) files[path] = sha256Hex(Buffer.from(texts.get(path)));
-
-const tagged = atTag(version, RELEASE_FILES);
-if (tagged && RELEASE_FILES.some((path) => tagged[path] !== files[path])) {
-  refuse(`v${version} is already tagged, and a released file never changes. To release what changed, ${RAISE}. Then run this again.`);
-}
-if (!tagged && isTaggedOnOrigin(version)) {
-  refuse(`v${version} is tagged on origin and this clone does not have the tag, so its files cannot be compared with the released ones. Run git fetch --tags, then run this again.`);
-}
-
-for (const [path, text] of texts) {
-  if (text === read(path)) continue;
-  writeFileSync(new URL(path, root), text);
-  console.log(`wrote ${path}`);
-}
-writeFileSync(new URL('dist/release.json', root), `${JSON.stringify({ release: version, sha256: files[TOOL], files }, null, 2)}\n`);
-console.log(`wrote dist/release.json: release ${version}, ${RELEASE_FILES.length} files`);
-const left = problems();
-for (const problem of left) console.error(problem);
-process.exit(left.length ? 1 : 0);
