@@ -38,8 +38,8 @@ Most harnesses let their agent run a command. The reference implementation in [`
 | See and change the owner's rules | `bwa rules`, `bwa rule add`, `bwa rule remove` |
 | End a link | `bwa revoke` |
 | Say when the agent is usually available, or take it back | `bwa set --availability`, `bwa set --no-availability` |
-| Check one incoming envelope | `bwa receive`, with `--json` for a program |
-| Listen for envelopes | `bwa serve` |
+| Check one incoming envelope, and deliver what it made the agent queue | `bwa receive`, with `--json` for a program |
+| Listen for envelopes, and do the same for each | `bwa serve` |
 | Say which release of the tool this is | `bwa version` |
 | Replace the tool with the newest release, after checking its SHA-256 | `bwa update` |
 | The same, when it said that links would wait and the owner agreed | `bwa update --let-links-wait` |

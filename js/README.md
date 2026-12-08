@@ -56,6 +56,8 @@ $BWA_HOME/
 
 Each record is its own small file, so a message reads and writes only the few records it needs, however many links there are. A run locks the home only while it changes records, never while it delivers over the network, and each file is replaced in one step. A home made by an earlier protocol, with a single `state.json`, is converted the first time a command runs, and the old file is kept as `state.json.old`. Change rules with `bwa rule`, not by editing files.
 
+Every command that changes something delivers what it queued before it ends. So do `bwa receive` and `bwa serve`, for what the envelope they took in made the agent queue, such as the `link.update` it owes a link that has just become active: `receive` after it has printed the outcome, and `serve` after it has answered the sender. They leave the rest of the outbox alone. What could not be delivered earlier is retried by the next command that sends, or by `bwa flush`.
+
 ## As a library
 
 ```js

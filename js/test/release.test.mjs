@@ -215,7 +215,7 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   assert.deepEqual(Object.keys(now), ['release', 'sha256', 'protocols', 'files']);
   assert.match(made.text, new RegExp(`wrote dist/release\\.json: release ${next}, \\d+ files, protocols 0\\.2 \\(stable\\)`));
   const page = copy.read('site/protocols.html');
-  assert.ok(page.includes(`<th scope="col">In release ${next}</th>`) && page.includes('<td><code>stable</code></td>'), 'the page names the new release and its mark');
+  assert.ok(page.includes(`<th scope="col">In release ${next}</th>`) && page.includes(`<td data-label="In release ${next}"><code>stable</code></td>`), 'the page names the new release and its mark');
   assert.ok(!page.includes('before a release published its protocols'));
 
   // From here on the list is part of what a release published: it cannot be taken out or changed.

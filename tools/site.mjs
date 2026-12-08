@@ -43,11 +43,12 @@ export function protocolsPage({ published, own, hasSpec }) {
   const specification = (protocol) => (hasSpec(protocol)
     ? `<a href="${REPOSITORY}/blob/main/spec/protocol-${protocol}.md">spec/protocol-${protocol}.md</a>`
     : 'no longer in the repository');
+  // Each cell carries its column's heading: on a narrow screen a row is a card, and the style sheet prints the heading above the cell.
   const rows = names.map((protocol) => `        <tr>
-          <th scope="row">${protocol}</th>
-          <td>${markCell(protocol)}</td>
-          <td>${encrypts(protocol)}</td>
-          <td>${specification(protocol)}</td>
+          <th scope="row" data-label="Protocol">${protocol}</th>
+          <td data-label="In release ${release}">${markCell(protocol)}</td>
+          <td data-label="Encrypts">${encrypts(protocol)}</td>
+          <td data-label="Specification">${specification(protocol)}</td>
         </tr>`).join('\n');
   const gone = own.length ? names.filter((protocol) => inRelease.has(protocol) && !inSources.has(protocol)) : [];
 

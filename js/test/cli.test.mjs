@@ -56,6 +56,25 @@ async function linked(mikeName, anaName, anaEnv, anaClaims = 'Ana') {
   return { mike, ana };
 }
 
+/** The real "serve" command for an agent, in a process of its own. `printed` collects what it prints. */
+async function serving({ home }, extra = {}) {
+  const cli = new URL('../bin/bwa.mjs', import.meta.url).pathname;
+  const child = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, BWA_HOME: home, ...extra }, stdio: ['ignore', 'pipe', 'inherit'] });
+  servers.push({ close: () => child.kill() });
+  const printed = [];
+  const port = await new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('exit', (code) => reject(new Error(`serve stopped with code ${code} before it listened`)));
+    setTimeout(() => reject(new Error('serve did not start listening within 10 seconds')), 10_000).unref();
+    child.stdout.on('data', (chunk) => {
+      printed.push(String(chunk));
+      const listening = /Listening on \S+:(\d+)/.exec(printed.join(''));
+      if (listening) resolve(listening[1]);
+    });
+  });
+  return { address: `http://127.0.0.1:${port}/in`, printed };
+}
+
 test('two agents link and talk over HTTP using only the command line', async () => {
   const mike = agent('mike');
   const ana = agent('ana');
@@ -233,22 +252,7 @@ test('an agent that asks for Standard Webhooks is reached by signed requests, an
   assert.equal((await ana.run('init', '--name', 'Ana', '--address', 'http://127.0.0.1:1/', '--auth', 'standard-webhooks')).code, 2);
   await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/', '--token', key, '--auth', 'standard-webhooks');
 
-  // The real "serve" command, in a process of its own.
-  const cli = new URL('../bin/bwa.mjs', import.meta.url).pathname;
-  const child = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, BWA_HOME: ana.home }, stdio: ['ignore', 'pipe', 'inherit'] });
-  servers.push({ close: () => child.kill() });
-  const printed = [];
-  const port = await new Promise((resolve, reject) => {
-    child.on('error', reject);
-    child.on('exit', (code) => reject(new Error(`serve stopped with code ${code} before it listened`)));
-    setTimeout(() => reject(new Error('serve did not start listening within 10 seconds')), 10_000).unref();
-    child.stdout.on('data', (chunk) => {
-      printed.push(String(chunk));
-      const listening = /Listening on \S+:(\d+)/.exec(printed.join(''));
-      if (listening) resolve(listening[1]);
-    });
-  });
-  const address = `http://127.0.0.1:${port}/in`;
+  const { address } = await serving(ana);
   await ana.run('set', '--address', address);
 
   const { text: accepted } = await ana.run('accept', (await mike.run('invite')).text);
@@ -288,6 +292,43 @@ test('an agent that asks for Standard Webhooks is reached by signed requests, an
   assert.match((await ana.run('set', '--token', 'k1', '--auth', 'bearer')).text, /link\.update \S+: delivered/);
   assert.match((await mike.run('send', 'Ana', 'Still on?', '--approved')).text, /message \S+: delivered/);
   assert.equal(await post({}), 400);
+});
+
+test('receive delivers what the envelope it took in queued, and nothing else', async () => {
+  for (const [name, options] of [['r', []], ['j', ['--json']]]) {
+    const { mike, ana } = await linked(`mike-q${name}`, `ana-q${name}`);
+    ana.receiveOptions.push(...options);
+    // Ana's availability changes while the link waits for Mike's owner: she owes Mike a link.update.
+    await ana.run('set', '--availability', 'Weekdays');
+    // Something older that cannot be delivered now stays for "flush": receive does not retry it.
+    const nobody = agent(`nobody-q${name}`);
+    await nobody.run('init', '--name', 'Nobody', '--address', 'http://127.0.0.1:9/nobody-listens');
+    assert.match((await ana.run('accept', (await nobody.run('invite')).text)).text, /link\.accept \S+: not delivered yet/);
+    await mike.run('approve', 'Ana');
+    if (options.length) assert.deepEqual(JSON.parse(ana.received.at(-1)), { result: 'ok', event: 'link-active', from: 'Mike' });
+    else assert.match(ana.received.at(-1), /^OK link-active from "Mike"\nlink\.update \S+: delivered$/);
+    assert.match((await mike.run('links')).text, /says of its availability "Weekdays"/, name);
+    const left = (await ana.run('outbox')).text.split('\n').map((line) => JSON.parse(line).type);
+    assert.deepEqual(left, ['link.accept'], name);
+  }
+});
+
+test('serve delivers what an envelope queued, after it answered', async () => {
+  const mike = agent('mike-sv');
+  const ana = agent('ana-sv');
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', await mike.listen());
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/');
+  const { address, printed } = await serving(ana, { BWA_ALLOW_PRIVATE: '1' });
+  await ana.run('set', '--address', address);
+  await ana.run('accept', (await mike.run('invite')).text);
+  await ana.run('set', '--availability', 'Weekdays');
+  assert.match((await mike.run('approve', 'Ana')).text, /link\.confirm \S+: delivered/);
+
+  // Nothing but the listener runs for Ana from here on.
+  const told = /OK link-active from "Mike"\nlink\.update \S+: delivered\n/;
+  for (let tries = 0; tries < 100 && !told.test(printed.join('')); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.match(printed.join(''), told);
+  assert.match((await mike.run('links')).text, /says of its availability "Weekdays"/);
 });
 
 test('an answer comes back with the question and the note, and reply finds the sender', async () => {
