@@ -252,7 +252,7 @@ const NOTICES = {
   relinked: ({ label, from, to, encrypted }) =>
     `the link with ${called(label)} was made again, and is now on protocol ${to}, which is ${encrypted ? 'encrypted' : 'not encrypted'}${from === to ? '' : ` (it was on protocol ${from})`}. Your name for that agent, its rules and the record of what you sent are kept. What waited to be sent goes on the new link.`,
   'relink-refused': ({ label }) =>
-    `${called(label)} refused your request to make the link again. Most likely its tool does not know such a request yet: it has to be updated first. An ordinary invite does the same: "bwa invite", and the other owner accepts it. Until then the link carries on as it is.`,
+    `${called(label)} refused your request to make the link again. Most likely its tool does not know such a request yet: it has to be updated first. An ordinary invite does the same: "bwa invite", and the other owner accepts it. If that tool is up to date, it may have a new encryption key this tool has not heard of yet: ask again in a day. Until then the link carries on as it is.`,
   'relink-crossed': ({ label }) =>
     `${called(label)} asked to make the link again at the same time as you did. Its request stands in place of yours: see "bwa requests", and approve it only if you agree.`,
   'relink-asks': ({ label, protocol, encrypted }) =>
@@ -497,7 +497,7 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     else if (sealedOut) unopened.push(key);
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
     // A request to make a link again that the other side refused: its owner hears why that may be, and nothing more is done.
-    if (outcome.result === 'rejected' && !unspoken && type === 'link.relink') unrelinked.push(item.peer ?? item.envelope.to);
+    if (outcome.result === 'rejected' && !unspoken && type === 'link.relink') unrelinked.push({ peer: item.peer ?? item.envelope.to, id: item.envelope.id });
     // Kept after this attempt, whatever the reason: it rests before "serve" tries it again.
     if (unspoken || sealedOut || outcome.result === 'retry') tried.push({ key, sig: item.envelope.sig, after: outcome.after });
     const detail = {
@@ -516,7 +516,7 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
     // One that cannot be kept after all, because its link is over, is done with.
     for (const key of unopened) if (!(await agent.unopened(key))) await agent.delivered(key);
-    for (const peer of unrelinked) await agent.relinkRefused(peer);
+    for (const { peer, id } of unrelinked) await agent.relinkRefused(peer, id);
     return (refused.length || unopened.length || unrelinked.length) && tell ? (await agent.notices()).map(noticeLine) : [];
   });
   return { lines, later };
