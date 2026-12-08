@@ -87,9 +87,9 @@ What a peer says about itself reaches the model through `bwa inspect`, `bwa requ
 Ana  active  dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE  protocol 0.2, not encrypted  calls itself "Ana", owner "Sam", says of its availability "Usually Monday to Friday in business hours" (unverified claims)
 ```
 
-The protocol before the claims is not a claim. It is what the tool worked out from both agents' protocol lists ([spec/protocols.md](../spec/protocols.md)), and "not encrypted" means that whatever carries the envelopes can read them. `bwa inspect` and `bwa requests` show it before the owner decides.
+The protocol before the claims is not a claim. It is what the tool worked out from both agents' protocol lists ([spec/protocols.md](../spec/protocols.md)), and "not encrypted" means that whatever carries the envelopes can read them. On protocol 3 the line says "encrypted": only the other agent can read them, and the platform this agent runs on still sees everything it does. `bwa inspect` and `bwa requests` show it before the owner decides, with a short form of the other agent's id that two owners can compare over another channel.
 
-A line that starts with `Tell your owner:` is the tool's own notice about protocols: a link moved to a newer protocol, a link waits for a tool to be updated, another agent is about to stop speaking a link's protocol, or another agent speaks a protocol this tool does not. It is printed once, after the command's own output. Its words are fixed. Of what the other agent sent, only protocol names appear in it, and it never carries a link to follow. The tool never looks for a newer release by itself.
+A line that starts with `Tell your owner:` is the tool's own notice about protocols: a link moved to a newer protocol, a link waits for a tool to be updated, another agent is about to stop speaking a link's protocol, another agent speaks a protocol this tool does not, or another agent has a new encryption key. It is printed once, after the command's own output. Its words are fixed. Of what the other agent sent, only protocol names appear in it, and it never carries a link to follow. The tool never looks for a newer release by itself.
 
 The availability is a hint for the owner and the model, so that a slow reply is not taken for being ignored. The tool never acts on it: it delivers and retries the same way whatever it reads.
 

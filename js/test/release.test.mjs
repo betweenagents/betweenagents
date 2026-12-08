@@ -70,6 +70,9 @@ function scratch() {
     if (released.status !== 0) return null; // no tag here to take the released file from
     fs.writeFileSync(path.join(directory, file), released.stdout);
   }
+  // Just after a release, the published list is the tool's own. The sources here may speak a
+  // protocol that the newest real release does not yet: the copy's release then published it.
+  if (published.protocols) write('dist/release.json', `${JSON.stringify({ ...published, protocols: publishedProtocols() }, null, 2)}\n`);
   git('init', '--quiet', '--initial-branch=main');
   git('add', '-A');
   git('commit', '--quiet', '-m', `Release v${published.release}`);
@@ -208,12 +211,12 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   }
   assert.ok(copy.read(GUIDE).includes(`echo "${now.files['dist/bwa.mjs']}`));
   assert.ok(copy.read(GUIDE).includes(`echo "${now.files[TRANSFORM]}`));
-  assert.match(copy.tool('--check', '--need-tag').text, new RegExp(`^ok: the newest release is ${next}, .* No file of the release has changed since\\. It speaks protocol 0\\.2 \\(stable\\)\\.\n$`));
+  assert.match(copy.tool('--check', '--need-tag').text, new RegExp(`^ok: the newest release is ${next}, .* No file of the release has changed since\\. It speaks protocol 0\\.2 \\(stable\\), 3 \\(unstable\\)\\.\n$`));
 
   // The protocols the release speaks, from the tool's own list, and the page made from them.
   assert.deepEqual(now.protocols, publishedProtocols());
   assert.deepEqual(Object.keys(now), ['release', 'sha256', 'protocols', 'files']);
-  assert.match(made.text, new RegExp(`wrote dist/release\\.json: release ${next}, \\d+ files, protocols 0\\.2 \\(stable\\)`));
+  assert.match(made.text, new RegExp(`wrote dist/release\\.json: release ${next}, \\d+ files, protocols 0\\.2 \\(stable\\), 3 \\(unstable\\)`));
   const page = copy.read('site/protocols.html');
   assert.ok(page.includes(`<th scope="col">In release ${next}</th>`) && page.includes('<td><code>stable</code></td>'), 'the page names the new release and its mark');
   assert.ok(!page.includes('before a release published its protocols'));
@@ -226,7 +229,7 @@ test('a release sets the number, the checksums and the pointers, commits and tag
     [[{ protocol: '0.2', mark: 'sturdy' }], /needs "protocols": the protocols release/],
     [[{ protocol: '0.2', mark: 'unstable', encrypted: false }], /lists the protocols .* They are always the same/],
     [[{ protocol: '0.2', mark: 'unstable', encrypted: false }], /"protocols" in dist\/release\.json is not what it is at the tag v/],
-    [[...now.protocols, { protocol: '3', mark: 'stable', encrypted: true }], /js\/src\/protocols\.mjs no longer has protocol 3, which the newest release speaks and marks stable/],
+    [[...now.protocols, { protocol: '4', mark: 'stable', encrypted: true }], /js\/src\/protocols\.mjs no longer has protocol 4, which the newest release speaks and marks stable/],
   ]) {
     copy.write('dist/release.json', withList(changed));
     const tampered = copy.tool('--check', '--need-tag');

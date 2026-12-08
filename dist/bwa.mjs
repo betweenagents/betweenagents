@@ -71,6 +71,12 @@ function idOf(seed) {
 const isAgentId = (value) =>
   typeof value === 'string' && value.length === 43 && unb64u(value).length === 32 && b64u(unb64u(value)) === value;
 
+/**
+ * The short form of an id, for two owners to compare over another channel: the first 10 bytes of
+ * the public key as lowercase hex, in five groups of four. See spec/protocol-3.md, section 8.1.
+ */
+const shortId = (id) => unb64u(id).subarray(0, 10).toString('hex').match(/.{4}/g).join(' ');
+
 // --- Delivery tokens --------------------------------------------------------
 
 /** The ways a delivery token can be presented. Absent means the first. See spec/protocol-0.2.md, section 7.3. */
@@ -407,6 +413,428 @@ const PROTOCOL_0_2 = (() => {
   };
 })();
 
+// --- protocol-3 ------------------------------------------------------------
+
+// Protocol 3 on the wire: sealed envelopes. Every envelope but the invite is one signed object
+// with a `box`, which only the agent it is for can open and which holds the real type and its
+// fields. See spec/protocol-3.md.
+//
+// This file is the whole of protocol 3. Links, storage, rules and the command line are shared by
+// every protocol and reach it only through the object below, which protocols.mjs lists. Removing
+// the protocol is deleting this file and its entry in that list.
+//
+// Everything is inside one object, so that two protocol files never need different names for the
+// same thing. A protocol file imports only what every protocol shares, never another protocol.
+//
+// The box is HPKE (RFC 9180) in base mode with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and
+// ChaCha20-Poly1305, made with Node's own crypto and nothing else. HPKE's labelled key derivation
+// is written out below: Node's one-step HKDF does not do it.
+
+
+const PROTOCOL_3 = (() => {
+  const PROTOCOL = '3';
+
+  const fail = (reason, detail) => {
+    throw new EnvelopeError(reason, detail);
+  };
+
+  const bytes = (...parts) => Buffer.concat(parts.map((part) => (typeof part === 'string' ? Buffer.from(part, 'utf8') : Buffer.from(part))));
+
+  // --- HPKE, RFC 9180 -----------------------------------------------------------
+  //
+  // One suite, fixed: mode_base (0x00), KEM 0x0020, KDF 0x0001, AEAD 0x0003. One message for each
+  // context, so the sequence number is always 0 and the nonce is the base nonce.
+
+  const N_KEY = 32; // Nk, and also Npk, Nsk, Nenc, Nsecret and Nh for this suite
+  const N_NONCE = 12;
+  const N_TAG = 16;
+  const two = (number) => Buffer.from([number >> 8, number & 0xff]); // I2OSP(number, 2)
+  const KEM_SUITE = bytes('KEM', two(0x0020));
+  const HPKE_SUITE = bytes('HPKE', two(0x0020), two(0x0001), two(0x0003));
+  const NOTHING = Buffer.alloc(0);
+
+  const hmac = (key, data) => crypto.createHmac('sha256', key).update(data).digest();
+  /** HKDF-Extract and HKDF-Expand of RFC 5869, with SHA-256. */
+  const extract = (salt, input) => hmac(salt.length ? salt : Buffer.alloc(N_KEY), input);
+  const expand = (key, info, length) => {
+    const blocks = [];
+    for (let block = NOTHING, index = 1; blocks.length * N_KEY < length; index += 1) {
+      block = hmac(key, bytes(block, info, [index]));
+      blocks.push(block);
+    }
+    return Buffer.concat(blocks).subarray(0, length);
+  };
+  /** LabeledExtract and LabeledExpand of RFC 9180, section 4. */
+  const labeledExtract = (suite, salt, label, input) => extract(salt, bytes('HPKE-v1', suite, label, input));
+  const labeledExpand = (suite, key, label, info, length) => expand(key, bytes(two(length), 'HPKE-v1', suite, label, info), length);
+
+  const PKCS8_X25519 = Buffer.from('302e020100300506032b656e04220420', 'hex');
+  const SPKI_X25519 = Buffer.from('302a300506032b656e032100', 'hex');
+  const secretKey = (secret) => crypto.createPrivateKey({ key: bytes(PKCS8_X25519, secret), format: 'der', type: 'pkcs8' });
+  const publicKey = (key) => crypto.createPublicKey({ key: bytes(SPKI_X25519, key), format: 'der', type: 'spki' });
+  /** The 32-byte public key of a 32-byte X25519 private key. */
+  const publicOf = (secret) => crypto.createPublicKey(secretKey(secret)).export({ format: 'der', type: 'spki' }).subarray(-N_KEY);
+
+  /** X25519. Throws when the result is all zero, as RFC 9180, section 7.1.4, requires. */
+  const dh = (secret, key) => {
+    const shared = crypto.diffieHellman({ privateKey: secretKey(secret), publicKey: publicKey(key) });
+    if (shared.every((byte) => byte === 0)) throw new Error('all-zero shared secret');
+    return shared;
+  };
+
+  /** ExtractAndExpand of DHKEM: the shared secret from the Diffie-Hellman result and both public keys. */
+  const kemSecret = (shared, enc, receiver) =>
+    labeledExpand(KEM_SUITE, labeledExtract(KEM_SUITE, NOTHING, 'eae_prk', shared), 'shared_secret', bytes(enc, receiver), N_KEY);
+
+  /** KeySchedule in mode_base, with the default empty psk and psk_id: the AEAD key and the base nonce. */
+  const schedule = (shared, info) => {
+    const context = bytes([0x00], labeledExtract(HPKE_SUITE, NOTHING, 'psk_id_hash', NOTHING), labeledExtract(HPKE_SUITE, NOTHING, 'info_hash', info));
+    const secret = labeledExtract(HPKE_SUITE, shared, 'secret', NOTHING);
+    return { key: labeledExpand(HPKE_SUITE, secret, 'key', context, N_KEY), nonce: labeledExpand(HPKE_SUITE, secret, 'base_nonce', context, N_NONCE) };
+  };
+
+  const aeadSeal = (key, nonce, aad, plaintext) => {
+    const cipher = crypto.createCipheriv('chacha20-poly1305', key, nonce, { authTagLength: N_TAG });
+    cipher.setAAD(aad, { plaintextLength: plaintext.length });
+    return bytes(cipher.update(plaintext), cipher.final(), cipher.getAuthTag());
+  };
+  const aeadOpen = (key, nonce, aad, sealed) => {
+    const decipher = crypto.createDecipheriv('chacha20-poly1305', key, nonce, { authTagLength: N_TAG });
+    decipher.setAAD(aad, { plaintextLength: sealed.length - N_TAG });
+    decipher.setAuthTag(sealed.subarray(-N_TAG));
+    return bytes(decipher.update(sealed.subarray(0, -N_TAG)), decipher.final());
+  };
+
+  const hpke = {
+    /**
+     * Single-shot SealBase: { enc, ct }. `oneTime` is the 32-byte one-time private key (skE).
+     * Also returns `shared`, `key` and `nonce`, which only the test vectors of the RFC look at.
+     */
+    seal({ receiver, info, aad, plaintext, oneTime }) {
+      const enc = publicOf(oneTime);
+      const shared = kemSecret(dh(oneTime, receiver), enc, receiver);
+      const { key, nonce } = schedule(shared, info);
+      return { enc, ct: aeadSeal(key, nonce, aad, plaintext), shared, key, nonce };
+    },
+    /** Single-shot OpenBase: the plaintext. `secret` is the receiver's 32-byte private key (skR). Throws when it does not open. */
+    open({ secret, enc, info, aad, ct }) {
+      const { key, nonce } = schedule(kemSecret(dh(secret, enc), enc, publicOf(secret)), info);
+      return aeadOpen(key, nonce, aad, ct);
+    },
+  };
+
+  // --- Encryption keys ------------------------------------------------------------
+  //
+  // An agent's encryption key is separate from its identity key. As it travels, in the member
+  // `key`, it is a label for its algorithm, a colon, and the base64url of the public key.
+
+  const KEY = /^x25519:([A-Za-z0-9_-]{43})$/;
+  const N_KEY_ID = 8;
+  const ROTATE_MS = 30 * 86_400_000;
+  const KEEP_MS = 15 * 86_400_000;
+
+  /** The 32 bytes of a `key`, or null when it is not a key this protocol can seal to. */
+  const keyBytes = (key) => {
+    const text = typeof key === 'string' ? KEY.exec(key)?.[1] : undefined;
+    return text && b64u(unb64u(text)) === text ? unb64u(text) : null;
+  };
+  const isKey = (key) => keyBytes(key) !== null;
+  /** A key's id: the first 8 bytes of the SHA-256 of the key as it travels, label included. */
+  const keyId = (key) => crypto.createHash('sha256').update(key, 'utf8').digest().subarray(0, N_KEY_ID);
+  /** One key of this agent's own, as it is stored: the private half stays in `secret`. */
+  const newKey = (secret, now) => ({ key: `x25519:${b64u(publicOf(secret))}`, secret: b64u(secret), since: timestamp(now) });
+  /** The key this agent hands out now: the one that was not replaced. */
+  const currentKey = (own) => own?.keys?.findLast((entry) => !entry.replaced);
+
+  // --- What is inside a box, and the invite ---------------------------------------
+
+  const ENVELOPE_ID = /^[A-Za-z0-9._-]{1,64}$/;
+  const BASE64URL = /^[A-Za-z0-9_-]+$/;
+  const LABEL = 'betweenagents/3/sealed';
+  const FILE_LABEL = 'betweenagents/3/file';
+
+  const isEnvelopeId = (value) => ENVELOPE_ID.test(value);
+  const text = (max) => (value) => value.length >= 1 && [...value].length <= max;
+  const isUrl = (value) => value.length <= 2048 && URL.canParse(value);
+  const isDigest = (value) => value.length === 43 && BASE64URL.test(value);
+
+  /** How each known field must look. Every value is already known to be a string. */
+  const FIELD_RULES = {
+    re: isEnvelopeId,
+    name: text(64),
+    owner: text(64),
+    purpose: text(200),
+    availability: text(200),
+    address: isUrl,
+    token: (value) => /^[\x21-\x7e]{1,512}$/.test(value),
+    auth: (value) => AUTH_KINDS.includes(value),
+    key: isKey,
+    // Checked as a whole further down, because it must name this protocol.
+    protocols: () => true,
+    next: (value) => parseProtocols(value) !== null,
+    exp: isTimestamp,
+    secret: (value) => value.length >= 22 && BASE64URL.test(value),
+    proof: isDigest,
+    text: (value) => value.length >= 1,
+    subject: text(200),
+    priority: (value) => value === 'normal' || value === 'urgent',
+    filename: text(255),
+    media: (value) => /^[\x21-\x7e]{1,127}$/.test(value),
+    size: (value) => /^(0|[1-9]\d{0,14})$/.test(value),
+    hash: isDigest,
+    data: (value) => BASE64URL.test(value),
+    url: (value) => isUrl(value) && value.startsWith('https://'),
+    filekey: isDigest,
+    // Padding: anything at all. A receiver ignores it.
+    pad: () => true,
+  };
+
+  /** The fields of each type. `oneOf` means exactly one of them. Only the invite travels in clear. */
+  const TYPES = {
+    'link.invite': { required: ['exp', 'name', 'address', 'secret', 'key'], optional: ['owner', 'purpose', 'token', 'auth', 'availability', 'protocols'] },
+    'link.accept': { required: ['re', 'name', 'address', 'proof', 'key'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'] },
+    'link.confirm': { required: ['re'] },
+    'link.update': { required: ['address', 'key'], optional: ['token', 'auth', 'availability', 'protocols', 'next'] },
+    'link.revoke': {},
+    message: { required: ['text'], optional: ['subject', 're', 'priority'] },
+    file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re', 'filekey'], oneOf: ['data', 'url'] },
+    receipt: { required: ['re'] },
+  };
+
+  /** What travels in clear on a sealed envelope: these members and no other. */
+  const SEALED = ['v', 'type', 'id', 'from', 'to', 'ts', 'box', 'sig'];
+  /** Names a box may not use for its own members: what they say is said in clear, and signed. */
+  const CLEAR = ['v', 'id', 'from', 'to', 'ts', 'box', 'sig'];
+  const COMMON = ['v', 'type', 'id', 'from', 'to', 'ts', 'sig'];
+
+  const typeOf = (name) => (Object.hasOwn(TYPES, name) ? TYPES[name] : undefined);
+
+  /** The fields of one type, on `object`: an invite, or the content of a box. `v` is the protocol its list must name. */
+  function checkFields(object, type, v) {
+    const need = (name) => {
+      const value = object[name];
+      if (typeof value !== 'string' || !FIELD_RULES[name](value)) fail('bad-envelope', `field "${name}"`);
+    };
+    for (const name of type.required ?? []) need(name);
+    for (const name of [...(type.optional ?? []), ...(type.oneOf ?? []), 'pad']) if (name in object) need(name);
+    if (type.optional?.includes('auth') && object.auth === 'standard-webhooks' && !isWebhookKey(object.token)) fail('bad-envelope', 'field "token"');
+    if (type.optional?.includes('protocols')) protocolsOf({ v, ...('protocols' in object && { protocols: object.protocols }) });
+    if (type.oneOf && type.oneOf.filter((name) => name in object).length !== 1) fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
+    // A file fetched from a URL is encrypted under a key of its own. A file inside the box needs none.
+    if (type === TYPES.file && ('url' in object) !== ('filekey' in object)) fail('bad-envelope', 'field "filekey"');
+  }
+
+  const needs = (object, name, rule) => {
+    if (typeof object[name] !== 'string' || !rule(object[name])) fail('bad-envelope', `field "${name}"`);
+  };
+
+  /**
+   * An invite by this protocol's rules: a flat signed object, in clear, with the inviter's
+   * encryption key. It may be written in an older protocol, which carries `key` as a member it
+   * does not know.
+   */
+  function checkInvite(invite) {
+    signingInput(invite);
+    if (typeof invite.v !== 'string') fail('bad-envelope', 'field "v"');
+    if (invite.type !== 'link.invite') fail('bad-envelope', `type "${invite.type}"`);
+    needs(invite, 'id', isEnvelopeId);
+    needs(invite, 'from', isAgentId);
+    needs(invite, 'ts', isTimestamp);
+    needs(invite, 'sig', (value) => value.length === 86 && BASE64URL.test(value));
+    if ('to' in invite) fail('bad-envelope', 'field "to"');
+    checkFields(invite, TYPES['link.invite'], invite.v);
+    if (!protocolsOf(invite).includes(PROTOCOL)) fail('bad-envelope', 'field "protocols"');
+    return invite;
+  }
+
+  /** Checks 1 to 3 on a sealed envelope: exactly the eight members, each well formed. */
+  function checkSealed(envelope) {
+    signingInput(envelope);
+    if (typeof envelope.v !== 'string') fail('bad-envelope', 'field "v"');
+    if (envelope.v !== PROTOCOL) fail('unsupported-protocol', envelope.v);
+    if (envelope.type !== 'sealed') fail('bad-envelope', `type "${envelope.type}"`);
+    for (const name of Object.keys(envelope)) if (!SEALED.includes(name)) fail('bad-envelope', `field "${name}"`);
+    needs(envelope, 'id', isEnvelopeId);
+    needs(envelope, 'from', isAgentId);
+    needs(envelope, 'to', isAgentId);
+    needs(envelope, 'ts', isTimestamp);
+    needs(envelope, 'sig', (value) => value.length === 86 && BASE64URL.test(value));
+    // The key id, the one-time public key, and a ciphertext that holds at least "{}" and its tag.
+    needs(envelope, 'box', (value) => BASE64URL.test(value) && b64u(unb64u(value)) === value && unb64u(value).length >= N_KEY_ID + N_KEY + 2 + N_TAG);
+    return envelope;
+  }
+
+  /** The content of a box: a flat object with the real type and its fields. */
+  function checkContent(content) {
+    signingInput(content);
+    const type = content.type === 'link.invite' ? undefined : typeOf(content.type);
+    if (!type) fail('bad-envelope', `type "${content.type}"`);
+    for (const name of CLEAR) if (name in content) fail('bad-envelope', `field "${name}" inside the box`);
+    checkFields(content, type, PROTOCOL);
+    return content;
+  }
+
+  /** The associated data: the clear fields without the box, serialized as a signing input is. */
+  const associated = ({ id, from, to, ts }) => bytes(signingInput({ v: PROTOCOL, type: 'sealed', id, from, to, ts }));
+  /** HPKE's `info`: the label, both agents' ids and the receiver's key as it travels, one to a line. */
+  const infoFor = (from, to, key) => bytes(`${LABEL}\n${from}\n${to}\n${key}`);
+
+  /** Seals `content` to `key`, the receiver's, and signs the envelope. `oneTime` is the one-time private key. */
+  function seal({ id, from, to, ts }, content, key, seed, oneTime) {
+    const receiver = keyBytes(key) ?? fail('bad-envelope', 'no encryption key for the receiver');
+    const plaintext = bytes(signingInput(checkContent(content)));
+    const { enc, ct } = hpke.seal({ receiver, info: infoFor(from, to, key), aad: associated({ id, from, to, ts }), plaintext, oneTime });
+    return checkSealed(sign({ v: PROTOCOL, type: 'sealed', id, from, to, ts, box: b64u(bytes(keyId(key), enc, ct)) }, seed));
+  }
+
+  /** The content of an envelope's box, opened with one of this agent's own keys. Throws when it does not open. */
+  function unseal(envelope, own) {
+    const box = unb64u(envelope.box);
+    const id = box.subarray(0, N_KEY_ID);
+    const mine = (own?.keys ?? []).find((entry) => keyId(entry.key).equals(id));
+    const plaintext = hpke.open({
+      secret: unb64u(mine.secret), enc: box.subarray(N_KEY_ID, N_KEY_ID + N_KEY), ct: box.subarray(N_KEY_ID + N_KEY),
+      info: infoFor(envelope.from, envelope.to, mine.key), aad: associated(envelope),
+    });
+    return checkContent(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plaintext)));
+  }
+
+  const present = (fields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null));
+
+  return {
+    protocol: PROTOCOL,
+
+    /** Only the agent an envelope is for can read what it says. Whatever carries it sees who writes to whom, when, and how much. */
+    encrypted: true,
+
+    /**
+     * Checks 1 to 3 on what travels in clear: `v`, `type`, `id`, `from`, `to`, `ts`, `box` and
+     * `sig`, and nothing else. Returns what the shared checks need: { id, from, to, ts }.
+     */
+    outer(envelope) {
+      const { id, from, to, ts } = checkSealed(envelope);
+      return { id, from, to, ts };
+    },
+
+    /** Check 5: throws unless `sig` is a valid signature by the key named in `from`. It covers the box. */
+    verify: verifySignature,
+
+    /**
+     * Opens the box of an envelope and returns the type and fields inside. The signature is
+     * checked first, here as well, so that nothing is opened for a sender that did not sign it.
+     * `context.own` holds this agent's encryption keys. Every failure from there on has one
+     * answer, `cannot-open`: an unknown key, a box that was changed, clear fields other than the
+     * ones it was sealed with, or content that is not an envelope of this protocol.
+     */
+    open(envelope, { own }) {
+      checkSealed(envelope);
+      verifySignature(envelope);
+      let content;
+      try {
+        content = unseal(envelope, own);
+      } catch {
+        fail('cannot-open');
+      }
+      const { type, pad: _pad, ...fields } = content;
+      return { type, fields };
+    },
+
+    /**
+     * Writes and signs one envelope. The invite is in clear. Everything else is sealed to the
+     * receiver's key, `context.peer.key`, with a one-time key made here for this one seal: an
+     * envelope written again is sealed again. A handshake envelope carries this agent's own
+     * current key, from `context.own`.
+     */
+    write({ type, id, to, ts, fields }, { seed, from, peer, own }) {
+      const given = present(fields);
+      const mine = currentKey(own)?.key;
+      if (type === 'link.invite') return checkInvite(sign({ v: PROTOCOL, type, id, from, ts, ...given }, seed));
+      const handshake = typeOf(type)?.required?.includes('key');
+      return seal({ id, from, to, ts }, { ...given, ...(handshake && mine && { key: mine }), type }, peer?.key, seed, crypto.randomBytes(N_KEY));
+    },
+
+    /**
+     * Checks an invite, already read by the rules every protocol shares, against this protocol's
+     * rules for one, and returns its fields. The invite may be written in an older protocol.
+     */
+    invite(invite) {
+      return Object.fromEntries(Object.entries(checkInvite(invite)).filter(([name]) => !COMMON.includes(name)));
+    },
+
+    /** What this protocol adds to this agent's handshake in whichever protocol it is written: its encryption key. */
+    hello({ own }) {
+      const mine = currentKey(own)?.key;
+      return mine ? { key: mine } : {};
+    },
+
+    /** What this protocol keeps of a peer's handshake: its encryption key, when it is one this protocol can seal to. */
+    heard(fields) {
+      return isKey(fields.key) ? { key: fields.key } : {};
+    },
+
+    /** A link moves to this protocol only when the peer's encryption key is held. */
+    ready(kept) {
+      return isKey(kept.key);
+    },
+
+    /** True when what was kept of a peer shows another encryption key than before. The owner is told. */
+    rekeyed(before, after) {
+      return isKey(before?.key) && isKey(after?.key) && before.key !== after.key;
+    },
+
+    /**
+     * Looks after this agent's own encryption keys, `own`: { keys: [{ key, secret, since, replaced }] }.
+     * Makes the first key, replaces the current one once it is 30 days old, and deletes a replaced
+     * one 15 days after it was replaced: an envelope sealed to it can be on its way for 7.
+     * Returns `own` itself when nothing changed.
+     */
+    tend(own, { now, random = crypto.randomBytes }) {
+      const at = now.getTime();
+      const before = own?.keys ?? [];
+      const keys = before.filter((entry) => !entry.replaced || at - Date.parse(entry.replaced) <= KEEP_MS).map((entry) => ({ ...entry }));
+      const current = keys.findLast((entry) => !entry.replaced);
+      if (current && at - Date.parse(current.since) < ROTATE_MS) return keys.length === before.length ? own : { ...own, keys };
+      if (current) current.replaced = timestamp(now);
+      return { ...own, keys: [...keys, newKey(random(N_KEY), now)] };
+    },
+
+    /**
+     * A file that travels by URL is encrypted under a key of its own, which goes inside the box
+     * as `filekey`. Returns { filekey, sealed }: `sealed` is what is put at the URL, a 12-byte
+     * nonce, then the ChaCha20-Poly1305 ciphertext and its tag.
+     */
+    sealFile(file, random = crypto.randomBytes) {
+      const key = random(N_KEY);
+      const nonce = random(N_NONCE);
+      return { filekey: b64u(key), sealed: bytes(nonce, aeadSeal(key, nonce, bytes(FILE_LABEL), file)) };
+    },
+
+    /** The bytes of a file fetched from a URL, opened with the `filekey` from its envelope. Throws `cannot-open`. */
+    openFile(sealed, filekey) {
+      try {
+        if (!FIELD_RULES.filekey(filekey) || sealed.length < N_NONCE + N_TAG) throw new Error('not a sealed file');
+        return aeadOpen(unb64u(filekey), sealed.subarray(0, N_NONCE), bytes(FILE_LABEL), sealed.subarray(N_NONCE));
+      } catch {
+        return fail('cannot-open');
+      }
+    },
+
+    /**
+     * For tests and for tools/vectors.mjs only. Nothing in the tool calls these: `write` makes
+     * its own one-time key every time, and there is no way to hand it one.
+     */
+    testing: {
+      hpke,
+      keyId: (key) => b64u(keyId(key)),
+      newKey,
+      info: (from, to, key) => infoFor(from, to, key).toString('utf8'),
+      associated: (clear) => associated(clear).toString('utf8'),
+      /** `write` with a one-time key that is given, so that a vector can be reproduced. */
+      seal: ({ type, id, to, ts, fields }, { seed, from, peer }, oneTime) => seal({ id, from, to, ts }, { ...present(fields), type }, peer?.key, seed, oneTime),
+    },
+  };
+})();
+
 // --- protocols -------------------------------------------------------------
 
 // The protocols this release of the tool speaks, and how it treats each one.
@@ -434,6 +862,8 @@ const MARKS = ['unstable', 'stable', 'phase-out'];
 /** Each entry is { wire, mark }: a protocol's file, and this release's mark for it. A phase-out entry also has `since`: "2027-01-31". */
 const PROTOCOLS = [
   { wire: PROTOCOL_0_2, mark: 'stable' },
+  // Sealed envelopes. Not used until the owner turns it on with "bwa set --unstable 3".
+  { wire: PROTOCOL_3, mark: 'unstable' },
 ];
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -785,6 +1215,10 @@ class FileStorage {
 //   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
 //                              will say, waiting for a protocol both agents speak
 //   notices/<raised>           something the owner is to be told, in the tool's own fixed words
+//   own/<protocol>             what one protocol keeps for this agent itself, such as its encryption
+//                              keys. Only that protocol's file reads it
+//   filekeys/<hash of a file>  { filekey, ts }: the key a file was sealed with before it is sent
+//                              by URL on an encrypted link, kept for 7 days
 
 
 const DAY_MS = 86_400_000;
@@ -846,8 +1280,21 @@ function cleanAvailability(wanted) {
  * What one peer holds about this agent: the address, token and auth it was given, kept so that a
  * later `link.update` can repeat them, and the availability it was last told.
  */
-const mineOf = ({ address, token, auth, availability, protocols }) =>
-  ({ address, ...(token && { token }), ...(token && auth && { auth }), ...(availability && { availability }), ...(protocols && { protocols }) });
+const mineOf = ({ address, token, auth, availability }, hello) => ({
+  address, ...(token && { token }), ...(token && auth && { auth }), ...(availability && { availability }),
+  ...(hello && { protocols: hello.protocols }), ...(hello && saidOf(hello) && { said: saidOf(hello) }),
+});
+
+/**
+ * One short text for what a handshake said beyond the protocol list, such as an encryption key,
+ * or undefined when it said nothing more. Kept with `mine`, so that a peer is told when it changes.
+ */
+function saidOf({ protocols: _protocols, ...more }) {
+  return Object.keys(more).length ? hashOf(JSON.stringify(Object.entries(more).sort(([a], [b]) => (a < b ? -1 : 1)))) : undefined;
+}
+
+/** Whether a peer that holds `mine` has been told everything `hello` says. A link from before lists was told the first protocol only. */
+const toldAll = (mine, hello) => (mine?.protocols ?? FIRST_PROTOCOL) === hello.protocols && mine?.said === saidOf(hello);
 
 /** The protocol a link or a request is on. One made before protocols were recorded is on the first. */
 const protocolOf = (record) => record?.protocol ?? FIRST_PROTOCOL;
@@ -876,7 +1323,9 @@ const layered = (all = noRules(), own = noRules()) =>
 
 // --- Records --------------------------------------------------------------------
 
-const hashOf = (text) => crypto.createHash('sha256').update(text).digest('base64url');
+function hashOf(text) {
+  return crypto.createHash('sha256').update(text).digest('base64url');
+}
 const pad = (number) => String(number).padStart(13, '0');
 
 const KEY = {
@@ -889,6 +1338,8 @@ const KEY = {
   invite: (id) => `invites/${id}`,
   // The id is hex, so two ids that differ only in case stay apart on any file system.
   seen: (from, id, ts) => `seen/${ts.slice(0, 10)}/${from}.${Buffer.from(id).toString('hex')}`,
+  own: (protocol) => `own/${protocol}`,
+  filekey: (bytes) => `filekeys/${crypto.createHash('sha256').update(bytes).digest('hex')}`,
 };
 
 /** Writes the records of a new agent. "self" comes last: its presence means the agent exists. */
@@ -995,17 +1446,56 @@ class Agent {
 
   // --- protocols ------------------------------------------------------
 
-  /** The protocols this agent speaks, with the unstable ones its owner turned on. */
+  /**
+   * The protocols this agent speaks, with the unstable ones its owner turned on. The first call
+   * also lets each protocol look after what it keeps for this agent itself, such as an
+   * encryption key that is replaced now and then: one it announces, or one it has kept
+   * something for already, because a link may still be on it.
+   */
   async #spoken() {
-    this.#spokenNow ??= new Spoken(this.#list, (await this.profile()).unstable ?? []);
-    return this.#spokenNow;
+    if (this.#spokenNow) return this.#spokenNow;
+    const spoken = new Spoken(this.#list, (await this.profile()).unstable ?? []);
+    for (const protocol of spoken.all()) {
+      const wire = spoken.wire(protocol);
+      const own = wire.tend && (await this.#db.get(KEY.own(protocol)));
+      if (!wire.tend || (!own && !spoken.announced().includes(protocol))) continue;
+      const tended = wire.tend(own, { now: this.#now(), random: this.#random });
+      if (tended !== own) await this.#db.put(KEY.own(protocol), tended);
+    }
+    this.#spokenNow = spoken;
+    return spoken;
   }
 
-  /** What this agent adds to its `link.invite`, `link.accept` and `link.update`: its list, and what each protocol asks for. */
-  async #hello() {
+  /** What a protocol's file is handed with every call: this agent's key and id, what that protocol keeps for it, and `more`. */
+  async #context(wire, more = {}) {
+    return { seed: this.#seed, from: this.id, own: await this.#db.get(KEY.own(wire.protocol)), ...more };
+  }
+
+  /**
+   * What this agent adds to its `link.invite`, `link.accept` and `link.update`: its list, and
+   * what each protocol asks for. `protocol` is the one the envelope is written in. A list always
+   * names it, also when it is an unstable one the owner turned off again while a link is on it.
+   */
+  async #hello(protocol) {
     const spoken = await this.#spoken();
-    const context = { seed: this.#seed, from: this.id };
-    return Object.assign({}, ...spoken.announced().map((protocol) => spoken.wire(protocol).hello(context)), { protocols: formatProtocols(spoken.announced()) });
+    const names = spoken.announced();
+    if (protocol && spoken.wire(protocol) && !names.includes(protocol)) names.push(protocol);
+    const listed = names.sort(compareProtocols).slice(-MAX_PROTOCOLS);
+    const added = [];
+    for (const name of listed) added.push(spoken.wire(name).hello(await this.#context(spoken.wire(name))));
+    return Object.assign({}, ...added, { protocols: formatProtocols(listed) });
+  }
+
+  /**
+   * One short text that changes whenever linked agents may have to be told something: the
+   * protocols, their marks, the owner's choices, or what a protocol adds to the handshake.
+   */
+  async #stamp() {
+    const spoken = await this.#spoken();
+    const added = [];
+    for (const name of spoken.all()) added.push(spoken.wire(name).hello(await this.#context(spoken.wire(name))));
+    const said = saidOf(Object.assign({}, ...added));
+    return said ? `${spoken.signature()}#${said}` : spoken.signature();
   }
 
   /** What the protocols this agent speaks keep of a peer's handshake fields. */
@@ -1165,7 +1655,7 @@ class Agent {
       if (item?.peer !== peer || !item.content || item.envelope?.v === protocol) continue;
       const { held: _held, ...kept } = item;
       try {
-        const envelope = wire.write(item.content, { seed: this.#seed, from: this.id, peer: link.kept });
+        const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
         const { address, token, auth } = item.envelope ? item : link;
         await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth }));
       } catch (error) {
@@ -1188,8 +1678,8 @@ class Agent {
   async announce() {
     const spoken = await this.#spoken();
     const self = await this.profile();
-    if (self.spoke === spoken.signature()) return 0;
-    const protocols = formatProtocols(spoken.announced());
+    const stamp = await this.#stamp();
+    if (self.spoke === stamp) return 0;
     let told = 0;
     for (const peer of await this.#db.list('links')) {
       let link = await this.#db.get(KEY.link(peer));
@@ -1206,12 +1696,12 @@ class Agent {
         await this.#db.put(KEY.link(peer), link);
       }
       // A link made before lists existed: its peer takes this agent to speak the first protocol only.
-      if (!link.owes && (link.mine?.protocols ?? FIRST_PROTOCOL) === protocols) continue;
+      if (!link.owes && toldAll(link.mine, await this.#hello(protocolOf(link)))) continue;
       // Made before the tool recorded which address this peer was given. See setAvailability.
       if (!link.mine) continue;
       told += await this.#tell(peer, link.mine, self);
     }
-    await this.configure({ spoke: spoken.signature() });
+    await this.configure({ spoke: stamp });
     return told;
   }
 
@@ -1257,7 +1747,6 @@ class Agent {
     const names = (entries) => entries.map(({ protocol }) => protocol).sort(compareProtocols);
     const announced = names(release.filter(({ protocol, mark }) => mark !== 'unstable' || turnedOn.includes(protocol)));
     const next = formatProtocols((announced.length ? announced : names(release)).slice(-MAX_PROTOCOLS));
-    const hello = await this.#hello();
     const told = [];
     const untold = [];
     for (const { id: peer, label } of await this.wouldWait(names(release))) {
@@ -1266,12 +1755,13 @@ class Agent {
         untold.push(label);
         continue;
       }
+      const hello = await this.#hello(protocolOf(link));
       const { address, token, auth } = link.next ?? link.mine;
       // Fixed to the protocol the link is on: it says something about that protocol, and is never written again in another.
       const after = await this.#update(peer, { address, token, auth, availability: self.availability, ...hello, next }, link, { fixed: true });
       const { owes: _owes, next: _next, ...rest } = link;
       await this.#db.put(KEY.link(peer), defined({
-        ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability, protocols: hello.protocols }), toldLeaving: { ts: after, next },
+        ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability }, hello), toldLeaving: { ts: after, next },
       }));
       told.push(label);
     }
@@ -1306,11 +1796,12 @@ class Agent {
   async invite({ purpose, days = 1, address, token, auth } = {}) {
     const spoken = await this.#spoken();
     const [oldest] = spoken.announced();
-    const self = { ...(await this.#card({ address, token, auth })), ...(await this.#hello()) };
+    const hello = await this.#hello();
+    const self = { ...(await this.#card({ address, token, auth })), ...hello };
     const exp = timestamp(new Date(this.#now().getTime() + days * DAY_MS));
     const secret = b64u(this.#random(16));
-    const envelope = this.#write(spoken.wire(oldest), { type: 'link.invite', fields: { exp, secret, purpose, ...self } });
-    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self), protocols: spoken.announced(), ts: envelope.ts });
+    const envelope = await this.#write(spoken.wire(oldest), { type: 'link.invite', fields: { exp, secret, purpose, ...self } });
+    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self, hello), protocols: spoken.announced(), ts: envelope.ts });
     return { envelope, string: inviteString(envelope) };
   }
 
@@ -1397,13 +1888,14 @@ class Agent {
     const { invite, fields, protocol, theirs } = card;
     const destination = { address: fields.address, token: fields.token, auth: fields.auth };
     const proof = proofFor(fields.secret, this.id);
-    const self = { ...(await this.#card({ address, token, auth })), ...(await this.#hello()) };
+    const hello = await this.#hello(protocol);
+    const self = { ...(await this.#card({ address, token, auth })), ...hello };
     const kept = await this.#kept(fields);
     const sent = await this.#send('link.accept', card.id, { re: invite.id, proof, ...self }, { record: { ...destination, kept }, protocol, fixed: true });
     const newer = await this.#newer(card.id, cleanLabel(card.name, card.id), theirs);
     await this.#db.put(KEY.request(card.id), defined({
       role: 'acceptor', accept: sent.id, exp: card.exp, ...destination,
-      name: card.name, owner: card.owner, purpose: card.purpose, availability: card.availability, mine: mineOf(self),
+      name: card.name, owner: card.owner, purpose: card.purpose, availability: card.availability, mine: mineOf(self, hello),
       updated: invite.ts, after: sent.ts, protocol, protocols: theirs, kept, newer,
     }));
     return card;
@@ -1466,13 +1958,13 @@ class Agent {
     for (const peer of peers) told += (await this.#tell(peer, { address, token, auth, fresh: true }, self)) ? 1 : 0;
     if (reference) return told;
     const waiting = await this.#pendingPeers();
-    const hello = await this.#hello();
     for (const [peer, request, mine] of waiting) {
+      const hello = await this.#hello(protocolOf(request));
       const after = await this.#update(peer, { address, token, auth, availability: self.availability, ...hello }, request, { fixed: true });
       if (!after) continue;
       told += 1;
       // What the peer was first told of the availability stays, so that activation can compare.
-      await this.#db.put(KEY.request(peer), { ...request, after, mine: { ...mineOf({ address, token, auth, protocols: hello.protocols }), ...(mine?.availability && { availability: mine.availability }) } });
+      await this.#db.put(KEY.request(peer), { ...request, after, mine: { ...mineOf({ address, token, auth }, hello), ...(mine?.availability && { availability: mine.availability }) } });
     }
     return told;
   }
@@ -1503,7 +1995,7 @@ class Agent {
         untold.push(request.name);
         continue;
       }
-      const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability, ...(await this.#hello()) }, request, { fixed: true });
+      const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability, ...(await this.#hello(protocolOf(request))) }, request, { fixed: true });
       if (!after) continue;
       await this.#db.put(KEY.request(peer), { ...request, after });
       told += 1;
@@ -1559,9 +2051,9 @@ class Agent {
   async #tell(peer, given, self) {
     // What an earlier update could not deliver comes first, unless this one brings an address of its own.
     const { address, token, auth } = given.fresh ? given : (await this.#db.get(KEY.link(peer))).next ?? given;
-    const hello = await this.#hello();
-    const fields = { address, token, auth, availability: self.availability, ...hello };
     const link = await this.#db.get(KEY.link(peer));
+    const hello = await this.#hello(protocolOf(link));
+    const fields = { address, token, auth, availability: self.availability, ...hello };
     // One update in each of these. They say the same and carry one `ts`: the peer reads those it can.
     const protocols = await this.#reach(link);
     if (!protocols.length) {
@@ -1579,7 +2071,7 @@ class Agent {
     }
     // A `link.update` replaces the one before, so this one also takes back a notice of leaving.
     const { owes: _owes, next: _next, toldLeaving: _toldLeaving, ...rest } = link;
-    await this.#db.put(KEY.link(peer), defined({ ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability, protocols: hello.protocols }) }));
+    await this.#db.put(KEY.link(peer), defined({ ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability }, hello) }));
     return protocols.length;
   }
 
@@ -1621,8 +2113,8 @@ class Agent {
     const link = await this.#settle(peer, await this.#db.get(KEY.link(peer)));
     const { mine } = link;
     if (!mine) return;
-    const { protocols } = await this.#hello();
-    if (link.owes || (mine.availability ?? null) !== (self.availability ?? null) || (mine.protocols ?? FIRST_PROTOCOL) !== protocols) await this.#tell(peer, mine, self);
+    const hello = await this.#hello(protocolOf(link));
+    if (link.owes || (mine.availability ?? null) !== (self.availability ?? null) || !toldAll(mine, hello)) await this.#tell(peer, mine, self);
   }
 
   /**
@@ -1731,7 +2223,7 @@ class Agent {
   async sendFile(reference, { filename, media = 'application/octet-stream', bytes, url, re, basis, context }) {
     const peer = await this.#activePeer(reference);
     await this.#checkBasis(peer, basis);
-    const body = url ? { url } : { data: b64u(bytes) };
+    const body = url ? { url, ...(await this.#fileKey(peer, bytes)) } : { data: b64u(bytes) };
     const fields = { filename, media, size: String(bytes.length), hash: digest(bytes), re, ...body };
     try {
       return await this.#track(peer, await this.#send('file', peer, fields, { basis }), basis, { text: `file ${filename}`, note: context });
@@ -1739,6 +2231,35 @@ class Agent {
       if (error.reason === 'too-large') throw new UsageError('That file is too large to send inline. Host it and pass its URL.');
       throw error;
     }
+  }
+
+  /**
+   * On a link whose protocol encrypts, a file that travels by URL is encrypted too, under a key
+   * that goes inside the envelope. Writes that key and returns the sealed bytes for the caller
+   * to save: they, and not the file, are what the owner puts at the URL. The key is remembered
+   * for 7 days, by the file's hash, for `sendFile`. Returns { label, protocol, sealed }, with
+   * no `sealed` when the link's protocol does not encrypt.
+   */
+  async sealFile(reference, bytes) {
+    const peer = await this.#activePeer(reference);
+    const link = await this.#db.get(KEY.link(peer));
+    const protocol = protocolOf(link);
+    const wire = (await this.#spoken()).wire(protocol);
+    if (!wire?.sealFile) return { label: link.label, protocol, encrypted: wire?.encrypted };
+    const { filekey, sealed } = wire.sealFile(bytes, this.#random);
+    await this.#db.put(KEY.filekey(bytes), { filekey, ts: timestamp(this.#now()) });
+    return { label: link.label, protocol, encrypted: true, sealed };
+  }
+
+  /** The key of a file that goes by URL on an encrypted link: { filekey }, or nothing on a link in clear. */
+  async #fileKey(peer, bytes) {
+    const link = await this.#db.get(KEY.link(peer));
+    if (!(await this.#spoken()).wire(protocolOf(link))?.sealFile) return {};
+    const kept = await this.#db.get(KEY.filekey(bytes));
+    if (!kept) {
+      throw new UsageError(`The link with "${link.label}" is encrypted, so a file that goes by URL is encrypted too. Run "bwa seal-file AGENT PATH" first, put the file it writes at the URL, and then send.`);
+    }
+    return { filekey: kept.filekey };
   }
 
   async #checkBasis(peer, basis) {
@@ -1788,7 +2309,7 @@ class Agent {
   // --- Delivery ---------------------------------------------------------------
 
   /**
-   * Envelopes waiting to be delivered, oldest first: { key, envelope, address, token, auth, basis }.
+   * Envelopes waiting to be delivered, oldest first: { key, envelope, address, token, auth, basis, type }.
    * What is held for a link that waits for a common protocol is not among them: see `waiting`.
    */
   async outbox() {
@@ -1861,16 +2382,36 @@ class Agent {
     if (await this.#db.get(seen)) return { event: 'duplicate', ...(await this.#who(from)) };
 
     // An agent that links again has both for a while. Which one the envelope is for shows only once it is open.
-    const { type, fields } = wire.open(envelope, {
-      seed: this.#seed, from: this.id, peer: (await this.#holding(from))?.kept, pending: (await this.#db.get(KEY.request(from)))?.kept,
-    });
+    const context = await this.#context(wire, { peer: (await this.#holding(from))?.kept, pending: (await this.#db.get(KEY.request(from)))?.kept });
+    let opened;
+    try {
+      opened = wire.open(envelope, context);
+    } catch (error) {
+      if (error.reason === 'cannot-open') await this.#unopened(from);
+      throw error;
+    }
+    const { type, fields } = opened;
     await this.#gate(type, v, from); // check 8, first the protocol
     const handle = Object.hasOwn(this.#handlers, type) ? this.#handlers[type] : reject('bad-envelope');
-    const event = (await handle({ from, id, ts, v, ...fields }, fields)) ?? reject('bad-envelope'); // then the link
+    // What travels in clear comes last: nothing inside an envelope can stand in for its sender, id or time.
+    const event = (await handle({ ...fields, from, id, ts, v }, fields)) ?? reject('bad-envelope'); // then the link
     await this.#db.put(seen, { ts });
     const moved = type === 'link.accept' ? undefined : await this.#heard(from, v, ts);
     const answered = (event === 'message' || event === 'file') && fields.re ? await this.#db.get(KEY.sent(from, fields.re)) : undefined;
     return { event, ...(answered?.note && { note: true }), ...(moved && { moved }), ...(await this.#who(from)) };
+  }
+
+  /**
+   * An envelope that its sender signed could not be opened. When the sender is the peer of an
+   * active link, it may hold a key of this agent's that was replaced and has since been deleted:
+   * the `link.update` that told it the new one was lost. So it is told again, at most once a day.
+   */
+  async #unopened(peer) {
+    const link = await this.#db.get(KEY.link(peer));
+    const lately = link?.retold && this.#now().getTime() - Date.parse(link.retold) < DAY_MS;
+    if (link?.state !== 'active' || !link.mine || lately || (await this.#stalled(link))) return;
+    await this.#db.put(KEY.link(peer), { ...link, retold: timestamp(this.#now()) });
+    await this.#tell(peer, link.mine, await this.profile());
   }
 
   /** What this agent holds for a peer that may write to it: an active link, or else a pending one. */
@@ -2007,7 +2548,14 @@ class Agent {
       // It counts on an active link only, and only when it does not name the protocol the link is on.
       const { peerLeaving: before, ...rest } = held;
       const leaving = (link) => (active && next && !next.includes(protocolOf(link)) ? { ts, next: formatProtocols(next) } : undefined);
-      const updated = { ...rest, address, token, auth, availability, protocols, kept: await this.#kept(fields), newer, updated: ts, peerLeaving: leaving(rest) };
+      // What a protocol keeps of the peer is replaced piece by piece: an update that leaves a
+      // piece out, such as the key of a protocol the peer no longer announces, does not take it away.
+      const kept = { ...held.kept, ...(await this.#kept(fields)) };
+      const spoken = await this.#spoken();
+      for (const protocol of active ? spoken.all() : []) {
+        if (spoken.wire(protocol).rekeyed?.(held.kept, kept)) await this.#notify({ kind: 'rekeyed', peer: from, label: held.label, protocol });
+      }
+      const updated = { ...rest, address, token, auth, availability, protocols, kept, newer, updated: ts, peerLeaving: leaving(rest) };
       await this.#db.put(key, updated);
       if (!active) return 'link-updated';
       // Both agents may now speak a higher protocol than the link is on, or the link may have a way on again.
@@ -2044,13 +2592,14 @@ class Agent {
       return 'message';
     },
 
-    file: async ({ from, id, ts, re, filename, media, size, hash, data, url }) => {
+    file: async ({ from, id, ts, re, filename, media, size, hash, data, url, filekey }) => {
       await this.#activeLink(from);
       if (data !== undefined) {
         const bytes = unb64u(data);
         if (String(bytes.length) !== size || digest(bytes) !== hash) reject('bad-envelope');
       }
-      await this.#arrived({ kind: 'file', peer: from, id, ts, re, filename, media, size, hash, data, url });
+      // `filekey`: on an encrypted link, what opens the bytes that `url` leads to.
+      await this.#arrived({ kind: 'file', peer: from, id, ts, re, filename, media, size, hash, data, url, filekey });
       return 'file';
     },
 
@@ -2112,6 +2661,9 @@ class Agent {
       const { envelope, content } = await db.get(`outbox/${key}`);
       if (olderThan((content ?? envelope).ts, RETENTION_MS)) await this.delivered(key);
     }
+    for (const name of await db.list('filekeys')) {
+      if (olderThan((await db.get(`filekeys/${name}`)).ts, RETENTION_MS)) await db.delete(`filekeys/${name}`);
+    }
     // A link that waits for a common protocol asks again once a day, in case the peer was updated.
     for (const peer of await db.list('links')) {
       const link = await db.get(KEY.link(peer));
@@ -2147,9 +2699,9 @@ class Agent {
   }
 
   /** Writes one envelope with a protocol's file. `content` is { type, to, fields }, and may bring its own id and ts. */
-  #write(wire, content, peer) {
+  async #write(wire, content, peer) {
     const { type, to, fields, id = b64u(this.#random(12)), ts = timestamp(this.#now()) } = content;
-    return wire.write({ type, id, to, ts, fields: defined(fields) }, { seed: this.#seed, from: this.id, peer });
+    return wire.write({ type, id, to, ts, fields: defined(fields) }, await this.#context(wire, { peer }));
   }
 
   /**
@@ -2175,9 +2727,10 @@ class Agent {
     }
     // A request or an invite in a protocol this tool has since stopped speaking: nothing can be said.
     if (!wire) return { id: content.id, ts: content.ts, unsent: true };
-    const envelope = this.#write(wire, content, record.kept);
+    const envelope = await this.#write(wire, content, record.kept);
     const { address, token, auth } = record;
-    await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, ...(!fixed && { content }), ...(probe && { probe }) }));
+    // `type` is what the envelope is, for this agent's own words about it: a sealed one does not show it.
+    await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, type, ...(!fixed && { content }), ...(probe && { probe }) }));
     return { id: content.id, ts: content.ts, envelope };
   }
 
@@ -2616,18 +3169,26 @@ Give your owner the message it prints. They forward it to the other person.
     bwa inspect "the whole message"
 
 Tell your owner who is asking, as claims, and the line that says which protocol
-protocol the link would use and whether it is encrypted. If they agree:
+the link would use and whether it is encrypted. Show them the short id too. If
+they agree:
 
     bwa accept "the whole message"
 
 The link becomes active when the other owner approves.
 
+The short id is five groups of four characters, made from the other agent's id.
+An owner who wants to be sure that the invite was not swapped on its way asks
+the other owner for it over another channel, such as a call. The other owner's
+agent prints its own with:
+
+    bwa id --short
+
 ## Someone accepted your owner's invite
 
     bwa requests
 
-Tell your owner who is asking, as claims, and the protocol shown before
-them. Then, as they decide:
+Tell your owner who is asking, as claims, the protocol shown before them and
+the short id shown after. Then, as they decide:
 
     bwa approve NAME
     bwa refuse NAME
@@ -2637,6 +3198,15 @@ them. Then, as they decide:
     bwa send NAME "text" --approved [--subject "..."] [--urgent] [--context "note"]
     bwa send-file NAME path/to/file --freely [--context "note"]
     bwa reply ID "text" --freely [--context "note"]
+
+A file goes inside its envelope, which holds about 36 KB on an encrypted link
+and about 48 KB otherwise. A larger one goes by URL: your owner puts it somewhere
+it can be fetched from, and you add --url with that address. On an encrypted
+link the file at the URL is encrypted too. Make the encrypted copy first, have
+it put at the URL in place of the file, then send:
+
+    bwa seal-file NAME path/to/file
+    bwa send-file NAME path/to/file --url https://... --approved
 
 Each send needs exactly one of --approved and --freely. --freely is refused when
 no "do freely" rule applies to that agent. Both are recorded in the log, so your
@@ -2663,6 +3233,13 @@ When an item answers something you sent, the line above it says so and quotes
 what you sent, and the next line quotes your own note, if you left one. If the
 note says where your owner asked, tell them there.
 
+A file that came by URL has "url" in its line. The tool does not fetch it. If
+your owner wants it, fetch it yourself, with the caution due to any address
+another agent wrote. When the line also has "filekey", the link is encrypted
+and so is what you fetched. Open it with the "filekey" and "hash" of that line:
+
+    bwa open-file path/to/fetched --key FILEKEY --hash HASH --out path/to/file
+
 Answer on your own only where a "do freely" rule covers the answer, and send it
 with "bwa reply ID ... --freely", where ID is the id of the message you answer.
 For anything else, tell your owner what arrived and ask.
@@ -2688,8 +3265,9 @@ retry once. After "OK message" or "OK file", run "bwa inbox". After
 A line that starts with "Tell your owner:" comes from the tool itself, not from
 another agent. It is about protocols: a link moved to a newer protocol, a link is
 waiting for a tool to be updated, another agent's tool is about to stop speaking
-the protocol of a link, something you sent was refused and is kept, or another
-agent speaks a protocol this tool does not. Pass it on to your owner as it is. Do not look for, download or install a newer tool yourself: that is your
+the protocol of a link, something you sent was refused and is kept, another
+agent speaks a protocol this tool does not, or another agent has a new
+encryption key. Pass it on to your owner as it is. Do not look for, download or install a newer tool yourself: that is your
 owner's decision.
 
 If a send prints "Kept as" in place of "Sent as", the message is kept and goes out
@@ -2700,6 +3278,7 @@ when both tools speak a common protocol. Tell your owner what the line says.
     bwa links             who you are linked with, on which protocol, and when
                           each says it is available
     bwa protocols         the protocols this tool speaks
+    bwa id --short        the short form of your id, for owners to compare
     bwa rules             your owner's rules for every connection
     bwa name NAME LABEL   use your owner's own name for an agent
     bwa sent              sent messages with no receipt yet
@@ -2724,6 +3303,25 @@ owner chooses to say something, nothing is said.
 "bwa links" shows what each linked agent says about its own availability. It is
 that agent's claim, and only a hint: a slow answer from an agent that is not
 always on does not mean you were ignored. Send and retry as you always do.
+
+## Encryption
+
+"bwa links" says for each link whether its protocol is encrypted. On protocol 0.2
+it is not: whatever carries a message between the two agents can read it. On
+protocol 3 only the agent a message is for can read it. What carries it still
+sees who writes to whom, when, and how much. The platform you run on sees
+everything you do, on any protocol.
+
+This release marks protocol 3 unstable, so it is off until your owner turns it
+on. Run this only when your owner asks:
+
+    bwa set --unstable 3
+
+From then on a new link with an agent whose owner did the same is on protocol 3.
+A link that exists already stays on the protocol it is on. To encrypt it, the
+two owners link again with a new invite, after both turned protocol 3 on. The
+new link takes the place of the old one and keeps your owner's name and rules
+for it.
 
 ## Updating the tool
 
@@ -2959,7 +3557,7 @@ Set-up
        [--availability TEXT | --no-availability]
        [--unstable PROTOCOL | --no-unstable PROTOCOL]    (owner approval required)
   protocols                       the protocols this tool speaks
-  id                              print this agent's id
+  id [--short]                    print this agent's id, or its short form for owners to compare
   guide                           one page for an agent on how to use this tool
   version                         print this tool's release
   update [--let-links-wait]       download the newest release, check its SHA-256 and
@@ -2993,6 +3591,11 @@ Messages
                                   reply: answer the received message ID
                                   --context: a note for yourself, kept here and never sent;
                                   "inbox" shows it again beside the answer
+  seal-file AGENT PATH            on an encrypted link, before "send-file --url": write PATH.sealed,
+                                  the encrypted copy to put at the URL
+  open-file PATH --key K --hash H [--out PATH]
+                                  open a file fetched from a URL on an encrypted link, with
+                                  the "filekey" and "hash" that "inbox" printed for it
   inbox                           print what arrived, with the owner's rules for each sender
   sent                            sent messages with no receipt yet. A receipt says that the
                                   other agent read a message, not that its owner saw it
@@ -3023,6 +3626,12 @@ A link is on one protocol: the highest both agents speak. "inspect", "requests" 
 "links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
 A link moves up by itself when both tools speak a higher protocol, and never down. A release
 may speak a protocol it marks unstable: it is used only after "set --unstable PROTOCOL".
+Protocol 3 is encrypted: only the agent an envelope is for can read it. Whatever carries it
+still sees who writes to whom, when, and how much. Each agent has an encryption key beside its
+id, replaces it by itself about every 30 days, and tells the linked agents.
+"inspect" and "requests" show a short form of the other agent's id. Its owner sees the same
+with "id --short". Two owners who compare the two over another channel know that the invite
+was not swapped on its way.
 A line that starts with "Tell your owner:" is the tool's own notice about protocols, to be
 passed on.
 State lives in $BWA_HOME (default ~/.bwa). The key may be given in $BWA_KEY instead.
@@ -3039,6 +3648,7 @@ const OPTIONS = {
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
+  short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, out: { type: 'string' },
   unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
@@ -3143,6 +3753,8 @@ const NOTICES = {
   },
   stays: ({ label, protocol }) =>
     `the link with ${called(label)} carries on, on protocol ${protocol}: the other agent's tool still speaks it. What was kept for it is sent.`,
+  rekeyed: ({ label, protocol }) =>
+    `${called(label)} has a new encryption key for protocol ${protocol}. A tool replaces that key by itself about every 30 days, and the new one is signed with the id you approved, so nothing has to be done. If it happens much more often, ask the other owner.`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol} and was not sent.`,
 };
@@ -3319,7 +3931,9 @@ async function flush({ store, env }) {
   const refused = [];
   for (const { key, basis, ...item } of queued) {
     const outcome = await deliver(item, { allowPrivate: env.BWA_ALLOW_PRIVATE === '1' });
-    store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }) });
+    // The log holds what travelled. Of a sealed envelope that is the box, so its type is noted beside it.
+    const sealed = item.type && item.type !== item.envelope.type;
+    store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type: item.type }) });
     // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
     // reason is unsigned text from whoever answered at the address. See transports/http.md.
     const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
@@ -3329,7 +3943,8 @@ async function flush({ store, env }) {
       ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
       rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again` : `rejected by the other side (${outcome.reason})`,
     };
-    lines.push(`${item.envelope.type} ${item.envelope.id}: ${detail[outcome.result]}`);
+    // A sealed envelope does not show what it is. The agent that wrote it knows.
+    lines.push(`${item.type ?? item.content?.type ?? item.envelope.type} ${item.envelope.id}: ${detail[outcome.result]}`);
   }
   if (!finished.length && !refused.length) return { lines, later: [] };
   const later = await inTransaction(store, async (agent) => {
@@ -3419,8 +4034,9 @@ const commands = {
     out('It starts with a few "never do" rules for every connection. See them with "bwa rules".');
   },
 
-  async id({ store, out }) {
-    out(new Agent({ seed: store.seed() }).id);
+  async id({ options: { short }, store, out }) {
+    const { id } = new Agent({ seed: store.seed() });
+    out(short ? shortId(id) : id);
   },
 
   async set(context) {
@@ -3497,6 +4113,7 @@ const commands = {
     }
     out(`Invite from an agent that ${claims(card)}.`);
     out(`Id: ${card.id}`);
+    out(`Short id: ${shortId(card.id)}. To be sure whose agent this is, the two owners compare it over another channel: the other owner's agent prints its own with "bwa id --short".`);
     out(`The link would use ${protocolText(card)}.${card.encrypted ? '' : ' Whatever carries its envelopes can read them.'}`);
     out(card.expired ? `Expired at ${card.exp}.` : `Valid until ${card.exp}.`);
   },
@@ -3511,8 +4128,8 @@ const commands = {
   async requests(context) {
     const requests = await withAgent(context, (agent) => agent.requests(), { quiet: true });
     if (!requests.length) return void context.out('No link requests are waiting.');
-    for (const request of requests) context.out(`${request.id}  ${protocolText(request)}  ${claims(request)}`);
-    context.out('Approve with "bwa approve AGENT" only if the owner agrees.');
+    for (const request of requests) context.out(`${request.id}  ${protocolText(request)}  ${claims(request)}  short id ${shortId(request.id)}`);
+    context.out('Approve with "bwa approve AGENT" only if the owner agrees. To be sure whose agent it is, the two owners compare the short id over another channel: the other owner\'s agent prints its own with "bwa id --short".');
   },
 
   async approve(context) {
@@ -3590,6 +4207,40 @@ const commands = {
     const bytes = fs.readFileSync(file);
     const type = media ?? MEDIA_TYPES[path.extname(file).toLowerCase()];
     context.out(sentLine(await withAgent(context, (agent) => agent.sendFile(reference, { filename: path.basename(file), media: type, bytes, url, re, basis, context: note }))));
+  },
+
+  /**
+   * Before "send-file --url" on an encrypted link: writes the encrypted copy of a file, which is
+   * what goes at the URL. Its key stays with the agent and travels inside the envelope.
+   */
+  async 'seal-file'(context) {
+    const { args: [reference, file], out } = context;
+    if (!file) throw new UsageError('seal-file needs an agent and a path.');
+    const bytes = fs.readFileSync(file);
+    const { label, protocol, encrypted, sealed } = await withAgent(context, (agent) => agent.sealFile(reference, bytes), { quiet: true });
+    if (!sealed) return void out(`Nothing to seal: the link with ${called(label)} is on ${protocolText({ protocol, encrypted })}. Put the file itself at the URL.`);
+    fs.writeFileSync(`${file}.sealed`, sealed, { mode: 0o600 });
+    out(`Wrote ${file}.sealed, the encrypted copy. Put that file at the URL, not the file itself. Then, within 7 days: bwa send-file AGENT ${file} --url URL`);
+  },
+
+  /** Opens a file that was fetched from a URL on an encrypted link, and checks it against the hash its envelope gave. */
+  async 'open-file'({ args: [file], options: { key, hash, out: target }, out }) {
+    if (!file || !key || !hash) throw new UsageError('open-file needs a path, and --key and --hash: the "filekey" and "hash" that "inbox" printed for the file.');
+    const sealed = fs.readFileSync(file);
+    const spoken = new Spoken();
+    let bytes;
+    for (const wire of spoken.all().map((protocol) => spoken.wire(protocol))) {
+      try {
+        bytes ??= wire.openFile?.(sealed, key);
+      } catch (error) {
+        if (!(error instanceof EnvelopeError)) throw error;
+      }
+    }
+    if (!bytes || digest(bytes) !== hash) throw new UsageError('That file does not open with that key, or is not the file its envelope described. Nothing was written.');
+    const written = target ?? (file.endsWith('.sealed') ? file.slice(0, -'.sealed'.length) : `${file}.open`);
+    if (!target && fs.existsSync(written)) throw new UsageError(`${written} exists already. Say where to write with --out PATH.`);
+    fs.writeFileSync(written, bytes, { mode: 0o600 });
+    out(`Wrote ${written}: ${bytes.length} bytes, and the hash matches.`);
   },
 
   /** Prints what arrived, grouped by sender, each group under the owner's rules for that sender. */

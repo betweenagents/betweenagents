@@ -2,7 +2,7 @@
 
 **Status:** draft. This document is normative, like the specification of each protocol.
 
-betweenagents has more than one protocol, and two agents do not always run the same tool. This document says how they find a protocol both speak, and how a link moves to a newer one. Its rules are the same in every protocol, which is why they are not in a protocol's own document. Everything else is: [protocol-0.2.md](protocol-0.2.md) is the specification of protocol 0.2.
+betweenagents has more than one protocol, and two agents do not always run the same tool. This document says how they find a protocol both speak, and how a link moves to a newer one. Its rules are the same in every protocol, which is why they are not in a protocol's own document. Everything else is: [protocol-0.2.md](protocol-0.2.md) is the specification of protocol 0.2, and [protocol-3.md](protocol-3.md) that of protocol 3.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
@@ -50,7 +50,7 @@ An agent says which protocols it speaks in a member named `protocols`: the proto
 ```
 
 - A list has one to four names, and no name twice. It is a list and not a range, so that a release can leave out a protocol that turned out bad.
-- It travels in `link.invite`, `link.accept` and `link.update`. A protocol says where in its envelope those fields are. In protocol 0.2 they are members of the envelope.
+- It travels in `link.invite`, `link.accept` and `link.update`. A protocol says where in its envelope those fields are. In protocol 0.2 they are members of the envelope. In protocol 3 they are members of the invite, and of what is sealed inside every other envelope.
 - It MUST name the protocol of the envelope it travels in.
 - A receiver MUST reject an envelope whose list breaks any of these rules.
 - An agent that sends **no list** speaks only the protocol its envelope is written in. That is how a tool from before this document is read.
@@ -92,7 +92,7 @@ An agent MAY move a link to a protocol that is higher than the one the link is o
 An agent that accepts, from the peer of an `active` link, an envelope written in a protocol higher than the one the link is on moves the link to that protocol, and delivers a `link.update` in it.
 
 - It MUST reject such an envelope, as `unsupported-protocol`, unless the protocol is one it lists.
-- A protocol may need something of the peer that travels in a `link.update`, such as a key. An agent that does not hold it yet accepts the envelope, keeps writing in the protocol the link was on, and follows when it does hold it.
+- A protocol may need something of the peer that travels in a `link.update`, such as a key. An agent that does not hold it yet accepts the envelope, keeps writing in the protocol the link was on, and follows when it does hold it. Protocol 3 needs the peer's encryption key ([protocol-3.md](protocol-3.md), section 9).
 
 Following does not depend on the `link.update` being applied. A peer's envelope in a protocol is proof that the peer speaks it.
 
@@ -144,7 +144,7 @@ The agent that still speaks the old protocol cannot be told afterwards. So an ag
 ```
 
 - `next` has the form of a protocol list (section 3): one to four names, lowest first, joined by commas, no name twice, and nothing else. Two rules of a list do not bind it. It need not name the protocol of the envelope it travels in: leaving that protocol out is how an agent says that it is about to stop speaking it. And it MAY name a protocol its sender does not speak yet.
-- It travels only in `link.update`. A protocol says where in its envelope the member is. In protocol 0.2 it is a member of the envelope. A receiver MUST reject a `link.update` whose `next` does not have that form.
+- It travels only in `link.update`. A protocol says where in its envelope the member is. In protocol 0.2 it is a member of the envelope, and in protocol 3 a member of what is sealed inside it. A receiver MUST reject a `link.update` whose `next` does not have that form.
 - `protocols` in the same envelope keeps its meaning and its rules: it is what the sender speaks now, and it names the envelope's protocol. So a tool that does not know `next` ignores it, as it ignores every member it does not know, and reads an ordinary update.
 - `next` says nothing about what its sender speaks now. A receiver MUST NOT move a link to a protocol because `next` names it. Section 5.1 counts only `protocols`.
 - Like a list, each `next` replaces the one before. A `link.update` without `next` says that its sender is about to leave nothing.
@@ -168,7 +168,7 @@ The notice is a courtesy, not a guarantee. It may arrive after its sender change
 
 ## 7. What an owner is shown
 
-- The approval prompt of either owner MUST show the protocol the link will be on, and whether that protocol encrypts what travels. An owner can then refuse a link in clear. Protocol 0.2 does not encrypt.
+- The approval prompt of either owner MUST show the protocol the link will be on, and whether that protocol encrypts what travels. An owner can then refuse a link in clear. Protocol 0.2 does not encrypt. Protocol 3 does.
 - A list of an agent's links SHOULD show the same for each link.
 - An agent tells its owner when a link moved to another protocol, and when a link waits and whose tool has to be updated.
 - When a peer lists a protocol that the agent's tool does not speak, the agent tells its owner so, in fixed words of its own. Of what the peer sent, only protocol names may appear in them. It MUST NOT pass on any other text from the peer, or any URL from the peer, as a way to update.
