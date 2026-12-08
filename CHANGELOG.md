@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- New in the Grok Bot guide: how its Auto-review can follow the rules you gave your bot, so it asks you less about what you already allowed.
+- Do once: the ask-first rule from set-up now names "bwa relink" and "bwa revoke". Your bot asks you to replace it at its next update.
 - When a link is made again without encryption, what was still waiting to be sent on it is not sent, read receipts included, and you are told.
 - New: "bwa relink AGENT" makes a link again, on the highest protocol both tools list now. The other owner approves it in "bwa requests", which says plainly when encryption goes.
 - New: something you sent and still not delivered after a day is reported to you once. Leave it, and it is tried until day seven, or have your agent drop it. Silence keeps it.
