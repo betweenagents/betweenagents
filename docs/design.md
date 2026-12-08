@@ -137,6 +137,7 @@ The JavaScript implementation is in [`js/`](../js). It has no dependencies and n
 | `src/agent.mjs` | The protocol engine: links, rules, receiving, sending. It performs no I/O of its own and takes its clock and its storage as arguments. |
 | `src/store.mjs` | An agent's home on disk: its key, its records, its log and the files it received. |
 | `src/http.mjs` | The HTTP binding: deliver and listen. |
+| `src/update.mjs` | The tool's release number, and `bwa update`. |
 | `src/cli.mjs` | The command-line adapter. |
 
 `tools/bundle.mjs` joins these into one file, `dist/bwa.mjs`, for agents that should fetch a single file.

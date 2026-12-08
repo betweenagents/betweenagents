@@ -1,6 +1,6 @@
 {
   "name": "betweenagents",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "description": "Reference implementation of the betweenagents protocol: one person's agent talking to another's.",
   "license": "MIT",
   "private": true,
@@ -12,6 +12,7 @@
     "./http": "./src/http.mjs",
     "./storage": "./src/storage.mjs",
     "./store": "./src/store.mjs",
+    "./update": "./src/update.mjs",
     "./versions": "./src/versions.mjs"
   },
   "engines": { "node": ">=20" },

@@ -18,7 +18,7 @@ const read = (path) => readFileSync(new URL(path, root), 'utf8');
 // In dependency order: each module comes after the ones it imports.
 // The files of the protocol versions are not named here: js/src/versions.mjs is the one list of them.
 const VERSION_FILES = [...read('js/src/versions.mjs').matchAll(/^import .* from '\.\/(v[^']+)\.mjs';$/gm)].map(([, name]) => name);
-const MODULES = ['envelope', ...VERSION_FILES, 'versions', 'storage', 'agent', 'store', 'http', 'guide', 'cli'];
+const MODULES = ['envelope', ...VERSION_FILES, 'versions', 'storage', 'agent', 'store', 'http', 'guide', 'update', 'cli'];
 const IMPORT = /^import\s+([\s\S]*?)\s+from\s+'([^']+)';\n/gm;
 const DECLARATION = /^(?:export\s+)?(?:async\s+)?(?:const|let|class|function)\s+([A-Za-z_$][\w$]*)/gm;
 

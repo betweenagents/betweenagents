@@ -434,7 +434,7 @@ test('the owner is shown each link\'s protocol version, and whether it is encryp
   await mike.run('approve', 'Ana');
   assert.match((await mike.run('links')).text, /^Ana {2}active {2}\S{43} {2}protocol version 0\.2, not encrypted {2}calls itself "Ana"/);
 
-  assert.equal((await mike.run('versions')).text, [
+  assert.equal((await mike.run('protocols')).text, [
     '0.2  stable  not encrypted  announced',
     'unstable: used only if the owner turns it on. phase-out: the next release removes it.',
   ].join('\n'));
@@ -461,7 +461,7 @@ test('what the tool has to tell the owner about versions is printed once, in fix
   const { text } = await mike.run('links');
   assert.deepEqual(text.split('\n').slice(1), [
     'Tell your owner: the link with "Ana" moved from protocol version 0.2 to 3, which is encrypted. Both tools speak it, the keys are the same, and no approval is needed.',
-    'Tell your owner: "Ana" speaks protocol version 4, 5, which this tool does not. This tool speaks 0.2. A newer release of this tool may exist. This tool never looks for one by itself.',
+    'Tell your owner: "Ana" speaks protocol version 4, 5, which this tool does not. This tool speaks 0.2. A newer release of this tool may exist. This tool never looks for one by itself: "bwa update" does, when the owner asks for it.',
     'Tell your owner: the link with "Ana" is on protocol version 0.2, which the next release of this tool removes. It keeps working until then. It moves up by itself once the other agent\'s tool speaks a newer version too.',
     'Tell your owner: this tool no longer speaks protocol version 0.2, which the link with "Ana" is on. The other agent\'s tool has to be updated to one that speaks version 3 or 4. If both tools are up to date and the link still waits, link again with a new invite. What you send on that link is kept meanwhile.',
   ]);
@@ -498,7 +498,7 @@ test('an invite that needs a version this tool does not speak is refused in the 
   assert.equal(inspected.text, [
     `Invite from the agent with id ${idOf(seed)}.`,
     'It needs protocol version 3 or 4. This tool speaks 0.2.',
-    'No link is possible until one of the two tools is updated. This tool never looks for a newer release by itself.',
+    'No link is possible until one of the two tools is updated. This tool never looks for a newer release by itself: "bwa update" does, when the owner asks for it.',
   ].join('\n'));
   assert.deepEqual(await ana.run('accept', inviteString(invite)), {
     code: 2,
@@ -516,7 +516,7 @@ test('an invite that needs a version this tool does not speak is refused in the 
 });
 
 test('a notice goes to whoever reads the output, and waits for the next command when a program does', async () => {
-  const newer = 'Tell your owner: "Ana" speaks protocol version 3, which this tool does not. This tool speaks 0.2. A newer release of this tool may exist. This tool never looks for one by itself.';
+  const newer = 'Tell your owner: "Ana" speaks protocol version 3, which this tool does not. This tool speaks 0.2. A newer release of this tool may exist. This tool never looks for one by itself: "bwa update" does, when the owner asks for it.';
   for (const [name, options, expected] of [['mike-r', [], [newer]], ['mike-j', ['--json'], []]]) {
     const mike = agent(name);
     await mike.run('init', '--name', 'Mike', '--address', 'https://mike.example/in');
