@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** This tool's release. Kept equal to the version in js/package.json by tools/release.mjs. */
-export const RELEASE = '0.3.1';
+export const RELEASE = '0.3.0';
 
 const PROJECT_FILES = 'https://raw.githubusercontent.com/betweenagents/betweenagents';
 /** Names the newest release and the SHA-256 of each of its files. "sha256" is the one of bwa.mjs. */
