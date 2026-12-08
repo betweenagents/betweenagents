@@ -85,7 +85,7 @@ async function world(releases) {
   const storages = {};
   /** Gives one agent a tool that speaks `versions`, keeping its key and records. */
   const release = (name, versions) => {
-    const agent = new Agent({ seed: SEED(name), storage: storages[name], now: () => new Date(clock.now), versions });
+    const agent = new Agent({ seed: SEED(name), storage: storages[name], now: () => new Date(clock.now), wait: async (ms) => { clock.now += ms; }, versions });
     agents[name] = agent;
     byAddress[`https://${name}.example/bwa`] = name;
     return agent;
@@ -355,18 +355,20 @@ test('every link.update carries the list, so a command that tells a peer leaves 
   assert.deepEqual((await ana.outbox()).map(({ envelope }) => envelope.versions), ['0.2,3']);
 });
 
-test('an announcement is put off when that peer was sent an update in the same second', async () => {
-  const { release, link, clock, storages } = await world({ mike: OLD, ana: OLD });
+test('an announcement waits for the next second when that peer was sent an update in this one', async () => {
+  // Issue 47: a peer ignores the second of two updates that carry one timestamp.
+  const { release, link, clock, carry, storages, agents } = await world({ mike: OLD, ana: OLD });
   await link();
   clock.now += MINUTE;
+  const old = agents.ana;
+  await old.setAvailability('Weekdays'); // by the old tool, in this very second
   const ana = release('ana', BOTH);
-  const key = `links/${(await ana.links())[0].id}/link`;
-  await storages.ana.put(key, { ...(await storages.ana.get(key)), told: timestamp(new Date(clock.now)) });
-  assert.equal(await ana.announce(), 0);
-  assert.equal((await ana.outbox()).length, 0);
-  clock.now += 1000;
-  assert.equal(await ana.announce(), 1, 'the next run sends it');
-  assert.equal(await ana.announce(), 0);
+  assert.equal(await ana.announce(), 1);
+  const [first, second] = (await ana.outbox()).map(({ envelope }) => envelope);
+  assert.deepEqual([first.versions, second.versions], ['0.2', '0.2,3']);
+  assert.ok(second.ts > first.ts, 'so the peer applies both');
+  assert.deepEqual(await carry('ana'), ['link-updated', 'link-updated']);
+  assert.deepEqual((await storages.mike.get(`links/${ana.id}/link`)).versions, ['0.2', '3']);
 });
 
 test('a link never moves down', async () => {

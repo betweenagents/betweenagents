@@ -20,9 +20,11 @@ import { b64u, newSeed, unb64u } from './envelope.mjs';
 import { FileStorage } from './storage.mjs';
 
 export class Store {
-  constructor({ home, env = process.env } = {}) {
+  /** `clock` is { now, wait } for an agent on this home, when it is not to use the real clock. */
+  constructor({ home, env = process.env, clock } = {}) {
     this.home = home ?? env.BWA_HOME ?? path.join(os.homedir(), '.bwa');
     this.env = env;
+    this.clock = clock;
     this.storage = new FileStorage(this.home);
   }
 

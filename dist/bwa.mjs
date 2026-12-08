@@ -690,8 +690,9 @@ class FileStorage {
 //   rules                      the owner's rules for every connection
 //   links/<id>/link            one link: state, label, the peer's card and address, its own rules,
 //                              `mine`: the address, token, auth and version list this agent gave
-//                              that peer, `version`: the protocol version the link is on, and
-//                              `versions`: the versions the peer last said it speaks
+//                              that peer, `after`: the `ts` a `link.update` to that peer has to
+//                              be later than, `version`: the protocol version the link is on,
+//                              and `versions`: the versions the peer last said it speaks
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side
@@ -861,20 +862,26 @@ function inviteMessage({ name, owner, string, about }) {
 class Agent {
   #seed;
   #now;
+  #wait;
   #random;
   #db;
   #list;
   #spokenNow;
 
   /**
-   * `storage` is anything with the interface of storage.mjs, usually a transaction.
+   * `storage` is anything with the interface of storage.mjs, usually a transaction. `wait(ms)`
+   * lets that much time pass. A caller that gives its own `now` gives the `wait` that moves it.
    * `versions` is the list of protocol versions to speak, in the shape of VERSIONS in
    * versions.mjs. Only a test passes one.
    */
-  constructor({ seed, storage, now = () => new Date(), random = crypto.randomBytes, versions = VERSIONS }) {
+  constructor({
+    seed, storage, now = () => new Date(), wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), random = crypto.randomBytes,
+    versions = VERSIONS,
+  }) {
     this.#seed = seed;
     this.#db = storage;
     this.#now = now;
+    this.#wait = wait;
     this.#random = random;
     this.#list = versions;
     this.id = idOf(seed);
@@ -1054,17 +1061,13 @@ class Agent {
    * on or off. Run it after the work of a command, so that an agent the command already told
    * is not told twice. Returns how many agents were told.
    *
-   * It looks at every link, so it does so only when the versions changed, or a link still owes
-   * its peer the news of a move. An agent that was sent a `link.update` in this same second is
-   * left for the next run, because a peer ignores the second of two updates with one timestamp.
+   * It looks at every link, so it does so only when the versions changed.
    */
   async announce() {
     const spoken = await this.#spoken();
     const self = await this.profile();
     if (self.spoke === spoken.signature()) return 0;
     const versions = formatVersions(spoken.announced());
-    const now = timestamp(this.#now());
-    let later = false;
     let told = 0;
     for (const peer of await this.#db.list('links')) {
       let link = await this.#db.get(KEY.link(peer));
@@ -1084,10 +1087,9 @@ class Agent {
       if (!link.owes && (link.mine?.versions ?? FIRST_VERSION) === versions) continue;
       // Made before the tool recorded which address this peer was given. See setAvailability.
       if (!link.mine) continue;
-      if (link.told === now) later = true;
-      else told += await this.#tell(peer, link.mine, self);
+      told += await this.#tell(peer, link.mine, self);
     }
-    if (!later) await this.configure({ spoke: spoken.signature() });
+    await this.configure({ spoke: spoken.signature() });
     return told;
   }
 
@@ -1105,7 +1107,7 @@ class Agent {
     const exp = timestamp(new Date(this.#now().getTime() + days * DAY_MS));
     const secret = b64u(this.#random(16));
     const envelope = this.#write(spoken.wire(oldest), { type: 'link.invite', fields: { exp, secret, purpose, ...self } });
-    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self), versions: spoken.announced() });
+    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self), versions: spoken.announced(), ts: envelope.ts });
     return { envelope, string: inviteString(envelope) };
   }
 
@@ -1134,7 +1136,10 @@ class Agent {
     await this.#db.put(KEY.invite(request.invite), { ...invite, used: true, requests: [] });
     const link = await this.#activate(peer, { ...request, mine: request.mine ?? invite.mine });
     // In the version the peer accepted in. Only after it does the link look for a higher one.
-    await this.#send('link.confirm', peer, { re: request.accept }, { record: link, fixed: true });
+    // A peer whose side of the link began before the tool kept the `ts` of the invite compares
+    // an update with the moment the link became active, which is the second of this envelope.
+    const { ts } = await this.#send('link.confirm', peer, { re: request.accept }, { record: link, fixed: true });
+    await this.#db.put(KEY.link(peer), { ...link, after: ts });
     await this.#catchUp(peer);
     return this.#describe(peer, await this.#db.get(KEY.link(peer)));
   }
@@ -1196,7 +1201,7 @@ class Agent {
     await this.#db.put(KEY.request(card.id), defined({
       role: 'acceptor', accept: sent.id, exp: card.exp, ...destination,
       name: card.name, owner: card.owner, purpose: card.purpose, availability: card.availability, mine: mineOf(self),
-      updated: invite.ts, version, versions: theirs, kept, newer,
+      updated: invite.ts, after: sent.ts, version, versions: theirs, kept, newer,
     }));
     return card;
   }
@@ -1251,9 +1256,9 @@ class Agent {
     const waiting = await this.#pendingPeers();
     const hello = await this.#hello();
     for (const [peer, request, mine] of waiting) {
-      await this.#send('link.update', peer, { address, token, auth, availability: self.availability, ...hello }, { record: request, fixed: true });
+      const after = await this.#update(peer, { address, token, auth, availability: self.availability, ...hello }, request, { fixed: true });
       // What the peer was first told of the availability stays, so that activation can compare.
-      await this.#db.put(KEY.request(peer), { ...request, mine: { ...mineOf({ address, token, auth, versions: hello.versions }), ...(mine?.availability && { availability: mine.availability }) } });
+      await this.#db.put(KEY.request(peer), { ...request, after, mine: { ...mineOf({ address, token, auth, versions: hello.versions }), ...(mine?.availability && { availability: mine.availability }) } });
     }
     return peers.length + waiting.length;
   }
@@ -1285,7 +1290,8 @@ class Agent {
         untold.push(request.name);
         continue;
       }
-      await this.#send('link.update', peer, { address: mine.address, token: mine.token, auth: mine.auth, availability, ...(await this.#hello()) }, { record: request, fixed: true });
+      const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability, ...(await this.#hello()) }, request, { fixed: true });
+      await this.#db.put(KEY.request(peer), { ...request, after });
       told += 1;
     }
     return { told, untold };
@@ -1326,19 +1332,27 @@ class Agent {
     const hello = await this.#hello();
     const fields = { address, token, auth, availability: self.availability, ...hello };
     const link = await this.#db.get(KEY.link(peer));
-    let queued = 0;
-    if (await this.#stalled(link)) {
-      for (const version of (await this.#usable(link)).filter((name) => higher(name, versionOf(link)))) {
-        await this.#send('link.update', peer, fields, { record: link, version, fixed: true });
-        queued += 1;
-      }
-    } else {
-      await this.#send('link.update', peer, fields, { record: link });
-      queued = 1;
+    // One update in each of these. They say the same and carry one `ts`: the peer reads those it can.
+    const versions = (await this.#stalled(link)) ? (await this.#usable(link)).filter((name) => higher(name, versionOf(link))) : [undefined];
+    let { after } = link;
+    for (const version of versions) {
+      after = await this.#update(peer, fields, { ...link, after: version === versions[0] ? link.after : undefined }, { version, fixed: version !== undefined });
     }
     const { owes: _owes, ...rest } = link;
-    await this.#db.put(KEY.link(peer), defined({ ...rest, told: timestamp(this.#now()), mine: mineOf({ address, token, auth, availability: self.availability, versions: hello.versions }) }));
-    return queued;
+    await this.#db.put(KEY.link(peer), defined({ ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability, versions: hello.versions }) }));
+    return versions.length;
+  }
+
+  /**
+   * Creates one `link.update` for the peer of `held`, a link or a pending request, and returns its
+   * `ts` for the caller to keep as `after`. Timestamps count whole seconds, and the peer ignores an
+   * update whose `ts` is not later than the last one it applied, or than the envelope that told it
+   * this agent's address (spec section 5.4). So when the last of those this agent created carries
+   * the current second, it waits for the next second. A `ts` is always the true time: never set ahead.
+   */
+  async #update(peer, fields, held, options = {}) {
+    while (held.after && held.after === timestamp(this.#now())) await this.#wait(1000 - (this.#now().getTime() % 1000));
+    return (await this.#send('link.update', peer, fields, { record: held, ...options })).ts;
   }
 
   /**
@@ -1626,20 +1640,11 @@ class Agent {
     // writing in the version it is on, which the peer still accepts from it.
     if (higher(v, version) && (await this.#spoken()).wire(v).ready(link.kept ?? {})) {
       const moved = await this.#move(peer, { ...link, heard: v }, v);
-      if (moved.mine) await this.#owed(peer, moved);
+      if (moved.mine) await this.#tell(peer, moved.mine, await this.profile());
       return { from: version, to: v };
     }
     if (higher(v, link.heard ?? version)) await this.#db.put(KEY.link(peer), { ...link, heard: v });
     return undefined;
-  }
-
-  /**
-   * After a move, the peer is owed an envelope in the new version, so that it follows. A
-   * `link.update` does it. If one went to that peer in this same second, the next `announce` sends it.
-   */
-  async #owed(peer, link) {
-    if (link.told !== timestamp(this.#now())) return void (await this.#tell(peer, link.mine, await this.profile()));
-    await this.configure({ spoke: null });
   }
 
   #handlers = {
@@ -1657,7 +1662,7 @@ class Agent {
       if (others.length >= MAX_REQUESTS_PER_INVITE) reject('no-link');
       const newer = await this.#newer(from, cleanLabel(name, from), versions);
       await this.#db.put(KEY.request(from), defined({
-        role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, purpose: invite.purpose, updated: ts,
+        role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, purpose: invite.purpose, updated: ts, after: invite.ts,
         version: v, versions, kept: await this.#kept(fields), newer,
       }));
       await this.#db.put(KEY.invite(re), { ...invite, requests: [...others, from] });
@@ -1697,7 +1702,7 @@ class Agent {
       // Both agents may now speak a higher version than the link is on, or the link may have a way on again.
       if (active) {
         const settled = await this.#settle(from, updated);
-        if (settled.owes && settled.mine) await this.#owed(from, settled);
+        if (settled.owes && settled.mine) await this.#tell(from, settled.mine, await this.profile());
       }
       return 'link-updated';
     },
@@ -1771,7 +1776,7 @@ class Agent {
     // A link that waits for a common version asks again once a day, in case the peer was updated.
     for (const peer of await db.list('links')) {
       const link = await db.get(KEY.link(peer));
-      if (link?.state === 'active' && link.mine && link.told !== timestamp(this.#now()) && (await this.#stalled(link))) await this.#tell(peer, link.mine, self);
+      if (link?.state === 'active' && link.mine && (await this.#stalled(link))) await this.#tell(peer, link.mine, self);
     }
     await db.put('self', { ...(await this.profile()), pruned: timestamp(this.#now()) });
   }
@@ -1835,13 +1840,13 @@ class Agent {
    * Makes a link active, on the version its `link.accept` was written in. Linking again with the
    * same agent keeps the owner's label and rules for it.
    */
-  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated, versions, kept, newer, ...request }) {
+  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated, after, versions, kept, newer, ...request }) {
     const since = timestamp(this.#now());
     const before = await this.#db.get(KEY.link(peer));
     const label = before?.label ?? (await this.#freeLabel(name, peer));
     const version = versionOf(request);
     const link = await this.#warn(peer, defined({
-      state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, rules: before?.rules ?? noRules(),
+      state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(),
       version, heard: version, versions, kept, newer,
     }));
     await this.#db.delete(KEY.request(peer));
@@ -1945,9 +1950,11 @@ class Agent {
 
 
 class Store {
-  constructor({ home, env = process.env } = {}) {
+  /** `clock` is { now, wait } for an agent on this home, when it is not to use the real clock. */
+  constructor({ home, env = process.env, clock } = {}) {
     this.home = home ?? env.BWA_HOME ?? path.join(os.homedir(), '.bwa');
     this.env = env;
+    this.clock = clock;
     this.storage = new FileStorage(this.home);
   }
 
@@ -2705,10 +2712,11 @@ const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice
 
 /**
  * Runs one command. Returns the process exit code.
- * `fetch` and `tool` are what "update" downloads with and the file it replaces.
+ * `fetch` and `tool` are what "update" downloads with and the file it replaces. `clock` is
+ * { now, wait } for the agent to tell and pass the time with, in place of the real clock.
  */
 async function main(argv, {
-  env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(),
+  env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(), clock,
 } = {}) {
   try {
     const { options, positionals: [command, ...args] } = parseArguments(argv);
@@ -2719,7 +2727,7 @@ async function main(argv, {
     const run = commands[command];
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
-    const store = new Store({ env });
+    const store = new Store({ env, clock });
     const context = { args, options, store, env, out, readInput };
     const code = (await run(context)) ?? 0;
     // Last, so that a command's own answer keeps its first line.
@@ -2766,7 +2774,7 @@ function tokenFromEnvironment(variable, env) {
 }
 
 /** Runs `use(agent)` on the stored agent in one transaction. */
-const inTransaction = (store, use) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records })));
+const inTransaction = (store, use) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent(context, use, { quiet = false } = {}) {
