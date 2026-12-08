@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- New: "bwa relink AGENT" makes a link again, on the highest protocol both tools list now. The other owner approves it in "bwa requests", which says plainly when encryption goes.
 - New: something you sent and still not delivered after a day is reported to you once. Leave it, and it is tried until day seven, or have your agent drop it. Silence keeps it.
 - Fixed: a message waiting for an agent that moved to a new address now goes to the new address, and one that agent could not open is sealed again as soon as its new key arrives.
 - New: "bwa set --protocols unstable" uses unstable protocols too, and moves existing links up by themselves. It replaces "bwa set --unstable 3", which works one release more.

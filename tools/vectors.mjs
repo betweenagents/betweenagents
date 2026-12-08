@@ -135,6 +135,24 @@ function generate() {
     ['message with a field named next, which this protocol does not know on a message', 'mike', {
       ...base('message', 'm6', 'mike', 'ana', '2026-12-14T11:00:00Z'), text: 'And after that?', next: 'week',
     }],
+    ['link.relink: Mike asks Ana to make their link again, on protocol 0.2', 'mike', {
+      ...base('link.relink', 'l1', 'mike', 'ana', '2026-12-15T10:00:00Z'),
+      exp: '2026-12-22T10:00:00Z', name: 'Mike', owner: 'Alex', address: 'https://mike.example/bwa', secret, protocols: '0.2',
+    }],
+    ['link.accept that answers a link.relink, as it answers an invite', 'ana', {
+      ...base('link.accept', 'a5', 'ana', 'mike', '2026-12-15T11:00:00Z'), re: 'l1',
+      name: 'Ana', owner: 'Sam', address: 'https://ana.example/bwa', protocols: '0.2,3', proof: proofFor(secret, ids.ana),
+      key: 'x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE',
+    }],
+    ['link.relink whose list, the one for the new link, leaves out the protocol it is written in', 'mike', {
+      ...base('link.relink', 'l3', 'mike', 'ana', '2026-12-17T10:00:00Z'),
+      exp: '2026-12-24T10:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', secret, protocols: '3', key: 'x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE',
+    }],
+    ['link.relink from an agent that also speaks protocol 3, with what that protocol needs', 'mike', {
+      ...base('link.relink', 'l2', 'mike', 'ana', '2026-12-16T10:00:00Z'),
+      exp: '2026-12-23T10:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', secret, token: 'test-token-not-a-secret',
+      availability: '24/7, I run in the cloud', protocols: '0.2,3', key: 'x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE',
+    }],
   ];
 
   const valid = steps.map(([name, signer, unsigned]) => {
@@ -146,6 +164,7 @@ function generate() {
   const { sig: _sig, ...message } = find('message');
   const { sig: _fileSig, ...file } = find('file carried inline');
   const { sig: _updateSig, ...update } = find('link.update');
+  const { sig: _relinkSig, ...relink } = find('link.relink: Mike asks Ana to make their link again, on protocol 0.2');
   const resigned = (fields, signer = 'mike') => sign(fields, seeds[signer]);
   const without = (fields, name) => Object.fromEntries(Object.entries(fields).filter(([key]) => key !== name));
 
@@ -175,6 +194,11 @@ function generate() {
     { name: 'next not in ascending order', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2', next: '4,3' }, 'ana') },
     { name: 'empty next', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2', next: '' }, 'ana') },
     { name: '33 protocols in next', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2', next: names(34).slice(4) }, 'ana') },
+    { name: 'link.relink without a secret', error: 'bad-envelope', envelope: resigned(without(relink, 'secret')) },
+    { name: 'link.relink without exp', error: 'bad-envelope', envelope: resigned(without(relink, 'exp')) },
+    { name: 'link.relink without to: a request goes to the peer of a link, never out of band', error: 'bad-envelope', envelope: resigned(without(relink, 'to')) },
+    { name: 'link.relink whose protocols are not a protocol list', error: 'bad-envelope', envelope: resigned({ ...relink, protocols: '3,0.2' }) },
+    { name: 'link.relink changed after signing', error: 'bad-signature', envelope: { ...find('link.relink: Mike asks Ana to make their link again, on protocol 0.2'), protocols: '0.2,3' } },
     { name: 'protocol this implementation does not speak', error: 'unsupported-protocol', envelope: resigned({ ...message, v: '9.0' }) },
     { name: 'no v field', error: 'bad-envelope', envelope: resigned(without(message, 'v')) },
     { name: 'empty object', error: 'bad-envelope', envelope: {} },
@@ -365,6 +389,18 @@ function generateSealed() {
       type: 'link.update', address: 'https://ana.example/bwa', protocols: '3', next: '4', key: keyOf('ana, second'),
     }],
     ['link.revoke', 'ana', 'mike', 'x1', '2027-03-02T09:00:00Z', { type: 'link.revoke' }],
+    ['link.relink: Mike asks Ana to make their link again, sealed, as every link envelope is', 'mike', 'ana', 'l1', '2027-03-03T10:00:00Z', {
+      type: 'link.relink', exp: '2027-03-10T10:00:00Z', name: 'Mike', owner: 'Alex', address: 'https://mike.example/bwa', secret,
+      protocols: '0.2,3', key: keyOf('mike'),
+    }, 'ana, second'],
+    ['link.relink written on a link on protocol 3, for a new link on 0.2: its list need not name 3', 'mike', 'ana', 'l2', '2027-03-04T10:00:00Z', {
+      type: 'link.relink', exp: '2027-03-11T10:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', secret, token: 'test-token-not-a-secret',
+      protocols: '0.2', key: keyOf('mike'),
+    }, 'ana, second'],
+    ['link.accept that answers a link.relink, sealed to the key in it', 'ana', 'mike', 'a2', '2027-03-03T11:00:00Z', {
+      type: 'link.accept', re: 'l1', name: 'Ana', owner: 'Sam', address: 'https://ana.example/bwa', protocols: '0.2,3',
+      proof: proofFor(secret, ids.ana), key: keyOf('ana, second'),
+    }],
   ];
   const make = ([name, sender, receiver, id, ts, content, sealedTo = receiver], plaintext = signingInput(content)) => {
     const oneTime = sha256(`betweenagents test one-time key: ${name}`);
@@ -406,6 +442,9 @@ function generateSealed() {
     inside('a member inside the box with the name of a clear one', JSON.stringify({ type: 'message', text: 'Lunch on Sunday?', from: ids.eve })),
     inside('link.update without the sender\'s key', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2,3' })),
     inside('a list inside the box that does not name protocol 3', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2', key: keyOf('mike') })),
+    inside('link.relink without the sender\'s key', JSON.stringify({ type: 'link.relink', exp: '2026-12-08T16:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', secret, protocols: '0.2,3' })),
+    inside('link.relink whose list is not a protocol list', JSON.stringify({ type: 'link.relink', exp: '2026-12-08T16:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', secret, protocols: '3,3', key: keyOf('mike') })),
+    inside('link.relink without a secret', JSON.stringify({ type: 'link.relink', exp: '2026-12-08T16:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', protocols: '0.2,3', key: keyOf('mike') })),
     inside('link.update with a key of small order', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2,3', key: `x25519:${b64u(SMALL_ORDER)}` })),
     inside('a name that appears twice inside the box', '{"text":"Lunch on Sunday?","text":"Dinner on Sunday?","type":"message"}'),
     inside('a name that appears twice inside the box, once written with an escape', '{"text":"Lunch on Sunday?","te\\u0078t":"Dinner on Sunday?","type":"message"}'),

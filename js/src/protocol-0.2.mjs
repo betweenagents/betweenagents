@@ -62,6 +62,9 @@ export const PROTOCOL_0_2 = (() => {
     'link.confirm': { required: ['re'] },
     'link.update': { required: ['address'], optional: ['token', 'auth', 'availability', 'protocols', 'next'] },
     'link.revoke': {},
+    // A request to make an active link again: the members of an invite, sent to the peer's address. Section 5.8.
+    // Its list is the one for the new link, and need not name the protocol the request is written in.
+    'link.relink': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'], anyList: true },
     message: { required: ['text'], optional: ['subject', 're', 'priority'] },
     file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },
     receipt: { required: ['re'] },
@@ -103,7 +106,8 @@ export const PROTOCOL_0_2 = (() => {
     }
     // Only where these are fields of the type. Elsewhere they are fields this protocol does not know.
     if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
-    if (type.optional?.includes('protocols')) protocolsOf(envelope);
+    if (type.optional?.includes('protocols') && !type.anyList) protocolsOf(envelope);
+    if (type.anyList && 'protocols' in envelope && !parseProtocols(envelope.protocols)) fail('bad-envelope', 'field "protocols"');
     if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {
       fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
     }

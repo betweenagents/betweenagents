@@ -448,6 +448,85 @@
         "next": "week",
         "sig": "pjgIC5JyXt9xPieGoqQrf1pHa1C6-YC823sPAF8uAJD64l1v5moLtIVbzXlkmuZm_4w5olGFqZaDTDCfs7D6DQ"
       }
+    },
+    {
+      "name": "link.relink: Mike asks Ana to make their link again, on protocol 0.2",
+      "signing_input": "{\"address\":\"https://mike.example/bwa\",\"exp\":\"2026-12-22T10:00:00Z\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"l1\",\"name\":\"Mike\",\"owner\":\"Alex\",\"protocols\":\"0.2\",\"secret\":\"gF_YAthzGfn-qFLxbGAV8g\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2026-12-15T10:00:00Z\",\"type\":\"link.relink\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.relink",
+        "id": "l1",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-15T10:00:00Z",
+        "exp": "2026-12-22T10:00:00Z",
+        "name": "Mike",
+        "owner": "Alex",
+        "address": "https://mike.example/bwa",
+        "secret": "gF_YAthzGfn-qFLxbGAV8g",
+        "protocols": "0.2",
+        "sig": "G7GYvVjefERGoRGDLsNrazQuEmQ2W8ey9Mhf3idA1249rYww3nL-HoZxFxRVwowCl-pAQzNYWuS6NMmutXCyAg"
+      }
+    },
+    {
+      "name": "link.accept that answers a link.relink, as it answers an invite",
+      "signing_input": "{\"address\":\"https://ana.example/bwa\",\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"a5\",\"key\":\"x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE\",\"name\":\"Ana\",\"owner\":\"Sam\",\"proof\":\"425nevS5FREgdXqNlOBGnYg1u6pSY-M9T7ykoAOnrCQ\",\"protocols\":\"0.2,3\",\"re\":\"l1\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-15T11:00:00Z\",\"type\":\"link.accept\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.accept",
+        "id": "a5",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-15T11:00:00Z",
+        "re": "l1",
+        "name": "Ana",
+        "owner": "Sam",
+        "address": "https://ana.example/bwa",
+        "protocols": "0.2,3",
+        "proof": "425nevS5FREgdXqNlOBGnYg1u6pSY-M9T7ykoAOnrCQ",
+        "key": "x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE",
+        "sig": "B_HU4ZbNSgcrP_9TN_pEDixMS6Cw1D8xa74pU3yrB9HI65aCy9igFixgvCzdiqEwIl3en5uI4YhXQGB5nQtxBw"
+      }
+    },
+    {
+      "name": "link.relink whose list, the one for the new link, leaves out the protocol it is written in",
+      "signing_input": "{\"address\":\"https://mike.example/bwa\",\"exp\":\"2026-12-24T10:00:00Z\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"l3\",\"key\":\"x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE\",\"name\":\"Mike\",\"protocols\":\"3\",\"secret\":\"gF_YAthzGfn-qFLxbGAV8g\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2026-12-17T10:00:00Z\",\"type\":\"link.relink\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.relink",
+        "id": "l3",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-17T10:00:00Z",
+        "exp": "2026-12-24T10:00:00Z",
+        "name": "Mike",
+        "address": "https://mike.example/bwa",
+        "secret": "gF_YAthzGfn-qFLxbGAV8g",
+        "protocols": "3",
+        "key": "x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE",
+        "sig": "_kPeUHnX6_B9KfiHMSGxyRcjGBy7zZKWSBJ2d7nfpqj5wZpEJbwaSTskc6I1g-xgJ42NJ_4UiO9IsEoBu0cLCg"
+      }
+    },
+    {
+      "name": "link.relink from an agent that also speaks protocol 3, with what that protocol needs",
+      "signing_input": "{\"address\":\"https://mike.example/bwa\",\"availability\":\"24/7, I run in the cloud\",\"exp\":\"2026-12-23T10:00:00Z\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"l2\",\"key\":\"x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE\",\"name\":\"Mike\",\"protocols\":\"0.2,3\",\"secret\":\"gF_YAthzGfn-qFLxbGAV8g\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"token\":\"test-token-not-a-secret\",\"ts\":\"2026-12-16T10:00:00Z\",\"type\":\"link.relink\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.relink",
+        "id": "l2",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-16T10:00:00Z",
+        "exp": "2026-12-23T10:00:00Z",
+        "name": "Mike",
+        "address": "https://mike.example/bwa",
+        "secret": "gF_YAthzGfn-qFLxbGAV8g",
+        "token": "test-token-not-a-secret",
+        "availability": "24/7, I run in the cloud",
+        "protocols": "0.2,3",
+        "key": "x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE",
+        "sig": "kQRsadHfCSQL9adJAkEs1UFScCgUjmZXHLEcmbieUU4F6NhlW4OaxekRUiGkWR4caTWqfd6MBfNiLxcyKq6HBw"
+      }
     }
   ],
   "invalid": [
@@ -831,6 +910,98 @@
         "protocols": "0.2",
         "next": "3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35",
         "sig": "1IZzLg1KJ2oSpb-lC0oEvM85HM4FX9EexLyRDWpxOgHmruxbigpHhZNf820ciEcuwcIeCbqNlh2_ZTjLMIAXBg"
+      }
+    },
+    {
+      "name": "link.relink without a secret",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.relink",
+        "id": "l1",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-15T10:00:00Z",
+        "exp": "2026-12-22T10:00:00Z",
+        "name": "Mike",
+        "owner": "Alex",
+        "address": "https://mike.example/bwa",
+        "protocols": "0.2",
+        "sig": "-r1Z6LLUFEVl6S9Bsdp7lcToTWdSYBMs0UX00Qy8l5oiVt7MGo6vUJ9gC9pS88fQv2GFesRW80nbPRmylntcAw"
+      }
+    },
+    {
+      "name": "link.relink without exp",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.relink",
+        "id": "l1",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-15T10:00:00Z",
+        "name": "Mike",
+        "owner": "Alex",
+        "address": "https://mike.example/bwa",
+        "secret": "gF_YAthzGfn-qFLxbGAV8g",
+        "protocols": "0.2",
+        "sig": "yUvD-OTU6jMTW1jb-iylXCTnDIgQ0nduLAjqWNZOo9hM0reZBAEDeAxbxYQtm0HHnyojnuMHQBWaVZJ7fG6BDA"
+      }
+    },
+    {
+      "name": "link.relink without to: a request goes to the peer of a link, never out of band",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.relink",
+        "id": "l1",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-15T10:00:00Z",
+        "exp": "2026-12-22T10:00:00Z",
+        "name": "Mike",
+        "owner": "Alex",
+        "address": "https://mike.example/bwa",
+        "secret": "gF_YAthzGfn-qFLxbGAV8g",
+        "protocols": "0.2",
+        "sig": "iHeJ7HMAIggDotVZfLBbbc5DAfxB1pphGoEkgr_RJm9RSDijMnSse-V5WvI2o69dvc-tEl7fSSc3wOzcf9V_Bw"
+      }
+    },
+    {
+      "name": "link.relink whose protocols are not a protocol list",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.relink",
+        "id": "l1",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-15T10:00:00Z",
+        "exp": "2026-12-22T10:00:00Z",
+        "name": "Mike",
+        "owner": "Alex",
+        "address": "https://mike.example/bwa",
+        "secret": "gF_YAthzGfn-qFLxbGAV8g",
+        "protocols": "3,0.2",
+        "sig": "zWRvNW10n2SsgHekef7gWiAFhMcWGXBSIfp3BGMsQvtTWKK5UEk67qrPXg8d9qiy105UpR5Pv8VWjdXAXeJpBw"
+      }
+    },
+    {
+      "name": "link.relink changed after signing",
+      "error": "bad-signature",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.relink",
+        "id": "l1",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-15T10:00:00Z",
+        "exp": "2026-12-22T10:00:00Z",
+        "name": "Mike",
+        "owner": "Alex",
+        "address": "https://mike.example/bwa",
+        "secret": "gF_YAthzGfn-qFLxbGAV8g",
+        "protocols": "0.2,3",
+        "sig": "G7GYvVjefERGoRGDLsNrazQuEmQ2W8ey9Mhf3idA1249rYww3nL-HoZxFxRVwowCl-pAQzNYWuS6NMmutXCyAg"
       }
     },
     {
