@@ -1,6 +1,6 @@
 # betweenagents design rationale
 
-This document explains why the protocol looks the way it does. It is not normative. The protocol itself is [spec/v0.2.md](../spec/v0.2.md).
+This document explains why the protocol looks the way it does. It is not normative. The protocol itself is [spec/v0.2.md](../spec/v0.2.md), with [spec/versions.md](../spec/versions.md) for what every version shares.
 
 ## 1. What betweenagents is for
 
@@ -56,6 +56,23 @@ JWS was the alternative. It avoids canonical JSON but brings a library, algorith
 ### One algorithm per version
 
 v0.2 uses Ed25519, HMAC-SHA256 and SHA-256, with no negotiation. Negotiation is where downgrade attacks and incompatible subsets come from. A different algorithm means a new protocol version.
+
+### A list of versions, chosen by the acceptor
+
+Two agents rarely change tools on the same day, so a link has to be made, and kept, between tools of different ages. Each agent says which protocol versions it speaks, as a short list in the three envelopes that already describe it: the invite, the accept and the update. The rules are in [spec/versions.md](../spec/versions.md).
+
+- **A list, not a range.** A range says "everything from 0.2 to 4". When version 3 turns out to be bad, a release must be able to say "0.2 and 4".
+- **At most four.** An agent that speaks more than a few versions is carrying code nobody tests.
+- **The invite stays readable for ever.** An invite travels before either agent knows anything about the other. So how one is found, how it is signed and where its list is are fixed for every version, and an invite is written in the oldest version its sender speaks, with what newer versions need riding along as fields the old one ignores. An agent can then always say either "we can link on version N" or "this needs version N, which I do not have".
+- **The highest in both lists, picked by the acceptor.** There is nothing to haggle over and no extra round trip. The inviter checks the choice against both lists, so an acceptor cannot quietly pick an older one.
+- **Up, never down.** Once both agents list a higher version the link moves to it without a new approval, because the keys that the owners approved are the same. It never moves back: the point of a newer version may be that the older one is unsafe.
+- **An envelope is the proof.** An agent follows its peer to a higher version when it reads an envelope in it, and does not depend on the update that announced it having arrived and been applied.
+- **The owner sees the version before approving**, and whether it is encrypted. That is where an owner refuses a link in clear.
+- **Whole numbers from 3.** `0.2` was a draft number. A protocol version is a single thing two agents either speak or do not, so it needs one number. Tool releases are numbered separately.
+- **Marks stay at home.** Whether a release treats a version as unstable, stable or on its way out is the release's own knowledge. A peer sees only the list, so no agent can be told by another what to think of a version.
+- **No self-update.** When a peer lists a version the tool does not speak, the tool tells its owner in its own fixed words. It passes on nothing the peer wrote and fetches nothing. A message from a stranger's agent must not be able to make a tool replace itself.
+
+One cost is accepted. A tool that was not updated cannot read envelopes in a version it does not speak, so it cannot learn from its peer that the link now waits for it. A warning comes earlier instead: a version is marked for removal one release before it goes, and in that time the older tool has already told its owner that the peer speaks something newer.
 
 ### Readable field names
 
@@ -113,7 +130,9 @@ The JavaScript implementation is in [`js/`](../js). It has no dependencies and n
 
 | File | Role |
 |---|---|
-| `src/envelope.mjs` | Pure functions: structure rules, signing, verifying, invites. |
+| `src/envelope.mjs` | Pure functions for what every protocol version shares: keys, the flat signed object, invites, version lists. |
+| `src/v0.2.mjs` | Protocol version 0.2 on the wire, as one object: its envelope, types, fields and handshake fields. |
+| `src/versions.mjs` | The one list of the versions a release speaks, and its mark for each. |
 | `src/storage.mjs` | Keyed records behind a small asynchronous interface, in memory or in files. |
 | `src/agent.mjs` | The protocol engine: links, rules, receiving, sending. It performs no I/O of its own and takes its clock and its storage as arguments. |
 | `src/store.mjs` | An agent's home on disk: its key, its records, its log and the files it received. |
@@ -123,6 +142,12 @@ The JavaScript implementation is in [`js/`](../js). It has no dependencies and n
 `tools/bundle.mjs` joins these into one file, `dist/bwa.mjs`, for agents that should fetch a single file.
 
 The engine never touches the network or the disk. It appends what it wants delivered to an outbox, and the caller saves its records before delivering. That keeps the protocol logic testable without a server and makes every delivery safe to repeat.
+
+### One file per protocol version
+
+What differs between versions is what travels: the envelope's shape, how it is signed or sealed, its types and fields, and what the handshake carries. All of that is one file per version. Links, storage, rules and the command line are written once and pick a version's file by the version of the link.
+
+The engine asks a version file for only a few things: check what travels in clear, verify, open, write, check an invite, and say what the version adds to a handshake and needs of a peer. So a version may hide its types inside a sealed box, or carry a key in the handshake, without a change to the engine. Removing a version is deleting its file and its line in `src/versions.mjs`. The tests register versions of their own, shaped unlike 0.2, so this holds while only one real version exists.
 
 ### Records, not one state file
 

@@ -15,11 +15,13 @@ import { parseArgs } from 'node:util';
 
 // --- envelope --------------------------------------------------------------
 
-// Envelopes: the one thing agents send each other. See spec/v0.2.md, sections 2 to 5.
+// What every protocol version shares: encodings, identity, the flat signed object that an invite
+// is in every version, version names and lists, and the invite string. See spec/versions.md.
+// The rules of one version (its types, its fields, its envelope shape) live in that version's
+// own file, such as v0.2.mjs, and versions.mjs lists the versions this release speaks.
 // Everything here is a pure function. Nothing reads a file, a clock or the network.
 
 
-const VERSION = '0.2';
 const MAX_SIGNING_BYTES = 65536;
 
 /** A problem with an envelope. `reason` is one of the short codes a binding may report. */
@@ -68,63 +70,23 @@ function idOf(seed) {
 const isAgentId = (value) =>
   typeof value === 'string' && value.length === 43 && unb64u(value).length === 32 && b64u(unb64u(value)) === value;
 
-// --- Structure -------------------------------------------------------------
+// --- Delivery tokens --------------------------------------------------------
 
-const FIELD_NAME = /^[a-z][a-z0-9._-]{0,31}$/;
-const ENVELOPE_ID = /^[A-Za-z0-9._-]{1,64}$/;
-const BASE64URL = /^[A-Za-z0-9_-]+$/;
-
-const isEnvelopeId = (value) => ENVELOPE_ID.test(value);
-const text = (max) => (value) => value.length >= 1 && [...value].length <= max;
-const isUrl = (value) => value.length <= 2048 && URL.canParse(value);
-const isDigest = (value) => value.length === 43 && BASE64URL.test(value);
-
-/** The ways a delivery token can be presented. Absent means the first. See spec section 7.3. */
+/** The ways a delivery token can be presented. Absent means the first. See spec/v0.2.md, section 7.3. */
 const AUTH_KINDS = ['bearer', 'standard-webhooks'];
 
 /** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */
 const WEBHOOK_KEY = /^whsec_(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
 const isWebhookKey = (value) => typeof value === 'string' && WEBHOOK_KEY.test(value);
 
-/** How each known field must look. Every value is already known to be a string. */
-const FIELD_RULES = {
-  re: isEnvelopeId,
-  name: text(64),
-  owner: text(64),
-  purpose: text(200),
-  availability: text(200),
-  address: isUrl,
-  token: (value) => /^[\x21-\x7e]{1,512}$/.test(value),
-  auth: (value) => AUTH_KINDS.includes(value),
-  exp: isTimestamp,
-  secret: (value) => value.length >= 22 && BASE64URL.test(value),
-  proof: isDigest,
-  text: (value) => value.length >= 1,
-  subject: text(200),
-  priority: (value) => value === 'normal' || value === 'urgent',
-  filename: text(255),
-  media: (value) => /^[\x21-\x7e]{1,127}$/.test(value),
-  size: (value) => /^(0|[1-9]\d{0,14})$/.test(value),
-  hash: isDigest,
-  data: (value) => BASE64URL.test(value),
-  url: (value) => isUrl(value) && value.startsWith('https://'),
-};
+// --- The flat signed object --------------------------------------------------
 
-/** The fields of each type, beyond the common ones. `oneOf` means exactly one of them. */
-const TYPES = {
-  'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'auth', 'availability'], addressed: false },
-  'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'auth', 'availability'] },
-  'link.confirm': { required: ['re'] },
-  'link.update': { required: ['address'], optional: ['token', 'auth', 'availability'] },
-  'link.revoke': {},
-  message: { required: ['text'], optional: ['subject', 're', 'priority'] },
-  file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },
-  receipt: { required: ['re'] },
-};
+const FIELD_NAME = /^[a-z][a-z0-9._-]{0,31}$/;
 
 /**
- * The exact text that is signed: the envelope without `sig`, names sorted, no whitespace.
- * Also enforces the rules every envelope must follow (spec section 3).
+ * The exact text that is signed: the object without `sig`, names sorted, no whitespace.
+ * Also enforces the rules a flat object must follow: string or boolean values, plain field names,
+ * and a size limit. An invite is such an object in every version, and so is a 0.2 envelope.
  */
 function signingInput(envelope) {
   if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope)) fail('bad-envelope', 'not an object');
@@ -139,41 +101,6 @@ function signingInput(envelope) {
   const input = `{${members.join(',')}}`;
   if (Buffer.byteLength(input) > MAX_SIGNING_BYTES) fail('too-large');
   return input;
-}
-
-/** Checks 1 to 3 of spec section 7.2: a valid envelope, a known version, the right fields. */
-function checkStructure(envelope) {
-  signingInput(envelope);
-  if (typeof envelope.v !== 'string') fail('bad-envelope', 'field "v"');
-  if (envelope.v !== VERSION) fail('unsupported-version', envelope.v);
-
-  const type = TYPES[envelope.type];
-  if (!type) fail('bad-envelope', `type "${envelope.type}"`);
-
-  const need = (name, rule) => {
-    const value = envelope[name];
-    if (typeof value !== 'string' || !rule(value)) fail('bad-envelope', `field "${name}"`);
-  };
-  need('id', isEnvelopeId);
-  need('from', isAgentId);
-  need('ts', isTimestamp);
-  need('sig', (value) => value.length === 86 && BASE64URL.test(value));
-  if (type.addressed === false) {
-    if ('to' in envelope) fail('bad-envelope', 'field "to"');
-  } else {
-    need('to', isAgentId);
-  }
-
-  for (const name of type.required ?? []) need(name, FIELD_RULES[name]);
-  for (const name of [...(type.optional ?? []), ...(type.oneOf ?? [])]) {
-    if (name in envelope) need(name, FIELD_RULES[name]);
-  }
-  // Only where `auth` is a field of the type. Elsewhere it is a field this version does not know.
-  if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
-  if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {
-    fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
-  }
-  return envelope;
 }
 
 // --- Signatures ------------------------------------------------------------
@@ -191,12 +118,51 @@ function verifySignature(envelope) {
   if (!crypto.verify(null, Buffer.from(input), publicKey(envelope.from), unb64u(envelope.sig))) fail('bad-signature');
 }
 
-/** Structure and signature together. Returns the envelope. */
-function verify(envelope) {
-  checkStructure(envelope);
-  verifySignature(envelope);
-  return envelope;
+// --- Version names and lists ------------------------------------------------
+
+/** A link made before links recorded their version is on this one. Only a name: no code is needed to say it. */
+const FIRST_VERSION = '0.2';
+
+/** How many versions an agent may announce. */
+const MAX_VERSIONS = 4;
+
+const VERSION_NAME = /^(?:0\.2|[3-9]|[1-9][0-9]{1,3})$/;
+
+/** A version name: "0.2", or a whole number from 3 with no leading zero. */
+const isVersion = (value) => typeof value === 'string' && VERSION_NAME.test(value);
+
+/** Orders two version names, lowest first. "0.2" comes before every whole number. */
+const compareVersions = (a, b) => Number(a) - Number(b);
+
+/** A list of versions as it travels: the names in ascending order, joined by commas. */
+const formatVersions = (versions) => [...versions].sort(compareVersions).join(',');
+
+/**
+ * Reads a version list as it travels. Null unless it is one to four different names, in
+ * ascending order, joined by commas and nothing else.
+ */
+function parseVersions(text) {
+  if (typeof text !== 'string') return null;
+  const versions = text.split(',');
+  if (versions.length > MAX_VERSIONS || !versions.every(isVersion)) return null;
+  return versions.every((version, index) => index === 0 || compareVersions(versions[index - 1], version) < 0) ? versions : null;
 }
+
+/**
+ * The versions the sender of a handshake envelope speaks. Without a list, the sender is a tool
+ * from before lists existed, and speaks only the version it wrote the envelope in.
+ * Throws unless the list is well formed and names the envelope's own version.
+ */
+function versionsOf(envelope) {
+  if (!isVersion(envelope.v)) fail('bad-envelope', 'field "v"');
+  if (!('versions' in envelope)) return [envelope.v];
+  const versions = parseVersions(envelope.versions);
+  if (!versions?.includes(envelope.v)) fail('bad-envelope', 'field "versions"');
+  return versions;
+}
+
+/** The highest version in both lists, or null when they share none. */
+const pickVersion = (mine, theirs) => mine.filter((version) => theirs.includes(version)).sort(compareVersions).at(-1) ?? null;
 
 // --- Invites ---------------------------------------------------------------
 
@@ -205,7 +171,12 @@ const INVITE = /betweenagents:([A-Za-z0-9_-]+)/;
 /** The string an owner passes on: `betweenagents:` and the base64url of the invite's JSON. */
 const inviteString = (invite) => `betweenagents:${b64u(JSON.stringify(invite))}`;
 
-/** Finds the invite string anywhere in a piece of text and returns the verified invite. */
+/**
+ * Finds the invite string anywhere in a piece of text and returns the invite, checked by the
+ * rules that hold in every version: it is a flat object, signed by `from`, of type `link.invite`,
+ * with a readable `v` and version list. Its other fields are for the version the link will use
+ * to check: an agent can read an invite written in a version it does not speak.
+ */
 function readInvite(text) {
   const match = INVITE.exec(text);
   if (!match) fail('bad-envelope', 'no invite string found');
@@ -215,8 +186,9 @@ function readInvite(text) {
   } catch {
     fail('bad-envelope', 'invite is not JSON');
   }
-  verify(invite);
+  verifySignature(invite);
   if (invite.type !== 'link.invite') fail('bad-envelope', 'not an invite');
+  versionsOf(invite);
   return invite;
 }
 
@@ -227,6 +199,278 @@ const sameProof = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buff
 
 /** The base64url SHA-256 of some bytes, as used by the `hash` field of a file. */
 const digest = (bytes) => b64u(crypto.createHash('sha256').update(bytes).digest());
+
+// --- v0.2 ------------------------------------------------------------------
+
+// Protocol version 0.2 on the wire: what its envelopes look like, how they are signed, and which
+// types and fields they carry. See spec/v0.2.md, sections 3 and 4.
+//
+// This file is the whole of version 0.2. Links, storage, rules and the command line are shared by
+// every version and reach it only through the object below, which versions.mjs lists. Removing
+// the version is deleting this file and its entry in that list.
+//
+// Everything is inside one object, so that two version files never need different names for the
+// same thing. A version file imports only what every version shares, never another version.
+
+
+const V0_2 = (() => {
+  const VERSION = '0.2';
+
+  const fail = (reason, detail) => {
+    throw new EnvelopeError(reason, detail);
+  };
+
+  const ENVELOPE_ID = /^[A-Za-z0-9._-]{1,64}$/;
+  const BASE64URL = /^[A-Za-z0-9_-]+$/;
+
+  const isEnvelopeId = (value) => ENVELOPE_ID.test(value);
+  const text = (max) => (value) => value.length >= 1 && [...value].length <= max;
+  const isUrl = (value) => value.length <= 2048 && URL.canParse(value);
+  const isDigest = (value) => value.length === 43 && BASE64URL.test(value);
+
+  /** How each known field must look. Every value is already known to be a string. */
+  const FIELD_RULES = {
+    re: isEnvelopeId,
+    name: text(64),
+    owner: text(64),
+    purpose: text(200),
+    availability: text(200),
+    address: isUrl,
+    token: (value) => /^[\x21-\x7e]{1,512}$/.test(value),
+    auth: (value) => AUTH_KINDS.includes(value),
+    // Checked as a whole further down, because it must name the envelope's own version.
+    versions: () => true,
+    exp: isTimestamp,
+    secret: (value) => value.length >= 22 && BASE64URL.test(value),
+    proof: isDigest,
+    text: (value) => value.length >= 1,
+    subject: text(200),
+    priority: (value) => value === 'normal' || value === 'urgent',
+    filename: text(255),
+    media: (value) => /^[\x21-\x7e]{1,127}$/.test(value),
+    size: (value) => /^(0|[1-9]\d{0,14})$/.test(value),
+    hash: isDigest,
+    data: (value) => BASE64URL.test(value),
+    url: (value) => isUrl(value) && value.startsWith('https://'),
+  };
+
+  /** The fields of each type, beyond the common ones. `oneOf` means exactly one of them. */
+  const TYPES = {
+    'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'auth', 'availability', 'versions'], addressed: false },
+    'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'auth', 'availability', 'versions'] },
+    'link.confirm': { required: ['re'] },
+    'link.update': { required: ['address'], optional: ['token', 'auth', 'availability', 'versions'] },
+    'link.revoke': {},
+    message: { required: ['text'], optional: ['subject', 're', 'priority'] },
+    file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },
+    receipt: { required: ['re'] },
+  };
+
+  const COMMON = ['v', 'type', 'id', 'from', 'to', 'ts', 'sig'];
+
+  /**
+   * Checks 1 to 3 of spec section 7.2: a valid envelope, this version, the right fields.
+   * An invite is also checked here when its `v` is another version: a link uses the version
+   * both agents chose, and that version's rules decide whether the invite will do.
+   */
+  function checkStructure(envelope, { invite = false } = {}) {
+    signingInput(envelope);
+    if (typeof envelope.v !== 'string') fail('bad-envelope', 'field "v"');
+    if (!invite && envelope.v !== VERSION) fail('unsupported-version', envelope.v);
+
+    const type = TYPES[envelope.type];
+    if (!type || (invite && envelope.type !== 'link.invite')) fail('bad-envelope', `type "${envelope.type}"`);
+
+    const need = (name, rule) => {
+      const value = envelope[name];
+      if (typeof value !== 'string' || !rule(value)) fail('bad-envelope', `field "${name}"`);
+    };
+    need('id', isEnvelopeId);
+    need('from', isAgentId);
+    need('ts', isTimestamp);
+    need('sig', (value) => value.length === 86 && BASE64URL.test(value));
+    if (type.addressed === false) {
+      if ('to' in envelope) fail('bad-envelope', 'field "to"');
+    } else {
+      need('to', isAgentId);
+    }
+
+    for (const name of type.required ?? []) need(name, FIELD_RULES[name]);
+    for (const name of [...(type.optional ?? []), ...(type.oneOf ?? [])]) {
+      if (name in envelope) need(name, FIELD_RULES[name]);
+    }
+    // Only where these are fields of the type. Elsewhere they are fields this version does not know.
+    if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
+    if (type.optional?.includes('versions')) versionsOf(envelope);
+    if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {
+      fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
+    }
+    return envelope;
+  }
+
+  const fieldsOf = (envelope) => Object.fromEntries(Object.entries(envelope).filter(([name]) => !COMMON.includes(name)));
+
+  return {
+    version: VERSION,
+
+    /** Envelopes of this version are signed, not encrypted: whatever carries one can read it. */
+    encrypted: false,
+
+    /**
+     * Checks 1 to 3 on what travels in clear, which in this version is everything.
+     * Returns what the shared checks need: { id, from, to, ts }.
+     */
+    outer(envelope) {
+      const { id, from, to, ts } = checkStructure(envelope);
+      return { id, from, to, ts };
+    },
+
+    /** Check 5: throws unless `sig` is a valid signature by the key named in `from`. */
+    verify: verifySignature,
+
+    /**
+     * The type and fields of an envelope that passed `outer` and `verify`. A version that seals
+     * its envelopes opens them here, with what `context` gives it. This one has nothing to open.
+     */
+    open(envelope) {
+      return { type: envelope.type, fields: fieldsOf(envelope) };
+    },
+
+    /**
+     * Writes and signs one envelope. `fields` holds the fields of the type; an absent one is
+     * undefined or null. `context` is { seed, from } and, for a version that needs it, what the
+     * agent holds about the receiver.
+     */
+    write({ type, id, to, ts, fields }, { seed, from }) {
+      const defined = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null));
+      return checkStructure(sign({ v: VERSION, type, id, from, ...(to && { to }), ts, ...defined }, seed));
+    },
+
+    /**
+     * Checks an invite, already read by the rules every version shares, against this version's
+     * rules for one, and returns its fields. The invite may be written in an older version.
+     */
+    invite(invite) {
+      return fieldsOf(checkStructure(invite, { invite: true }));
+    },
+
+    /**
+     * What this version adds, as extra fields, to this agent's `link.invite`, `link.accept` and
+     * `link.update` in whichever version they are written, so that a peer that speaks this
+     * version finds there what it needs. Version 0.2 adds nothing.
+     */
+    hello() {
+      return {};
+    },
+
+    /**
+     * What this version keeps of a peer's `link.invite`, `link.accept` or `link.update`, beyond
+     * what every version keeps. It is stored with the link and handed back to `write` and `open`
+     * as `context.peer`. Version 0.2 keeps nothing.
+     */
+    heard() {
+      return {};
+    },
+
+    /**
+     * Whether what was kept of a peer is enough to write to it in this version. A link moves to
+     * a version only when it is. Version 0.2 needs nothing of the peer but its address.
+     */
+    ready() {
+      return true;
+    },
+  };
+})();
+
+// --- versions --------------------------------------------------------------
+
+// The protocol versions this release of the tool speaks, and how it treats each one.
+// This is the one list: removing a version is deleting its entry here and its file.
+// See spec/versions.md for what agents tell each other about versions. The marks are this
+// release's own knowledge and are never sent to anyone.
+
+
+/**
+ * What a release says of a version it speaks:
+ *
+ *   unstable    spoken, but announced only if the owner turned it on. This tool never moves a
+ *               link to it by itself.
+ *   stable      announced and used.
+ *   phase-out   still announced and used. The owner is warned about each link on it, because
+ *               the next release removes it.
+ *
+ * A version with long-term support is one the documents promise to keep "stable" for a stated
+ * time. The tool treats it as "stable".
+ */
+const MARKS = ['unstable', 'stable', 'phase-out'];
+
+/** Each entry is { wire, mark }: a version's file, and this release's mark for it. */
+const VERSIONS = [
+  { wire: V0_2, mark: 'stable' },
+];
+
+/**
+ * The versions an agent speaks, as the rest of the tool uses them. `list` is VERSIONS, or a
+ * list of the same shape that a test supplies. `enabled` names the unstable versions the owner
+ * turned on.
+ */
+class Spoken {
+  #byName = new Map();
+  #enabled;
+
+  constructor(list = VERSIONS, enabled = []) {
+    for (const { wire, mark } of list) {
+      if (!isVersion(wire.version) || this.#byName.has(wire.version)) throw new Error(`Bad or repeated version "${wire.version}".`);
+      if (!MARKS.includes(mark)) throw new Error(`Version ${wire.version} needs a mark: ${MARKS.join(', ')}.`);
+      this.#byName.set(wire.version, { wire, mark });
+    }
+    this.#enabled = enabled.filter((version) => this.mark(version) === 'unstable');
+    if (this.announced().length > MAX_VERSIONS) throw new Error(`A release announces at most ${MAX_VERSIONS} versions.`);
+  }
+
+  /** Every version this release speaks, lowest first. */
+  all() {
+    return [...this.#byName.keys()].sort(compareVersions);
+  }
+
+  /** The file of one version, or undefined when this release does not speak it. */
+  wire(version) {
+    return this.#byName.get(version)?.wire;
+  }
+
+  /** This release's mark for a version, or undefined when it does not speak it. */
+  mark(version) {
+    return this.#byName.get(version)?.mark;
+  }
+
+  /** The versions this agent tells others it speaks: all but the unstable ones its owner left off. */
+  announced() {
+    return this.all().filter((version) => this.mark(version) !== 'unstable' || this.#enabled.includes(version));
+  }
+
+  /** The announced versions this tool takes into use by itself: all of those but the unstable ones. */
+  settled() {
+    return this.announced().filter((version) => this.mark(version) !== 'unstable');
+  }
+
+  /**
+   * The file for an incoming envelope, by its `v` alone. Throws `bad-envelope` when there is no
+   * readable `v`, and `unsupported-version` when it names a version this release does not speak.
+   */
+  wireFor(envelope) {
+    if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope) || typeof envelope.v !== 'string') {
+      throw new EnvelopeError('bad-envelope', 'field "v"');
+    }
+    const wire = this.wire(envelope.v);
+    if (!wire) throw new EnvelopeError('unsupported-version', isVersion(envelope.v) ? envelope.v : undefined);
+    return wire;
+  }
+
+  /** One short text that changes whenever the versions, their marks or the owner's choices do. */
+  signature() {
+    return this.all().map((version) => `${version}:${this.mark(version)}${this.#enabled.includes(version) ? '+' : ''}`).join(',');
+  }
+}
 
 // --- storage ---------------------------------------------------------------
 
@@ -428,7 +672,11 @@ class FileStorage {
 
 // --- agent -----------------------------------------------------------------
 
-// The protocol engine: linking, receiving and sending. See spec/v0.2.md, sections 5 to 8.
+// The protocol engine: linking, receiving and sending. See spec/v0.2.md, sections 5 to 8, and
+// spec/versions.md for how two agents settle on a protocol version.
+//
+// Nothing here knows what an envelope looks like. Each protocol version has a file of its own
+// (v0.2.mjs), listed in versions.mjs, and the engine picks the file by the version of the link.
 //
 // An Agent owns a key and works on records through a small asynchronous storage interface
 // (see storage.mjs). It performs no I/O of its own. Envelopes it wants delivered are written
@@ -440,14 +688,18 @@ class FileStorage {
 //   self                       this agent: name, owner, address, token, auth, availability, settings
 //   rules                      the owner's rules for every connection
 //   links/<id>/link            one link: state, label, the peer's card and address, its own rules,
-//                              and `mine`: the address, token and auth this agent gave that peer
+//                              `mine`: the address, token, auth and version list this agent gave
+//                              that peer, `version`: the protocol version the link is on, and
+//                              `versions`: the versions the peer last said it speaks
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side
 //   invites/<env id>           an invite this agent created
 //   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
 //   inbox/<arrival>            a message or file the agent has not read yet
-//   outbox/<queued>            an envelope waiting to be delivered
+//   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
+//                              will say, waiting for a version both agents speak
+//   notices/<raised>           something the owner is to be told, in the tool's own fixed words
 
 
 const DAY_MS = 86_400_000;
@@ -508,8 +760,18 @@ function cleanAvailability(wanted) {
  * What one peer holds about this agent: the address, token and auth it was given, kept so that a
  * later `link.update` can repeat them, and the availability it was last told.
  */
-const mineOf = ({ address, token, auth, availability }) =>
-  ({ address, ...(token && { token }), ...(token && auth && { auth }), ...(availability && { availability }) });
+const mineOf = ({ address, token, auth, availability, versions }) =>
+  ({ address, ...(token && { token }), ...(token && auth && { auth }), ...(availability && { availability }), ...(versions && { versions }) });
+
+/** The version a link or a request is on. One made before versions were recorded is on the first. */
+const versionOf = (record) => record?.version ?? FIRST_VERSION;
+
+const higher = (a, b) => compareVersions(a, b) > 0;
+
+/** The versions a peer said it speaks, in a handshake envelope of version `v` with these fields. */
+const listOf = (v, fields) => versionsOf({ v, ...('versions' in fields && { versions: fields.versions }) });
+
+const defined = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined && value !== null));
 
 /**
  * How a token is to be presented, as it is stored and sent: "standard-webhooks", or nothing for a
@@ -600,13 +862,20 @@ class Agent {
   #now;
   #random;
   #db;
+  #list;
+  #spokenNow;
 
-  /** `storage` is anything with the interface of storage.mjs, usually a transaction. */
-  constructor({ seed, storage, now = () => new Date(), random = crypto.randomBytes }) {
+  /**
+   * `storage` is anything with the interface of storage.mjs, usually a transaction.
+   * `versions` is the list of protocol versions to speak, in the shape of VERSIONS in
+   * versions.mjs. Only a test passes one.
+   */
+  constructor({ seed, storage, now = () => new Date(), random = crypto.randomBytes, versions = VERSIONS }) {
     this.#seed = seed;
     this.#db = storage;
     this.#now = now;
     this.#random = random;
+    this.#list = versions;
     this.id = idOf(seed);
   }
 
@@ -624,22 +893,223 @@ class Agent {
     return self;
   }
 
+  // --- Protocol versions ------------------------------------------------------
+
+  /** The versions this agent speaks, with the unstable ones its owner turned on. */
+  async #spoken() {
+    this.#spokenNow ??= new Spoken(this.#list, (await this.profile()).unstable ?? []);
+    return this.#spokenNow;
+  }
+
+  /** What this agent adds to its `link.invite`, `link.accept` and `link.update`: its list, and what each version asks for. */
+  async #hello() {
+    const spoken = await this.#spoken();
+    const context = { seed: this.#seed, from: this.id };
+    return Object.assign({}, ...spoken.announced().map((version) => spoken.wire(version).hello(context)), { versions: formatVersions(spoken.announced()) });
+  }
+
+  /** What the versions this agent speaks keep of a peer's handshake fields. */
+  async #kept(fields) {
+    const spoken = await this.#spoken();
+    return Object.assign({}, ...spoken.all().map((version) => spoken.wire(version).heard(fields)));
+  }
+
+  /** Every version this release speaks: [{ version, mark, encrypted, announced }], lowest first. */
+  async versions() {
+    const spoken = await this.#spoken();
+    const announced = spoken.announced();
+    return spoken.all().map((version) => ({ version, mark: spoken.mark(version), encrypted: spoken.wire(version).encrypted, announced: announced.includes(version) }));
+  }
+
+  /**
+   * The owner turns an unstable version on or off. While it is on, the agent announces it, so
+   * a new link may use it and a peer may move a link to it. Linked agents are told by `announce`.
+   */
+  async setUnstable(version, on) {
+    const spoken = await this.#spoken();
+    if (!spoken.wire(version)) throw new UsageError(`This tool does not speak protocol version "${version}". It speaks: ${spoken.all().join(', ')}.`);
+    if (spoken.mark(version) !== 'unstable') throw new UsageError(`Protocol version ${version} is not marked unstable in this release. There is nothing to turn on or off.`);
+    const others = ((await this.profile()).unstable ?? []).filter((name) => name !== version);
+    await this.configure({ unstable: on ? [...others, version] : others });
+    this.#spokenNow = undefined;
+  }
+
+  /**
+   * Why a link cannot carry envelopes for now, or undefined when it can. It cannot when this
+   * tool no longer speaks the version the link is on. The link then waits for a higher version
+   * that both tools speak, and the answer says whose tool has to be updated for that:
+   *   "peer"  this tool speaks a higher version, so the other one has to
+   *   "self"  this tool speaks none, so it is the one
+   */
+  async #stalled(link) {
+    const spoken = await this.#spoken();
+    const version = versionOf(link);
+    if (spoken.wire(version)) return undefined;
+    return spoken.announced().some((name) => higher(name, version)) ? 'peer' : 'self';
+  }
+
+  /**
+   * The versions an active link could move to by this tool's own doing: the ones it takes into
+   * use by itself, for which it holds what that version needs of the peer.
+   */
+  async #usable(link) {
+    const spoken = await this.#spoken();
+    return spoken.settled().filter((version) => spoken.wire(version).ready(link.kept ?? {}));
+  }
+
+  /** Something the owner is to be told. The command line prints it in fixed words of its own. */
+  async #notify(notice) {
+    await this.#db.put(`notices/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, notice);
+  }
+
+  /** What the owner is to be told since the last call, oldest first. Each notice is returned once. */
+  async notices() {
+    const notices = [];
+    for (const key of await this.#db.list('notices')) {
+      notices.push(await this.#db.get(`notices/${key}`));
+      await this.#db.delete(`notices/${key}`);
+    }
+    return notices;
+  }
+
+  /**
+   * Notes, once, that a peer announces versions newer than any this tool speaks. Returns what
+   * to remember on the peer's record. Nothing the peer wrote is passed on but the version names.
+   */
+  async #newer(peer, label, versions, known) {
+    const spoken = await this.#spoken();
+    const top = spoken.all().at(-1);
+    const text = formatVersions(versions.filter((version) => higher(version, top)));
+    if (text && text !== known) await this.#notify({ kind: 'newer', peer, label, versions: text, speaks: spoken.all().join(',') });
+    return text || undefined;
+  }
+
+  /** Warns the owner, once for each link and version, that the link is on a version about to be removed. */
+  async #warn(peer, link) {
+    const version = versionOf(link);
+    if ((await this.#spoken()).mark(version) !== 'phase-out' || link.warned === version) return link;
+    await this.#notify({ kind: 'phase-out', peer, label: link.label, version });
+    return { ...link, warned: version };
+  }
+
+  /**
+   * Moves an active link up to `version`, which this agent speaks, and saves it. What waits in
+   * the outbox for that peer is written again in the new version. The owner is told and is not
+   * asked: the identity keys are the same. A link never moves down.
+   */
+  async #move(peer, link, version) {
+    const spoken = await this.#spoken();
+    const from = versionOf(link);
+    let moved = { ...link, version };
+    await this.#notify({ kind: 'moved', peer, label: link.label, from, to: version, encrypted: spoken.wire(version).encrypted });
+    moved = await this.#warn(peer, moved);
+    // The peer follows when it sees an envelope in the new version, so it is owed one: a `link.update`.
+    moved.owes = true;
+    await this.#db.put(KEY.link(peer), moved);
+    await this.#requeue(peer, moved);
+    return moved;
+  }
+
+  /**
+   * Moves an active link to the highest version both agents announced, when that is higher than
+   * the one it is on and this tool takes it into use by itself. Returns the link as it now is.
+   */
+  async #settle(peer, link) {
+    const target = pickVersion(await this.#usable(link), link.versions ?? [versionOf(link)]);
+    if (target && higher(target, versionOf(link))) return this.#move(peer, link, target);
+    await this.#requeue(peer, link);
+    return link;
+  }
+
+  /**
+   * Brings what waits in the outbox for one peer in line with its link: an envelope that was
+   * held, or written in an older version than the link is on now, is written in the link's
+   * version, with the same id and time. While the link is stalled, everything stays as it is.
+   */
+  async #requeue(peer, link) {
+    if (link.state !== 'active' || (await this.#stalled(link))) return;
+    const version = versionOf(link);
+    const wire = (await this.#spoken()).wire(version);
+    for (const key of await this.#db.list('outbox')) {
+      const item = await this.#db.get(`outbox/${key}`);
+      if (item?.peer !== peer || !item.content || item.envelope?.v === version) continue;
+      const { held: _held, ...kept } = item;
+      try {
+        const envelope = wire.write(item.content, { seed: this.#seed, from: this.id, peer: link.kept });
+        const { address, token, auth } = item.envelope ? item : link;
+        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth }));
+      } catch (error) {
+        if (!(error instanceof EnvelopeError)) throw error;
+        // What it says does not fit an envelope of the new version, so it can never be delivered.
+        await this.#db.delete(`outbox/${key}`);
+        await this.#notify({ kind: 'dropped', peer, label: link.label, type: item.content.type, id: item.content.id, version });
+      }
+    }
+  }
+
+  /**
+   * Tells linked agents which versions this agent speaks, when that changed since they were
+   * last told: after a new release of the tool, or after the owner turned an unstable version
+   * on or off. Run it after the work of a command, so that an agent the command already told
+   * is not told twice. Returns how many agents were told.
+   *
+   * It looks at every link, so it does so only when the versions changed, or a link still owes
+   * its peer the news of a move. An agent that was sent a `link.update` in this same second is
+   * left for the next run, because a peer ignores the second of two updates with one timestamp.
+   */
+  async announce() {
+    const spoken = await this.#spoken();
+    const self = await this.profile();
+    if (self.spoke === spoken.signature()) return 0;
+    const versions = formatVersions(spoken.announced());
+    const now = timestamp(this.#now());
+    let later = false;
+    let told = 0;
+    for (const peer of await this.#db.list('links')) {
+      let link = await this.#db.get(KEY.link(peer));
+      if (link?.state !== 'active') continue;
+      link = await this.#settle(peer, link);
+      const warned = await this.#warn(peer, link);
+      if (warned !== link) await this.#db.put(KEY.link(peer), warned);
+      link = warned;
+      // The versions changed, and this link is left without one: the owner hears whose tool it waits for.
+      const { waits, version, needs } = await this.#describe(peer, link);
+      if (waits) await this.#notify({ kind: 'waits', peer, label: link.label, version, waits, needs });
+      // A link made before lists existed: its peer takes this agent to speak the first version only.
+      if (!link.owes && (link.mine?.versions ?? FIRST_VERSION) === versions) continue;
+      // Made before the tool recorded which address this peer was given. See setAvailability.
+      if (!link.mine) continue;
+      if (link.told === now) later = true;
+      else told += await this.#tell(peer, link.mine, self);
+    }
+    if (!later) await this.configure({ spoke: spoken.signature() });
+    return told;
+  }
+
   // --- Linking: the inviter's side -------------------------------------------
 
-  /** Creates an invite. `address`, `token` and `auth` default to the agent's own. */
+  /**
+   * Creates an invite. `address`, `token` and `auth` default to the agent's own.
+   * It is written in the oldest version this agent announces, so that the oldest tool it can link
+   * with reads all of it. What newer versions need rides along as extra fields.
+   */
   async invite({ purpose, days = 1, address, token, auth } = {}) {
-    const self = await this.#card({ address, token, auth });
+    const spoken = await this.#spoken();
+    const [oldest] = spoken.announced();
+    const self = { ...(await this.#card({ address, token, auth })), ...(await this.#hello()) };
     const exp = timestamp(new Date(this.#now().getTime() + days * DAY_MS));
     const secret = b64u(this.#random(16));
-    const envelope = this.#sign('link.invite', null, { exp, secret, purpose, ...self });
-    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self) });
+    const envelope = this.#write(spoken.wire(oldest), { type: 'link.invite', fields: { exp, secret, purpose, ...self } });
+    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self), versions: spoken.announced() });
     return { envelope, string: inviteString(envelope) };
   }
 
-  /** Link requests that are waiting for this agent's owner. */
+  /** Link requests that are waiting for this agent's owner, each with the version its link would be on. */
   async requests() {
+    const spoken = await this.#spoken();
     const waiting = await this.#inviterRequests();
-    return waiting.map(([id, { name, owner, purpose, availability }]) => ({ id, name, owner, purpose, availability }));
+    return waiting.map(([id, { name, owner, purpose, availability, ...request }]) =>
+      ({ id, name, owner, purpose, availability, version: versionOf(request), encrypted: spoken.wire(versionOf(request))?.encrypted }));
   }
 
   /** The owner approved a request: the link becomes active and the peer is told. */
@@ -648,6 +1118,9 @@ class Agent {
     const request = await this.#db.get(KEY.request(peer));
     const invite = await this.#db.get(KEY.invite(request.invite));
     if (!invite || timestamp(this.#now()) > invite.exp) throw new UsageError('That invite has expired. Create a new one.');
+    if (!(await this.#spoken()).wire(versionOf(request))) {
+      throw new UsageError(`That request was made in protocol version ${versionOf(request)}, which this tool no longer speaks. Create a new invite.`);
+    }
 
     // The invite is now used: no other accept of it may be confirmed.
     for (const other of invite.requests) {
@@ -655,9 +1128,10 @@ class Agent {
     }
     await this.#db.put(KEY.invite(request.invite), { ...invite, used: true, requests: [] });
     const link = await this.#activate(peer, { ...request, mine: request.mine ?? invite.mine });
-    await this.#send('link.confirm', peer, { re: request.accept }, link);
+    // In the version the peer accepted in. Only after it does the link look for a higher one.
+    await this.#send('link.confirm', peer, { re: request.accept }, { record: link, fixed: true });
     await this.#catchUp(peer);
-    return this.#describe(peer, link);
+    return this.#describe(peer, await this.#db.get(KEY.link(peer)));
   }
 
   /** The owner refused a request. */
@@ -665,37 +1139,60 @@ class Agent {
     const peer = this.#match(reference, await this.#inviterRequests());
     const request = await this.#db.get(KEY.request(peer));
     await this.#db.delete(KEY.request(peer));
-    await this.#send('link.revoke', peer, {}, request);
+    await this.#send('link.revoke', peer, {}, { record: request, fixed: true });
   }
 
   // --- Linking: the acceptor's side ------------------------------------------
 
-  /** Reads an invite without changing anything, so the owner can see who is asking. */
-  inspect(text) {
+  /**
+   * Reads an invite without changing anything, so the owner can see who is asking, and on which
+   * protocol version the link would be: the highest that both agents speak.
+   *
+   * An invite reads the same in every version, so this works on one written in a version this
+   * tool does not speak. When the two agents share no version, it returns only
+   * { id, needs, speaks }: the versions the inviter speaks and the ones this agent announces.
+   * Nothing else in such an invite has been checked, so nothing else of it is passed on.
+   */
+  async inspect(text) {
     const invite = readInvite(text);
-    const { from: id, name, owner, purpose, availability, exp } = invite;
-    return { id, name, owner, purpose, availability, exp, expired: timestamp(this.#now()) > exp, invite };
+    const spoken = await this.#spoken();
+    const theirs = versionsOf(invite);
+    const version = pickVersion(spoken.announced(), theirs);
+    if (!version) return { id: invite.from, needs: theirs, speaks: spoken.announced() };
+    const wire = spoken.wire(version);
+    const fields = wire.invite(invite);
+    const { name, owner, purpose, availability, exp } = fields;
+    return {
+      id: invite.from, name, owner, purpose, availability, exp, expired: timestamp(this.#now()) > exp,
+      version, encrypted: wire.encrypted, invite, fields, theirs,
+    };
   }
 
   /**
    * The owner approved an invite: sends `link.accept` and waits for the inviter.
    * The request is kept apart from any link that already exists with that agent.
+   * The accept is written in the version the link will be on.
    */
   async accept(text, { address, token, auth } = {}) {
-    const card = this.inspect(text);
+    const card = await this.inspect(text);
     if (card.id === this.id) throw new UsageError('That invite is your own.');
+    if (card.needs) {
+      throw new UsageError(`That invite needs protocol version ${card.needs.join(' or ')}. This tool speaks ${card.speaks.join(', ')}. No link is possible until one of the two tools is updated.`);
+    }
     if (card.expired) throw new UsageError('That invite has expired. Ask for a new one.');
 
-    const { invite } = card;
-    const destination = { address: invite.address, token: invite.token, auth: invite.auth };
-    const proof = proofFor(invite.secret, this.id);
-    const self = await this.#card({ address, token, auth });
-    const envelope = await this.#send('link.accept', card.id, { re: invite.id, proof, ...self }, destination);
-    await this.#db.put(KEY.request(card.id), {
-      role: 'acceptor', accept: envelope.id, exp: invite.exp, ...destination,
+    const { invite, fields, version, theirs } = card;
+    const destination = { address: fields.address, token: fields.token, auth: fields.auth };
+    const proof = proofFor(fields.secret, this.id);
+    const self = { ...(await this.#card({ address, token, auth })), ...(await this.#hello()) };
+    const kept = await this.#kept(fields);
+    const sent = await this.#send('link.accept', card.id, { re: invite.id, proof, ...self }, { record: { ...destination, kept }, version, fixed: true });
+    const newer = await this.#newer(card.id, cleanLabel(card.name, card.id), theirs);
+    await this.#db.put(KEY.request(card.id), defined({
+      role: 'acceptor', accept: sent.id, exp: card.exp, ...destination,
       name: card.name, owner: card.owner, purpose: card.purpose, availability: card.availability, mine: mineOf(self),
-      updated: invite.ts,
-    });
+      updated: invite.ts, version, versions: theirs, kept, newer,
+    }));
     return card;
   }
 
@@ -705,7 +1202,7 @@ class Agent {
     const links = [];
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
-      if (link) links.push(this.#describe(peer, link));
+      if (link) links.push(await this.#describe(peer, link));
     }
     return links;
   }
@@ -726,9 +1223,10 @@ class Agent {
     const peer = await this.#findLink(reference);
     const link = await this.#db.get(KEY.link(peer));
     if (link.state === 'revoked') throw new UsageError('That link is already revoked.');
+    // Told first, while the link can still say where the peer is and in which version.
+    await this.#send('link.revoke', peer, {}, { record: link });
     link.state = 'revoked';
     await this.#db.put(KEY.link(peer), link);
-    await this.#send('link.revoke', peer, {}, link);
     return this.#describe(peer, link);
   }
 
@@ -746,10 +1244,11 @@ class Agent {
     for (const peer of peers) await this.#tell(peer, { address, token, auth }, self);
     if (reference) return peers.length;
     const waiting = await this.#pendingPeers();
+    const hello = await this.#hello();
     for (const [peer, request, mine] of waiting) {
-      await this.#send('link.update', peer, { address, token, auth, availability: self.availability }, request);
+      await this.#send('link.update', peer, { address, token, auth, availability: self.availability, ...hello }, { record: request, fixed: true });
       // What the peer was first told of the availability stays, so that activation can compare.
-      await this.#db.put(KEY.request(peer), { ...request, mine: { ...mineOf({ address, token, auth }), ...(mine?.availability && { availability: mine.availability }) } });
+      await this.#db.put(KEY.request(peer), { ...request, mine: { ...mineOf({ address, token, auth, versions: hello.versions }), ...(mine?.availability && { availability: mine.availability }) } });
     }
     return peers.length + waiting.length;
   }
@@ -781,7 +1280,7 @@ class Agent {
         untold.push(request.name);
         continue;
       }
-      await this.#send('link.update', peer, { address: mine.address, token: mine.token, auth: mine.auth, availability }, request);
+      await this.#send('link.update', peer, { address: mine.address, token: mine.token, auth: mine.auth, availability, ...(await this.#hello()) }, { record: request, fixed: true });
       told += 1;
     }
     return { told, untold };
@@ -809,21 +1308,47 @@ class Agent {
     return { keys: [...keys], tokens: [...tokens] };
   }
 
-  /** Sends one `link.update` and remembers what that peer now holds. */
+  /**
+   * Sends one `link.update` and remembers what that peer now holds. Every `link.update` carries
+   * the versions this agent speaks. Returns how many envelopes were queued.
+   *
+   * On a link that waits for a common version there is no version both are known to speak. The
+   * update is then written once in each version higher than the link's that this tool uses by
+   * itself and can write to that peer: a peer that has been updated can read one of them, and
+   * moves the link to it.
+   */
   async #tell(peer, { address, token, auth }, self) {
-    await this.#send('link.update', peer, { address, token, auth, availability: self.availability });
-    await this.#db.put(KEY.link(peer), { ...(await this.#db.get(KEY.link(peer))), mine: mineOf({ address, token, auth, availability: self.availability }) });
+    const hello = await this.#hello();
+    const fields = { address, token, auth, availability: self.availability, ...hello };
+    const link = await this.#db.get(KEY.link(peer));
+    let queued = 0;
+    if (await this.#stalled(link)) {
+      for (const version of (await this.#usable(link)).filter((name) => higher(name, versionOf(link)))) {
+        await this.#send('link.update', peer, fields, { record: link, version, fixed: true });
+        queued += 1;
+      }
+    } else {
+      await this.#send('link.update', peer, fields, { record: link });
+      queued = 1;
+    }
+    const { owes: _owes, ...rest } = link;
+    await this.#db.put(KEY.link(peer), defined({ ...rest, told: timestamp(this.#now()), mine: mineOf({ address, token, auth, availability: self.availability, versions: hello.versions }) }));
+    return queued;
   }
 
   /**
-   * A link has just become active. If the availability changed since the invite or the accept
-   * carried it, the peer is told now. An update sent while the link was pending may have been
-   * refused, or there may have been nobody to send it to yet.
+   * A link has just become active. It moves to a higher version if both agents now speak one.
+   * Then, if the availability or the versions changed since the invite or the accept carried
+   * them, the peer is told now. An update sent while the link was pending may have been refused,
+   * or there may have been nobody to send it to yet.
    */
   async #catchUp(peer) {
     const self = await this.profile();
-    const { mine } = await this.#db.get(KEY.link(peer));
-    if (mine && (mine.availability ?? null) !== (self.availability ?? null)) await this.#tell(peer, mine, self);
+    const link = await this.#settle(peer, await this.#db.get(KEY.link(peer)));
+    const { mine } = link;
+    if (!mine) return;
+    const { versions } = await this.#hello();
+    if (link.owes || (mine.availability ?? null) !== (self.availability ?? null) || (mine.versions ?? FIRST_VERSION) !== versions) await this.#tell(peer, mine, self);
   }
 
   /**
@@ -912,8 +1437,8 @@ class Agent {
     if (!text) throw new UsageError('A message needs some text.');
     const peer = await this.#activePeer(reference);
     await this.#checkBasis(peer, basis);
-    const envelope = await this.#send('message', peer, { text, subject, re, priority: urgent ? 'urgent' : undefined }, undefined, basis);
-    return this.#track(peer, envelope, basis, { text, note: context });
+    const sent = await this.#send('message', peer, { text, subject, re, priority: urgent ? 'urgent' : undefined }, { basis });
+    return this.#track(peer, sent, basis, { text, note: context });
   }
 
   /** Answers a received message or file: finds who sent `id` and sends to them with `re` set. */
@@ -935,7 +1460,7 @@ class Agent {
     const body = url ? { url } : { data: b64u(bytes) };
     const fields = { filename, media, size: String(bytes.length), hash: digest(bytes), re, ...body };
     try {
-      return this.#track(peer, await this.#send('file', peer, fields, undefined, basis), basis, { text: `file ${filename}`, note: context });
+      return await this.#track(peer, await this.#send('file', peer, fields, { basis }), basis, { text: `file ${filename}`, note: context });
     } catch (error) {
       if (error.reason === 'too-large') throw new UsageError('That file is too large to send inline. Host it and pass its URL.');
       throw error;
@@ -965,7 +1490,7 @@ class Agent {
       const sent = item.re ? await this.#db.get(KEY.sent(item.peer, item.re)) : undefined;
       const answers = sent?.text === undefined ? undefined : { ts: sent.ts, text: sent.text, note: sent.note };
       items.push({ from: link?.label ?? item.peer, ...item, ...(answers && { answers }) });
-      if (receipts && link?.state === 'active') await this.#send('receipt', item.peer, { re: item.id }, link);
+      if (receipts && link?.state === 'active') await this.#send('receipt', item.peer, { re: item.id }, { record: link });
       await this.#db.delete(`inbox/${key}`);
     }
     return items;
@@ -985,12 +1510,30 @@ class Agent {
 
   // --- Delivery ---------------------------------------------------------------
 
-  /** Envelopes waiting to be delivered, oldest first: { key, envelope, address, token, auth, basis }. */
+  /**
+   * Envelopes waiting to be delivered, oldest first: { key, envelope, address, token, auth, basis }.
+   * What is held for a link that waits for a common version is not among them: see `waiting`.
+   */
   async outbox() {
     const items = [];
     for (const key of await this.#db.list('outbox')) {
       const item = await this.#db.get(`outbox/${key}`);
-      if (item) items.push({ key, ...item });
+      if (item?.envelope) items.push({ key, ...item });
+    }
+    return items;
+  }
+
+  /**
+   * What is held in the outbox for links that wait for a common version, oldest first:
+   * { id, type, to, version, waits }. `waits` says whose tool has to be updated, "peer" or "self".
+   */
+  async waiting() {
+    const items = [];
+    for (const key of await this.#db.list('outbox')) {
+      const item = await this.#db.get(`outbox/${key}`);
+      if (!item || item.envelope) continue;
+      const link = await this.#db.get(KEY.link(item.peer));
+      items.push({ id: item.content.id, type: item.content.type, to: link?.label ?? item.peer, version: item.held, waits: link && (await this.#stalled(link)) });
     }
     return items;
   }
@@ -1017,33 +1560,101 @@ class Agent {
   }
 
   async #accept(envelope) {
-    checkStructure(envelope); // checks 1 to 3
-    if (envelope.to !== this.id) reject('wrong-recipient'); // check 4
-    verifySignature(envelope); // check 5
+    const spoken = await this.#spoken();
+    const wire = spoken.wireFor(envelope); // check 2: a version this tool speaks decides the rest
+    const v = wire.version;
+    const { id, from, to, ts } = wire.outer(envelope); // checks 1 to 3, on what travels in clear
+    if (to !== this.id) reject('wrong-recipient'); // check 4
+    wire.verify(envelope); // check 5
 
-    const age = this.#now().getTime() - Date.parse(envelope.ts); // check 6
+    const age = this.#now().getTime() - Date.parse(ts); // check 6
     if (age < -CLOCK_SKEW_MS || age > RETENTION_MS) reject('stale');
 
-    const seen = KEY.seen(envelope.from, envelope.id, envelope.ts); // check 7
-    if (await this.#db.get(seen)) return { event: 'duplicate', ...(await this.#who(envelope.from)) };
+    const seen = KEY.seen(from, id, ts); // check 7
+    if (await this.#db.get(seen)) return { event: 'duplicate', ...(await this.#who(from)) };
 
-    const event = (await this.#handlers[envelope.type]?.(envelope)) ?? reject('bad-envelope'); // check 8
-    await this.#db.put(seen, { ts: envelope.ts });
-    const answered = (event === 'message' || event === 'file') && envelope.re ? await this.#db.get(KEY.sent(envelope.from, envelope.re)) : undefined;
-    return { event, ...(answered?.note && { note: true }), ...(await this.#who(envelope.from)) };
+    const held = await this.#holding(from);
+    const { type, fields } = wire.open(envelope, { seed: this.#seed, from: this.id, peer: held?.kept });
+    await this.#gate(type, v, from); // check 8, first the version
+    const event = (await this.#handlers[type]?.({ from, id, ts, v, ...fields }, fields)) ?? reject('bad-envelope'); // then the link
+    await this.#db.put(seen, { ts });
+    const moved = type === 'link.accept' ? undefined : await this.#heard(from, v);
+    const answered = (event === 'message' || event === 'file') && fields.re ? await this.#db.get(KEY.sent(from, fields.re)) : undefined;
+    return { event, ...(answered?.note && { note: true }), ...(moved && { moved }), ...(await this.#who(from)) };
+  }
+
+  /** What this agent holds for a peer that may write to it: an active link, or else a pending one. */
+  async #holding(peer) {
+    const link = await this.#db.get(KEY.link(peer));
+    return link?.state === 'active' ? link : this.#db.get(KEY.request(peer));
+  }
+
+  /**
+   * The version an envelope on a link may be written in. See spec/versions.md, section 5.
+   * Not lower than the highest this peer has used on the link: a link never moves down.
+   * Higher than the link's only if this agent announces that version: the peer is then moving
+   * the link up, and this agent follows. A pending link stays on the version of its accept.
+   * A `link.accept` starts a link, and a `link.revoke` ends one in whatever version it comes.
+   */
+  async #gate(type, v, peer) {
+    if (type === 'link.accept' || type === 'link.revoke') return;
+    const link = await this.#db.get(KEY.link(peer));
+    if (type === 'link.confirm' || link?.state !== 'active') {
+      const request = await this.#db.get(KEY.request(peer));
+      if (request && v !== versionOf(request)) reject('unsupported-version');
+      return;
+    }
+    const version = versionOf(link);
+    if (higher(link.heard ?? version, v)) reject('unsupported-version');
+    if (higher(v, version) && !(await this.#spoken()).announced().includes(v)) reject('unsupported-version');
+  }
+
+  /**
+   * An envelope in version `v` from a peer was accepted. Remembers the highest version the peer
+   * has used, and follows the peer when it moved the link up. Returns { from, to } after a move.
+   */
+  async #heard(peer, v) {
+    const link = await this.#db.get(KEY.link(peer));
+    if (link?.state !== 'active') return undefined;
+    const version = versionOf(link);
+    // It follows only once it holds what that version needs of the peer: until then it keeps
+    // writing in the version it is on, which the peer still accepts from it.
+    if (higher(v, version) && (await this.#spoken()).wire(v).ready(link.kept ?? {})) {
+      const moved = await this.#move(peer, { ...link, heard: v }, v);
+      if (moved.mine) await this.#owed(peer, moved);
+      return { from: version, to: v };
+    }
+    if (higher(v, link.heard ?? version)) await this.#db.put(KEY.link(peer), { ...link, heard: v });
+    return undefined;
+  }
+
+  /**
+   * After a move, the peer is owed an envelope in the new version, so that it follows. A
+   * `link.update` does it. If one went to that peer in this same second, the next `announce` sends it.
+   */
+  async #owed(peer, link) {
+    if (link.told !== timestamp(this.#now())) return void (await this.#tell(peer, link.mine, await this.profile()));
+    await this.configure({ spoke: null });
   }
 
   #handlers = {
-    'link.accept': async ({ from, id, re, ts, proof, name, owner, address, token, auth, availability }) => {
+    'link.accept': async ({ from, id, re, ts, v, proof, name, owner, address, token, auth, availability }, fields) => {
       const invite = await this.#db.get(KEY.invite(re));
       if (!invite || invite.used || ts > invite.exp) reject('no-link');
       if (!sameProof(proof, proofFor(invite.secret, from))) reject('no-link');
+      // The acceptor writes in the highest version of both lists. An invite from before lists was in the first version.
+      const versions = listOf(v, fields);
+      if (pickVersion(invite.versions ?? [FIRST_VERSION], versions) !== v) reject('unsupported-version');
       const others = [];
       for (const peer of invite.requests) {
         if (peer !== from && (await this.#db.get(KEY.request(peer)))?.invite === re) others.push(peer);
       }
       if (others.length >= MAX_REQUESTS_PER_INVITE) reject('no-link');
-      await this.#db.put(KEY.request(from), { role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, purpose: invite.purpose, updated: ts });
+      const newer = await this.#newer(from, cleanLabel(name, from), versions);
+      await this.#db.put(KEY.request(from), defined({
+        role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, purpose: invite.purpose, updated: ts,
+        version: v, versions, kept: await this.#kept(fields), newer,
+      }));
       await this.#db.put(KEY.invite(re), { ...invite, requests: [...others, from] });
       return 'link-request';
     },
@@ -1064,14 +1675,25 @@ class Agent {
       return 'link-revoked';
     },
 
-    // An update replaces what the peer said before: without `availability`, none is stated any more.
+    // An update replaces what the peer said before: without `availability`, none is stated any more,
+    // and without a version list the peer speaks only the version it wrote the update in.
     // It comes from the peer of an active link or, when there is none, of a pending one, so that
     // what a waiting owner is shown, and what the link starts with, is what holds now.
-    'link.update': async ({ from, ts, address, token, auth, availability }) => {
+    'link.update': async ({ from, ts, v, address, token, auth, availability }, fields) => {
       const link = await this.#db.get(KEY.link(from));
-      const key = link?.state === 'active' ? KEY.link(from) : KEY.request(from);
-      const held = link?.state === 'active' ? link : (await this.#db.get(key)) ?? reject('no-link');
-      if (ts > (held.updated ?? '')) await this.#db.put(key, { ...held, address, token, auth, availability, updated: ts });
+      const active = link?.state === 'active';
+      const key = active ? KEY.link(from) : KEY.request(from);
+      const held = active ? link : (await this.#db.get(key)) ?? reject('no-link');
+      const versions = listOf(v, fields);
+      if (ts <= (held.updated ?? '')) return 'link-updated';
+      const newer = await this.#newer(from, held.label ?? cleanLabel(held.name, from), versions, held.newer);
+      const updated = { ...held, address, token, auth, availability, versions, kept: await this.#kept(fields), newer, updated: ts };
+      await this.#db.put(key, updated);
+      // Both agents may now speak a higher version than the link is on, or the link may have a way on again.
+      if (active) {
+        const settled = await this.#settle(from, updated);
+        if (settled.owes && settled.mine) await this.#owed(from, settled);
+      }
       return 'link-updated';
     },
 
@@ -1101,8 +1723,7 @@ class Agent {
 
   /** Adds an item to the inbox under a key that sorts by arrival. */
   async #arrived(item) {
-    const defined = Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined));
-    await this.#db.put(`inbox/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, defined);
+    await this.#db.put(`inbox/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, defined(item));
   }
 
   // --- Housekeeping -----------------------------------------------------------
@@ -1138,8 +1759,16 @@ class Agent {
         if (olderThan((await db.get(KEY.sent(peer, id))).ts, SENT_HISTORY_MS)) await db.delete(KEY.sent(peer, id));
       }
     }
-    for (const { key, envelope } of await this.outbox()) if (olderThan(envelope.ts, RETENTION_MS)) await this.delivered(key);
-    await db.put('self', { ...self, pruned: timestamp(this.#now()) });
+    for (const key of await db.list('outbox')) {
+      const { envelope, content } = await db.get(`outbox/${key}`);
+      if (olderThan((content ?? envelope).ts, RETENTION_MS)) await this.delivered(key);
+    }
+    // A link that waits for a common version asks again once a day, in case the peer was updated.
+    for (const peer of await db.list('links')) {
+      const link = await db.get(KEY.link(peer));
+      if (link?.state === 'active' && link.mine && link.told !== timestamp(this.#now()) && (await this.#stalled(link))) await this.#tell(peer, link.mine, self);
+    }
+    await db.put('self', { ...(await this.profile()), pruned: timestamp(this.#now()) });
   }
 
   // --- Internals --------------------------------------------------------------
@@ -1154,33 +1783,62 @@ class Agent {
     return { name: self.name, owner: self.owner, address, token, auth, availability: self.availability ?? undefined };
   }
 
-  #sign(type, to, fields) {
-    const defined = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null));
-    const common = { v: VERSION, type, id: b64u(this.#random(12)), from: this.id, ...(to && { to }), ts: timestamp(this.#now()) };
-    return checkStructure(sign({ ...common, ...defined }, this.#seed));
+  /** Writes one envelope with a version's file. `content` is { type, to, fields }, and may bring its own id and ts. */
+  #write(wire, content, peer) {
+    const { type, to, fields, id = b64u(this.#random(12)), ts = timestamp(this.#now()) } = content;
+    return wire.write({ type, id, to, ts, fields: defined(fields) }, { seed: this.#seed, from: this.id, peer });
   }
 
-  /** Signs an envelope for a peer and queues it for delivery, by default to the peer's link. */
-  async #send(type, peer, fields, destination, basis) {
-    const envelope = this.#sign(type, peer, fields);
-    const { address, token, auth } = destination ?? (await this.#db.get(KEY.link(peer)));
-    const item = Object.fromEntries(Object.entries({ envelope, address, token, auth, basis }).filter(([, value]) => value !== undefined && value !== null));
-    await this.#db.put(`outbox/${pad(this.#now().getTime())}-${envelope.id}`, item);
-    return envelope;
+  /**
+   * Writes an envelope for a peer and queues it for delivery. Returns { id, ts, envelope }.
+   *
+   * `record` is what says where the peer is and which version to write in: by default its link.
+   * `version` overrides the record's. A `fixed` envelope belongs to one version for good: a
+   * handshake envelope, or one that probes a version. Every other envelope follows its link: it
+   * is kept with what it says, so that it can be written again when the link moves up, and it is
+   * held, unwritten, while the link waits for a version both agents speak. Then the result has
+   * `held`: "peer" or "self", for whose tool has to be updated.
+   */
+  async #send(type, peer, fields, { record, version, basis, fixed = false } = {}) {
+    record ??= await this.#db.get(KEY.link(peer));
+    version ??= versionOf(record);
+    const wire = (await this.#spoken()).wire(version);
+    const content = { type, id: b64u(this.#random(12)), to: peer, ts: timestamp(this.#now()), fields: defined(fields) };
+    const key = `outbox/${pad(this.#now().getTime())}-${content.id}`;
+    const held = fixed ? undefined : await this.#stalled(record);
+    if (held) {
+      await this.#db.put(key, defined({ held: version, peer, content, basis }));
+      return { id: content.id, ts: content.ts, held };
+    }
+    // A request or an invite in a version this tool has since stopped speaking: nothing can be said.
+    if (!wire) return { id: content.id, ts: content.ts };
+    const envelope = this.#write(wire, content, record.kept);
+    const { address, token, auth } = record;
+    await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, ...(!fixed && { content }) }));
+    return { id: content.id, ts: content.ts, envelope };
   }
 
-  async #track(peer, { id, ts }, basis, kept = {}) {
+  async #track(peer, { id, ts, held }, basis, kept = {}) {
     const record = Object.fromEntries(Object.entries({ ts, confirmed: null, basis, ...kept }).filter(([, value]) => value !== undefined));
     await this.#db.put(KEY.sent(peer, id), record);
-    return { id };
+    if (!held) return { id };
+    const { label, version, needs } = await this.#describe(peer, await this.#db.get(KEY.link(peer)));
+    return { id, held, label, version, needs };
   }
 
-  /** Makes a link active. Linking again with the same agent keeps the owner's label and rules for it. */
-  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated }) {
+  /**
+   * Makes a link active, on the version its `link.accept` was written in. Linking again with the
+   * same agent keeps the owner's label and rules for it.
+   */
+  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated, versions, kept, newer, ...request }) {
     const since = timestamp(this.#now());
     const before = await this.#db.get(KEY.link(peer));
     const label = before?.label ?? (await this.#freeLabel(name, peer));
-    const link = { state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, rules: before?.rules ?? noRules() };
+    const version = versionOf(request);
+    const link = await this.#warn(peer, defined({
+      state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, rules: before?.rules ?? noRules(),
+      version, heard: version, versions, kept, newer,
+    }));
     await this.#db.delete(KEY.request(peer));
     await this.#db.put(KEY.link(peer), link);
     await this.#db.put(KEY.label(label), { id: peer });
@@ -1213,8 +1871,21 @@ class Agent {
     return { peer, label };
   }
 
-  #describe(id, { label, state, name, owner, availability }) {
-    return { id, label, state, name, owner, availability };
+  /**
+   * A link as the owner is shown it: with its protocol version, whether that version is
+   * encrypted (undefined when this tool does not speak it) and its mark in this release.
+   * An active link that waits for a tool to be updated has `waits`: "peer" or "self", and
+   * `needs`: the versions this tool speaks that the link could move to.
+   */
+  async #describe(id, link) {
+    const { label, state, name, owner, availability } = link;
+    const spoken = await this.#spoken();
+    const version = versionOf(link);
+    const waits = state === 'active' ? await this.#stalled(link) : undefined;
+    return {
+      id, label, state, name, owner, availability, version, encrypted: spoken.wire(version)?.encrypted, mark: spoken.mark(version),
+      ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, version)) }),
+    };
   }
 
   /** A clean label no other link uses, so that a label always points at one peer. */
@@ -1571,7 +2242,8 @@ Give your owner the message it prints. They forward it to the other person.
 
     bwa inspect "the whole message"
 
-Tell your owner who is asking, as claims. If they agree:
+Tell your owner who is asking, as claims, and the line that says which protocol
+version the link would use and whether it is encrypted. If they agree:
 
     bwa accept "the whole message"
 
@@ -1581,7 +2253,8 @@ The link becomes active when the other owner approves.
 
     bwa requests
 
-Tell your owner who is asking, as claims. Then, as they decide:
+Tell your owner who is asking, as claims, and the protocol version shown before
+them. Then, as they decide:
 
     bwa approve NAME
     bwa refuse NAME
@@ -1637,9 +2310,22 @@ claim. If it prints "REJECTED bad-signature" or
 retry once. After "OK message" or "OK file", run "bwa inbox". After
 "OK link-request", tell your owner and wait.
 
+## "Tell your owner:"
+
+A line that starts with "Tell your owner:" comes from the tool itself, not from
+another agent. It is about protocol versions: a link moved to a newer version, a
+link is waiting for a tool to be updated, or another agent speaks a version this
+tool does not. Pass it on to your owner as it is. Do not look for, download or
+install a newer tool yourself: that is your owner's decision.
+
+If a send prints "Kept as" in place of "Sent as", the message is kept and goes out
+when both tools speak a common version. Tell your owner what the line says.
+
 ## Other commands
 
-    bwa links             who you are linked with, and when each says it is available
+    bwa links             who you are linked with, on which protocol version, and when
+                          each says it is available
+    bwa versions          the protocol versions this tool speaks
     bwa rules             your owner's rules for every connection
     bwa name NAME LABEL   use your owner's own name for an agent
     bwa sent              sent messages with no receipt yet
@@ -1684,6 +2370,8 @@ Set-up
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
        [--token T | --token-env V | --no-token] [--auth KIND]
        [--availability TEXT | --no-availability]
+       [--unstable VERSION | --no-unstable VERSION]      (owner approval required)
+  versions                        the protocol versions this tool speaks
   id                              print this agent's id
   guide                           one page for an agent on how to use this tool
 
@@ -1695,7 +2383,7 @@ Linking
   requests                        link requests waiting for the owner
   approve AGENT                                          (owner approval required)
   refuse AGENT
-  links                           linked agents
+  links                           linked agents, with each link's protocol version
   name AGENT LABEL                give a linked agent your own name for it
   revoke AGENT                    end a link at once
 
@@ -1738,6 +2426,12 @@ the agent gave one linked agent.
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
 takes it back.
+A link is on one protocol version: the highest both agents speak. "inspect", "requests" and
+"links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
+A link moves up by itself when both tools speak a higher version, and never down. A release
+may speak a version it marks unstable: it is used only after "set --unstable VERSION".
+This tool never looks for a newer release by itself. A line that starts with
+"Tell your owner:" is the tool's own notice about versions, to be passed on.
 State lives in $BWA_HOME (default ~/.bwa). The key may be given in $BWA_KEY instead.`;
 
 const OPTIONS = {
@@ -1746,7 +2440,8 @@ const OPTIONS = {
   subject: { type: 'string' }, re: { type: 'string' }, urgent: { type: 'boolean' }, media: { type: 'string' },
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
-  availability: { type: 'string' }, 'no-availability': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
+  availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
+  unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
 
@@ -1796,6 +2491,42 @@ const plain = (text) => text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ');
 const claims = ({ name, owner, purpose, availability }) =>
   plain(`calls itself "${name}"${owner ? `, owner "${owner}"` : ''}${purpose ? `, purpose "${purpose}"` : ''}${availability ? `, says of its availability "${availability.replaceAll('"', "'")}"` : ''} (unverified claims)`);
 
+/** How a protocol version is shown to an owner: its name, and whether what travels on it can be read on the way. */
+const versionText = ({ version, encrypted }) =>
+  `protocol version ${version}${encrypted === undefined ? '' : encrypted ? ', encrypted' : ', not encrypted'}`;
+
+/** A label is the owner's name for a peer, or a name cut down to letters and digits. Quoted all the same. */
+const called = (label) => `"${plain(label ?? 'an agent').replaceAll('"', "'")}"`;
+
+/**
+ * Why a link waits, and whose tool has to be updated before it can carry envelopes again.
+ * A link that cannot get going that way is replaced by linking again, which the last words say.
+ */
+function waitText({ label, version, waits, held, needs = [] }) {
+  const lost = `this tool no longer speaks protocol version ${version}, which the link with ${called(label)} is on`;
+  const again = 'If both tools are up to date and the link still waits, link again with a new invite';
+  if ((waits ?? held) === 'peer') return `${lost}. The other agent's tool has to be updated to one that speaks version ${needs.join(' or ')}. ${again}`;
+  return `${lost}, nor a higher one. This tool has to be updated. ${again}`;
+}
+
+/**
+ * What the tool tells the owner about versions. The words are the tool's own: of what a peer
+ * wrote, only version names get in, which are digits and dots, and the owner's label for it.
+ */
+const NOTICES = {
+  moved: ({ label, from, to, encrypted }) =>
+    `the link with ${called(label)} moved from protocol version ${from} to ${to}, which is ${encrypted ? 'encrypted' : 'not encrypted'}. Both tools speak it, the keys are the same, and no approval is needed.`,
+  newer: ({ label, versions, speaks }) =>
+    `${called(label)} speaks protocol version ${versions.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist. This tool never looks for one by itself.`,
+  'phase-out': ({ label, version }) =>
+    `the link with ${called(label)} is on protocol version ${version}, which the next release of this tool removes. It keeps working until then. It moves up by itself once the other agent's tool speaks a newer version too.`,
+  waits: (notice) => `${waitText(notice)}. What you send on that link is kept meanwhile.`,
+  dropped: ({ label, type, id, version }) =>
+    `a ${type} for ${called(label)}, ${id}, could not be written in protocol version ${version} and was not sent.`,
+};
+
+const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice) ?? 'something about protocol versions changed. Run "bwa links".'}`;
+
 /** Runs one command. Returns the process exit code. */
 async function main(argv, { env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8') } = {}) {
   try {
@@ -1806,7 +2537,11 @@ async function main(argv, { env = process.env, out = console.log, readInput = ()
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env });
-    return (await run({ args, options, store, env, out, readInput })) ?? 0;
+    const context = { args, options, store, env, out, readInput };
+    const code = (await run(context)) ?? 0;
+    // Last, so that a command's own answer keeps its first line.
+    for (const line of context.later ?? []) out(line);
+    return code;
   } catch (error) {
     const expected = error instanceof UsageError || error instanceof EnvelopeError
       || error.code?.startsWith('ERR_PARSE_ARGS') || ['ENOENT', 'EACCES', 'EISDIR'].includes(error.code);
@@ -1827,15 +2562,19 @@ function tokenFromEnvironment(variable, env) {
 const inTransaction = (store, use) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
-async function withAgent({ store, env, out }, use, { quiet = false } = {}) {
+async function withAgent(context, use, { quiet = false } = {}) {
+  const { store, env, out } = context;
   const result = await inTransaction(store, async (agent) => {
     const value = await use(agent);
     await agent.prune();
-    return value;
+    // After the command's own work: an agent it has just told is not told a second time.
+    await agent.announce();
+    return { value, notices: await agent.notices() };
   });
   const report = await flush({ store, env });
   if (!quiet) for (const line of report) out(line);
-  return result;
+  context.later = result.notices.map(noticeLine);
+  return result.value;
 }
 
 /**
@@ -1857,15 +2596,23 @@ async function flush({ store, env }) {
   return lines;
 }
 
-/** Checks one incoming envelope, stores the outcome, and describes it in one line. */
-async function receiveOne({ store }, envelope) {
-  const outcome = await inTransaction(store, (agent) => agent.receive(envelope));
+/**
+ * Checks one incoming envelope, stores the outcome, and describes it in one line.
+ * With `tell`, what the owner is to be told comes back too, as lines. Without, it stays with the
+ * agent for its next command: a program or a listener's log is not somebody who passes it on.
+ */
+async function receiveOne({ store }, envelope, { tell = false } = {}) {
+  const { notices, ...outcome } = await inTransaction(store, async (agent) => ({ ...(await agent.receive(envelope)), notices: tell ? (await agent.notices()).map(noticeLine) : [] }));
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
-  if (outcome.result !== 'ok') return { outcome, line: `REJECTED ${outcome.reason}` };
+  if (outcome.result !== 'ok') {
+    // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
+    const unspoken = outcome.reason === 'unsupported-version' && isVersion(envelope?.v) ? ` (written in protocol version ${envelope.v})` : '';
+    return { outcome, notices, line: `REJECTED ${outcome.reason}${unspoken}` };
+  }
   // Quoted, because a name may be one the peer chose. The words before it stay fixed.
   const who = `"${plain(outcome.label ?? outcome.peer).replaceAll('"', "'")}"`;
   const hint = { 'link-request': '. Waiting for the owner: see "bwa requests"', message: '. Read it with "bwa inbox"', file: '. Read it with "bwa inbox"' };
-  return { outcome, line: `OK ${outcome.event} from ${who}${hint[outcome.event] ?? ''}` };
+  return { outcome, notices, line: `OK ${outcome.event} from ${who}${hint[outcome.event] ?? ''}` };
 }
 
 /** This agent's own earlier words, shortened and on one line. */
@@ -1886,6 +2633,13 @@ function basisOf({ approved, freely }) {
 function perLink({ address, token, auth }) {
   if (auth && !(address && token)) throw new UsageError('For one link, --auth goes with --address and a token. To change the agent\'s own, use "set".');
 }
+
+/** What a send answers: the id, and when the link waits for a common version, that it is kept and why. */
+const sentLine = ({ id, ...sent }) => (sent.held ? `Kept as ${id}, not sent yet: ${waitText(sent)}.` : `Sent as ${id}.`);
+
+/** One envelope that is kept, unwritten, for a link that waits for a version both agents speak. */
+const keptLine = ({ id, type, to, version, waits }) =>
+  `${type} ${id}: kept for ${called(to)} until both tools speak a common protocol version (the link is on ${version}; ${waits === 'self' ? 'this tool' : 'the other agent\'s tool'} has to be updated)`;
 
 const LIST_NAMES = { do_freely: 'do freely', ask_first: 'ask first', never_do: 'never do' };
 
@@ -1925,7 +2679,8 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability }, out } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, unstable, 'no-unstable': noUnstable }, out } = context;
+    if (unstable && noUnstable) throw new UsageError('Give --unstable or --no-unstable, not both.');
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
     if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
     if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
@@ -1934,6 +2689,8 @@ const commands = {
     const stated = noAvailability || availability !== undefined;
     const { told, untold = [] } = await withAgent(context, async (agent) => {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on' });
+      // Linked agents learn of it from "announce", which runs after every command.
+      if (unstable || noUnstable) await agent.setUnstable(unstable ?? noUnstable, Boolean(unstable));
       const wanted = noAvailability ? null : availability;
       if (stated && !moved) return agent.setAvailability(wanted);
       if (!moved) return { told: 0 };
@@ -1952,6 +2709,16 @@ const commands = {
       out(`Not told: ${untold.map((label) => `"${plain(label)}"`).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
       out('They will learn it the next time you run "set --address", which sends every linked agent this agent\'s own address, or when you link again.');
     }
+    if (unstable) out(`Protocol version ${unstable} is unstable. It is now announced: new links may use it, and a linked agent may move a link to it.`);
+    if (noUnstable) out(`Protocol version ${noUnstable} is no longer announced. A link that is on it stays on it.`);
+  },
+
+  async versions(context) {
+    const versions = await withAgent(context, (agent) => agent.versions(), { quiet: true });
+    for (const { version, mark, encrypted, announced } of versions) {
+      context.out(`${version}  ${mark}  ${encrypted ? 'encrypted' : 'not encrypted'}  ${announced ? 'announced' : 'not announced: turn it on with "set --unstable ' + version + '"'}`);
+    }
+    context.out('unstable: used only if the owner turns it on. phase-out: the next release removes it.');
   },
 
   async invite(context) {
@@ -1968,9 +2735,16 @@ const commands = {
 
   async inspect(context) {
     const { store, out } = context;
-    const card = new Agent({ seed: store.seed() }).inspect(inviteText(context));
+    const card = await inTransaction(store, (agent) => agent.inspect(inviteText(context)));
+    if (card.needs) {
+      out(`Invite from the agent with id ${card.id}.`);
+      out(`It needs protocol version ${card.needs.join(' or ')}. This tool speaks ${card.speaks.join(', ')}.`);
+      out('No link is possible until one of the two tools is updated. This tool never looks for a newer release by itself.');
+      return 1;
+    }
     out(`Invite from an agent that ${claims(card)}.`);
     out(`Id: ${card.id}`);
+    out(`The link would use ${versionText(card)}.${card.encrypted ? '' : ' Whatever carries its envelopes can read them.'}`);
     out(card.expired ? `Expired at ${card.exp}.` : `Valid until ${card.exp}.`);
   },
 
@@ -1978,19 +2752,19 @@ const commands = {
     const { options: { address, token, auth }, out } = context;
     perLink({ address, token, auth });
     const card = await withAgent(context, (agent) => agent.accept(inviteText(context), { address, token, auth }));
-    out(`Asked to link with the agent that ${claims(card)}. Its owner must approve before the link is active.`);
+    out(`Asked to link with the agent that ${claims(card)}, on ${versionText(card)}. Its owner must approve before the link is active.`);
   },
 
   async requests(context) {
     const requests = await withAgent(context, (agent) => agent.requests(), { quiet: true });
     if (!requests.length) return void context.out('No link requests are waiting.');
-    for (const request of requests) context.out(`${request.id}  ${claims(request)}`);
+    for (const request of requests) context.out(`${request.id}  ${versionText(request)}  ${claims(request)}`);
     context.out('Approve with "bwa approve AGENT" only if the owner agrees.');
   },
 
   async approve(context) {
     const link = await withAgent(context, (agent) => agent.approve(context.args[0]));
-    context.out(`Linked with "${plain(link.label)}".`);
+    context.out(`Linked with "${plain(link.label)}", on ${versionText(link)}.`);
   },
 
   async refuse(context) {
@@ -2001,7 +2775,11 @@ const commands = {
   async links(context) {
     const links = await withAgent(context, (agent) => agent.links(), { quiet: true });
     if (!links.length) return void context.out('No links yet.');
-    for (const link of links) context.out(`${plain(link.label)}  ${link.state}  ${link.id}  ${claims(link)}`);
+    for (const link of links) {
+      context.out(`${plain(link.label)}  ${link.state}  ${link.id}  ${versionText(link)}  ${claims(link)}`);
+      if (link.waits) context.out(`  Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
+      else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol version ${link.version} is being phased out: the next release of this tool removes it.`);
+    }
   },
 
   async name(context) {
@@ -2041,16 +2819,14 @@ const commands = {
   async send(context) {
     const { args: [reference, ...words], options: { subject, re, urgent, context: note } } = context;
     const basis = basisOf(context.options);
-    const { id } = await withAgent(context, (agent) => agent.send(reference, { text: words.join(' '), subject, re, urgent, basis, context: note }));
-    context.out(`Sent as ${id}.`);
+    context.out(sentLine(await withAgent(context, (agent) => agent.send(reference, { text: words.join(' '), subject, re, urgent, basis, context: note }))));
   },
 
   async reply(context) {
     const { args: [re, ...words], options: { subject, urgent, context: note } } = context;
     if (!re) throw new UsageError('reply needs the id of the message you answer, and some text.');
     const basis = basisOf(context.options);
-    const { id } = await withAgent(context, (agent) => agent.reply(re, { text: words.join(' '), subject, urgent, basis, context: note }));
-    context.out(`Sent as ${id}.`);
+    context.out(sentLine(await withAgent(context, (agent) => agent.reply(re, { text: words.join(' '), subject, urgent, basis, context: note }))));
   },
 
   async 'send-file'(context) {
@@ -2059,8 +2835,7 @@ const commands = {
     const basis = basisOf(context.options);
     const bytes = fs.readFileSync(file);
     const type = media ?? MEDIA_TYPES[path.extname(file).toLowerCase()];
-    const { id } = await withAgent(context, (agent) => agent.sendFile(reference, { filename: path.basename(file), media: type, bytes, url, re, basis, context: note }));
-    context.out(`Sent as ${id}.`);
+    context.out(sentLine(await withAgent(context, (agent) => agent.sendFile(reference, { filename: path.basename(file), media: type, bytes, url, re, basis, context: note }))));
   },
 
   /** Prints what arrived, grouped by sender, each group under the owner's rules for that sender. */
@@ -2097,9 +2872,10 @@ const commands = {
 
   async receive(context) {
     const { args: [file], options: { json }, out, readInput } = context;
-    const report = ({ result, reason, event, label, peer, note }, line) => out(json
-      ? JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: 'rejected', reason })
-      : line);
+    const report = ({ result, reason, event, label, peer, note }, line, notices = []) => {
+      if (!json) return void [line, ...notices].forEach((text) => out(text));
+      out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: 'rejected', reason }));
+    };
     let envelope;
     try {
       envelope = JSON.parse(file ? fs.readFileSync(file, 'utf8') : readInput());
@@ -2107,20 +2883,24 @@ const commands = {
       report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
       return 1;
     }
-    const { outcome, line } = await receiveOne(context, envelope);
-    report(outcome, line);
+    const { outcome, line, notices } = await receiveOne(context, envelope, { tell: !json });
+    report(outcome, line, notices);
     return outcome.result === 'ok' ? 0 : 1;
   },
 
   async flush(context) {
     const lines = await flush(context);
-    for (const line of lines.length ? lines : ['Nothing is waiting to be delivered.']) context.out(line);
+    const kept = await inTransaction(context.store, (agent) => agent.waiting());
+    for (const line of lines.length || kept.length ? lines : ['Nothing is waiting to be delivered.']) context.out(line);
+    for (const item of kept) context.out(keptLine(item));
   },
 
   async outbox({ store, out }) {
-    const waiting = await inTransaction(store, (agent) => agent.outbox());
-    if (!waiting.length) return void out('Nothing is waiting to be delivered.');
+    const { waiting, kept } = await inTransaction(store, async (agent) => ({ waiting: await agent.outbox(), kept: await agent.waiting() }));
+    if (!waiting.length && !kept.length) return void out('Nothing is waiting to be delivered.');
     for (const { envelope } of waiting) out(JSON.stringify(envelope));
+    // To standard error would be tidier, but every other line of this tool goes through "out".
+    for (const item of kept) out(keptLine(item));
   },
 
   async serve(context) {

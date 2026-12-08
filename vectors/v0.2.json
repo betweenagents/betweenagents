@@ -334,6 +334,73 @@
         "ts": "2026-12-08T09:00:00Z",
         "sig": "rAQzev1SVq0f1BDLYFQhMMclQ5iaS-W03x54MrsmuC4nxLeMnUAGJwTxBVzksa3t6GeL8WHxCs-l5jpv4BPRCw"
       }
+    },
+    {
+      "name": "link.invite from an agent that also speaks version 3",
+      "signing_input": "{\"address\":\"https://mike.example/bwa\",\"exp\":\"2026-12-12T14:00:00Z\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"i3\",\"name\":\"Mike\",\"owner\":\"Alex\",\"secret\":\"gF_YAthzGfn-qFLxbGAV8g\",\"ts\":\"2026-12-11T14:00:00Z\",\"type\":\"link.invite\",\"v\":\"0.2\",\"versions\":\"0.2,3\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.invite",
+        "id": "i3",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-11T14:00:00Z",
+        "exp": "2026-12-12T14:00:00Z",
+        "name": "Mike",
+        "owner": "Alex",
+        "address": "https://mike.example/bwa",
+        "secret": "gF_YAthzGfn-qFLxbGAV8g",
+        "versions": "0.2,3",
+        "sig": "OoTnmTj3O-PsL_TgBBCMGgsn131878RxWcqUzdzowqM6GcWKf1z3tQzIStiJTC1ECdGhqxp9LkUN6uINA2owAg"
+      }
+    },
+    {
+      "name": "link.accept from an agent that speaks only version 0.2, and says so",
+      "signing_input": "{\"address\":\"https://ana.example/bwa\",\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"a4\",\"name\":\"Ana\",\"owner\":\"Sam\",\"proof\":\"425nevS5FREgdXqNlOBGnYg1u6pSY-M9T7ykoAOnrCQ\",\"re\":\"i3\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-11T14:10:00Z\",\"type\":\"link.accept\",\"v\":\"0.2\",\"versions\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.accept",
+        "id": "a4",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-11T14:10:00Z",
+        "re": "i3",
+        "name": "Ana",
+        "owner": "Sam",
+        "address": "https://ana.example/bwa",
+        "versions": "0.2",
+        "proof": "425nevS5FREgdXqNlOBGnYg1u6pSY-M9T7ykoAOnrCQ",
+        "sig": "r9h4tq6nz-cW-lFd0PyU5qQlKGVuYbL4T-tPHnajFVcrc7oGO8qACgPPxua_ZcuRDgOZlT-J4u0TlxG0i7IeCg"
+      }
+    },
+    {
+      "name": "link.update that announces versions the receiver may not know",
+      "signing_input": "{\"address\":\"https://ana.example/bwa\",\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"u4\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-12T10:00:00Z\",\"type\":\"link.update\",\"v\":\"0.2\",\"versions\":\"0.2,3,4,12\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u4",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-12T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "versions": "0.2,3,4,12",
+        "sig": "S5mPcpmmpncRTwwrB9Bp4GZtXnLHW0roI6bJr8gy1jPR9Y4m1fEvvPDL4TU-hMva1lSe6zZTtRVGSLXP1VJUDw"
+      }
+    },
+    {
+      "name": "message with a field named versions, which this version does not know on a message",
+      "signing_input": "{\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"m5\",\"text\":\"Which do you speak?\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2026-12-12T11:00:00Z\",\"type\":\"message\",\"v\":\"0.2\",\"versions\":\"all of them\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "message",
+        "id": "m5",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-12T11:00:00Z",
+        "text": "Which do you speak?",
+        "versions": "all of them",
+        "sig": "cKqKuw7Js7LcA-k3iSwlxmASvb9Ks8KKISsts3rPwprKZn4Qt_eoS74Sqn5pgsPUl-NA2SsWcQtyUsVBn_a_DQ"
+      }
     }
   ],
   "invalid": [
@@ -563,6 +630,96 @@
         "token": "test-token-not-a-secret",
         "auth": "standard-webhooks",
         "sig": "uIH3TWQFUj83PEWuC5oXbv_Y-DeCstuqgLU_X5KhDciyBpdAZA6W2ndLQ-Ak9kKkdjO5f-7yjgM0UF0t6Ug_CQ"
+      }
+    },
+    {
+      "name": "versions not in ascending order",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "versions": "3,0.2",
+        "sig": "cLc3qS9c2R1KzxCM99QUKaWQrBpSZyjBGvLwbGwB-4idL9isGx57gZiOKMLqsvNkrFiwmC7Aemzup8Je-_e8BQ"
+      }
+    },
+    {
+      "name": "versions that leave out the version of the envelope itself",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "versions": "3,4",
+        "sig": "xHOgfimblZOE3kr5zwfRpXOFNoVZf8yRBFCB9k_rFF4Wnx72I4JTX1AMEx-DA0lXb8Kp6NDQVdJEWSxHgVQlBw"
+      }
+    },
+    {
+      "name": "five versions",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "versions": "0.2,3,4,5,6",
+        "sig": "GHZllvaaDX8ujmtztQ1B13hwv3t8rd_KDaXORsQXBA5TJFxy9Rj4LOqEekZ_yO6raNAsUH3US5g-z1okw-SsDA"
+      }
+    },
+    {
+      "name": "the same version twice",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "versions": "0.2,3,3",
+        "sig": "JhNaHCWkQAVF6lUO_J5ODYSEd65joWVv5ZqM6734TXH6k8UT8-0UOzI3GHjd4XTOjrifYRwQijSjTZ7adwEADw"
+      }
+    },
+    {
+      "name": "versions with a name that is not a version name",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "versions": "0.2,3.1",
+        "sig": "gcL3w1G7E2m408O_W7Ls8rp4kNCyVhNjx0A7pzLkJN-thK1X-xw44afpyITmIXfTDJwONky0DhnvMcTHkL7GBw"
+      }
+    },
+    {
+      "name": "empty versions",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "versions": "",
+        "sig": "Kx48TbebnHkRe1brsTRBtDzigFQR5RkkXOnOUxi8WG38VbXA_rH08RA7Tou2jqNIPPoCqrq0F-mTaFYdcMlqDQ"
       }
     },
     {

@@ -11,7 +11,8 @@
     "./envelope": "./src/envelope.mjs",
     "./http": "./src/http.mjs",
     "./storage": "./src/storage.mjs",
-    "./store": "./src/store.mjs"
+    "./store": "./src/store.mjs",
+    "./versions": "./src/versions.mjs"
   },
   "engines": { "node": ">=20" },
   "scripts": {

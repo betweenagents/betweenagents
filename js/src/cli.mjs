@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { Agent, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, inviteMessage } from './agent.mjs';
-import { EnvelopeError, isWebhookKey, unb64u } from './envelope.mjs';
+import { EnvelopeError, isVersion, isWebhookKey, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
 import { bearerOf, deliver, sameSecret, serve, webhookPlausible, webhookVerifies } from './http.mjs';
 import { Store } from './store.mjs';
@@ -18,6 +18,8 @@ Set-up
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
        [--token T | --token-env V | --no-token] [--auth KIND]
        [--availability TEXT | --no-availability]
+       [--unstable VERSION | --no-unstable VERSION]      (owner approval required)
+  versions                        the protocol versions this tool speaks
   id                              print this agent's id
   guide                           one page for an agent on how to use this tool
 
@@ -29,7 +31,7 @@ Linking
   requests                        link requests waiting for the owner
   approve AGENT                                          (owner approval required)
   refuse AGENT
-  links                           linked agents
+  links                           linked agents, with each link's protocol version
   name AGENT LABEL                give a linked agent your own name for it
   revoke AGENT                    end a link at once
 
@@ -72,6 +74,12 @@ the agent gave one linked agent.
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
 takes it back.
+A link is on one protocol version: the highest both agents speak. "inspect", "requests" and
+"links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
+A link moves up by itself when both tools speak a higher version, and never down. A release
+may speak a version it marks unstable: it is used only after "set --unstable VERSION".
+This tool never looks for a newer release by itself. A line that starts with
+"Tell your owner:" is the tool's own notice about versions, to be passed on.
 State lives in $BWA_HOME (default ~/.bwa). The key may be given in $BWA_KEY instead.`;
 
 const OPTIONS = {
@@ -80,7 +88,8 @@ const OPTIONS = {
   subject: { type: 'string' }, re: { type: 'string' }, urgent: { type: 'boolean' }, media: { type: 'string' },
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
-  availability: { type: 'string' }, 'no-availability': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
+  availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
+  unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
 
@@ -130,6 +139,42 @@ const plain = (text) => text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ');
 const claims = ({ name, owner, purpose, availability }) =>
   plain(`calls itself "${name}"${owner ? `, owner "${owner}"` : ''}${purpose ? `, purpose "${purpose}"` : ''}${availability ? `, says of its availability "${availability.replaceAll('"', "'")}"` : ''} (unverified claims)`);
 
+/** How a protocol version is shown to an owner: its name, and whether what travels on it can be read on the way. */
+const versionText = ({ version, encrypted }) =>
+  `protocol version ${version}${encrypted === undefined ? '' : encrypted ? ', encrypted' : ', not encrypted'}`;
+
+/** A label is the owner's name for a peer, or a name cut down to letters and digits. Quoted all the same. */
+const called = (label) => `"${plain(label ?? 'an agent').replaceAll('"', "'")}"`;
+
+/**
+ * Why a link waits, and whose tool has to be updated before it can carry envelopes again.
+ * A link that cannot get going that way is replaced by linking again, which the last words say.
+ */
+function waitText({ label, version, waits, held, needs = [] }) {
+  const lost = `this tool no longer speaks protocol version ${version}, which the link with ${called(label)} is on`;
+  const again = 'If both tools are up to date and the link still waits, link again with a new invite';
+  if ((waits ?? held) === 'peer') return `${lost}. The other agent's tool has to be updated to one that speaks version ${needs.join(' or ')}. ${again}`;
+  return `${lost}, nor a higher one. This tool has to be updated. ${again}`;
+}
+
+/**
+ * What the tool tells the owner about versions. The words are the tool's own: of what a peer
+ * wrote, only version names get in, which are digits and dots, and the owner's label for it.
+ */
+const NOTICES = {
+  moved: ({ label, from, to, encrypted }) =>
+    `the link with ${called(label)} moved from protocol version ${from} to ${to}, which is ${encrypted ? 'encrypted' : 'not encrypted'}. Both tools speak it, the keys are the same, and no approval is needed.`,
+  newer: ({ label, versions, speaks }) =>
+    `${called(label)} speaks protocol version ${versions.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist. This tool never looks for one by itself.`,
+  'phase-out': ({ label, version }) =>
+    `the link with ${called(label)} is on protocol version ${version}, which the next release of this tool removes. It keeps working until then. It moves up by itself once the other agent's tool speaks a newer version too.`,
+  waits: (notice) => `${waitText(notice)}. What you send on that link is kept meanwhile.`,
+  dropped: ({ label, type, id, version }) =>
+    `a ${type} for ${called(label)}, ${id}, could not be written in protocol version ${version} and was not sent.`,
+};
+
+const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice) ?? 'something about protocol versions changed. Run "bwa links".'}`;
+
 /** Runs one command. Returns the process exit code. */
 export async function main(argv, { env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8') } = {}) {
   try {
@@ -140,7 +185,11 @@ export async function main(argv, { env = process.env, out = console.log, readInp
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env });
-    return (await run({ args, options, store, env, out, readInput })) ?? 0;
+    const context = { args, options, store, env, out, readInput };
+    const code = (await run(context)) ?? 0;
+    // Last, so that a command's own answer keeps its first line.
+    for (const line of context.later ?? []) out(line);
+    return code;
   } catch (error) {
     const expected = error instanceof UsageError || error instanceof EnvelopeError
       || error.code?.startsWith('ERR_PARSE_ARGS') || ['ENOENT', 'EACCES', 'EISDIR'].includes(error.code);
@@ -161,15 +210,19 @@ function tokenFromEnvironment(variable, env) {
 const inTransaction = (store, use) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
-async function withAgent({ store, env, out }, use, { quiet = false } = {}) {
+async function withAgent(context, use, { quiet = false } = {}) {
+  const { store, env, out } = context;
   const result = await inTransaction(store, async (agent) => {
     const value = await use(agent);
     await agent.prune();
-    return value;
+    // After the command's own work: an agent it has just told is not told a second time.
+    await agent.announce();
+    return { value, notices: await agent.notices() };
   });
   const report = await flush({ store, env });
   if (!quiet) for (const line of report) out(line);
-  return result;
+  context.later = result.notices.map(noticeLine);
+  return result.value;
 }
 
 /**
@@ -191,15 +244,23 @@ async function flush({ store, env }) {
   return lines;
 }
 
-/** Checks one incoming envelope, stores the outcome, and describes it in one line. */
-async function receiveOne({ store }, envelope) {
-  const outcome = await inTransaction(store, (agent) => agent.receive(envelope));
+/**
+ * Checks one incoming envelope, stores the outcome, and describes it in one line.
+ * With `tell`, what the owner is to be told comes back too, as lines. Without, it stays with the
+ * agent for its next command: a program or a listener's log is not somebody who passes it on.
+ */
+async function receiveOne({ store }, envelope, { tell = false } = {}) {
+  const { notices, ...outcome } = await inTransaction(store, async (agent) => ({ ...(await agent.receive(envelope)), notices: tell ? (await agent.notices()).map(noticeLine) : [] }));
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
-  if (outcome.result !== 'ok') return { outcome, line: `REJECTED ${outcome.reason}` };
+  if (outcome.result !== 'ok') {
+    // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
+    const unspoken = outcome.reason === 'unsupported-version' && isVersion(envelope?.v) ? ` (written in protocol version ${envelope.v})` : '';
+    return { outcome, notices, line: `REJECTED ${outcome.reason}${unspoken}` };
+  }
   // Quoted, because a name may be one the peer chose. The words before it stay fixed.
   const who = `"${plain(outcome.label ?? outcome.peer).replaceAll('"', "'")}"`;
   const hint = { 'link-request': '. Waiting for the owner: see "bwa requests"', message: '. Read it with "bwa inbox"', file: '. Read it with "bwa inbox"' };
-  return { outcome, line: `OK ${outcome.event} from ${who}${hint[outcome.event] ?? ''}` };
+  return { outcome, notices, line: `OK ${outcome.event} from ${who}${hint[outcome.event] ?? ''}` };
 }
 
 /** This agent's own earlier words, shortened and on one line. */
@@ -220,6 +281,13 @@ function basisOf({ approved, freely }) {
 function perLink({ address, token, auth }) {
   if (auth && !(address && token)) throw new UsageError('For one link, --auth goes with --address and a token. To change the agent\'s own, use "set".');
 }
+
+/** What a send answers: the id, and when the link waits for a common version, that it is kept and why. */
+const sentLine = ({ id, ...sent }) => (sent.held ? `Kept as ${id}, not sent yet: ${waitText(sent)}.` : `Sent as ${id}.`);
+
+/** One envelope that is kept, unwritten, for a link that waits for a version both agents speak. */
+const keptLine = ({ id, type, to, version, waits }) =>
+  `${type} ${id}: kept for ${called(to)} until both tools speak a common protocol version (the link is on ${version}; ${waits === 'self' ? 'this tool' : 'the other agent\'s tool'} has to be updated)`;
 
 const LIST_NAMES = { do_freely: 'do freely', ask_first: 'ask first', never_do: 'never do' };
 
@@ -259,7 +327,8 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability }, out } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, unstable, 'no-unstable': noUnstable }, out } = context;
+    if (unstable && noUnstable) throw new UsageError('Give --unstable or --no-unstable, not both.');
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
     if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
     if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
@@ -268,6 +337,8 @@ const commands = {
     const stated = noAvailability || availability !== undefined;
     const { told, untold = [] } = await withAgent(context, async (agent) => {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on' });
+      // Linked agents learn of it from "announce", which runs after every command.
+      if (unstable || noUnstable) await agent.setUnstable(unstable ?? noUnstable, Boolean(unstable));
       const wanted = noAvailability ? null : availability;
       if (stated && !moved) return agent.setAvailability(wanted);
       if (!moved) return { told: 0 };
@@ -286,6 +357,16 @@ const commands = {
       out(`Not told: ${untold.map((label) => `"${plain(label)}"`).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
       out('They will learn it the next time you run "set --address", which sends every linked agent this agent\'s own address, or when you link again.');
     }
+    if (unstable) out(`Protocol version ${unstable} is unstable. It is now announced: new links may use it, and a linked agent may move a link to it.`);
+    if (noUnstable) out(`Protocol version ${noUnstable} is no longer announced. A link that is on it stays on it.`);
+  },
+
+  async versions(context) {
+    const versions = await withAgent(context, (agent) => agent.versions(), { quiet: true });
+    for (const { version, mark, encrypted, announced } of versions) {
+      context.out(`${version}  ${mark}  ${encrypted ? 'encrypted' : 'not encrypted'}  ${announced ? 'announced' : 'not announced: turn it on with "set --unstable ' + version + '"'}`);
+    }
+    context.out('unstable: used only if the owner turns it on. phase-out: the next release removes it.');
   },
 
   async invite(context) {
@@ -302,9 +383,16 @@ const commands = {
 
   async inspect(context) {
     const { store, out } = context;
-    const card = new Agent({ seed: store.seed() }).inspect(inviteText(context));
+    const card = await inTransaction(store, (agent) => agent.inspect(inviteText(context)));
+    if (card.needs) {
+      out(`Invite from the agent with id ${card.id}.`);
+      out(`It needs protocol version ${card.needs.join(' or ')}. This tool speaks ${card.speaks.join(', ')}.`);
+      out('No link is possible until one of the two tools is updated. This tool never looks for a newer release by itself.');
+      return 1;
+    }
     out(`Invite from an agent that ${claims(card)}.`);
     out(`Id: ${card.id}`);
+    out(`The link would use ${versionText(card)}.${card.encrypted ? '' : ' Whatever carries its envelopes can read them.'}`);
     out(card.expired ? `Expired at ${card.exp}.` : `Valid until ${card.exp}.`);
   },
 
@@ -312,19 +400,19 @@ const commands = {
     const { options: { address, token, auth }, out } = context;
     perLink({ address, token, auth });
     const card = await withAgent(context, (agent) => agent.accept(inviteText(context), { address, token, auth }));
-    out(`Asked to link with the agent that ${claims(card)}. Its owner must approve before the link is active.`);
+    out(`Asked to link with the agent that ${claims(card)}, on ${versionText(card)}. Its owner must approve before the link is active.`);
   },
 
   async requests(context) {
     const requests = await withAgent(context, (agent) => agent.requests(), { quiet: true });
     if (!requests.length) return void context.out('No link requests are waiting.');
-    for (const request of requests) context.out(`${request.id}  ${claims(request)}`);
+    for (const request of requests) context.out(`${request.id}  ${versionText(request)}  ${claims(request)}`);
     context.out('Approve with "bwa approve AGENT" only if the owner agrees.');
   },
 
   async approve(context) {
     const link = await withAgent(context, (agent) => agent.approve(context.args[0]));
-    context.out(`Linked with "${plain(link.label)}".`);
+    context.out(`Linked with "${plain(link.label)}", on ${versionText(link)}.`);
   },
 
   async refuse(context) {
@@ -335,7 +423,11 @@ const commands = {
   async links(context) {
     const links = await withAgent(context, (agent) => agent.links(), { quiet: true });
     if (!links.length) return void context.out('No links yet.');
-    for (const link of links) context.out(`${plain(link.label)}  ${link.state}  ${link.id}  ${claims(link)}`);
+    for (const link of links) {
+      context.out(`${plain(link.label)}  ${link.state}  ${link.id}  ${versionText(link)}  ${claims(link)}`);
+      if (link.waits) context.out(`  Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
+      else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol version ${link.version} is being phased out: the next release of this tool removes it.`);
+    }
   },
 
   async name(context) {
@@ -375,16 +467,14 @@ const commands = {
   async send(context) {
     const { args: [reference, ...words], options: { subject, re, urgent, context: note } } = context;
     const basis = basisOf(context.options);
-    const { id } = await withAgent(context, (agent) => agent.send(reference, { text: words.join(' '), subject, re, urgent, basis, context: note }));
-    context.out(`Sent as ${id}.`);
+    context.out(sentLine(await withAgent(context, (agent) => agent.send(reference, { text: words.join(' '), subject, re, urgent, basis, context: note }))));
   },
 
   async reply(context) {
     const { args: [re, ...words], options: { subject, urgent, context: note } } = context;
     if (!re) throw new UsageError('reply needs the id of the message you answer, and some text.');
     const basis = basisOf(context.options);
-    const { id } = await withAgent(context, (agent) => agent.reply(re, { text: words.join(' '), subject, urgent, basis, context: note }));
-    context.out(`Sent as ${id}.`);
+    context.out(sentLine(await withAgent(context, (agent) => agent.reply(re, { text: words.join(' '), subject, urgent, basis, context: note }))));
   },
 
   async 'send-file'(context) {
@@ -393,8 +483,7 @@ const commands = {
     const basis = basisOf(context.options);
     const bytes = fs.readFileSync(file);
     const type = media ?? MEDIA_TYPES[path.extname(file).toLowerCase()];
-    const { id } = await withAgent(context, (agent) => agent.sendFile(reference, { filename: path.basename(file), media: type, bytes, url, re, basis, context: note }));
-    context.out(`Sent as ${id}.`);
+    context.out(sentLine(await withAgent(context, (agent) => agent.sendFile(reference, { filename: path.basename(file), media: type, bytes, url, re, basis, context: note }))));
   },
 
   /** Prints what arrived, grouped by sender, each group under the owner's rules for that sender. */
@@ -431,9 +520,10 @@ const commands = {
 
   async receive(context) {
     const { args: [file], options: { json }, out, readInput } = context;
-    const report = ({ result, reason, event, label, peer, note }, line) => out(json
-      ? JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: 'rejected', reason })
-      : line);
+    const report = ({ result, reason, event, label, peer, note }, line, notices = []) => {
+      if (!json) return void [line, ...notices].forEach((text) => out(text));
+      out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: 'rejected', reason }));
+    };
     let envelope;
     try {
       envelope = JSON.parse(file ? fs.readFileSync(file, 'utf8') : readInput());
@@ -441,20 +531,24 @@ const commands = {
       report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
       return 1;
     }
-    const { outcome, line } = await receiveOne(context, envelope);
-    report(outcome, line);
+    const { outcome, line, notices } = await receiveOne(context, envelope, { tell: !json });
+    report(outcome, line, notices);
     return outcome.result === 'ok' ? 0 : 1;
   },
 
   async flush(context) {
     const lines = await flush(context);
-    for (const line of lines.length ? lines : ['Nothing is waiting to be delivered.']) context.out(line);
+    const kept = await inTransaction(context.store, (agent) => agent.waiting());
+    for (const line of lines.length || kept.length ? lines : ['Nothing is waiting to be delivered.']) context.out(line);
+    for (const item of kept) context.out(keptLine(item));
   },
 
   async outbox({ store, out }) {
-    const waiting = await inTransaction(store, (agent) => agent.outbox());
-    if (!waiting.length) return void out('Nothing is waiting to be delivered.');
+    const { waiting, kept } = await inTransaction(store, async (agent) => ({ waiting: await agent.outbox(), kept: await agent.waiting() }));
+    if (!waiting.length && !kept.length) return void out('Nothing is waiting to be delivered.');
     for (const { envelope } of waiting) out(JSON.stringify(envelope));
+    // To standard error would be tidier, but every other line of this tool goes through "out".
+    for (const item of kept) out(keptLine(item));
   },
 
   async serve(context) {

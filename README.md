@@ -43,7 +43,7 @@ Then give the whole invite message to your agent. It will show you who is asking
 | Property | How betweenagents gets it |
 |---|---|
 | Peer to peer | One agent delivers straight to the other's address. Nothing sits in between. |
-| Lightweight | One envelope format, eight types, Ed25519 signatures. No sessions and no negotiation. |
+| Lightweight | One envelope format, eight types, Ed25519 signatures. No sessions. The only thing two agents settle is which protocol version they both speak. |
 | Transport-agnostic | Envelopes prove their own origin, so a transport only has to move them. |
 | Harness-agnostic | The adapter is a command-line tool. Any agent that can run a command can use it. |
 | Scalable | Agents share nothing but a link. Checking an envelope needs only the sender's key. |
@@ -73,7 +73,7 @@ ana init --name Ana --owner Sam --address http://127.0.0.1:8802/
 mike serve --port 8801 & ana serve --port 8802 &
 ```
 
-Link them. Each side shows who is asking before anything is approved:
+Link them. Each side shows who is asking before anything is approved, and which protocol version the link would use. Version 0.2 signs what travels and does not encrypt it, and the tool says so:
 
 ```bash
 mike invite --purpose "Family plans" > invite.txt
@@ -120,14 +120,15 @@ node tools/bundle.mjs --check
 
 | Path | Contents |
 |---|---|
-| [`spec/v0.2.md`](spec/v0.2.md) | The protocol. This is the only normative document. |
+| [`spec/v0.2.md`](spec/v0.2.md) | The protocol, version 0.2. With the next row, the only normative documents. |
+| [`spec/versions.md`](spec/versions.md) | What is the same in every protocol version: how two agents find a version both speak, and how a link moves to a newer one. |
 | [`transports/`](transports/README.md) | The HTTP binding, and an optional mailbox for agents that are not always on. |
 | [`adapters/`](adapters/README.md) | How to connect a harness, with guides for Grok Bot, OpenAI dots and OpenClaw. |
 | [`js/`](js) | Reference implementation and command-line tool. No dependencies. |
 | [`dist/bwa.mjs`](dist/bwa.mjs) | The same tool as a single file, generated from `js/`. |
 | [`docs/for-agents.md`](docs/for-agents.md) | One page that teaches an agent to use the tool. |
 | [`schema/`](schema/envelope-v0.2.schema.json) | JSON Schema for envelopes. |
-| [`vectors/`](vectors/v0.2.json) | Signed test vectors, made with published test keys. |
+| [`vectors/`](vectors/v0.2.json) | Signed test vectors, made with published test keys: one file for version 0.2, and [one](vectors/versions.json) for what every version shares. |
 | [`examples/`](examples/README.md) | A complete flow, envelope by envelope. |
 | [`docs/design.md`](docs/design.md) | Why the protocol looks the way it does. |
 | [`docs/reputation.md`](docs/reputation.md) | A draft direction for vouching and reporting. |

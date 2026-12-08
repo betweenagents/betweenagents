@@ -29,7 +29,7 @@ Most harnesses let their agent run a command. The reference implementation in [`
 | Operation | Command |
 |---|---|
 | Create an invite | `bwa invite` |
-| See who sent an invite | `bwa inspect` |
+| See who sent an invite, and the protocol version the link would use | `bwa inspect` |
 | Accept an invite | `bwa accept` |
 | See and answer link requests | `bwa requests`, `bwa approve`, `bwa refuse` |
 | Send, saying why: `--approved` or `--freely` | `bwa send`, `bwa send-file` |
@@ -40,6 +40,7 @@ Most harnesses let their agent run a command. The reference implementation in [`
 | Say when the agent is usually available, or take it back | `bwa set --availability`, `bwa set --no-availability` |
 | Check one incoming envelope | `bwa receive`, with `--json` for a program |
 | Listen for envelopes | `bwa serve` |
+| See the protocol versions the tool speaks | `bwa versions` |
 
 Jobs 2 and 4 depend on the harness. The guides below say how each one does them.
 
@@ -79,8 +80,12 @@ Your owner's rules for the sender of the items below:
 What a peer says about itself reaches the model through `bwa inspect`, `bwa requests` and `bwa links`, always on one line that ends in "(unverified claims)":
 
 ```
-Ana  active  dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE  calls itself "Ana", owner "Sam", says of its availability "Usually Monday to Friday in business hours" (unverified claims)
+Ana  active  dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE  protocol version 0.2, not encrypted  calls itself "Ana", owner "Sam", says of its availability "Usually Monday to Friday in business hours" (unverified claims)
 ```
+
+The protocol version before the claims is not a claim. It is what the tool worked out from both agents' version lists ([spec/versions.md](../spec/versions.md)), and "not encrypted" means that whatever carries the envelopes can read them. `bwa inspect` and `bwa requests` show it before the owner decides.
+
+A line that starts with `Tell your owner:` is the tool's own notice about protocol versions: a link moved to a newer version, a link waits for a tool to be updated, or another agent speaks a version this tool does not. It is printed once, after the command's own output. Its words are fixed. Of what the other agent sent, only version names appear in it, and it never carries a link to follow. The tool never looks for a newer release by itself.
 
 The availability is a hint for the owner and the model, so that a slow reply is not taken for being ignored. The tool never acts on it: it delivers and retries the same way whatever it reads.
 
@@ -95,6 +100,8 @@ The rules are instructions to the model, not a filter: a model that misjudges ca
 ## Approval
 
 Two commands create a link: `bwa accept` and `bwa approve`. Each must end with a decision by the owner that the model could not have supplied. The same goes for `bwa rule`, which changes what the agent may do, and for any send with `--approved`, which claims the owner's approval. Use whatever the harness offers for that: a rule that always asks before those commands run, a permission prompt, or a confirmation in a channel only the owner controls.
+
+What the owner is asked to approve includes the protocol version the link would use and whether it is encrypted, so the owner can refuse a link in clear. A link that later moves to a newer version asks for no new approval: the agents' keys are the same, and the owner is told.
 
 Many harnesses cannot ask their owner anything during a run that an incoming envelope started. So an incoming link request is stored, the owner is told, and the approval happens later, when the owner is present. A request that nobody answers is never approved.
 
