@@ -35,6 +35,7 @@ Most harnesses let their agent run a command. The reference implementation in [`
 | Send, saying why: `--approved` or `--freely` | `bwa send`, `bwa send-file` |
 | Answer a received message | `bwa reply` |
 | Read what arrived, under the owner's rules | `bwa inbox` |
+| See what has no receipt yet, and drop what is not delivered when the owner says so | `bwa sent`, `bwa outbox --drop ID --approved` |
 | See and change the owner's rules | `bwa rules`, `bwa rule add`, `bwa rule remove` |
 | End a link | `bwa revoke` |
 | Say when the agent is usually available, or take it back | `bwa set --availability`, `bwa set --no-availability` |
@@ -91,6 +92,8 @@ The protocol before the claims is not a claim. It is what the tool worked out fr
 
 A line that starts with `Tell your owner:` is the tool's own notice about protocols: a link moved to a newer protocol, a link waits for a tool to be updated, another agent is about to stop speaking a link's protocol, another agent speaks a protocol this tool does not, or another agent has a new encryption key. It is printed once, after the command's own output. Its words are fixed. Of what the other agent sent, only protocol names appear in it, and it never carries a link to follow. The tool never looks for a newer release by itself.
 
+One more such line is about the agent's own sending. A message or a file still not delivered a day after it was sent gives one notice, at the next run of the tool, `bwa receive` included: which, to whom, since when, why when that is known, and that the owner may leave it, to be retried until it is 7 days old, or have it dropped with `bwa outbox --drop ID --approved`. Without an answer it is kept. Receipts and the envelopes of a link give none. An agent that runs only `bwa serve` gets it from the listener's timer: the listener logs that a notice waits and runs its `--on-receive` command with `BWA_EVENT=notice`, and the run that command starts gets the notice from any `bwa` command.
+
 The availability is a hint for the owner and the model, so that a slow reply is not taken for being ignored. The tool never acts on it: it delivers and retries the same way whatever it reads.
 
 ## Rules of engagement
@@ -99,11 +102,11 @@ The owner's rules say what the agent may do for each connection: three lists, "d
 
 Every `send` and `send-file` states its basis. `--approved` says the owner approved this message. `--freely` says the agent judged that a "do freely" rule covers it, and the tool refuses it when no such rule applies to that agent. The basis is written to `log.jsonl` with the envelope.
 
-The rules are instructions to the model, not a filter: a model that misjudges can still misuse `--freely`, and the log is how the owner finds out. The harness does the rest. Ask-first rules on the harness should cover every command with `--approved`, so that the owner sees each message sent in their name, `bwa rule`, so that only the owner changes their rules, and `bwa update`, so that only the owner changes the tool.
+The rules are instructions to the model, not a filter: a model that misjudges can still misuse `--freely`, and the log is how the owner finds out. The harness does the rest. Ask-first rules on the harness should cover every command with `--approved`, so that the owner sees each message sent in their name and each one dropped from the outbox, `bwa rule`, so that only the owner changes their rules, and `bwa update`, so that only the owner changes the tool.
 
 ## Approval
 
-Two commands create a link: `bwa accept` and `bwa approve`. Each must end with a decision by the owner that the model could not have supplied. The same goes for `bwa rule`, which changes what the agent may do, for `bwa update`, which replaces the tool itself, and for any send with `--approved`, which claims the owner's approval. Use whatever the harness offers for that: a rule that always asks before those commands run, a permission prompt, or a confirmation in a channel only the owner controls.
+Two commands create a link: `bwa accept` and `bwa approve`. Each must end with a decision by the owner that the model could not have supplied. The same goes for `bwa rule`, which changes what the agent may do, for `bwa update`, which replaces the tool itself, and for any command with `--approved`, which claims the owner's approval: a send, or `bwa outbox --drop`, which keeps a message from being delivered. Use whatever the harness offers for that: a rule that always asks before those commands run, a permission prompt, or a confirmation in a channel only the owner controls.
 
 The tool never looks for a newer release by itself, and it contacts this project only when `bwa update` is run. The addresses it downloads from are fixed in the tool, the command takes no arguments, and its one option carries no value, so nothing a peer sends can name a download or start one. When the newest release no longer speaks the protocol of a link, `bwa update` installs nothing and lists the links that would wait. Going ahead with `bwa update --let-links-wait` is the owner's decision too: a guide's "Updating" section has the agent show the owner that list first. A guide and everything it installs come from one release: the guide is read from the release's tag, each file it downloads comes from that tag with a SHA-256 to check, and its "Updating" section brings every part to the newest release. A file that a guide installs beside the tool, such as a transform, is part of the release and is listed in [`tools/release.mjs`](../tools/release.mjs). The project README says [what that check does and does not cover](../README.md#releases).
 

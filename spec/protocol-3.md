@@ -399,7 +399,7 @@ A binding defines, for one kind of address, how a sender delivers an envelope di
 
 Protocol 3 uses the binding for `https` addresses: [transports/http.md](../transports/http.md). A binding carries the envelope's members unchanged and adds no security that the protocol depends on. It need not carry the same bytes: a sealed envelope is a JSON object with a top-level string `type`, and everything that is checked is computed from the values of its members.
 
-A sender retries with increasing delays, always with the same `id`, and stops once the envelope is 7 days old.
+A sender retries with increasing delays, always with the same `id`, and stops once the envelope is 7 days old. It MAY stop sooner when its owner says so, such as for a message that is stale by then. A receiver cannot tell the difference.
 
 ### 7.2 Receiving
 

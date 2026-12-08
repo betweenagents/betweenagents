@@ -21,7 +21,8 @@
 //                              `peerLeaving`: { ts, next } while the peer has said that it is
 //                              about to stop speaking the link's protocol, and `toldLeaving`:
 //                              { ts, next } once this agent has said so to that peer
-//   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days
+//   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days.
+//                              `dropped`: when the owner had it taken out of the outbox
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side
 //   invites/<env id>           an invite this agent created
@@ -31,7 +32,11 @@
 //                              will say, waiting for a protocol both agents speak. `tries` and
 //                              `tried`: how many attempts did not end it since it was last
 //                              written, and when the last was.
-//                              `after`: how long the other side then asked to be left alone
+//                              `after`: how long the other side then asked to be left alone.
+//                              `why`: what the last attempt ended in, when it was kept: "unreachable",
+//                              "unsupported-protocol" or "cannot-open". `sealed`: what was kept of
+//                              the peer when it was written, see `keptOf`. `late`: the owner was
+//                              told that it was not delivered a day after it was sent
 //   notices/<raised>           something the owner is to be told, in the tool's own fixed words
 //   own/<protocol>             what one protocol keeps for this agent itself, such as its encryption
 //                              keys. Only that protocol's file reads it
@@ -57,6 +62,8 @@ const RETRY_MOST_MS = HOUR_MS;
 // How long an envelope that was never tried is left to the command that queued it, which is
 // delivering it now. Longer than one delivery may take.
 const FRESH_MS = 20_000;
+// What an owner sends, as opposed to what the tool sends on its own: only these are the owner's to drop.
+const OWNED = ['message', 'file'];
 const MAX_REQUESTS_PER_INVITE = 3;
 const MAX_RULE_LENGTH = 300;
 const MAX_RULES_PER_LIST = 50;
@@ -441,13 +448,24 @@ export class Agent {
    * envelope that can be written again is kept, and `#requeue` seals it again, with the same id,
    * when a `link.update` brings another key. The owner is told once for each link. The answer is
    * unsigned, and nothing else is done on it. Returns false for an envelope that is not kept.
+   *
+   * The mark is what the envelope was sealed to, not what the link holds now: the `link.update`
+   * with the new key may have arrived while the delivery was under way. When the link holds
+   * another key already, the envelope is sealed again at once, and the owner is told nothing.
+   * `sig` is the signature of the envelope that was refused: one written again meanwhile is
+   * another envelope, and is kept as it is.
    */
-  async unopened(key) {
+  async unopened(key, { sig } = {}) {
     const item = await this.#db.get(`outbox/${key}`);
     const link = item?.peer && (await this.#db.get(KEY.link(item.peer)));
     if (!item?.content || link?.state !== 'active') return false;
-    await this.#db.put(`outbox/${key}`, { ...item, unopened: keptOf(link) });
-    if (!link.unopened) {
+    if (sig !== undefined && item.envelope?.sig !== sig) return true;
+    // An envelope queued before the outbox recorded what it was sealed to is taken to be sealed to what the link holds.
+    const sealed = item.sealed ?? keptOf(link);
+    await this.#db.put(`outbox/${key}`, { ...item, unopened: sealed });
+    if (sealed !== keptOf(link)) {
+      await this.#requeue(item.peer, link);
+    } else if (!link.unopened) {
       await this.#notify({ kind: 'unopened', peer: item.peer, label: link.label });
       await this.#db.put(KEY.link(item.peer), { ...link, unopened: true });
     }
@@ -537,11 +555,11 @@ export class Agent {
       const resealed = item?.unopened !== undefined && item.unopened !== keptOf(link);
       if (item?.peer !== peer || !item.content || (item.envelope?.v === protocol && !resealed)) continue;
       // Written anew after an attempt, it is due at once: what kept it from being taken may be over.
-      const { held: _held, unopened: _unopened, tries, tried: _tried, after: _after, ...kept } = item;
+      const { held: _held, unopened: _unopened, tries, tried: _tried, after: _after, why: _why, ...kept } = item;
       try {
         const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
         const { address, token, auth } = item.envelope ? item : link;
-        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth, ...(tries !== undefined && { tries: 0 }) }));
+        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth, sealed: keptOf(link), ...(tries !== undefined && { tries: 0 }) }));
         if (!item.envelope) this.#queued.add(key);
       } catch (error) {
         if (!(error instanceof EnvelopeError)) throw error;
@@ -1220,7 +1238,7 @@ export class Agent {
     for (const { id: peer, label } of await this.links()) {
       for (const id of await this.#db.list(KEY.sentFolder(peer))) {
         const sent = await this.#db.get(KEY.sent(peer, id));
-        if (sent && !sent.confirmed) waiting.push({ id, to: label, ts: sent.ts, basis: sent.basis });
+        if (sent && !sent.confirmed && !sent.dropped) waiting.push({ id, to: label, ts: sent.ts, basis: sent.basis });
       }
     }
     return waiting.sort((a, b) => a.ts.localeCompare(b.ts));
@@ -1261,13 +1279,61 @@ export class Agent {
    * be reached, or gave one of the answers after which the envelope is kept. `due` reads it.
    * `sig` is the signature of the envelope that was tried: one that was written again meanwhile
    * is another envelope, and stays due. `after` is how many milliseconds the other side asked to
-   * be left alone, which counts for no more than the longest rest.
+   * be left alone, which counts for no more than the longest rest. `why` is what the attempt ended
+   * in, for the owner: "unreachable", "unsupported-protocol" or "cannot-open".
    */
-  async attempted(key, { sig, after } = {}) {
+  async attempted(key, { sig, after, why } = {}) {
     const item = await this.#db.get(`outbox/${key}`);
     if (!item?.envelope || (sig !== undefined && item.envelope.sig !== sig)) return;
-    const { after: _after, ...rest } = item;
-    await this.#db.put(`outbox/${key}`, { ...rest, tries: (item.tries ?? 0) + 1, tried: this.#now().getTime(), ...(after > 0 && { after: Math.min(after, RETRY_MOST_MS) }) });
+    const { after: _after, why: _why, ...rest } = item;
+    await this.#db.put(`outbox/${key}`, {
+      ...rest, tries: (item.tries ?? 0) + 1, tried: this.#now().getTime(), ...(after > 0 && { after: Math.min(after, RETRY_MOST_MS) }), ...(why && { why }),
+    });
+  }
+
+  /**
+   * Tells the owner of each message or file that is still in the outbox a day after it was sent,
+   * once for each: which, to whom, since when, and why it has not arrived, when that is known.
+   * The owner can leave it, and it is tried until it is 7 days old as before, or have it dropped
+   * with `drop`. Receipts and the envelopes of a link give no notice. Returns how many it told of.
+   */
+  async overdue() {
+    const now = this.#now().getTime();
+    let told = 0;
+    for (const key of await this.#db.list('outbox')) {
+      const item = await this.#db.get(`outbox/${key}`);
+      const { content } = item ?? {};
+      if (!content || item.late || !OWNED.includes(content.type) || now - Date.parse(content.ts) < DAY_MS) continue;
+      const link = await this.#db.get(KEY.link(item.peer));
+      if (link?.state !== 'active') continue;
+      // What is held, unwritten, waits for a tool to be updated. Of the rest, the last attempt says why.
+      const why = item.envelope ? item.why : 'waits';
+      const { text, filename } = content.fields;
+      await this.#notify(defined({ kind: 'late', peer: item.peer, label: link.label, type: content.type, id: content.id, ts: content.ts, about: text ?? filename, why }));
+      await this.#db.put(`outbox/${key}`, { ...item, late: true });
+      told += 1;
+    }
+    return told;
+  }
+
+  /**
+   * The owner had a message or a file taken out of the outbox: it is not sent. Its sent record
+   * says so, and no longer waits for a receipt. Only the owner decides this. Returns
+   * { id, type, to, envelope }, with the envelope as it was last written, if it was.
+   */
+  async drop(id) {
+    for (const key of await this.#db.list('outbox')) {
+      const item = await this.#db.get(`outbox/${key}`);
+      if (!item || (item.content ?? item.envelope).id !== id) continue;
+      const type = item.content?.type ?? item.type ?? item.envelope.type;
+      if (!OWNED.includes(type)) throw new UsageError('Only a message or a file can be dropped. What the tool itself sends, such as a receipt or an update of a link, is not the owner\'s to drop.');
+      await this.#db.delete(`outbox/${key}`);
+      const sent = await this.#db.get(KEY.sent(item.peer, id));
+      if (sent) await this.#db.put(KEY.sent(item.peer, id), { ...sent, dropped: timestamp(this.#now()) });
+      const link = await this.#db.get(KEY.link(item.peer));
+      return { id, type, to: link?.label ?? item.peer, envelope: item.envelope };
+    }
+    throw new UsageError(`Nothing waiting in the outbox has the id "${id}". It may have been delivered or dropped already: "bwa sent" lists what has no receipt yet.`);
   }
 
   /**
@@ -1483,6 +1549,21 @@ export class Agent {
   }
 
   /**
+   * The peer of a link said where it is reached now. What waits in the outbox for it and follows
+   * its link goes there, with the new token and kind, and is due at once: the old address may be
+   * why it waits. A handshake envelope belongs to the address it was written for, and stays.
+   */
+  async #readdress(peer, { address, token, auth }) {
+    for (const key of await this.#db.list('outbox')) {
+      const item = await this.#db.get(`outbox/${key}`);
+      if (item?.peer !== peer || !item.content || !item.envelope) continue;
+      if (item.address === address && item.token === token && item.auth === auth) continue;
+      const { tries, tried: _tried, after: _after, why: _why, ...kept } = item;
+      await this.#db.put(`outbox/${key}`, defined({ ...kept, address, token, auth, ...(tries !== undefined && { tries: 0 }) }));
+    }
+  }
+
+  /**
    * The peer of a link said that its tool is about to stop speaking the link's protocol. What is
    * written for it and not delivered yet goes back to being kept, as on any link that waits, so
    * that it is not delivered to be refused. `#requeue` writes it again when the link has a way on.
@@ -1571,6 +1652,7 @@ export class Agent {
       const updated = { ...rest, address, token, auth, availability, protocols, kept, newer, updated: ts, peerLeaving: leaving(rest) };
       await this.#db.put(key, updated);
       if (!active) return 'link-updated';
+      await this.#readdress(from, updated);
       // Both agents may now speak a higher protocol than the link is on, or the link may have a way on again.
       // `next` moves no link: it names what the peer will speak, and a link moves only to what it speaks.
       let settled = await this.#settle(from, updated);
@@ -1760,7 +1842,7 @@ export class Agent {
     const envelope = await this.#write(wire, content, record.kept);
     const { address, token, auth } = record;
     // `type` is what the envelope is, for this agent's own words about it: a sealed one does not show it.
-    await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, type, ...(!fixed && { content }), ...(probe && { probe }) }));
+    await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, type, ...(!fixed && { content, sealed: keptOf(record) }), ...(probe && { probe }) }));
     this.#queued.add(key.slice('outbox/'.length));
     return { id: content.id, ts: content.ts, envelope };
   }
