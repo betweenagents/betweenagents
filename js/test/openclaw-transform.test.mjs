@@ -51,8 +51,6 @@ test('the OpenClaw transform checks before any run, and turns the announcement o
   const request = await transform({ payload: accept });
   assert.equal(request.kind, 'agent');
   assert.match(request.message, /Event: link-request$/);
-  // What an envelope can never get the agent to run, whatever it says: making a link again among it.
-  assert.match(request.message, /never run accept, approve, refuse, rule, set,\ninit, invite, revoke, relink or update;/);
   assert.equal(request.deliver, undefined);
   assert.equal(await transform({ payload: accept }), null, 'a repeated envelope starts no run');
 

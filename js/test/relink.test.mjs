@@ -554,7 +554,9 @@ test('a request that would stay open longer than an envelope may travel is refus
   assert.deepEqual(await agents.ana.requests(), []);
 });
 
-test('the platform guides forbid a run started by an envelope to make a link again', () => {
+// The files of the release as they are now. A release's own check runs these tests on the files of
+// the newest release, which may be older: as for the guides' other wording, the test is left out there.
+test('the platform guides forbid a run started by an envelope to make a link again', { skip: process.env.BWA_RELEASE_SCRATCH === '1' }, () => {
   for (const file of ['adapters/dots.md', 'adapters/openclaw/transform.mjs']) {
     assert.match(fs.readFileSync(path.join(repo, file), 'utf8'), /never run accept,\s+approve, refuse, rule, set,\s+init, invite, revoke, relink or update;/, file);
   }
