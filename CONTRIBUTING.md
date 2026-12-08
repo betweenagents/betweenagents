@@ -55,26 +55,63 @@ node tools/release.mjs --check
 node --test
 ```
 
-`dist/bwa.mjs` and `docs/for-agents.md` are generated. After changing anything in `js/src`, rebuild them with `node tools/bundle.mjs` and commit the result.
+`dist/bwa.mjs` and `docs/for-agents.md` are generated. After changing anything in `js/src`, rebuild them with `node tools/bundle.mjs` and commit the result. Do not raise the release number or touch `dist/release.json`: see rule 7.
 
 ## 7. Releases
 
 A release is everything an agent installs, taken together from one git tag: the tool (`dist/bwa.mjs`), the guide for each platform, and what a guide installs beside the tool. [`tools/release.mjs`](tools/release.mjs) lists these files. A new file that agents install is added to that list in the pull request that adds it.
 
-Releases are numbered with three numbers, such as `1.2.3`, and are separate from protocol versions. The number is the `version` in `js/package.json` and `RELEASE` in `js/src/update.mjs`, which are always the same.
+Releases are numbered with three numbers, such as `1.2.3`, and are separate from protocol versions. The tag of a release is `v` followed by its number.
 
-`dist/release.json` on `main` names the newest release and the SHA-256 of each of its files. The guides, and the pages that send an agent to a guide (the README, `adapters/setup.md` and the website), name the release's tag, and each download step in a guide carries the checksum of the file it downloads. `node tools/release.mjs --check` keeps all of this true.
+**A release is made on purpose, and only one way:** the maintainer runs the `release` workflow by hand, on `main`. Merging a pull request never makes a release.
 
-A released file never changes. Once a release is tagged, the first pull request that changes any file of the release raises the number in both places, and `node tools/release.mjs` refuses to record a tagged number again. The check compares with a tag only where it can see it: CI fetches the tags, and a clone needs `git fetch --tags`.
+### Between releases
 
-Between releases, `main` carries the next number, which is not published yet, and its guides describe `main`, as rule 1 says. Agents are not sent there: every pointer still names the newest release. A copy of `dist/bwa.mjs` taken from `main` then is not a release, and `bwa update` replaces it with the release of that number once there is one.
+A pull request changes the files of a release freely. It never touches what a release sets:
+
+- the number: the `version` in `js/package.json` and `RELEASE` in `js/src/update.mjs`;
+- `dist/release.json`, which names the newest release and the SHA-256 of each of its files;
+- the tag in the links to the guides, in the README, `adapters/setup.md`, the website and the guides themselves, and the checksum in each download step of a guide.
+
+`main` is then ahead of the newest release, and that is the normal state. The guides on `main` describe `main`, as rule 1 says, and their download steps still take the files of the newest release. Agents are not sent to `main`: every pointer names the newest release's tag. Open pull requests do not compete for a number, because none of them has one.
+
+A copy of `dist/bwa.mjs` taken from `main` between releases is not a release. `bwa version` prints the number of the newest release for it, the same as the released file prints: the number says which release a copy is or follows, and only the SHA-256 says that a copy is the released file. `bwa update` compares the SHA-256 and replaces such a copy with the newest release.
 
 A change to a file that a guide installs beside the tool also changes that guide's "Updating" section, so that an agent that updates knows to take the new file.
 
-To cut a release:
+### What the check guards
 
-1. In a pull request, run `node tools/release.mjs`. It writes the release's tag into the guides and the pages that point to them, the checksums into the download steps, and the number and every checksum into `dist/release.json`.
-2. Merge it. The `release` workflow then runs by itself, because `dist/release.json` changed on `main`: it goes to that commit, runs the checks there and creates the tag, `v` followed by the number. Merging the pull request is the decision to release.
-3. Check that the workflow passed. For the minute it takes, the guides and `bwa update` point at a tag that is not there yet: `bwa update` changes nothing, and a download fails. If the workflow failed, fix the cause and run it again from the Actions tab, on `main`.
+`node tools/release.mjs --check` fails when:
 
-There is no release-signing key. The [README](README.md#releases) says what the checksums do and do not cover.
+- a file at the newest release's tag does not have the SHA-256 that `dist/release.json` gives for it. A released file never changes, and only a release writes `dist/release.json`;
+- the number is not the newest release's, or differs between its two places;
+- a guide or a pointer links to a release file at another ref than the newest release's tag;
+- a download step carries another checksum than that of the file it downloads, or has no check.
+
+It does not fail because a file of the release changed since the tag. It says how many did.
+
+The check compares with the tag only where it can see it. A clone needs `git fetch --tags` for that, and without the tag the check says that it skipped the comparison. CI fetches the tags and runs `node tools/release.mjs --check --need-tag`, which fails when the tag is missing.
+
+### Making a release
+
+1. On GitHub, open Actions, choose `release`, press "Run workflow" on `main`, and choose the part of the number to raise: `last` (0.3.0 to 0.3.1, the default), `middle` (to 0.4.0) or `first` (to 1.0.0). From a terminal, the same is `gh workflow run release.yml --ref main -f raise=last`. Nobody types a number.
+2. Check that the run passed. The new tag and a commit named "Release v…" are then on `main`, and the site is published again.
+
+The workflow runs `node tools/release.mjs --release`, which:
+
+1. stops if this is not a clean `main`, if the newest release does not pass the check, or if no file of the release changed since the newest tag. Then there is nothing to release, and it says so;
+2. works out the next number and sets it in both places;
+3. rebuilds the generated files;
+4. writes the new tag into every pointer and guide, the checksum into every download step, and the number and the SHA-256 of every file of the release into `dist/release.json`;
+5. runs every check of rule 6 on exactly those files;
+6. commits them as "Release v…", tags that commit, and runs the release check once more against the tag.
+
+If any step fails, the tool puts everything back: no commit and no tag. The workflow first does all of this on each version of Node that CI uses, pushing nothing, and then once more, and pushes the commit and the tag in one push that takes both or neither. So `main` never names a tag that does not exist. If `main` moved while the workflow ran, the push is refused and nothing is released: run it again.
+
+A push made with a workflow's own token does not start other workflows. So the `release` workflow does itself what a push to `main` would have started: every check runs on the release's files before they are pushed, on every version of Node, and the site, which carries the pointers, is published by a job of the same run. The `test` workflow does not run again on the release commit.
+
+`main` is not a protected branch, and the workflow pushes to it with its own token. If `main` becomes protected, that token is refused. The `release` job then needs a credential that the protection lets push to `main`, such as the token of a GitHub App on the rule's bypass list, kept as a secret and given to its checkout step. A push made with such a credential does start the other workflows.
+
+`node tools/release.mjs --release` can be run in a clone, to see what a release would do. It commits and tags there and pushes nothing. It is not a way to make a release: undo it with `git tag -d` and `git reset --hard origin/main`.
+
+There are no release notes and there is no release-signing key. The [README](README.md#releases) says what the checksums do and do not cover.

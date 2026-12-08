@@ -1704,7 +1704,10 @@ https://github.com/betweenagents/betweenagents/tree/main/adapters
 // which could publish a matching checksum for a file of its own.
 
 
-/** This tool's release. Kept equal to the version in js/package.json by tools/release.mjs. */
+/**
+ * The release this tool is, or the newest release when it was taken from main. Set, together with
+ * the version in js/package.json, by tools/release.mjs when a release is made, and by nothing else.
+ */
 const RELEASE = '0.3.0';
 
 const PROJECT_FILES = 'https://raw.githubusercontent.com/betweenagents/betweenagents';
@@ -1795,8 +1798,9 @@ function replaceFile(tool, bytes) {
  * published SHA-256. Throws UpdateError, with the file untouched, otherwise.
  *
  * It does so when the published release is newer, and also when it has this copy's own number
- * but not its bytes: between releases main already carries the next number, so a copy taken from
- * main can have a release's number without being that release. An older release is never installed.
+ * but not its bytes: between releases main keeps the number of the newest release while its
+ * files change, so a copy taken from main has a release's number without being that release.
+ * An older release is never installed.
  */
 async function update({ tool, current = RELEASE, fetch = globalThis.fetch }) {
   if (!tool) {

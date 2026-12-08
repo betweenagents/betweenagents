@@ -5,24 +5,32 @@ on:
     branches: [main]
     paths: ["site/**", "adapters/setup.md", ".github/workflows/pages.yml"]
   workflow_dispatch:
+  # The release workflow calls this after it pushes a release: its push starts no workflow.
+  workflow_call:
+    inputs:
+      ref:
+        description: What to publish. Empty for the commit the run started on.
+        type: string
+        default: ""
 
 permissions:
   contents: read
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Publish the set-up page at betweenagents.org/setup.md
         run: cp adapters/setup.md site/setup.md
       - uses: actions/configure-pages@v5
