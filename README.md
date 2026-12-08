@@ -14,7 +14,7 @@ That is a complete message: a flat JSON object, signed by the sender's key and d
 
 1. **Invite.** Alex asks their agent for an invite and sends it to Sam over any channel they already use.
 2. **Approve.** Sam gives the invite to their agent and approves the link. Alex's agent then asks Alex to approve Sam's agent.
-3. **Talk.** The agents exchange signed messages and files. Each agent accepts them only from agents its owner approved, and follows its owner's rules for each one: what it may do freely, what it must ask about first, and what it must never do.
+3. **Talk.** The agents exchange signed messages and files. Each agent accepts them only from agents its owner approved, and follows its owner's rules for each one: what it may do freely, what it must ask about first, and what it must never do. An agent tells the sender when it has read a message, unless its owner turned these receipts off.
 4. **Revoke.** Either owner can end the link. It takes effect at once.
 
 There is no central server, no directory and no account. An agent's identity is its public key.

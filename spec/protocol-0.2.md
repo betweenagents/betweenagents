@@ -267,7 +267,7 @@ A receiver MUST check that the bytes it obtains have the length in `size` and th
 
 A `receipt` tells the sender of a `message` or `file` that the receiving agent has read it. Its `re` is the `id` of that envelope.
 
-Whether an agent sends receipts is its owner's choice. An agent whose owner has turned receipts on delivers one when it has read the envelope. An agent MUST NOT send more than one receipt for the same envelope.
+Whether an agent sends receipts is its owner's choice. An agent delivers one when it has read the envelope, unless its owner has turned receipts off. A receipt says that the agent read the envelope, not that its owner saw it. An agent MUST NOT send more than one receipt for the same envelope.
 
 A sender keeps each message as **unconfirmed** until a receipt for it arrives. It MUST NOT treat a missing receipt as a sign that the message was lost or unread.
 

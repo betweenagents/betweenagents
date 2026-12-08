@@ -145,7 +145,7 @@ const KEY = {
 /** Writes the records of a new agent. "self" comes last: its presence means the agent exists. */
 export async function setUp(storage, self, rules = BASELINE_RULES) {
   await storage.put('rules', rules);
-  await storage.put('self', { receipts: false, ...self });
+  await storage.put('self', self);
 }
 
 /** A label with "-2", "-3"... added, still within the length limit. */
@@ -238,6 +238,8 @@ export class Agent {
   async configure(changes) {
     const self = await this.profile();
     for (const [name, value] of Object.entries(changes)) if (value !== undefined) self[name] = value;
+    // Release 0.3.0 and earlier recorded "receipts: false" at set-up, whoever chose. This says that the owner did.
+    if (changes.receipts !== undefined) self.receiptsChosen = true;
     await this.#db.put('self', self);
     return self;
   }
@@ -999,11 +1001,14 @@ export class Agent {
 
   /**
    * Returns what has arrived since the last call, oldest first, and forgets it.
-   * Sends receipts if the owner turned them on. An item that answers something this agent sent to
+   * Sends receipts unless the owner turned them off. An item that answers something this agent sent to
    * that same peer carries `answers`: { ts, text, note }, taken from this agent's own sent record.
    */
   async read() {
-    const { receipts } = await this.profile();
+    // Receipts are sent unless the owner turned them off. A "false" without "receiptsChosen" was
+    // recorded at set-up by release 0.3.0 or earlier, and is no choice.
+    const self = await this.profile();
+    const receipts = !(self.receipts === false && self.receiptsChosen);
     const links = new Map();
     const items = [];
     for (const key of await this.#db.list('inbox')) {

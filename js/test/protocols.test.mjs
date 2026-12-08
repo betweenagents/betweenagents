@@ -296,16 +296,16 @@ test('a link moves up once both agents announce a higher protocol, and both owne
   assert.deepEqual(queued, [['3', 'sealed'], ['3', 'sealed']], 'what was waiting is written again in 3, and Mike tells Ana in 3');
   await settle();
   assert.equal((await linkOf('ana')).protocol, '3', 'Ana follows');
+  assert.equal((await agents.mike.outbox()).length + (await ana.outbox()).length, 0, 'and the two do not keep telling each other');
   assert.deepEqual((await ana.read()).map(({ text }) => text), ['written before the move']);
 
   const [moved] = await agents.mike.notices();
   assert.deepEqual(moved, { kind: 'moved', peer: ana.id, label: 'Ana', from: '0.2', to: '3', encrypted: true });
   assert.deepEqual(await noticesOf('ana'), ['newer', 'moved'], 'told when its old tool met a newer one, and told, not asked, of the move');
   assert.equal((await agents.mike.requests()).length, 0, 'no new approval');
-  assert.equal((await agents.mike.outbox()).length + (await ana.outbox()).length, 0, 'and the two do not keep telling each other');
 
   await ana.send('Mike', { text: 'and back', ...APPROVED });
-  assert.deepEqual(await carry('ana'), ['message']);
+  assert.deepEqual((await carry('ana')).sort(), ['message', 'receipt'], 'with the receipt for what Ana read');
 });
 
 test('an agent that already knows its peer speaks a higher protocol moves as soon as it speaks it too', async () => {
