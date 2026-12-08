@@ -962,7 +962,7 @@ test('serve tells of a message not delivered after a day, for an agent that runs
   const events = path.join(root, 'lates-events.txt');
   const { clock, printed, stop } = await servingHere(ana, {}, { args: ['--on-receive', `echo "$BWA_EVENT" >> '${events}'`] });
   clock.ahead += 25 * 3_600_000;
-  const raised = /1 notice\(s\) for the owner wait: any command prints them, such as "bwa sent"\./;
+  const raised = /1 notice\(s\) for the owner wait: "bwa sent", "bwa inbox" and most other commands print them\./;
   for (let tries = 0; tries < 300 && !(raised.test(printed.join('\n')) && fs.existsSync(events)); tries += 1) await pause(10);
   assert.match(printed.join('\n'), raised);
   assert.equal(await stop(), 0);
@@ -984,4 +984,16 @@ test('a "receive --json" does not use up the notice of what is late: the next co
   assert.deepEqual(JSON.parse(quiet.text), { result: 'ok', event: 'duplicate', from: 'Mike' });
   assert.match((await runAt(ana, 25 * HOUR, 'sent')).text, /Tell your owner: the message you sent to "Mike" at \S+, \S+, "Lunch on Sunday\?", has not been delivered after a day\./);
   void door;
+});
+
+test('a message delivered in the run that finds it a day old is not reported late', async () => {
+  const HOUR = 3_600_000;
+  let down = true;
+  const { ana, door } = await behindDoor('lated', () => { if (down) throw new Error('not now'); });
+  await ana.run('send', 'Mike', 'Lunch on Sunday?', '--approved');
+  down = false;
+  const { text } = await runAt(ana, 25 * HOUR, 'inbox');
+  assert.doesNotMatch(text, /Tell your owner/);
+  assert.equal(door.taken.length, 1);
+  assert.equal((await ana.run('outbox')).text, 'Nothing is waiting to be delivered.');
 });

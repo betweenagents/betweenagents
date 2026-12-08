@@ -452,14 +452,14 @@ export class Agent {
    * The mark is what the envelope was sealed to, not what the link holds now: the `link.update`
    * with the new key may have arrived while the delivery was under way. When the link holds
    * another key already, the envelope is sealed again at once, and the owner is told nothing.
-   * `sig` is the signature of the envelope that was refused: one written again meanwhile is
-   * another envelope, and is kept as it is.
+   * `sig` is the signature of the envelope that was refused, and `address` where: one written
+   * again meanwhile, or sent elsewhere after a `link.update`, is another case, and kept as it is.
    */
-  async unopened(key, { sig } = {}) {
+  async unopened(key, { sig, address } = {}) {
     const item = await this.#db.get(`outbox/${key}`);
     const link = item?.peer && (await this.#db.get(KEY.link(item.peer)));
     if (!item?.content || link?.state !== 'active') return false;
-    if (sig !== undefined && item.envelope?.sig !== sig) return true;
+    if ((sig !== undefined && item.envelope?.sig !== sig) || (address !== undefined && item.address !== address)) return true;
     // An envelope queued before the outbox recorded what it was sealed to is taken to be sealed to what the link holds.
     const sealed = item.sealed ?? keptOf(link);
     await this.#db.put(`outbox/${key}`, { ...item, unopened: sealed });
@@ -1304,7 +1304,9 @@ export class Agent {
     for (const key of await this.#db.list('outbox')) {
       const item = await this.#db.get(`outbox/${key}`);
       const { content } = item ?? {};
-      if (!content || item.late || !OWNED.includes(content.type) || now - Date.parse(content.ts) < DAY_MS) continue;
+      // One that is 7 days old is not retried any more: the housekeeping takes it out.
+      const age = content && now - Date.parse(content.ts);
+      if (!content || item.late || !OWNED.includes(content.type) || age < DAY_MS || age > RETENTION_MS) continue;
       const link = await this.#db.get(KEY.link(item.peer));
       if (link?.state !== 'active') continue;
       // What is held, unwritten, waits for a tool to be updated. Of the rest, the last attempt says why.
@@ -1329,18 +1331,23 @@ export class Agent {
       const type = item.content?.type ?? item.type ?? item.envelope.type;
       if (!OWNED.includes(type)) throw new UsageError('Only a message or a file can be dropped. What the tool itself sends, such as a receipt or an update of a link, is not the owner\'s to drop.');
       await this.#db.delete(`outbox/${key}`);
-      const sent = await this.#db.get(KEY.sent(item.peer, id));
-      if (sent) await this.#db.put(KEY.sent(item.peer, id), { ...sent, dropped: timestamp(this.#now()) });
-      const link = await this.#db.get(KEY.link(item.peer));
+      // An envelope queued before the outbox recorded its peer says whom it is for.
+      const peer = item.peer ?? item.envelope?.to;
+      const sent = await this.#db.get(KEY.sent(peer, id));
+      if (sent) await this.#db.put(KEY.sent(peer, id), { ...sent, dropped: timestamp(this.#now()) });
+      const link = await this.#db.get(KEY.link(peer));
       // The owner was told once of a refusal on this link. With nothing left for that peer, a
       // refusal of what is sent next is news again, as it is after a delivery.
       const left = [];
-      for (const other of await this.#db.list('outbox')) if ((await this.#db.get(`outbox/${other}`))?.peer === item.peer) left.push(other);
+      for (const other of await this.#db.list('outbox')) {
+        const waits = await this.#db.get(`outbox/${other}`);
+        if ((waits?.peer ?? waits?.envelope?.to) === peer) left.push(other);
+      }
       if (!left.length && link && (link.refused !== undefined || link.unopened !== undefined)) {
         const { refused: _refused, unopened: _unopened, ...rest } = link;
-        await this.#db.put(KEY.link(item.peer), rest);
+        await this.#db.put(KEY.link(peer), rest);
       }
-      return { id, type, to: link?.label ?? item.peer, envelope: item.envelope };
+      return { id, type, to: link?.label ?? peer, envelope: item.envelope };
     }
     throw new UsageError(`Nothing waiting in the outbox has the id "${id}". It may have been delivered or dropped already: "bwa sent" lists what has no receipt yet.`);
   }

@@ -764,3 +764,39 @@ test('after the owner drops what was refused, a refusal of what is sent next is 
   await mike.unopened(next.key);
   assert.deepEqual((await mike.notices()).map(({ kind }) => kind), ['unopened']);
 });
+
+test('a cannot-open from the address the peer left neither marks what moved nor tells the owner', async () => {
+  const { clock, mike, ana, carry, link } = await world();
+  await link();
+  await mike.send('Ana', { text: 'Lunch?', ...APPROVED });
+  const [before] = (await mike.outbox()).filter(({ type }) => type === 'message');
+  clock.now += 1000;
+  await ana.update({ address: 'https://ana-new.example/bwa' });
+  await carry(ana);
+  await mike.notices();
+  assert.equal(await mike.unopened(before.key, { sig: before.envelope.sig, address: before.address }), true);
+  const [moved] = (await mike.outbox()).filter(({ type }) => type === 'message');
+  assert.equal(moved.unopened, undefined);
+  assert.deepEqual(await mike.notices(), []);
+  assert.equal((await mike.storage.get(`links/${ana.id}/link`)).unopened, undefined);
+});
+
+test('an envelope queued before the outbox recorded its peer is dropped like any other', async () => {
+  const { mike, ana, link } = await world();
+  await link();
+  const { id } = await mike.send('Ana', { text: 'Lunch?', ...APPROVED });
+  const [{ key, peer: _peer, ...item }] = await mike.outbox();
+  await mike.storage.put(`outbox/${key}`, item);
+  const dropped = await mike.drop(id);
+  assert.equal(dropped.to, 'Ana');
+  assert.ok((await mike.storage.get(`links/${ana.id}/sent/${id}`)).dropped);
+  assert.deepEqual(await mike.unconfirmed(), []);
+});
+
+test('what is 7 days old gives no notice of being late: the housekeeping takes it out', async () => {
+  const { clock, mike, link } = await world();
+  await link();
+  await mike.send('Ana', { text: 'Lunch?', ...APPROVED });
+  clock.now += 7 * DAY + MINUTE;
+  assert.equal(await mike.overdue(), 0);
+});

@@ -1691,14 +1691,14 @@ class Agent {
    * The mark is what the envelope was sealed to, not what the link holds now: the `link.update`
    * with the new key may have arrived while the delivery was under way. When the link holds
    * another key already, the envelope is sealed again at once, and the owner is told nothing.
-   * `sig` is the signature of the envelope that was refused: one written again meanwhile is
-   * another envelope, and is kept as it is.
+   * `sig` is the signature of the envelope that was refused, and `address` where: one written
+   * again meanwhile, or sent elsewhere after a `link.update`, is another case, and kept as it is.
    */
-  async unopened(key, { sig } = {}) {
+  async unopened(key, { sig, address } = {}) {
     const item = await this.#db.get(`outbox/${key}`);
     const link = item?.peer && (await this.#db.get(KEY.link(item.peer)));
     if (!item?.content || link?.state !== 'active') return false;
-    if (sig !== undefined && item.envelope?.sig !== sig) return true;
+    if ((sig !== undefined && item.envelope?.sig !== sig) || (address !== undefined && item.address !== address)) return true;
     // An envelope queued before the outbox recorded what it was sealed to is taken to be sealed to what the link holds.
     const sealed = item.sealed ?? keptOf(link);
     await this.#db.put(`outbox/${key}`, { ...item, unopened: sealed });
@@ -2543,7 +2543,9 @@ class Agent {
     for (const key of await this.#db.list('outbox')) {
       const item = await this.#db.get(`outbox/${key}`);
       const { content } = item ?? {};
-      if (!content || item.late || !OWNED.includes(content.type) || now - Date.parse(content.ts) < DAY_MS) continue;
+      // One that is 7 days old is not retried any more: the housekeeping takes it out.
+      const age = content && now - Date.parse(content.ts);
+      if (!content || item.late || !OWNED.includes(content.type) || age < DAY_MS || age > RETENTION_MS) continue;
       const link = await this.#db.get(KEY.link(item.peer));
       if (link?.state !== 'active') continue;
       // What is held, unwritten, waits for a tool to be updated. Of the rest, the last attempt says why.
@@ -2568,18 +2570,23 @@ class Agent {
       const type = item.content?.type ?? item.type ?? item.envelope.type;
       if (!OWNED.includes(type)) throw new UsageError('Only a message or a file can be dropped. What the tool itself sends, such as a receipt or an update of a link, is not the owner\'s to drop.');
       await this.#db.delete(`outbox/${key}`);
-      const sent = await this.#db.get(KEY.sent(item.peer, id));
-      if (sent) await this.#db.put(KEY.sent(item.peer, id), { ...sent, dropped: timestamp(this.#now()) });
-      const link = await this.#db.get(KEY.link(item.peer));
+      // An envelope queued before the outbox recorded its peer says whom it is for.
+      const peer = item.peer ?? item.envelope?.to;
+      const sent = await this.#db.get(KEY.sent(peer, id));
+      if (sent) await this.#db.put(KEY.sent(peer, id), { ...sent, dropped: timestamp(this.#now()) });
+      const link = await this.#db.get(KEY.link(peer));
       // The owner was told once of a refusal on this link. With nothing left for that peer, a
       // refusal of what is sent next is news again, as it is after a delivery.
       const left = [];
-      for (const other of await this.#db.list('outbox')) if ((await this.#db.get(`outbox/${other}`))?.peer === item.peer) left.push(other);
+      for (const other of await this.#db.list('outbox')) {
+        const waits = await this.#db.get(`outbox/${other}`);
+        if ((waits?.peer ?? waits?.envelope?.to) === peer) left.push(other);
+      }
       if (!left.length && link && (link.refused !== undefined || link.unopened !== undefined)) {
         const { refused: _refused, unopened: _unopened, ...rest } = link;
-        await this.#db.put(KEY.link(item.peer), rest);
+        await this.#db.put(KEY.link(peer), rest);
       }
-      return { id, type, to: link?.label ?? item.peer, envelope: item.envelope };
+      return { id, type, to: link?.label ?? peer, envelope: item.envelope };
     }
     throw new UsageError(`Nothing waiting in the outbox has the id "${id}". It may have been delivered or dropped already: "bwa sent" lists what has no receipt yet.`);
   }
@@ -3220,7 +3227,8 @@ class Agent {
 //                             the other records, one file each (see agent.mjs). own/ holds what a
 //                             protocol keeps for this agent itself: for protocol 3, its encryption
 //                             keys, which stay here also when the identity key is in $BWA_KEY
-//   $BWA_HOME/log.jsonl     every envelope accepted or sent, for the owner to audit
+//   $BWA_HOME/log.jsonl     every envelope accepted or sent, and every message or file the owner
+//                           had dropped before it was delivered, for the owner to audit
 //   $BWA_HOME/files/        files received inline
 //
 // Several agents can share a machine and a user: each has its own home, and nothing is written
@@ -4122,7 +4130,8 @@ What could not be delivered is kept and tried again for 7 days. A message or a f
 still not delivered a day after it was sent gives one such notice, at the next run of the tool:
 which, to whom, since when, and why when that is known. The owner may leave it, or have it
 dropped with "outbox --drop ID --approved". Without an answer it is kept. "serve" runs its
---on-receive command with BWA_EVENT=notice when it has raised a notice: any command prints it.
+--on-receive command with BWA_EVENT=notice when it has raised such a notice, which "sent",
+"inbox" and most other commands then print. "receive --json" and "outbox" print no notices.
 State lives in $BWA_HOME (default ~/.bwa). The key may be given in $BWA_KEY instead.
 The tool never looks for a newer release by itself. Only "update" contacts the project.
 When the newest release no longer speaks the protocol a link is on, "update" installs
@@ -4256,7 +4265,7 @@ const NOTICES = {
   rekeyed: ({ label, protocol }) =>
     `${called(label)} has a new encryption key for protocol ${protocol}. A tool replaces that key by itself about every 30 days, and the new one is signed with the id you approved, so nothing has to be done. If it happens much more often, ask the other owner.`,
   late: ({ label, type, id, ts, about, why }) =>
-    `the ${type} you sent to ${called(label)} at ${ts}, ${id}${about ? `, ${brief(about)}` : ''}, has not been delivered after a day. ${LATE_WHY[why] ?? 'Why is not known.'} It is tried again by itself until ${timestamp(new Date(Date.parse(ts) + RETENTION_MS))}, and then dropped. The owner may leave it so, or have it dropped now. Only on the owner's word: bwa outbox --drop ${id} --approved. Without an answer it is kept.`,
+    `the ${type} you sent to ${called(label)} at ${ts}, ${id}${about ? `, ${brief(about)}` : ''}, has not been delivered after a day. ${LATE_WHY[why] ?? 'Why is not known.'} It is ${why === 'waits' ? 'kept' : 'tried again by itself'} until ${timestamp(new Date(Date.parse(ts) + RETENTION_MS))}, and then dropped. The owner may leave it so, or have it dropped now. Only on the owner's word: bwa outbox --drop ${id} --approved. Without an answer it is kept.`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -4461,16 +4470,21 @@ async function withAgent(context, use, { quiet = false } = {}) {
     await agent.renew();
     const value = await use(agent);
     await agent.prune();
-    await agent.overdue();
     // After the command's own work: an agent it has just told is not told a second time.
     await agent.announce();
     return { value, notices: await agent.notices() };
   });
   const report = await flush({ store, env });
   if (!quiet) for (const line of report.lines) out(line);
-  context.later = [...result.notices.map(noticeLine), ...report.later];
+  context.later = [...result.notices.map(noticeLine), ...report.later, ...(await lateNotices(store))];
   return result.value;
 }
+
+/**
+ * What is still not delivered a day after it was sent, as lines for the owner. After the run's
+ * own attempt at delivery: what it delivered is not reported late. Each is told of once.
+ */
+const lateNotices = (store) => inTransaction(store, async (agent) => ((await agent.overdue()) ? (await agent.notices()).map(noticeLine) : []));
 
 /**
  * Tries to deliver everything in the outbox, or of it only the envelopes with the keys in `only`.
@@ -4506,12 +4520,13 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     // and tells it on this very envelope. It is kept, and sealed again when the key arrives.
     const sealedOut = outcome.result === 'rejected' && outcome.reason === 'cannot-open' && Boolean(item.content);
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
-    else if (sealedOut) unopened.push({ key, sig: item.envelope.sig });
+    else if (sealedOut) unopened.push({ key, sig: item.envelope.sig, address: item.address });
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok', address: item.address });
     // Kept after this attempt, whatever the reason: it rests before "serve" tries it again.
     if (unspoken || sealedOut || outcome.result === 'retry') {
       // An answer in HTTP, such as 503, came from the other side: it is there, and did not take it now.
-      const why = unspoken ? 'unsupported-protocol' : sealedOut ? 'cannot-open' : /^http \d{3}$/.test(outcome.reason ?? '') ? 'busy' : 'unreachable';
+      // A 502 or 504 is a gateway's answer for an agent behind it that it could not reach.
+      const why = unspoken ? 'unsupported-protocol' : sealedOut ? 'cannot-open' : /^http (?!50[24])\d{3}$/.test(outcome.reason ?? '') ? 'busy' : 'unreachable';
       tried.push({ key, sig: item.envelope.sig, address: item.address, after: outcome.after, why });
     }
     const detail = {
@@ -4529,7 +4544,7 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     for (const { key, ...outcome } of finished) await agent.delivered(key, outcome);
     for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
     // One that cannot be kept after all, because its link is over, is done with.
-    for (const { key, sig } of unopened) if (!(await agent.unopened(key, { sig }))) await agent.delivered(key);
+    for (const { key, ...refused } of unopened) if (!(await agent.unopened(key, refused))) await agent.delivered(key);
     return (refused.length || unopened.length) && tell ? (await agent.notices()).map(noticeLine) : [];
   });
   return { lines, later };
@@ -5003,21 +5018,21 @@ const commands = {
       }
       looking = true;
       try {
-        const { due, late } = await inTransaction(store, async (agent) => {
+        const due = await inTransaction(store, async (agent) => {
           await agent.renew();
           await agent.prune();
           await agent.announce();
-          const told = await agent.overdue();
           // And what this very look queued: no command is delivering that.
-          return { due: [...new Set([...(await agent.due()), ...agent.queued()])], late: told };
+          return [...new Set([...(await agent.due()), ...agent.queued()])];
         });
-        // The notice stays with the agent. A listener's log is not somebody who passes it on, so
-        // the command that runs on an arrival is run for it too, and the run it starts prints it.
-        const raised = late ? [`${late} notice(s) for the owner wait: any command prints them, such as "bwa sent".`] : [];
-        if (late && onReceive) hook({ BWA_EVENT: 'notice' });
         const only = due.filter((key) => !arriving.has(key));
         const { lines } = only.length ? await flush({ store, env, only, tell: false, halted: () => stopping }) : { lines: [] };
-        return { lines: [...raised, ...lines] };
+        // After this look's own attempt: what it delivered is not reported late. The notice stays
+        // with the agent. A listener's log is not somebody who passes it on, so the command that
+        // runs on an arrival is run for it too, and the run it starts prints it.
+        const late = stopping ? 0 : await inTransaction(store, (agent) => agent.overdue());
+        if (late && onReceive) hook({ BWA_EVENT: 'notice' });
+        return { lines: [...lines, ...(late ? [`${late} notice(s) for the owner wait: "bwa sent", "bwa inbox" and most other commands print them.`] : [])] };
       } finally {
         looking = false;
       }
