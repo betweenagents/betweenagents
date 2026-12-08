@@ -275,6 +275,41 @@ test('a new availability goes to each peer with the address that peer was given'
   assert.deepEqual(await mike.setAvailability('Evenings'), { told: 1, untold: [] });
 });
 
+test('a Standard Webhooks key travels with its kind, and every envelope to that peer is queued with it', async () => {
+  const { clock, mike, ana, queued, carry } = await world();
+  const key = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
+  await ana.configure({ token: key, auth: 'standard-webhooks' });
+  assert.equal('auth' in (await mike.invite()).envelope, false, 'an agent without a token states no kind');
+
+  await ana.accept((await mike.invite()).string);
+  const [accept] = await queued(ana);
+  assert.deepEqual([accept.token, accept.auth], [key, 'standard-webhooks']);
+  await carry(ana);
+  await mike.approve('Ana');
+  const [confirm] = await mike.outbox();
+  assert.deepEqual([confirm.envelope.type, confirm.token, confirm.auth], ['link.confirm', key, 'standard-webhooks']);
+  await carry(mike);
+  await mike.send('Ana', { text: 'hi', ...APPROVED });
+  assert.equal((await mike.outbox())[0].auth, 'standard-webhooks');
+  assert.deepEqual(events(await carry(mike)), ['message'], 'the receiving checks are the same');
+
+  // An update replaces the kind with the token: without `auth` it is a bearer token again.
+  clock.now += MINUTE;
+  await ana.update({ address: 'https://ana.example/bwa', token: 'k1' });
+  const [update] = await queued(ana);
+  assert.deepEqual([update.token, 'auth' in update], ['k1', false]);
+  await carry(ana);
+  await mike.send('Ana', { text: 'again', ...APPROVED });
+  const [item] = await mike.outbox();
+  assert.deepEqual([item.token, item.auth], ['k1', undefined]);
+
+  await assert.rejects(ana.update({ address: 'https://ana.example/bwa', token: 'k1', auth: 'standard-webhooks' }), UsageError);
+  await assert.rejects(ana.update({ address: 'https://ana.example/bwa', token: key, auth: 'basic' }), UsageError);
+  await assert.rejects(ana.invite({ address: 'https://ana.example/2', token: 'k2', auth: 'standard-webhooks' }), UsageError);
+  const own = (await ana.invite({ address: 'https://ana.example/2', token: key, auth: 'standard-webhooks' })).envelope;
+  assert.deepEqual([own.address, own.auth], ['https://ana.example/2', 'standard-webhooks']);
+});
+
 test('a change made while a link is pending reaches the other side before and after approval', async () => {
   const { clock, mike, ana, queued, carry } = await world();
   const said = async (holder, peer) => (await holder.links()).find((entry) => entry.id === peer.id)?.availability;
@@ -349,7 +384,17 @@ test('a new address reaches the peer of a pending link, and an update from a str
   clock.now += MINUTE;
   await mike.approve('Ana');
   const [confirm] = await mike.outbox();
-  assert.deepEqual([confirm.address, confirm.token], ['https://new.example/in', 'k1']);
+  assert.deepEqual([confirm.address, confirm.token, confirm.auth], ['https://new.example/in', 'k1', undefined]);
+
+  // The kind of a token travels the same way while a link is pending.
+  const { clock: later, mike: alex, ana: sam, carry: bring } = await world();
+  await sam.accept((await alex.invite()).string);
+  await bring(sam);
+  later.now += MINUTE;
+  await sam.update({ address: 'https://ana.example/bwa', token: 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw', auth: 'standard-webhooks' });
+  await bring(sam);
+  await alex.approve('Ana');
+  assert.equal((await alex.outbox())[0].auth, 'standard-webhooks');
 
   // The same update, signed by a key that holds no link and no pending request.
   const seed = crypto.createHash('sha256').update('test Eve').digest();

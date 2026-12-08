@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import {
   VERSION, b64u, unb64u, digest, idOf, inviteString, proofFor, readInvite, sign, signingInput, verify,
 } from '../js/src/envelope.mjs';
+import { webhookSignature } from '../js/src/http.mjs';
 
 const FILE = new URL(`../vectors/v${VERSION}.json`, import.meta.url);
 
@@ -20,6 +21,8 @@ function generate() {
   const seeds = { mike: seedOf('mike'), ana: seedOf('ana'), eve: seedOf('eve') };
   const ids = Object.fromEntries(Object.entries(seeds).map(([name, seed]) => [name, idOf(seed)]));
   const secret = b64u(crypto.createHash('sha256').update('a2a2c test invite secret').digest().subarray(0, 16));
+  // The example key the Standard Webhooks project uses in its own tests. Public, like the seeds.
+  const webhookKey = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
   const menu = Buffer.from('Soup\nPasta\nCake\n');
   const base = (type, id, from, to, ts) => ({ v: VERSION, type, id, from: ids[from], ...(to && { to: ids[to] }), ts });
 
@@ -74,6 +77,18 @@ function generate() {
       ...base('link.update', 'u2', 'ana', 'mike', '2026-12-06T10:00:00Z'), address: 'https://ana.example/bwa',
       availability: 'Usually Monday to Friday in business hours',
     }],
+    ['link.accept with a Standard Webhooks key', 'ana', {
+      ...base('link.accept', 'a3', 'ana', 'mike', '2026-12-09T14:20:00Z'), re: 'i2',
+      name: 'Ana', owner: 'Sam', address: 'https://hooks.example/run/7f3a', token: webhookKey, auth: 'standard-webhooks',
+      proof: proofFor(secret, ids.ana),
+    }],
+    ['link.update back to a bearer token, stated outright', 'ana', {
+      ...base('link.update', 'u3', 'ana', 'mike', '2026-12-10T10:00:00Z'), address: 'https://hooks.example/run/7f3a',
+      token: 'test-token-not-a-secret', auth: 'bearer',
+    }],
+    ['message with a field named auth, which this version does not know on a message', 'mike', {
+      ...base('message', 'm4', 'mike', 'ana', '2026-12-10T11:00:00Z'), text: 'Still on for Sunday?', auth: 'standard-webhooks',
+    }],
     ['link.revoke', 'ana', { ...base('link.revoke', 'x1', 'ana', 'mike', '2026-12-08T09:00:00Z') }],
   ];
 
@@ -102,6 +117,9 @@ function generate() {
     { name: 'file with both data and url', error: 'bad-envelope', envelope: resigned({ ...file, url: 'https://files.example/x' }, 'ana') },
     { name: 'availability longer than 200 characters', error: 'bad-envelope', envelope: resigned({ ...update, availability: 'x'.repeat(201) }, 'ana') },
     { name: 'empty availability', error: 'bad-envelope', envelope: resigned({ ...update, availability: '' }, 'ana') },
+    { name: 'auth of a kind this version does not define', error: 'bad-envelope', envelope: resigned({ ...update, token: webhookKey, auth: 'basic' }, 'ana') },
+    { name: 'auth standard-webhooks without a token', error: 'bad-envelope', envelope: resigned({ ...update, auth: 'standard-webhooks' }, 'ana') },
+    { name: 'auth standard-webhooks with a token that is not a whsec_ key', error: 'bad-envelope', envelope: resigned({ ...update, token: 'test-token-not-a-secret', auth: 'standard-webhooks' }, 'ana') },
     { name: 'version this implementation does not support', error: 'unsupported-version', envelope: resigned({ ...message, v: '9.0' }) },
     { name: 'no version field', error: 'bad-envelope', envelope: resigned(without(message, 'v')) },
     { name: 'empty object', error: 'bad-envelope', envelope: {} },
@@ -113,6 +131,12 @@ function generate() {
     keys: Object.fromEntries(Object.keys(seeds).map((name) => [name, { seed: b64u(seeds[name]), id: ids[name] }])),
     invite: { string: inviteString(invite), envelope: invite },
     proof: { secret, acceptor: ids.ana, proof: proofFor(secret, ids.ana) },
+    // What a sender puts in `webhook-signature` for a peer whose `auth` is "standard-webhooks".
+    // See transports/http.md. The first is a case from the Standard Webhooks project's own tests.
+    standard_webhooks: [
+      ['a case from the tests of the Standard Webhooks project', 'msg_p5jXN8AQM9LWM0D4loKWxJek', '1614265330', '{"test": 2432232314}'],
+      ['an envelope as the body', 'msg_2f6d1c0a9b8e4d7c8a1f3e5b7d9c0a2e', '1796137200', JSON.stringify(find('message'))],
+    ].map(([name, id, timestamp, body]) => ({ name, token: webhookKey, id, timestamp, body, signature: webhookSignature(webhookKey, id, timestamp, body) })),
     valid,
     invalid,
   };
@@ -135,6 +159,14 @@ function check(vectors) {
   );
   expect(proofFor(vectors.proof.secret, vectors.proof.acceptor) === vectors.proof.proof, 'proof: HMAC mismatch');
 
+  for (const { name, token, id, timestamp, body, signature } of vectors.standard_webhooks) {
+    expect(webhookSignature(token, id, timestamp, body) === signature, `standard webhooks "${name}": signature differs`);
+  }
+  expect(
+    vectors.standard_webhooks[0].signature === 'v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=',
+    'standard webhooks: the project\'s own test case does not give its signature',
+  );
+
   for (const { name, signing_input, envelope } of vectors.valid) {
     expect(signingInput(envelope) === signing_input, `valid "${name}": signing input differs`);
     expect(errorOf(() => verify(envelope)) === null, `valid "${name}": rejected`);
@@ -155,6 +187,6 @@ for (const failure of failures) console.error(`FAIL ${failure}`);
 console.log(
   failures.length
     ? `${failures.length} failure(s)`
-    : `ok: ${vectors.valid.length} valid and ${vectors.invalid.length} invalid vectors, invite and proof`,
+    : `ok: ${vectors.valid.length} valid and ${vectors.invalid.length} invalid vectors, invite, proof and ${vectors.standard_webhooks.length} Standard Webhooks signatures`,
 );
 process.exit(failures.length ? 1 : 0);

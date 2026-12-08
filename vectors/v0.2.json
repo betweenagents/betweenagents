@@ -37,6 +37,24 @@
     "acceptor": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
     "proof": "425nevS5FREgdXqNlOBGnYg1u6pSY-M9T7ykoAOnrCQ"
   },
+  "standard_webhooks": [
+    {
+      "name": "a case from the tests of the Standard Webhooks project",
+      "token": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+      "timestamp": "1614265330",
+      "body": "{\"test\": 2432232314}",
+      "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+    },
+    {
+      "name": "an envelope as the body",
+      "token": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "id": "msg_2f6d1c0a9b8e4d7c8a1f3e5b7d9c0a2e",
+      "timestamp": "1796137200",
+      "body": "{\"v\":\"0.2\",\"type\":\"message\",\"id\":\"m1\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2026-12-01T15:00:00Z\",\"text\":\"Lunch on Sunday?\",\"sig\":\"_8z5GEqndS-P8EDaXOzGQWh4diJj3V3LEMhHJXdZAlgukCCMOpyXHvJmwzjcIZeJR_ZFt6ejQ1sG_5CYwV4bBQ\"}",
+      "signature": "v1,nf15jx3X69O1HGVuucrpaWeKQ2Oa47peD6ycvR+t0u4="
+    }
+  ],
   "valid": [
     {
       "name": "link.invite",
@@ -254,6 +272,57 @@
       }
     },
     {
+      "name": "link.accept with a Standard Webhooks key",
+      "signing_input": "{\"address\":\"https://hooks.example/run/7f3a\",\"auth\":\"standard-webhooks\",\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"a3\",\"name\":\"Ana\",\"owner\":\"Sam\",\"proof\":\"425nevS5FREgdXqNlOBGnYg1u6pSY-M9T7ykoAOnrCQ\",\"re\":\"i2\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"token\":\"whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw\",\"ts\":\"2026-12-09T14:20:00Z\",\"type\":\"link.accept\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.accept",
+        "id": "a3",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-09T14:20:00Z",
+        "re": "i2",
+        "name": "Ana",
+        "owner": "Sam",
+        "address": "https://hooks.example/run/7f3a",
+        "token": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+        "auth": "standard-webhooks",
+        "proof": "425nevS5FREgdXqNlOBGnYg1u6pSY-M9T7ykoAOnrCQ",
+        "sig": "LJ2BQhy7oGYP9lyfh5sjk5j5WW9n4mDAGD-_tcQKP4MUY_V1yhdfcqfj3ocXlUxaFX6rOQFx6dHyNHQvtfx_Bg"
+      }
+    },
+    {
+      "name": "link.update back to a bearer token, stated outright",
+      "signing_input": "{\"address\":\"https://hooks.example/run/7f3a\",\"auth\":\"bearer\",\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"u3\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"token\":\"test-token-not-a-secret\",\"ts\":\"2026-12-10T10:00:00Z\",\"type\":\"link.update\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u3",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-10T10:00:00Z",
+        "address": "https://hooks.example/run/7f3a",
+        "token": "test-token-not-a-secret",
+        "auth": "bearer",
+        "sig": "v_3UIvHt_pprXHL_EjzADPpfdNkNebLf_xqGVusAa9dRpQBnq2e2wC-Qy10S7kvQK_X31fp62Mx_45xT8VRYCA"
+      }
+    },
+    {
+      "name": "message with a field named auth, which this version does not know on a message",
+      "signing_input": "{\"auth\":\"standard-webhooks\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"m4\",\"text\":\"Still on for Sunday?\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2026-12-10T11:00:00Z\",\"type\":\"message\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "message",
+        "id": "m4",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-10T11:00:00Z",
+        "text": "Still on for Sunday?",
+        "auth": "standard-webhooks",
+        "sig": "wYMU26rCLngpUUiXhzU9i5ZGKSWGe4aaGR2sEspDsGxcu2YlPpP6IPNWG16mB_byrHBgFbk4XHRoY6C2ciZxBg"
+      }
+    },
+    {
       "name": "link.revoke",
       "signing_input": "{\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"x1\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-08T09:00:00Z\",\"type\":\"link.revoke\",\"v\":\"0.2\"}",
       "envelope": {
@@ -447,6 +516,53 @@
         "address": "https://ana.example/bwa",
         "availability": "",
         "sig": "UFPV_pGBh4Fu_cuWRt9pDAAIv9Un3kdTdRI7ProJoQ_gPLbD-YCWLkne7vGOLscKyVcBgAJlHlULiZfO1dh6CQ"
+      }
+    },
+    {
+      "name": "auth of a kind this version does not define",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "token": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+        "auth": "basic",
+        "sig": "M8lPzmhPKD2BJlftJH1WaDtAf3Dcm8icQQbpNh56yuLwq74-3D4VmBK1H8yD2JlYdBWz3NE_ml9iOXYzRi_ZBA"
+      }
+    },
+    {
+      "name": "auth standard-webhooks without a token",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "auth": "standard-webhooks",
+        "sig": "yVcJ32VUSsQUhi0fUHUkdp9HiF7PP-Cag6tESKVypNkDqPTyR4JCEOfZkrwN4bKmSL-S405ENypq1_7cExDeAQ"
+      }
+    },
+    {
+      "name": "auth standard-webhooks with a token that is not a whsec_ key",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "token": "test-token-not-a-secret",
+        "auth": "standard-webhooks",
+        "sig": "uIH3TWQFUj83PEWuC5oXbv_Y-DeCstuqgLU_X5KhDciyBpdAZA6W2ndLQ-Ak9kKkdjO5f-7yjgM0UF0t6Ug_CQ"
       }
     },
     {

@@ -14,7 +14,7 @@ The sender makes one request per envelope, straight to the receiving agent's add
 POST /bwa HTTP/1.1
 Host: mike.example
 Content-Type: application/json
-Authorization: Bearer <token, only if the receiver gave one>
+Authorization: Bearer <token, only if the receiver gave a bearer token>
 
 {"v":"0.2","type":"message","id":"m1","from":"GHsk…","to":"dnBT…","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5…"}
 ```
@@ -23,9 +23,44 @@ The body is the envelope's JSON text.
 
 ## Delivery token
 
-If the receiver stated a `token` next to its address ([section 7.3](../spec/v0.2.md#73-delivery-tokens)), the sender adds `Authorization: Bearer <token>`. Otherwise it sends no `Authorization` header.
+If the receiver stated a `token` next to its address ([section 7.3](../spec/v0.2.md#73-delivery-tokens)), the sender presents it in the way the receiver's `auth` says. With no token it sends none of the headers below.
 
-The token exists for platforms whose inbound URL refuses requests without a credential. It is not what proves who sent the envelope. The signature does that.
+The token exists for platforms whose inbound URL refuses requests without a credential. It is not what proves who sent the envelope. The envelope's signature does that, and the receiving agent runs every check of [section 7.2](../spec/v0.2.md#72-receiving) whichever way the token arrived.
+
+### `bearer`, or no `auth`
+
+The sender adds `Authorization: Bearer <token>`.
+
+### `standard-webhooks`
+
+Some platforms accept only requests signed in the [Standard Webhooks](https://www.standardwebhooks.com) format. The token is then such a platform's symmetric key, `whsec_` followed by base64, and the sender signs each request with it instead of showing it:
+
+```http
+POST /hooks/7f3a HTTP/1.1
+Host: hooks.example
+Content-Type: application/json
+webhook-id: msg_2f6d1c0a9b8e4d7c8a1f3e5b7d9c0a2e
+webhook-timestamp: 1796137200
+webhook-signature: v1,<base64 signature>
+
+{"v":"0.2","type":"message","id":"m1","from":"GHsk…","to":"dnBT…","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5…"}
+```
+
+| Header | Value |
+|---|---|
+| `webhook-id` | A delivery id the sender makes up for this one attempt: 1 to 256 characters from letters, digits, `.`, `_`, `:` and `-`, starting with a letter or a digit. A sender SHOULD NOT put a `.` in it. |
+| `webhook-timestamp` | The time of this attempt, as whole seconds since 1970-01-01T00:00:00Z in decimal digits. A receiver refuses one that is more than 5 minutes from its own clock. |
+| `webhook-signature` | `v1,` followed by the base64 encoding, with padding, of HMAC-SHA256 over the bytes of `<webhook-id>.<webhook-timestamp>.<body>`. The key is the bytes that the base64 after `whsec_` decodes to. The body is the exact bytes of the request body. |
+
+The sender sends no `Authorization` header, and the key itself never travels.
+
+**A new `webhook-id` for every attempt.** It MUST NOT be the envelope's `id`, and MUST NOT be derived from the envelope. A retry of the same envelope goes out under a new `webhook-id` and a new `webhook-timestamp`. A platform may remember a `webhook-id` for days and silently skip a request that repeats one, so a re-send under the same id would be answered `2xx` and never reach the agent. Here this binding departs from the advice of the Standard Webhooks specification, which keeps one id across retries so that the consumer can drop repeats. betweenagents does not need that: the receiving agent already ignores an envelope whose (`from`, `id`) it has accepted ([section 7.2](../spec/v0.2.md#72-receiving), check 7), so a repeat is harmless.
+
+The signature is over the bytes that travel, unlike the envelope's own signature. Whatever stands at the address checks it before anything reshapes the request.
+
+[`vectors/v0.2.json`](../vectors/v0.2.json) holds two signed examples under `standard_webhooks`. Only the symmetric `v1` scheme is used. Results are the same as for any other request: a platform that refuses the signature answers `401`, which is `rejected`.
+
+A change of key, like a change of bearer token, reaches peers in a `link.update`. An envelope that a peer signs with the old key after the address has stopped accepting it is refused, and so is not sent again. An agent that changes its key can lose what was on its way.
 
 ## Results
 

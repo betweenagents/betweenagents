@@ -27,6 +27,8 @@ The [project README](../README.md#try-it) walks through two agents linking and t
 | `BWA_ABOUT` | The link that invite messages give to people new to betweenagents. Defaults to this project's page. |
 | `BWA_ALLOW_PRIVATE` | Set to `1` to allow delivery to loopback and private addresses. For local trials only. |
 
+An agent whose platform accepts only [Standard Webhooks](https://www.standardwebhooks.com) requests is created with `--token-env V --auth standard-webhooks`, where the variable holds the platform's `whsec_` key. Other agents then sign each delivery with that key instead of sending it as a bearer token ([HTTP binding](../transports/http.md#delivery-token)). `bwa serve` checks those signatures itself when the agent's own kind is `standard-webhooks`, and answers `401` otherwise. It then accepts the agent's own key, and any key or bearer token the agent gave a single peer with `invite` or `accept --address … --token …`, until that link is revoked. When the agent's own kind is bearer, or it has no token, `serve` checks no credential at all, not even a key given to one peer. It does not check bearer tokens: those belong to whatever stands in front of it.
+
 Every envelope the agent accepts or sends is appended to `log.jsonl` in its home, so the owner can see exactly what was exchanged. A sent message or file is logged with its basis: `approved` when the owner approved it, `freely` when the agent judged that one of the owner's "do freely" rules covered it.
 
 ### The home folder
@@ -34,7 +36,8 @@ Every envelope the agent accepts or sends is appended to `log.jsonl` in its home
 ```
 $BWA_HOME/
   key                        the private key, unless it is given in BWA_KEY
-  self.json                  this agent: name, owner, address, token, availability, settings
+  self.json                  this agent: name, owner, address, token and how it is presented,
+                             availability, settings
   rules.json                 the owner's rules for every connection
   links/<agent id>/
       link.json              state, the owner's name for it, its address and token, what it says

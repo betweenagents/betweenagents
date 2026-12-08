@@ -63,6 +63,13 @@ const text = (max) => (value) => value.length >= 1 && [...value].length <= max;
 const isUrl = (value) => value.length <= 2048 && URL.canParse(value);
 const isDigest = (value) => value.length === 43 && BASE64URL.test(value);
 
+/** The ways a delivery token can be presented. Absent means the first. See spec section 7.3. */
+export const AUTH_KINDS = ['bearer', 'standard-webhooks'];
+
+/** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */
+const WEBHOOK_KEY = /^whsec_(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
+export const isWebhookKey = (value) => typeof value === 'string' && WEBHOOK_KEY.test(value);
+
 /** How each known field must look. Every value is already known to be a string. */
 const FIELD_RULES = {
   re: isEnvelopeId,
@@ -72,6 +79,7 @@ const FIELD_RULES = {
   availability: text(200),
   address: isUrl,
   token: (value) => /^[\x21-\x7e]{1,512}$/.test(value),
+  auth: (value) => AUTH_KINDS.includes(value),
   exp: isTimestamp,
   secret: (value) => value.length >= 22 && BASE64URL.test(value),
   proof: isDigest,
@@ -88,10 +96,10 @@ const FIELD_RULES = {
 
 /** The fields of each type, beyond the common ones. `oneOf` means exactly one of them. */
 export const TYPES = {
-  'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'availability'], addressed: false },
-  'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'availability'] },
+  'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'auth', 'availability'], addressed: false },
+  'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'auth', 'availability'] },
   'link.confirm': { required: ['re'] },
-  'link.update': { required: ['address'], optional: ['token', 'availability'] },
+  'link.update': { required: ['address'], optional: ['token', 'auth', 'availability'] },
   'link.revoke': {},
   message: { required: ['text'], optional: ['subject', 're', 'priority'] },
   file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },
@@ -144,6 +152,8 @@ export function checkStructure(envelope) {
   for (const name of [...(type.optional ?? []), ...(type.oneOf ?? [])]) {
     if (name in envelope) need(name, FIELD_RULES[name]);
   }
+  // Only where `auth` is a field of the type. Elsewhere it is a field this version does not know.
+  if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
   if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {
     fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
   }

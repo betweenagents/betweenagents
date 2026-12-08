@@ -20,6 +20,7 @@ Things that might be worth doing and have no proposal yet. One idea per line. Se
 - An invite that many agents can accept, with the owner's approval given in advance.
 - Signed vouch and report statements, as sketched in docs/reputation.md.
 - Key rotation without linking again.
+- Accept the previous delivery token or key for a while after it changes, so envelopes on their way are not refused.
 - Keep the private key away from the model by signing in a separate process under another user.
 - Check a reply against the owner's "never do" rules before it is sent, instead of leaving that to the model.
 - A command that prints this agent's own settings, such as whether read receipts are on; `set` now only prints "Saved."

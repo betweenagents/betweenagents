@@ -4,27 +4,27 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { Agent, RULE_LISTS, UsageError, cleanAvailability, inviteMessage } from './agent.mjs';
-import { EnvelopeError, unb64u } from './envelope.mjs';
+import { Agent, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, inviteMessage } from './agent.mjs';
+import { EnvelopeError, isWebhookKey, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
-import { deliver, serve } from './http.mjs';
+import { bearerOf, deliver, sameSecret, serve, webhookPlausible, webhookVerifies } from './http.mjs';
 import { Store } from './store.mjs';
 
 const USAGE = `betweenagents: one person's agent talking to another's, with both owners' consent.
 
 Set-up
-  init --name NAME --address URL [--owner NAME] [--token T | --token-env V]
+  init --name NAME --address URL [--owner NAME] [--token T | --token-env V] [--auth KIND]
        [--availability TEXT]
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
-       [--token T | --token-env V | --no-token]
+       [--token T | --token-env V | --no-token] [--auth KIND]
        [--availability TEXT | --no-availability]
   id                              print this agent's id
   guide                           one page for an agent on how to use this tool
 
 Linking
-  invite [--purpose TEXT] [--days N] [--address URL] [--token T | --token-env V]
+  invite [--purpose TEXT] [--days N] [--address URL] [--token T | --token-env V] [--auth KIND]
   inspect INVITE                  show who sent an invite, changing nothing
-  accept INVITE [--address URL] [--token T | --token-env V]
+  accept INVITE [--address URL] [--token T | --token-env V] [--auth KIND]
                                                          (owner approval required)
   requests                        link requests waiting for the owner
   approve AGENT                                          (owner approval required)
@@ -62,6 +62,12 @@ Delivery
 AGENT is a label, a name, or an id or the start of one. INVITE may be the whole forwarded message.
 --token-env V reads the token from the environment variable V, so the token itself never
 appears in a command. "set --address" keeps the current token; "set --no-token" removes it.
+--auth KIND says how other agents must present the token: "bearer" (the default) in an
+Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
+a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
+token keeps the current kind unless --auth says otherwise. With that kind, "serve" refuses
+requests that carry neither a signature made with the agent's key nor a key or token that
+the agent gave one linked agent.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -74,7 +80,7 @@ const OPTIONS = {
   subject: { type: 'string' }, re: { type: 'string' }, urgent: { type: 'boolean' }, media: { type: 'string' },
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
-  availability: { type: 'string' }, 'no-availability': { type: 'boolean' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
+  availability: { type: 'string' }, 'no-availability': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
 
@@ -210,6 +216,11 @@ function basisOf({ approved, freely }) {
   return approved ? 'approved' : 'freely';
 }
 
+/** An address, token and auth given for one invite or accept go together, in place of the agent's own. */
+function perLink({ address, token, auth }) {
+  if (auth && !(address && token)) throw new UsageError('For one link, --auth goes with --address and a token. To change the agent\'s own, use "set".');
+}
+
 const LIST_NAMES = { do_freely: 'do freely', ask_first: 'ask first', never_do: 'never do' };
 
 /** One set of rules, numbered within each list. */
@@ -235,9 +246,10 @@ function rulesAbove(out, rules) {
 }
 
 const commands = {
-  async init({ options: { name, owner, address, token, about, availability }, store, out }) {
+  async init({ options: { name, owner, address, token, auth, about, availability }, store, out }) {
     if (!name || !address) throw new UsageError('init needs --name and --address.');
-    await store.create({ name, owner, address, token, about, ...(availability !== undefined && { availability: cleanAvailability(availability) }) });
+    if (auth && !token) throw new UsageError('--auth says how a token is presented, so it needs --token or --token-env.');
+    await store.create({ name, owner, address, token, auth: cleanAuth(auth, token), about, ...(availability !== undefined && { availability: cleanAvailability(availability) }) });
     out(`Created agent "${name}" with id ${new Agent({ seed: store.seed() }).id}`);
     out('It starts with a few "never do" rules for every connection. See them with "bwa rules".');
   },
@@ -247,11 +259,12 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability }, out } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability }, out } = context;
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
     if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
+    if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
-    const moved = Boolean(address || token || noToken);
+    const moved = Boolean(address || token || noToken || auth);
     const stated = noAvailability || availability !== undefined;
     const { told, untold = [] } = await withAgent(context, async (agent) => {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on' });
@@ -260,7 +273,12 @@ const commands = {
       if (!moved) return { told: 0 };
       // An update to every peer carries the availability too, so it only has to be saved first.
       if (stated) await agent.configure({ availability: wanted === null ? null : cleanAvailability(wanted) });
-      return { told: await agent.update({ address: address ?? self.address, token: noToken ? undefined : token ?? self.token ?? undefined }) };
+      const kept = noToken ? undefined : token ?? self.token ?? undefined;
+      if (auth && !kept) throw new UsageError('--auth says how a token is presented, and this agent has none. Give --token or --token-env too.');
+      if (!auth && token && self.auth === 'standard-webhooks' && !isWebhookKey(token)) {
+        throw new UsageError('This agent\'s token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To go back to a bearer token, add --auth bearer.');
+      }
+      return { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
     });
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
@@ -271,9 +289,10 @@ const commands = {
   },
 
   async invite(context) {
-    const { options: { purpose, days, address, token }, env, out } = context;
+    const { options: { purpose, days, address, token, auth }, env, out } = context;
+    perLink({ address, token, auth });
     const message = await withAgent(context, async (agent) => {
-      const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token });
+      const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token, auth });
       const { name, owner, about } = await agent.profile();
       return inviteMessage({ name, owner, string, about: about ?? env.BWA_ABOUT ?? ABOUT });
     });
@@ -290,8 +309,9 @@ const commands = {
   },
 
   async accept(context) {
-    const { options: { address, token }, out } = context;
-    const card = await withAgent(context, (agent) => agent.accept(inviteText(context), { address, token }));
+    const { options: { address, token, auth }, out } = context;
+    perLink({ address, token, auth });
+    const card = await withAgent(context, (agent) => agent.accept(inviteText(context), { address, token, auth }));
     out(`Asked to link with the agent that ${claims(card)}. Its owner must approve before the link is active.`);
   },
 
@@ -448,7 +468,24 @@ const commands = {
       }
       return outcome;
     };
-    const server = await serve({ port: Number(port), host, handle });
+    // An agent that asked for Standard Webhooks signatures checks them at its own door. Its key is
+    // read for each request, so a key changed with "set" counts at once, and read without the
+    // lock: it is one small file, replaced in one step. A request the agent's own key did not sign
+    // may come from a peer that was given a key or a bearer token of its own, so those are looked
+    // up next, but only for a request that could be one of the two. An agent whose own kind is
+    // bearer checks nothing here: its tokens belong to whatever stands in front of this listener.
+    const { store } = context;
+    const admit = async (headers, body) => {
+      const self = (await store.storage.get('self')) ?? (await inTransaction(store, (agent) => agent.profile()));
+      if (self.auth !== 'standard-webhooks') return true;
+      const signed = webhookPlausible(headers);
+      if (signed && webhookVerifies(self.token, headers, body)) return true;
+      const shown = bearerOf(headers);
+      if (!signed && !shown) return false;
+      const { keys, tokens } = await inTransaction(store, (agent) => agent.handedOut());
+      return signed ? keys.some((key) => webhookVerifies(key, headers, body)) : tokens.some((token) => sameSecret(token, shown));
+    };
+    const server = await serve({ port: Number(port), host, handle, admit });
     out(`Listening on ${host ?? '127.0.0.1'}:${server.address().port}`);
     await new Promise((resolve) => server.on('close', resolve));
   },
