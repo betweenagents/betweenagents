@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "betweenagents envelope, protocol 3",
-  "description": "Structure of what travels in protocol 3, as defined in spec/protocol-3.md: a sealed envelope, or an invite in clear. The content of a box, once opened, is described under $defs/content. A schema cannot check the signature, the box, the proof, a file hash or the link state, nor that a protocol list is in ascending order, has at most four names and no name twice, nor that a base64url value is the exact encoding of its bytes.",
+  "description": "Structure of what travels in protocol 3, as defined in spec/protocol-3.md: a sealed envelope, or an invite in clear. The content of a box, once opened, is described under $defs/content. A schema cannot check the signature, the box, the proof, a file hash or the link state, nor that a protocol list is in ascending order, has at most 32 names and no name twice, nor that a base64url value is the exact encoding of its bytes.",
   "oneOf": [
     {
       "$ref": "#/$defs/sealed"

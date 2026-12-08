@@ -1853,7 +1853,10 @@ class Agent {
     await this.#tend(spoken, true);
     const self = await this.profile();
     const stamp = await this.#stamp();
-    if (self.spoke === stamp) return 0;
+    // An agent set up when unstable protocols were turned on one by one has the policy "unstable"
+    // now. Its stamp is what it was, and its links still have to move up, once.
+    const migrating = !POLICIES.includes(self.policy) && Boolean(self.unstable?.length);
+    if (self.spoke === stamp && !migrating) return 0;
     let told = 0;
     for (const peer of await this.#db.list('links')) {
       let link = await this.#db.get(KEY.link(peer));
@@ -1888,7 +1891,7 @@ class Agent {
       await this.#db.put(KEY.request(peer), { ...request, after, said: saidOf(hello) ?? '' });
       told += 1;
     }
-    await this.configure({ spoke: stamp });
+    await this.configure({ spoke: stamp, ...(migrating && { policy: 'unstable' }) });
     return told;
   }
 
@@ -4562,6 +4565,14 @@ const commands = {
     });
     async function change(agent) {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on' });
+      // The old options named a protocol that this release marks unstable, and are refused as before for any other.
+      const named = unstable ?? noUnstable;
+      if (old) {
+        const spoken = await agent.protocols();
+        const found = spoken.find(({ protocol }) => protocol === named);
+        if (!found) throw new UsageError(`This tool does not speak protocol "${named}". It speaks: ${spoken.map(({ protocol }) => protocol).join(', ')}.`);
+        if (found.mark !== 'unstable') throw new UsageError(`Protocol ${named} is not marked unstable in this release. There is nothing to turn on or off.`);
+      }
       // Linked agents learn of it from "announce", which runs after every command.
       if (policy) onUnstable = await agent.setPolicy(policy);
       const wanted = noAvailability ? null : availability;
@@ -4587,10 +4598,10 @@ const commands = {
     }
     if (old) out(`"${old}" is replaced by "--protocols ${policy}", which this command did. A coming release no longer has it.`);
     if (policy === 'unstable') {
-      out('Protocol policy: unstable. This agent now lists the protocols this release marks unstable too, and linked agents are told. A link moves to the highest protocol both agents list, also an unstable one.');
+      out('Protocol policy: unstable. This agent lists the protocols this release marks unstable too, and tells linked agents when its list changes. A link moves to the highest protocol both agents list, also an unstable one.');
     }
     if (policy === 'stable') {
-      out('Protocol policy: stable. This agent lists only the protocols this release marks stable, and linked agents are told. New links use those.');
+      out('Protocol policy: stable. This agent lists only the protocols this release marks stable, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.');
       if (onUnstable.length) {
         out(`${onUnstable.length === 1 ? 'This link is' : 'These links are'} on a protocol this release marks unstable, and stay${onUnstable.length === 1 ? 's' : ''} on it: a link never moves down.`);
         for (const link of onUnstable) out(`  ${called(link.label)}  on protocol ${link.protocol}  ${link.id}`);

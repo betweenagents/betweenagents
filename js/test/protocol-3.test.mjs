@@ -437,7 +437,7 @@ async function onCommandLine(name) {
 test('the command line shows the short id and that protocol 3 is encrypted, and carries a file by url', async () => {
   const mike = await onCommandLine('mike');
   const ana = await onCommandLine('ana');
-  assert.match((await mike.run('set', '--protocols', 'unstable')).text, /^Saved\.\nProtocol policy: unstable\. This agent now lists the protocols this release marks unstable too/);
+  assert.match((await mike.run('set', '--protocols', 'unstable')).text, /^Saved\.\nProtocol policy: unstable\. This agent lists the protocols this release marks unstable too/);
   // The option of releases 0.4.0 and 0.5.0 still does it, for one release, and says what replaces it.
   assert.match((await ana.run('set', '--unstable', '3')).text, /^Saved\.\n"--unstable" is replaced by "--protocols unstable", which this command did\. A coming release no longer has it\.\nProtocol policy: unstable\./);
   for (const agent of [mike, ana]) {
@@ -488,7 +488,7 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   const back = (await mike.run('set', '--protocols', 'stable')).text.split('\n');
   assert.deepEqual(back.slice(0, 3), [
     'Saved.',
-    'Protocol policy: stable. This agent lists only the protocols this release marks stable, and linked agents are told. New links use those.',
+    'Protocol policy: stable. This agent lists only the protocols this release marks stable, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.',
     'This link is on a protocol this release marks unstable, and stays on it: a link never moves down.',
   ]);
   assert.match(back[3], new RegExp(`^ {2}"Ana" {2}on protocol 3 {2}${(await ana.run('id')).text}$`));

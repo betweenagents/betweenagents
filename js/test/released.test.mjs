@@ -23,6 +23,15 @@ function agent(tag) {
   fs.mkdirSync(directory);
   const env = { BWA_HOME: path.join(directory, 'home'), BWA_ALLOW_PRIVATE: '1' };
   let run;
+  /** The tool of these sources, on this agent's home: as after "bwa update". */
+  const sources = () => {
+    const fetch = async () => { throw new Error('connect ECONNREFUSED'); };
+    run = async (...argv) => {
+      const lines = [];
+      const code = await main(argv, { env, out: (line) => void lines.push(line), fetch });
+      return { code, text: lines.join('\n') };
+    };
+  };
   if (tag) {
     const released = spawnSync('git', ['show', `refs/tags/${tag}:dist/bwa.mjs`], { cwd: repo, maxBuffer: 16_777_216 });
     if (released.status !== 0) return null;
@@ -32,12 +41,7 @@ function agent(tag) {
       return { code: status, text: stdout.trim() };
     };
   } else {
-    const fetch = async () => { throw new Error('connect ECONNREFUSED'); };
-    run = async (...argv) => {
-      const lines = [];
-      const code = await main(argv, { env, out: (line) => void lines.push(line), fetch });
-      return { code, text: lines.join('\n') };
-    };
+    sources();
   }
   const carried = new Set();
   let files = 0;
@@ -54,7 +58,7 @@ function agent(tag) {
     }
     return answers;
   };
-  return { run, carry };
+  return { run: (...argv) => run(...argv), carry, update: sources };
 }
 
 /** Both agents carry what they have queued to each other until nothing new is left. */
@@ -143,3 +147,23 @@ async function exchange(mike, ana, protocol) {
   await settle(mike, ana);
   assert.equal((await mike.run('sent')).text.includes('Lunch on Sunday'), false, 'the receipt came back');
 }
+
+test('an agent of release 0.5.0 that had turned protocol 3 on moves its link up once it runs this tool', async (t) => {
+  const mike = agent('v0.5.0');
+  if (!mike) return void t.skip('needs the tag v0.5.0: git fetch --tags');
+  const ana = agent('v0.5.0');
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', CLOSED);
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', CLOSED);
+  assert.deepEqual(await link(mike, ana), ['0.2', '0.2']);
+  for (const one of [mike, ana]) await one.run('set', '--unstable', '3');
+  await settle(mike, ana);
+  // Release 0.5.0 does not move a link to an unstable protocol by itself.
+  assert.deepEqual(await protocols(mike, ana), ['0.2', '0.2']);
+
+  // Mike's tool is replaced. Its record says protocol 3 is on, so its policy is "unstable", and its first command moves the link.
+  mike.update();
+  assert.match((await mike.run('protocols')).text, /^Protocol policy: unstable\./m);
+  await settle(mike, ana);
+  assert.deepEqual(await protocols(mike, ana), ['3', '3']);
+  await exchange(mike, ana, '3');
+});

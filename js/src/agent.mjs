@@ -587,7 +587,10 @@ export class Agent {
     await this.#tend(spoken, true);
     const self = await this.profile();
     const stamp = await this.#stamp();
-    if (self.spoke === stamp) return 0;
+    // An agent set up when unstable protocols were turned on one by one has the policy "unstable"
+    // now. Its stamp is what it was, and its links still have to move up, once.
+    const migrating = !POLICIES.includes(self.policy) && Boolean(self.unstable?.length);
+    if (self.spoke === stamp && !migrating) return 0;
     let told = 0;
     for (const peer of await this.#db.list('links')) {
       let link = await this.#db.get(KEY.link(peer));
@@ -622,7 +625,7 @@ export class Agent {
       await this.#db.put(KEY.request(peer), { ...request, after, said: saidOf(hello) ?? '' });
       told += 1;
     }
-    await this.configure({ spoke: stamp });
+    await this.configure({ spoke: stamp, ...(migrating && { policy: 'unstable' }) });
     return told;
   }
 

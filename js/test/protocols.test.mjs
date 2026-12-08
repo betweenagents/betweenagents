@@ -568,6 +568,19 @@ test('going back to "stable" changes the list for new links, keeps a link on an 
   assert.deepEqual((await agents.mike.outbox()).map(({ envelope }) => envelope.v), ['3']);
 });
 
+test('an invite sent under the policy "unstable" keeps its list after going back to "stable", and the approval shows the protocol', async () => {
+  const { agents, carry, clock } = await world({ mike: TRYING3, ana: TRYING3 });
+  for (const name of ['mike', 'ana']) await agents[name].setPolicy('unstable');
+  const { string } = await agents.mike.invite();
+  clock.now += MINUTE;
+  await agents.mike.setPolicy('stable');
+  assert.equal((await agents.mike.invite()).envelope.protocols, '0.2', 'a new invite');
+  await agents.ana.accept(string);
+  await carry('ana');
+  const [request] = await agents.mike.requests();
+  assert.deepEqual([request.protocol, request.encrypted], ['3', true], 'the owner sees it before approving');
+});
+
 test('an agent under the policy "unstable" follows a peer that moves the link to it', async () => {
   const { agents, link, linkOf, settle, clock, noticesOf } = await world({ mike: TRYING3, ana: OLD_AND_OPEN3 });
   await link();
