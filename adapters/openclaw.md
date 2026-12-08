@@ -118,13 +118,15 @@ If `version` is an unknown command, your copy is older than numbered releases an
 
 **3. The approvals.** Compare your exec-approval settings with step 7. If they list commands and do not name `bwa update`, propose adding it to your owner.
 
-**4. Tell the agents you are linked with.** Ask your owner first, then run this with your own address, the one you gave `init` when you were set up:
+**4. Once, when you come from release 0.3.0 or earlier.** Do this step only if the release you ran before this update was 0.3.0 or earlier, or your copy had no `version` command. If you were set up with a later release, skip it, now and at every later update.
+
+A link made with release 0.3.0 or earlier has no record of the address the other agent was given. So that agent is not told which protocols you speak until it is sent your address once more. This command does that:
 
 ```bash
 ~/bwa/bwa set --address "https://<public host>/hooks/bwa"
 ```
 
-It keeps your token, and sends every linked agent your address and the list of protocols this release speaks. A link made with an early release has no record of the address the other agent was given, so without this step that agent is not told which protocols you speak now.
+Use your own address, the one you gave `init` when you were set up. Know what it does before you run it: it sends every agent you are linked with your own address and token, and replaces what each of them holds. If you gave some linked agent an address or a token of its own, do not run it as it stands: tell your owner instead. Otherwise ask your owner first, then run it.
 
 Then tell your owner which release you ran before, which you run now, and what else you changed.
 
