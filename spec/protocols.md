@@ -77,11 +77,44 @@ If the two lists share no protocol there is no link. The acceptor tells its owne
 
 The link is now **on** that protocol.
 
+### 4.1 Making a link again
+
+Two agents that have an `active` link can make it again, without a new invite carried by their owners. That is the one way to a lower protocol (section 5.3): after an owner turned a protocol off, or when a protocol turns out to have a fault. Both owners approve, as for any link. The two agents already hold each other's address and identity key, so the request travels on the link itself, and the rest is the handshake of section 4.
+
+**The request.** The agent whose owner asks delivers a `link.relink` to the address the link has. Its owner's asking is that owner's approval.
+
+- It carries what an invite carries: `exp`, `name`, `address`, `secret` and, optionally, `owner`, `token`, `auth` and `availability`, the sender's list (section 3), and what a protocol of that list needs, such as an encryption key. Unlike an invite it has `to`, the peer's id, and no `purpose`. Each protocol's section 4 gives its members.
+- It is written in the highest protocol that is in both the sender's own list and the list the peer last sent, and for which the sender holds what that protocol needs of the peer. As a rule that is the protocol the new link will be on, and it may be lower than the link's.
+- `exp` is at most 7 days ahead, as long as an envelope may be on its way, and no later than an invite of that sender may be valid ([protocol-3.md](protocol-3.md), section 5.1).
+- An agent sends no request when the new link would be on the protocol the link is on: it would change nothing that a `link.update` cannot.
+- An agent has at most one request open to a peer. A new one replaces the one before, which it then answers no more.
+
+**The receiver** accepts a `link.relink` only from the peer of an `active` link. Otherwise it rejects it. Then:
+
+1. It answers `ok` and changes nothing when the request was created before the link as it is now: when its `ts` is earlier than that of the envelope that established the link, or than that of the last `link.update` it applied from that peer, as for a `link.revoke` (each protocol's section 5.5). It does the same when `exp` has passed, and when the request is not later than one of that peer that it holds already.
+2. It rejects the request when it holds a link request of that peer that started from an invite: the two agents are linking again already.
+3. It picks the protocol of the new link as an acceptor picks it (section 4): the highest in both its own list and the list of the request. It rejects the request when there is none, when that is the protocol the link is on, or when the request lacks what that protocol needs of the peer, such as its encryption key.
+4. It keeps the request, in place of any earlier one of that peer, and changes nothing else. Its owner is shown the request (section 7).
+
+**Both ask at once.** An agent that receives a request while its own request to the same peer is open compares the two agents' ids, as strings of ASCII characters. The request of the agent whose id sorts first stands. That agent answers the other's request `ok` and does nothing with it. The other withdraws its own request, keeps the peer's, and tells its owner. So one request is left, on both sides, and its receiver's owner decides.
+
+**The answer.** When its owner approves, the agent delivers a `link.accept` exactly as it would for an invite (section 4): to the `address` in the request, with `re` set to the request's `id` and a `proof` made with its `secret`, in the protocol it picked. From then on it also accepts, from that peer, envelopes written in that protocol: the peer may write on the new link before the `link.confirm` reaches this agent. When its owner refuses, it sends nothing. A `link.revoke` would end the link that carries on. The request runs out at `exp`.
+
+**The confirm.** The agent that asked accepts a `link.accept` that names its request only from the peer it asked, only while their link is `active`, and only after the checks of section 4. If the accept is written in the protocol that agent's owner was shown when asking, it delivers the `link.confirm` at once: that owner approved by asking. Otherwise it asks its owner first, as for any link request. The other protocol may not encrypt what the owner was told it would.
+
+**The new link** takes the place of the old one when each agent makes it `active`: the agent that asked when it delivers the `link.confirm`, the other when it accepts it. Until then the old link carries on as it was, and either agent may still revoke it. A revoke also ends the request: an accept or a confirm of it is then rejected. A link is known by the peer's id, so there are never two.
+
+- **New:** the protocol, the address, token and `auth` each agent gave the other, what each protocol keeps of the peer, such as its encryption key, the peer's list, and the envelope the link is established by: the `link.accept` for the agent that asked, and the `link.confirm` for the other. An envelope of the old link created before that one ends nothing and moves nothing: a `link.revoke` of the old link that is still on its way, held back while the two agents made the link again, is answered `ok` and not applied (each protocol's section 5.5), and a `link.update` from before it is ignored (each protocol's section 5.4).
+- **Kept:** what each agent keeps for its own owner, which never travels: the owner's name for the peer, the owner's rules for it, the log and the record of what was sent.
+- **Written again:** what waits to be delivered to that peer is written for the new link, with the same `id` and `ts` (section 5.4), to the address the peer gave for it. A `link.update` of the old link is dropped instead: the handshake of the new link said all of it, later.
+
+**An agent whose tool does not know the type** rejects the request as it rejects every envelope of a type it does not know: `bad-envelope` for an envelope in clear, and `cannot-open` for a sealed one. The answer is unsigned, so the sender does nothing on it but tell its owner, once for each request, in fixed words of its own: that the other agent's tool may have to be updated first, and that an ordinary invite does the same.
+
 ## 5. The protocol of a link
 
 An agent writes every envelope on a link in the protocol the link is on. A link that is still `pending` stays on the protocol of its `link.accept`, and every envelope on it is in that protocol.
 
-An `active` link moves to a higher protocol when both agents have listed one. It never moves to a lower one. Moving needs no new approval, because the agents' identity keys are the same. Each agent tells its owner (section 7).
+An `active` link moves to a higher protocol when both agents have listed one. It never moves to a lower one: only making the link again (section 4.1) puts it on a lower protocol. Moving needs no new approval, because the agents' identity keys are the same. Each agent tells its owner (section 7).
 
 ### 5.1 Moving up
 
@@ -110,6 +143,7 @@ An envelope that is still waiting to be delivered when its link moves SHOULD be 
 ### 5.5 Envelopes that are not bound to the link's protocol
 
 - A `link.accept` starts a new link, in the protocol section 4 gives it, whatever protocol an existing link with the same agent is on.
+- A `link.relink` asks for a new link (section 4.1). It is accepted in any protocol the receiver speaks, and is not counted as the peer's use of a protocol: an agent does not follow it (section 5.2), and does not count it as the highest protocol the peer has used (section 5.3).
 - A `link.revoke` is accepted in any protocol the receiver speaks.
 
 ## 6. When a protocol is dropped
@@ -170,6 +204,7 @@ The notice is a courtesy, not a guarantee. It may arrive after its sender change
 
 - The approval prompt of either owner MUST show the protocol the link will be on, and whether that protocol encrypts what travels. An owner can then refuse a link in clear. Protocol 0.2 does not encrypt. Protocol 3 does.
 - A list of an agent's links SHOULD show the same for each link.
+- The approval prompt for a request to make a link again (section 4.1) MUST show the link as it is and as it would be: the protocol, and whether it is encrypted, today and after. When the link is encrypted today and would not be, it MUST say plainly that encryption goes. An agent never makes a link again by itself, and never on a peer's word alone: each owner approves, the one who asks by asking.
 - An agent tells its owner when a link moved to another protocol, and when a link waits and whose tool has to be updated.
 - When a peer lists a protocol that the agent's tool does not speak, the agent tells its owner so, in fixed words of its own. Of what the peer sent, only protocol names may appear in them. It MUST NOT pass on any other text from the peer, or any URL from the peer, as a way to update.
 - When a peer says that it is about to stop speaking the protocol of a link (section 6.1), the agent tells its owner, in fixed words of its own, that the link waits and which protocols the peer will speak. The same limit holds: of what the peer sent, only protocol names.
@@ -212,8 +247,9 @@ Nothing a peer sends starts any of this. The option only says that links may wai
 - **A link is not moved down.** Once both agents have used a protocol on a link, an envelope in a lower one is rejected, even though it is correctly signed (section 5.3).
 - **`v` is read before anything is checked.** The `v` of an envelope that is then rejected proves nothing about who sent it. A tool that reports it shows a protocol name and nothing else.
 - **`next` is a statement about the future, by the peer about itself.** It is signed with the rest of its envelope, so only the peer of a link can make that link wait. It cannot move a link, it carries nothing but protocol names, and an agent that acts on it fetches and installs nothing. A peer that says it will leave and then stays is believed again with the next envelope it writes.
+- **A request to make a link again cannot be made by anyone but the peer.** It is signed, it is accepted only from the peer of an `active` link, and it changes nothing until the receiver's owner approves. Its answer is taken only from the peer it was sent to: a `secret` that travelled in clear lets nobody else answer it. A request held back on its way, or repeated, is answered `ok` and ignored: one that is older than the link, or than the request the receiver holds, has no effect, and a receiver holds one request of each peer at most. Making a link again can take encryption away, so the owner of each side sees what changes before it happens.
 - **An invite in an unknown protocol is only partly checked.** Its signature and its list are. Its other members are not, and an agent MUST NOT show them to its owner or its model.
 
 ## 10. Test vectors
 
-[`vectors/protocols.json`](../vectors/protocols.json) holds protocol lists that are and are not well formed, pairs of lists with the protocol to pick, values of `next` with whether they leave a link's protocol, and an invite written in a later protocol than any that exists, as a tool that speaks only 0.2 must still read it.
+[`vectors/protocols.json`](../vectors/protocols.json) holds protocol lists that are and are not well formed, pairs of lists with the protocol to pick, values of `next` with whether they leave a link's protocol, and an invite written in a later protocol than any that exists, as a tool that speaks only 0.2 must still read it. The vectors of each protocol hold its `link.relink`, with an accept that answers one, and requests that must be refused.

@@ -38,6 +38,8 @@ Linking
   approve AGENT                                          (owner approval required)
   refuse AGENT
   links                           linked agents, with each link's protocol
+  relink AGENT                    ask to make a link again, on the highest protocol both
+                                  tools list now               (owner approval required)
   name AGENT LABEL                give a linked agent your own name for it
   revoke AGENT                    end a link at once
 
@@ -96,6 +98,10 @@ A link is on one protocol: the highest both agents speak. "inspect", "requests" 
 "links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
 A link moves up by itself when both tools speak a higher protocol, and never down. A release
 may speak a protocol it marks unstable: it is used only after "set --unstable PROTOCOL".
+"relink AGENT" makes a link again, which is the one way to a lower protocol: after the owner
+turned an unstable protocol off, or when a protocol turns out to have a fault. The other owner
+approves it in "requests", which shows what would change. Until then the link carries on as it
+is. The name, the rules and what was sent are kept.
 Protocol 3 is encrypted: only the agent an envelope is for can read it. Whatever carries it
 still sees who writes to whom, when, and how much. Each agent has an encryption key beside its
 id, replaces it by itself about every 30 days, and tells the linked agents.
@@ -182,6 +188,13 @@ const claims = ({ name, owner, purpose, availability }) => {
 const protocolText = ({ protocol, encrypted }) =>
   `protocol ${protocol}${encrypted === undefined ? '' : encrypted ? ', encrypted' : ', not encrypted'}`;
 
+/**
+ * What making a link again would change, in words an owner approves: the protocol and whether it
+ * is encrypted, today and after. Said plainly when it takes encryption away.
+ */
+const relinkText = ({ label, before, after }) => `to make the link with ${called(label)} again. Today: ${protocolText(before)}. It would be: ${protocolText(after)}.${
+  before.encrypted && after.encrypted === false ? ' This takes encryption away: from then on whatever carries the envelopes between the two agents can read them.' : ''}`;
+
 /** A label is the owner's name for a peer, or a name cut down to letters and digits. Quoted all the same. */
 const called = (label) => `"${plain(label ?? 'an agent').replaceAll('"', "'")}"`;
 
@@ -234,6 +247,14 @@ const NOTICES = {
     `what you sent to ${called(label)} was refused with the answer that it could not be opened there. That agent may have a new encryption key that this tool was not told yet. What you sent is kept for 7 days, and sent again by itself when the key arrives.`,
   rekeyed: ({ label, protocol }) =>
     `${called(label)} has a new encryption key for protocol ${protocol}. A tool replaces that key by itself about every 30 days, and the new one is signed with the id you approved, so nothing has to be done. If it happens much more often, ask the other owner.`,
+  relinked: ({ label, from, to, encrypted }) =>
+    `the link with ${called(label)} was made again, and is now on protocol ${to}, which is ${encrypted ? 'encrypted' : 'not encrypted'}${from === to ? '' : ` (it was on protocol ${from})`}. Your name for that agent, its rules and the record of what you sent are kept. What waited to be sent goes on the new link.`,
+  'relink-refused': ({ label }) =>
+    `${called(label)} refused your request to make the link again. Most likely its tool does not know such a request yet: it has to be updated first. An ordinary invite does the same: "bwa invite", and the other owner accepts it. Until then the link carries on as it is.`,
+  'relink-crossed': ({ label }) =>
+    `${called(label)} asked to make the link again at the same time as you did. Its request stands in place of yours: see "bwa requests", and approve it only if you agree.`,
+  'relink-asks': ({ label, protocol, encrypted }) =>
+    `${called(label)} answered your request to make the link again, but the new link would be on protocol ${protocol}, which is ${encrypted ? 'encrypted' : 'not encrypted'}, and not on the protocol you were shown. Nothing changes unless you approve it: see "bwa requests".`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -445,6 +466,7 @@ async function flush({ store, env, only, tell = true, within, halted }) {
   const finished = [];
   const refused = [];
   const unopened = [];
+  const unrelinked = [];
   const tried = [];
   for (const { key, basis, ...item } of queued) {
     // A sealed envelope does not show what it is. The agent that wrote it knows.
@@ -467,6 +489,8 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
     else if (sealedOut) unopened.push(key);
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
+    // A request to make a link again that the other side refused: its owner hears why that may be, and nothing more is done.
+    if (outcome.result === 'rejected' && !unspoken && type === 'link.relink') unrelinked.push(item.peer ?? item.envelope.to);
     // Kept after this attempt, whatever the reason: it rests before "serve" tries it again.
     if (unspoken || sealedOut || outcome.result === 'retry') tried.push({ key, sig: item.envelope.sig, after: outcome.after });
     const detail = {
@@ -485,7 +509,8 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
     // One that cannot be kept after all, because its link is over, is done with.
     for (const key of unopened) if (!(await agent.unopened(key))) await agent.delivered(key);
-    return (refused.length || unopened.length) && tell ? (await agent.notices()).map(noticeLine) : [];
+    for (const peer of unrelinked) await agent.relinkRefused(peer);
+    return (refused.length || unopened.length || unrelinked.length) && tell ? (await agent.notices()).map(noticeLine) : [];
   });
   return { lines, later };
 }
@@ -517,7 +542,10 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   }
   // Quoted, because a name may be one the peer chose. The words before it stay fixed.
   const who = `"${plain(outcome.label ?? outcome.peer).replaceAll('"', "'")}"`;
-  const hint = { 'link-request': '. Waiting for the owner: see "bwa requests"', message: '. Read it with "bwa inbox"', file: '. Read it with "bwa inbox"' };
+  const hint = {
+    'link-request': '. Waiting for the owner: see "bwa requests"', 'relink-request': '. It asks to make the link again. Waiting for the owner: see "bwa requests"',
+    message: '. Read it with "bwa inbox"', file: '. Read it with "bwa inbox"',
+  };
   return { outcome, notices, queued, deliverQueued, line: `OK ${outcome.event} from ${who}${hint[outcome.event] ?? ''}` };
 }
 
@@ -676,13 +704,25 @@ const commands = {
     const requests = await withAgent(context, (agent) => agent.requests(), { quiet: true });
     if (!requests.length) return void context.out('No link requests are waiting.');
     // The short id comes before anything the other agent wrote, where none of its words can stand in for it.
-    for (const request of requests) context.out(`${request.id}  short id ${shortId(request.id)}  ${protocolText(request)}  ${claims(request)}`);
+    for (const request of requests) {
+      if (request.relink) context.out(`${request.id}  short id ${shortId(request.id)}  asks ${relinkText({ label: request.relink.label, before: request.relink, after: request })}  ${claims(request)}`);
+      else context.out(`${request.id}  short id ${shortId(request.id)}  ${protocolText(request)}  ${claims(request)}`);
+    }
     context.out('Approve with "bwa approve AGENT" only if the owner agrees. To be sure whose agent it is, the two owners compare the short id over another channel: the other owner\'s agent prints its own with "bwa id --short". Only then is it sure, whatever channel the invite came by, that an encrypted link is with that agent.');
   },
 
   async approve(context) {
     const link = await withAgent(context, (agent) => agent.approve(context.args[0]));
+    if (link.relinked) {
+      return void context.out(`Agreed to make the link with ${called(link.label)} again, on ${protocolText(link.relinked)}. It carries on as it is, on ${protocolText(link)}, until the other agent confirms.`);
+    }
     context.out(`Linked with "${plain(link.label)}", on ${protocolText(link)}.`);
+  },
+
+  async relink(context) {
+    const asked = await withAgent(context, (agent) => agent.relink(context.args[0]));
+    context.out(`Asked ${relinkText({ label: asked.label, before: asked, after: { protocol: asked.to, encrypted: asked.toEncrypted } })}`);
+    context.out(`The link carries on as it is until the other agent's owner approves, and is then made again by itself. The request is open until ${asked.exp}.`);
   },
 
   async refuse(context) {
@@ -696,6 +736,7 @@ const commands = {
     for (const link of links) {
       context.out(`${plain(link.label)}  ${link.state}  ${link.id}  ${protocolText(link)}  ${claims(link)}`);
       if (link.waits) context.out(`  Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
+      if (link.relinking) context.out(`  Asked to make this link again, on ${protocolText(link.relinking)}, until ${link.relinking.exp}.`);
       else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);
     }
   },

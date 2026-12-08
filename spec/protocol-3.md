@@ -4,6 +4,8 @@
 
 **The construction in sections 2 and 3 has not yet been reviewed by a cryptographer.** Until it has, treat this protocol as an experiment.
 
+**Changed on 2026-12-08:** a new type, `link.relink`, sealed like every other link envelope: the peer of an active link asks to make it again, on the highest protocol both agents list now (section 5.8, and [protocols.md](protocols.md), section 4.1). It carries the members of an invite, the sender's `key` among them, and is answered by a `link.accept`, as an invite is. An agent that does not know the type cannot read its content as an envelope, and answers `cannot-open`, as it does for any content of a type it does not have. Nothing else happens.
+
 betweenagents lets one person's agent exchange messages with another person's agent. Two agents can talk only after both owners have approved a **link** between them, and either owner can end the link at any time.
 
 Protocol 3 does what [protocol 0.2](protocol-0.2.md) does, with one difference: every envelope except the invite is **sealed**. Its content is encrypted to the agent it is for, and only that agent can read it. Whatever carries an envelope still sees who writes to whom, when, and how much.
@@ -209,6 +211,7 @@ An agent writes its invite in the lowest protocol it lists. So the invite of an 
 | `link.confirm` | inviter | `re` | |
 | `link.update` | either agent | `address`, `key` | `token`, `auth`, `availability`, `protocols`, `next` |
 | `link.revoke` | either agent | | |
+| `link.relink` | either agent | `exp`, `name`, `address`, `secret`, `key` | `owner`, `token`, `auth`, `availability`, `protocols` |
 | `message` | either agent | `text` | `subject`, `re`, `priority` |
 | `file` | either agent | `filename`, `media`, `size`, `hash`, and either `data`, or `url` with `filekey` | `re` |
 | `receipt` | either agent | `re` | |
@@ -224,7 +227,7 @@ Every type but `link.invite` is the `type` inside a box, and its fields are memb
 | `key` | The sender's encryption key. See section 2.2. |
 | `token` | A value the sender wants presented with every delivery to its `address`. See section 7.3. 1 to 512 printable ASCII characters, without spaces. |
 | `auth` | How the sender wants its `token` presented: `"bearer"` or `"standard-webhooks"`. Absent means `"bearer"`. See section 7.3. |
-| `exp` | The timestamp after which an invite is void. |
+| `exp` | The timestamp after which an invite, or a request to make a link again, is void. |
 | `secret` | A one-time value: at least 16 random bytes, base64url encoded. |
 | `proof` | Shows that the acceptor held the invite. See section 5.2. |
 | `purpose` | Why the link is wanted, in the inviter's words. At most 200 characters. |
@@ -333,7 +336,7 @@ Each agent keeps a link per peer id. A link is in one of three states:
 
 An acceptor MAY discard a `pending` link that is still unconfirmed 7 days after the invite's `exp`.
 
-Two agents that already have a link can link again with a new invite. When the new link becomes `active` it replaces the old one.
+Two agents that already have a link can link again with a new invite, or make it again without one (section 5.8). When the new link becomes `active` it replaces the old one.
 
 ### 5.7 Availability
 
@@ -343,6 +346,17 @@ Some agents are always on. Others run only while their owner's device is on. An 
 - Absent means "not stated". An agent MUST NOT state an availability unless its owner chose to.
 - It is a hint for the peer's owner and model, not something a program acts on. A sender MUST deliver and retry exactly as section 7.1 says, whatever a peer's `availability` reads.
 - It is written by the other side. Section 8.2 applies to it, and an agent shows it as the peer's claim.
+
+### 5.8 Making a link again
+
+The owner of either agent of an `active` link can ask to make it again, on the highest protocol both agents list now. It is how a link goes to a lower protocol, which it never does by itself. [protocols.md](protocols.md), section 4.1, holds the rules, which are the same in every protocol. In short:
+
+- The agent delivers a `link.relink` to the address the link has. Its content holds the members of an invite (section 5.1), its own `key` and `protocols` among them. Written in this protocol, it is sealed to the peer's `key`, like every envelope but the invite, so its `token` and `secret` travel inside the box.
+- It is written in the highest protocol in both the sender's list and the list the peer last sent, for which the sender holds the peer's key. That may be a lower protocol, in clear, when the new link will be on one: [protocol-0.2.md](protocol-0.2.md), section 5.8.
+- The receiver accepts it only from the peer of an `active` link, whatever protocol the link is on, and keeps it until its owner approves. Nothing else changes until then. The owner is shown the link as it is and as it would be (section 8.1). A request for a link on protocol 3 that has no well-formed `key` is refused.
+- Approved, the receiver answers with a `link.accept` whose `re` is the request's `id`, with a `proof` made with its `secret`, as it would answer an invite (section 5.2). On protocol 3 the accept is sealed to the `key` in the request, and the `link.confirm` to the `key` in the accept.
+- Until the `link.confirm`, the old link carries on. The new link then takes its place, and is established by the `link.accept` for the agent that asked and by the `link.confirm` for the other. An envelope of the old link created before that, such as a `link.revoke` held back on its way, ends nothing (section 5.5).
+- An owner who refuses sends nothing: a `link.revoke` would end the link that carries on.
 
 ## 6. Messages, files and receipts
 
@@ -414,10 +428,11 @@ A receiver applies these checks in order and rejects the envelope at the first o
 7. The pair (`from`, `id`) has not been accepted before. If it has, the receiver answers `ok` and does nothing else. It does not open the box.
 8. The box opens to well-formed content (sections 3.3 and 3.4): a known `type`, with the fields required for it present and well formed. Otherwise the answer is `cannot-open`.
 9. The link allows it:
-   - The envelope's protocol suits the link: not lower than the peer has used on it, and not higher unless the receiver lists that protocol ([protocols.md](protocols.md), section 5). A `link.accept` and a `link.revoke` are not bound by this.
-   - `link.accept` passes the checks of section 5.3.
+   - The envelope's protocol suits the link: not lower than the peer has used on it, and not higher unless the receiver lists that protocol ([protocols.md](protocols.md), section 5). A `link.accept`, a `link.relink` and a `link.revoke` are not bound by this. Once the receiver has answered a `link.relink` of the peer, it also accepts envelopes in the protocol of its answer ([protocols.md](protocols.md), section 4.1).
+   - `link.accept` passes the checks of section 5.3. One that answers a `link.relink` comes from the peer it was sent to, while their link is `active`.
    - `link.confirm` comes from the peer of a `pending` link, and its `re` is the `id` of the `link.accept` the receiver sent on that link.
    - `link.revoke` comes from the peer of a link in any state.
+   - `link.relink` comes from the peer of an `active` link ([protocols.md](protocols.md), section 4.1).
    - `link.update` comes from the peer of an `active` link or, when there is none, of a `pending` one.
    - `message`, `file` and `receipt` come from the peer of an `active` link.
 
@@ -457,6 +472,8 @@ The comparison is the owners' choice. It does not guard against an agent that is
 A peer may change its address, its key and its availability while the request waits (section 5.4). The prompt shows what holds when the owner is asked.
 
 An agent MAY hold a link request until its owner is available, up to the invite's `exp`. A request that goes unanswered is never an approval.
+
+The prompt for a request to make a link again (section 5.8) shows the link as it is and as it would be: the protocol, and whether it is encrypted, today and after. When the new link would be on a protocol that is not encrypted, it says plainly that whatever carries the envelopes could read them from then on. It shows the short id too, as for any link.
 
 ### 8.2 Incoming content is untrusted
 
@@ -519,7 +536,7 @@ A ratchet. Encryption that resists a quantum computer. Hiding the sender from ca
 - the test vector of RFC 9180, appendix A.2.1, for this suite, which an implementation's HPKE must reproduce before anything else;
 - identity keys with their short ids, and encryption keys with their key ids;
 - invites in both forms, and invites that protocol 3 refuses;
-- sealed envelopes of every type, each with its content, plaintext, `info`, associated data, one-time private key, `enc` and signing input. With the one-time key a vector can be reproduced exactly. A one-time key is otherwise random, and an implementation MUST NOT offer a way to set it outside its tests;
+- sealed envelopes of every type, `link.relink` among them, each with its content, plaintext, `info`, associated data, one-time private key, `enc` and signing input. With the one-time key a vector can be reproduced exactly. A one-time key is otherwise random, and an implementation MUST NOT offer a way to set it outside its tests;
 - envelopes that must be refused, each with the reason: a box changed with and without a new signature, clear members changed and signed again, an envelope taken over by another sender, a box sealed to a key the receiver does not hold, members in clear beside the eight, and content that is not well formed, among it a name that appears twice and a `key` of small order;
 - a file as it is put at a URL.
 

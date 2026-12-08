@@ -207,6 +207,8 @@ export const PROTOCOL_3 = (() => {
     'link.confirm': { required: ['re'] },
     'link.update': { required: ['address', 'key'], optional: ['token', 'auth', 'availability', 'protocols', 'next'] },
     'link.revoke': {},
+    // A request to make an active link again: the members of an invite, sealed to the peer. Section 5.8.
+    'link.relink': { required: ['exp', 'name', 'address', 'secret', 'key'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'] },
     message: { required: ['text'], optional: ['subject', 're', 'priority'] },
     file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re', 'filekey'], oneOf: ['data', 'url'] },
     receipt: { required: ['re'] },
