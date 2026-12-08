@@ -3641,7 +3641,8 @@ const MAX_NOTE_LENGTH = 200;
 // What a note is never shown with. A note is one line of text for a person to read: nothing in
 // it may move a cursor, start a new line or hide part of the line it is on.
 const BREAKS = /[\p{Cc}\u2028\u2029]+/gu;
-const UNSEEN = /\p{Cf}+/gu;
+// Also what a reader of the notes would not see and a model would: fillers, variation selectors.
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
 
 const RELEASE_NUMBER = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -3690,6 +3691,9 @@ function singleFile(started = process.argv[1]) {
  * Control characters are taken out, so a note stays on the one line it is printed on.
  *
  * A release from before releases carried notes has none: no lines, and nothing left out.
+ *
+ * The notes are printed by the tool that is being replaced: it is the one that runs. So a tool
+ * from before this prints none, whatever the release it installs published.
  */
 function readNotes(published) {
   if (published === undefined) return { lines: [], whole: true };

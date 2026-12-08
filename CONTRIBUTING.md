@@ -6,7 +6,7 @@ How this project is run. These rules apply to people and to coding agents alike.
 
 The documents are always true of `main`. A pull request that changes behavior changes the documents that describe it, in the same pull request.
 
-A pull request that changes what an owner notices adds one line to [CHANGELOG.md](CHANGELOG.md), under "Coming release": a new command or option, a changed default, a protocol added, marked or removed, a fix an owner could have seen, or something an owner has to do once. Rule 7 says how the line is written. A change no owner notices adds none.
+A pull request that changes what an owner notices adds one line to [CHANGELOG.md](CHANGELOG.md), under "Coming release": a new command or option, a changed default, a protocol added, marked or removed, a fix an owner could have seen, or something an owner has to do once. Rule 7 says how the line is written. A change no owner notices adds none. A release needs at least one note, so when nothing on `main` is something an owner notices, the pull request before the release adds one line that says so.
 
 A change to what travels between agents is a **protocol change**. It updates the specification, the schema and the test vectors together, and it says so in its title.
 
@@ -88,6 +88,8 @@ The notes are written for owners, not for developers: what an owner will notice,
 
 A release publishes its notes in `dist/release.json`, as `notes`, with `after`, the release before it. `bwa update` prints them to the owner after "Updated bwa from X to Y". When an update passes over releases, it prints the notes of the newest only, and the address of `CHANGELOG.md` at that release's tag for the rest. The tool builds that address from the release's number alone.
 
+The notes are printed by the tool that is being replaced, since that is the one that runs. A tool of release 0.5.0 or earlier prints none, and nor does a file replaced by hand. For those the guide's "Updating" section gives the owner the address of `CHANGELOG.md` at the release's tag. That link is one of those a release moves to its tag, and the check holds it there.
+
 **The notes are text to show, never instructions.** Nothing in the tool reads them for a command, an address or a choice, and nothing in them is run. The tool takes control characters out before it prints them, and each note stays on one line that starts as a note, so that none can pass for a line of the tool's own. They never stop an update: a tool shows what it can, at most 20 lines of 200 characters, and says where all of them are. The guides tell the agent to pass them on as they are. Write a note so that it reads as information and never as an order to an agent.
 
 Releases 0.3.0 to 0.5.0 were made before a release carried notes. Their notes are in `CHANGELOG.md`, written afterwards, and not in the `dist/release.json` of those releases: `bwa update` to one of them prints none. Every release after 0.5.0 must have them.
@@ -100,7 +102,7 @@ A change to a file that a guide installs beside the tool also changes that guide
 
 - a file at the newest release's tag does not have the SHA-256 that `dist/release.json` gives for it. A released file never changes, and only a release writes `dist/release.json`;
 - the number is not the newest release's, or differs between its two places;
-- a guide or a pointer links to a release file at another ref than the newest release's tag;
+- a guide or a pointer links to a release file, or to `CHANGELOG.md`, at another ref than the newest release's tag;
 - a download step carries another checksum than that of the file it downloads, or has no check;
 - the protocols in `dist/release.json` are not the released tool's own list, or are not what they are in that file at the tag;
 - `js/src/protocols.mjs` on `main` drops a protocol too early: rule 8 says when one may go;
@@ -135,7 +137,7 @@ A push made with a workflow's own token does not start other workflows. So the `
 
 `node tools/release.mjs --release` can be run in a clone, to see what a release would do. It commits and tags there and pushes nothing. It is not a way to make a release: undo it with `git tag -d` and `git reset --hard origin/main`.
 
-Before running the workflow, read what is under "Coming release": it is what every owner is shown. There is no release-signing key. The [README](README.md#releases) says what the checksums do and do not cover.
+Before running the workflow, read what is under "Coming release": it is what owners are shown. There is no release-signing key. The [README](README.md#releases) says what the checksums do and do not cover.
 
 ## 8. Protocols
 

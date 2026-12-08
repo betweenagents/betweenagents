@@ -129,6 +129,8 @@ test('the check guards the published checksums, the pointers and the download st
   const other = 'f'.repeat(64);
   broken('dist/release.json', original['dist/release.json'].replaceAll(published.files[TRANSFORM], other), /transform\.mjs at the tag v.* is not the file dist\/release\.json gives for it/);
   broken('adapters/setup.md', original['adapters/setup.md'].replace(`/v${published.release}/adapters/dots.md`, '/main/adapters/dots.md'), /adapters\/setup\.md links to .*main, and the newest release is v/);
+  // The notes a guide sends an owner to are those of the release too.
+  broken(GUIDE, `${original[GUIDE]}\nhttps://github.com/betweenagents/betweenagents/blob/main/CHANGELOG.md\n`, /adapters\/openclaw\.md links to .*blob\/main, and the newest release is v/);
   broken(GUIDE, original[GUIDE].replace(published.files[TRANSFORM], other), /checks its download of adapters\/openclaw\/transform\.mjs against f+, and release/);
   broken(GUIDE, original[GUIDE].replace(/\n\s*echo "[0-9a-f]{64}/, '\necho "no check'), /1 download\(s\) of a release file with no SHA-256 check/);
 
@@ -183,6 +185,7 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   if (!copy) return;
   copy.write(TRANSFORM, `${copy.read(TRANSFORM)}// changed\n`);
   copy.write('js/src/cli.mjs', `${copy.read('js/src/cli.mjs')}// changed\n`);
+  copy.write(GUIDE, `${copy.read(GUIDE)}\nThe notes: https://github.com/betweenagents/betweenagents/blob/v${published.release}/CHANGELOG.md\n`);
   execFileSync(process.execPath, ['tools/bundle.mjs'], { cwd: copy.directory, env: ENV });
   copy.commit('Change the transform and the tool');
 
@@ -227,6 +230,7 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   }
   assert.ok(copy.read(GUIDE).includes(`echo "${now.files['dist/bwa.mjs']}`));
   assert.ok(copy.read(GUIDE).includes(`echo "${now.files[TRANSFORM]}`));
+  assert.ok(copy.read(GUIDE).includes(`/blob/v${next}/CHANGELOG.md`), 'the guide sends an owner to the notes as they are in this release');
   assert.match(copy.tool('--check', '--need-tag').text, new RegExp(`^ok: the newest release is ${next}, .* No file of the release has changed since\\. It speaks protocol 0\\.2 \\(stable\\), 3 \\(unstable\\)\\. CHANGELOG\\.md has 0 note\\(s\\) for the coming release\\.\n$`));
 
   // The protocols the release speaks, from the tool's own list, and the page made from them.
@@ -411,9 +415,11 @@ test('CHANGELOG.md keeps its form: a heading for the coming release, then the re
   wrong(good.replace('- Three.', `- ${'x'.repeat(201)}`), /line 12: "- x{58}\.\.\." has 201 characters, and a note has at most 200/);
   assert.deepEqual(read(good.replace('- Three.', `- ${'é'.repeat(200)}`)).problems, [], 'characters are counted, not bytes');
   // Nothing that moves a cursor, hides text or turns the line around.
-  for (const hidden of ['\u001b[2K', '\r', '\t', '\u0085', '\u200b', '\u202e', '\u2028', '\ufeff']) {
+  for (const hidden of ['\u001b[2K', '\r', '\t', '\u0085', '\u200b', '\u202e', '\u2028', '\ufeff', '\u{fe0f}', '\u{e0172}', '\u{e0041}', '\u{34f}', '\u{3164}', '\u{115f}']) {
     wrong(good.replace('- Three.', `- Thr${hidden}ee.`), /^line 12: "- Thr\?(\[2K)?ee\." has a control character or one that does not show$/);
   }
+  // A checkout may have changed the ends of the lines: the file reads the same.
+  assert.deepEqual(read(good.replaceAll('\n', '\r\n')), read(good));
   const many = (count) => `## Coming release\n${Array.from({ length: count }, (_, at) => `- Note ${at}.\n`).join('')}`;
   assert.deepEqual(read(many(20)).problems, []);
   wrong(many(21), /"## Coming release" has 21 notes, and a release has at most 20/);

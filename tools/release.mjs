@@ -88,8 +88,9 @@ const numberIn = (path) => NUMBER_IN[path].exec(read(path))?.[2];
 const PARTS = ['first', 'middle', 'last'];
 
 const PROJECT = 'betweenagents\\/betweenagents';
-// A link to a file of the release: the ref in it must be the release's tag.
-const LINK = new RegExp(`((?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/)(main|v\\d+\\.\\d+\\.\\d+)(?=\\/(?:adapters\\/|dist\\/bwa\\.mjs))`, 'g');
+// A link to a file of the release, or to the notes as they were in it: the ref in it must be the
+// release's tag.
+const LINK = new RegExp(`((?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/)(main|v\\d+\\.\\d+\\.\\d+)(?=\\/(?:adapters\\/|dist\\/bwa\\.mjs|CHANGELOG\\.md))`, 'g');
 // A download step: a curl line, then the line that checks what it downloaded.
 //   curl ... https://raw.githubusercontent.com/betweenagents/betweenagents/v1.2.3/dist/bwa.mjs
 //   echo "<64 hex>  path/to/bwa.mjs.new" | sha256sum -c - ...
@@ -211,7 +212,9 @@ function problems({ needTag = false } = {}) {
 }
 
 // What no note has: characters that move a cursor, break the line or do not show.
-const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
+// The last of these is what a reader of the file would not see and a model would: fillers and
+// variation selectors, which can carry text of their own.
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]/gu;
 
 /** Why `note` cannot be a note of a release, or null when it can: one line of plain text. */
 function noteProblem(note) {
@@ -238,7 +241,7 @@ function noteProblem(note) {
 export function readChangelog(text) {
   const sections = [];
   const problems = [];
-  text.split('\n').forEach((line, index) => {
+  text.split(/\r?\n/).forEach((line, index) => {
     const at = `line ${index + 1}`;
     const heading = /^## (.*)$/.exec(line);
     if (heading) {

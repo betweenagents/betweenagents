@@ -1,12 +1,12 @@
 # What each release changed
 
-For owners: what you will notice after an update, and anything you have to do once. It is not a list of every change. `bwa update` prints the notes of the release it installed, and your agent passes them on to you.
+For owners: what you will notice after an update, and anything you have to do once. It is not a list of every change. `bwa update` prints the notes of the release it installed, and your agent passes them on to you. A tool of release 0.5.0 or earlier does not print them yet: after an update from one of those, your agent gives you the address of this file.
 
 A pull request that changes what an owner notices adds one line under "Coming release". A release gives that heading its number. [CONTRIBUTING.md](CONTRIBUTING.md#7-releases) has the rules.
 
 ## Coming release
 
-- After an update, "bwa update" prints what the release changed, in the project's own words, and your agent passes that on to you. All notes are in CHANGELOG.md.
+- From your next update on, "bwa update" prints what a release changed, in the project's own words, and your agent passes that on to you. The notes of every release are in CHANGELOG.md.
 
 ## 0.5.0
 
