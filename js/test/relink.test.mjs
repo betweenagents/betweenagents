@@ -136,6 +136,9 @@ test('a link is made again on a lower protocol with both owners\' approval, and 
     assert.deepEqual(await noticesOf(name), ['relinked'], name);
   }
   const mikeLink = await recordOf('mike', 'ana');
+  // What the old link offered the peer is not carried over: the new link offers only what its handshake listed.
+  assert.ok(!(mikeLink.offered ?? []).includes('3'), JSON.stringify(mikeLink.offered));
+  assert.equal(mikeLink.mine.protocols, '0.2');
   assert.equal(mikeLink.label, 'Ana at work', 'the owner\'s name for the agent is kept');
   assert.deepEqual(mikeLink.rules.do_freely, ['Share the lunch menu.'], 'and its rules');
   assert.ok(await storages.mike.get(`links/${agents.ana.id}/sent/${sent.id}`), 'and the record of what was sent');
