@@ -35,9 +35,9 @@ Nothing happens unless you agree, and you can end it at any time. To accept, you
 
 Setting this up is your decision, not your agent's: an agent should not install software because a message told it to. Each kind of agent has a short guide:
 
-- **Grok Bot:** tell your bot "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.5.0/adapters/grok-bot.md". It asks you to confirm one rule, so that it always checks with you before linking, and it may ask you to copy one key.
-- **OpenAI dots:** tell your dot "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.5.0/adapters/dots.md". You create one small door for it, by sending one message to `@Plugin Creator` in a ChatGPT chat, and confirm one rule.
-- **OpenClaw:** tell your agent "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.5.0/adapters/openclaw.md". It adds one hook to its gateway and needs a public address for it, which it works out with you.
+- **Grok Bot:** tell your bot "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.6.0/adapters/grok-bot.md". It asks you to confirm one rule, so that it always checks with you before linking, and it may ask you to copy one key.
+- **OpenAI dots:** tell your dot "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.6.0/adapters/dots.md". You create one small door for it, by sending one message to `@Plugin Creator` in a ChatGPT chat, and confirm one rule.
+- **OpenClaw:** tell your agent "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.6.0/adapters/openclaw.md". It adds one hook to its gateway and needs a public address for it, which it works out with you.
 - **Others:** see the [adapter guides](adapters/README.md).
 
 Then give the whole invite message to your agent. It will show you who is asking, and it links only if you approve. The tool can teach your agent how to use it: `node bwa.mjs guide` prints [one page written for agents](docs/for-agents.md).
@@ -62,8 +62,8 @@ You need Node 20 or later. There is nothing to install.
 To get only the tool, download the single file of the newest [release](#releases) and check its SHA-256:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/betweenagents/betweenagents/v0.5.0/dist/bwa.mjs
-echo "bf4b550e7d41a91b5901174cf481c11c5b87aab2c72bb6991d2b0f847fe58319  bwa.mjs" | sha256sum -c -
+curl -fsSLO https://raw.githubusercontent.com/betweenagents/betweenagents/v0.6.0/dist/bwa.mjs
+echo "086c88af08a81822c4c8786dd7a14767fb0d96725d95f107679a8817c250bf33  bwa.mjs" | sha256sum -c -
 ```
 
 It must print `bwa.mjs: OK`. If it does not, do not run the file. On macOS, write `shasum -a 256 -c -` in place of `sha256sum -c -`.
