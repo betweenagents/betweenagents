@@ -18,7 +18,11 @@ const OLD_TOOL = '#!/usr/bin/env node\n// the tool that is installed\n';
 const NEW_TOOL = '#!/usr/bin/env node\n// the next release\n';
 const [major, minor, patch] = RELEASE.split('.').map(Number);
 const NEXT = `${major}.${minor}.${patch + 1}`;
-const published = (release, tool = NEW_TOOL) => JSON.stringify({ release, sha256: sha256Hex(Buffer.from(tool)) });
+// As dist/release.json is: the tool reads "release" and "sha256", and nothing else in it.
+const published = (release, tool = NEW_TOOL) => {
+  const sha256 = sha256Hex(Buffer.from(tool));
+  return JSON.stringify({ release, sha256, files: { 'dist/bwa.mjs': sha256, 'adapters/openclaw.md': sha256Hex(Buffer.from('a guide')) } });
+};
 
 let count = 0;
 /** An installed single file, and a run of "bwa update" against the given pages. */
@@ -58,6 +62,7 @@ test('update replaces the tool when a newer release matches its published SHA-25
   const { run, tool, directory, requests } = installed({ [NEWEST_RELEASE_URL]: published(NEXT), [releaseUrl(NEXT)]: NEW_TOOL });
   const { code, text } = await run('update');
   assert.equal(code, 0);
+  assert.match(text, /\nThis replaced the tool only\. .*https:\/\/betweenagents\.org\/setup\.md leads to it\.$/);
   assert.match(text, new RegExp(`^Updated bwa from ${RELEASE} to ${NEXT}\\. .*${sha256Hex(Buffer.from(NEW_TOOL))}`));
   assert.equal(fs.readFileSync(tool, 'utf8'), NEW_TOOL);
   assert.equal(fs.statSync(tool).mode & 0o777, 0o755, 'the file stays executable');
@@ -111,7 +116,7 @@ test('update leaves the tool untouched when a download fails', async () => {
     [{ [NEWEST_RELEASE_URL]: published(NEXT) }, /dist\/bwa\.mjs answered 404/],
     [{ [NEWEST_RELEASE_URL]: published(NEXT), [releaseUrl(NEXT)]: offline }, /could not download/],
     [{ [NEWEST_RELEASE_URL]: published(NEXT), [releaseUrl(NEXT)]: new Response('', { status: 500 }) }, /answered 500/],
-    [{ [NEWEST_RELEASE_URL]: 'x'.repeat(5000) }, /larger than expected/],
+    [{ [NEWEST_RELEASE_URL]: 'x'.repeat(70_000) }, /larger than expected/],
   ];
   for (const [pages, reason] of cases) {
     const { run, unchanged } = installed(pages);

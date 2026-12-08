@@ -1,2 +1,4 @@
-# The published SHA-256 is of these bytes, so a checkout must not change its line endings.
+# The published SHA-256 of each file of a release is of these bytes, so a checkout must not
+# change their line endings.
 dist/bwa.mjs text eol=lf
+adapters/** text eol=lf

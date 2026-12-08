@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 export const RELEASE = '0.3.0';
 
 const PROJECT_FILES = 'https://raw.githubusercontent.com/betweenagents/betweenagents';
-/** Names the newest release and the SHA-256 of its bwa.mjs. */
+/** Names the newest release and the SHA-256 of each of its files. "sha256" is the one of bwa.mjs. */
 export const NEWEST_RELEASE_URL = `${PROJECT_FILES}/main/dist/release.json`;
 /** The single file of one release, at that release's tag. */
 export const releaseUrl = (release) => `${PROJECT_FILES}/v${release}/dist/bwa.mjs`;
@@ -23,7 +23,7 @@ export const releaseUrl = (release) => `${PROJECT_FILES}/v${release}/dist/bwa.mj
 const RELEASE_NUMBER = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const DOWNLOAD_TIMEOUT_MS = 30_000;
-const MAX_RELEASE_NOTE_BYTES = 4_096;
+const MAX_RELEASE_NOTE_BYTES = 65_536;
 const MAX_TOOL_BYTES = 4_194_304;
 
 /** A reason the tool was not updated. Whenever it is thrown, the tool on disk is unchanged. */

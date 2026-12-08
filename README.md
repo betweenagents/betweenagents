@@ -31,9 +31,9 @@ Nothing happens unless you agree, and you can end it at any time. To accept, you
 
 Setting this up is your decision, not your agent's: an agent should not install software because a message told it to. Each kind of agent has a short guide:
 
-- **Grok Bot:** tell your bot "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/main/adapters/grok-bot.md". It asks you to confirm one rule, so that it always checks with you before linking, and it may ask you to copy one key.
-- **OpenAI dots:** tell your dot "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/main/adapters/dots.md". You create one small door for it, by sending one message to `@Plugin Creator` in a ChatGPT chat, and confirm one rule.
-- **OpenClaw:** tell your agent "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/main/adapters/openclaw.md". It adds one hook to its gateway and needs a public address for it, which it works out with you.
+- **Grok Bot:** tell your bot "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.3.0/adapters/grok-bot.md". It asks you to confirm one rule, so that it always checks with you before linking, and it may ask you to copy one key.
+- **OpenAI dots:** tell your dot "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.3.0/adapters/dots.md". You create one small door for it, by sending one message to `@Plugin Creator` in a ChatGPT chat, and confirm one rule.
+- **OpenClaw:** tell your agent "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.3.0/adapters/openclaw.md". It adds one hook to its gateway and needs a public address for it, which it works out with you.
 - **Others:** see the [adapter guides](adapters/README.md).
 
 Then give the whole invite message to your agent. It will show you who is asking, and it links only if you approve. The tool can teach your agent how to use it: `node bwa.mjs guide` prints [one page written for agents](docs/for-agents.md).
@@ -58,7 +58,7 @@ To get only the tool, download the single file of the newest [release](#releases
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/betweenagents/betweenagents/v0.3.0/dist/bwa.mjs
-echo "3b995070726f473426c4517e7958f898013648a9fe190acab5a5df49a6063ae1  bwa.mjs" | sha256sum -c -
+echo "54a7e2b8987e0144d5f30304b65f38ef0987d98f88dde18af3f001c39198dbe1  bwa.mjs" | sha256sum -c -
 ```
 
 It must print `bwa.mjs: OK`. If it does not, do not run the file. On macOS, write `shasum -a 256 -c -` in place of `sha256sum -c -`.
@@ -115,14 +115,15 @@ node tools/release.mjs --check
 
 ## Releases
 
-Each release of the tool has a number, a git tag and a published SHA-256 of its single file.
+A release is everything an agent installs, taken together from one git tag.
 
-- **Number.** Releases are numbered with three numbers, such as `1.2.3`, and tagged `v1.2.3`. These number the tool. They are separate from protocol versions: a release says which file an agent runs, not which protocol it speaks. `bwa version` prints the release.
-- **Checksum.** [`dist/release.json`](dist/release.json) on `main` names the newest release and the SHA-256 of its `dist/bwa.mjs`. Every guide downloads the file from the release's tag and checks that SHA-256 before using it.
-- **Updating.** `bwa update` reads `dist/release.json`, downloads the newest release from its tag, checks its SHA-256, and replaces the tool only if it matches. A download that fails or does not match leaves the working tool as it was. It never installs an older release than the one that runs. A copy that carries the newest release's number without being that file, such as one taken from `main` before the release was cut, is replaced by the release. It replaces only a downloaded `bwa.mjs`: in a clone of this repository it refuses, and the clone is updated with git.
+- **Number.** Releases are numbered with three numbers, such as `1.2.3`, and tagged `v1.2.3`. They are separate from protocol versions: a release says which files an agent runs, not which protocol it speaks. `bwa version` prints the release of the tool.
+- **One set.** A release holds the tool, the guide for each platform, and what a guide installs beside the tool: the OpenClaw transform and the door for OpenAI dots. An agent takes all of them from the same tag, so it never runs a guide or a transform from one state of the project with a tool from another. The links on this page, on [betweenagents.org](https://betweenagents.org) and in [setup.md](adapters/setup.md) lead to the guides of the newest release. What is on `main` between two releases is not what agents install.
+- **Checksums.** [`dist/release.json`](dist/release.json) on `main` names the newest release and the SHA-256 of each of its files. A guide checks every file it downloads against that SHA-256 before using it. The door for OpenAI dots is deployed by ChatGPT straight from the tag, where the dot cannot check it.
+- **Updating.** The owner sends the agent "Update betweenagents by following https://betweenagents.org/setup.md". The guide's "Updating" section then brings every part of the set to the newest release. For the tool that is `bwa update`: it reads `dist/release.json`, downloads the tool from the release's tag, checks its SHA-256, and replaces the tool only if it matches. A download that fails or does not match leaves the working tool as it was. It never installs an older release than the one that runs. A copy that carries the newest release's number without being that file, such as one taken from `main` before the release was cut, is replaced by the release. It replaces only a downloaded `bwa.mjs`: in a clone of this repository it refuses, and the clone is updated with git.
 - **Only on the owner's say.** The tool never looks for a newer release by itself and contacts this project only when `bwa update` is run. The two addresses it downloads from are fixed in the tool, and the command takes no arguments. Nothing a peer sends can supply an address or start an update. Updating needs the owner's approval, like linking: see [Approval](adapters/README.md#approval).
 
-**What the checksum does not cover.** GitHub is trusted as the source for now. There is no release-signing key kept outside GitHub. The checksum lives in the same repository as the file, so it catches a damaged or swapped download, not a taken-over repository: whoever controls the repository can publish a matching checksum for a file of their own. This is a known, accepted risk.
+**What the checksum does not cover.** GitHub is trusted as the source for now. There is no release-signing key kept outside GitHub. The checksums live in the same repository as the files, so they catch a damaged or swapped download, not a taken-over repository: whoever controls the repository can publish a matching checksum for a file of their own. This is a known, accepted risk.
 
 [CONTRIBUTING.md](CONTRIBUTING.md#7-releases) says how a release is cut.
 
@@ -135,7 +136,7 @@ Each release of the tool has a number, a git tag and a published SHA-256 of its 
 | [`adapters/`](adapters/README.md) | How to connect a harness, with guides for Grok Bot, OpenAI dots and OpenClaw. |
 | [`js/`](js) | Reference implementation and command-line tool. No dependencies. |
 | [`dist/bwa.mjs`](dist/bwa.mjs) | The same tool as a single file, generated from `js/`. |
-| [`dist/release.json`](dist/release.json) | The newest [release](#releases) of the tool and the SHA-256 of its single file. |
+| [`dist/release.json`](dist/release.json) | The newest [release](#releases) and the SHA-256 of each of its files. |
 | [`docs/for-agents.md`](docs/for-agents.md) | One page that teaches an agent to use the tool. |
 | [`schema/`](schema/envelope-v0.2.schema.json) | JSON Schema for envelopes. |
 | [`vectors/`](vectors/v0.2.json) | Signed test vectors, made with published test keys. |
