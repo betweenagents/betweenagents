@@ -251,6 +251,7 @@ const NOTICES = {
 /** Why a message or a file has not arrived, as the last attempt at it showed. */
 const LATE_WHY = {
   unreachable: 'The other agent could not be reached.',
+  busy: 'The other side answered, but did not take it then.',
   'unsupported-protocol': 'The other side answered that it does not speak the protocol it is written in.',
   'cannot-open': 'The other side answered that it could not open it. It is sealed again by itself when that agent\'s new key arrives.',
   waits: 'The link waits for a tool to be updated: "bwa links" says whose.',
@@ -493,11 +494,12 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     const sealedOut = outcome.result === 'rejected' && outcome.reason === 'cannot-open' && Boolean(item.content);
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
     else if (sealedOut) unopened.push({ key, sig: item.envelope.sig });
-    else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
+    else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok', address: item.address });
     // Kept after this attempt, whatever the reason: it rests before "serve" tries it again.
     if (unspoken || sealedOut || outcome.result === 'retry') {
-      const why = unspoken ? 'unsupported-protocol' : sealedOut ? 'cannot-open' : 'unreachable';
-      tried.push({ key, sig: item.envelope.sig, after: outcome.after, why });
+      // An answer in HTTP, such as 503, came from the other side: it is there, and did not take it now.
+      const why = unspoken ? 'unsupported-protocol' : sealedOut ? 'cannot-open' : /^http \d{3}$/.test(outcome.reason ?? '') ? 'busy' : 'unreachable';
+      tried.push({ key, sig: item.envelope.sig, address: item.address, after: outcome.after, why });
     }
     const detail = {
       // The reason of a rejection is unsigned text from whoever answered: it stays on this one line.
@@ -511,7 +513,7 @@ async function flush({ store, env, only, tell = true, within, halted }) {
   if (!finished.length && !tried.length) return { lines, later: [] };
   const later = await inTransaction(store, async (agent) => {
     for (const { key, ...attempt } of tried) await agent.attempted(key, attempt);
-    for (const { key, ok } of finished) await agent.delivered(key, { ok });
+    for (const { key, ...outcome } of finished) await agent.delivered(key, outcome);
     for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
     // One that cannot be kept after all, because its link is over, is done with.
     for (const { key, sig } of unopened) if (!(await agent.unopened(key, { sig }))) await agent.delivered(key);
@@ -536,8 +538,10 @@ async function flush({ store, env, only, tell = true, within, halted }) {
 async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   const { notices, queued, ...outcome } = await inTransaction(store, async (agent) => {
     const result = await agent.receive(envelope);
-    // A run that only receives is a run all the same: what is late is told of here too.
-    await agent.overdue();
+    // A run that only receives is a run all the same: what is late is told of here too. Only where
+    // the notice is printed: a listener, or a program that reads the one line of --json, would
+    // keep it from the timer of "serve" or the next command, which say it.
+    if (tell) await agent.overdue();
     return { ...result, queued: agent.queued(), notices: tell ? (await agent.notices()).map(noticeLine) : [] };
   });
   const deliverQueued = async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within, halted }) : { lines: [], later: [] });
@@ -592,7 +596,7 @@ async function dropOne(context) {
   if (!drop) throw new UsageError('Say which message or file to drop: outbox --drop ID --approved.');
   const { id, type, to, envelope } = await withAgent(context, (agent) => agent.drop(drop), { quiet: true });
   store.log('dropped', envelope, { id, type, by: 'owner' });
-  out(`Dropped the ${type} ${id} for ${called(to)}: it is not sent, and "bwa sent" no longer lists it as waiting for a receipt.`);
+  out(`Dropped the ${type} ${id} for ${called(to)}: it is not tried again, and "bwa sent" no longer lists it as waiting for a receipt. An attempt that was already under way may still deliver it.`);
 }
 
 const LIST_NAMES = { do_freely: 'do freely', ask_first: 'ask first', never_do: 'never do' };

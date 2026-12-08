@@ -6,9 +6,9 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
-- Fixed: an agent that only listens, with "bwa serve", now tries again by itself to deliver what could not be delivered, about every minute at first and then less often.
-- New: when something you sent is still not delivered a day after it was sent, your agent tells you once: what, to whom, since when, and why if it knows. You can leave it, and it is tried until day seven as before, or tell your agent to drop it. If you say nothing, it is kept.
+- New: something you sent and still not delivered after a day is reported to you once. Leave it, and it is tried until day seven, or have your agent drop it. Silence keeps it.
 - Fixed: a message waiting for an agent that moved to a new address now goes to the new address, and one that agent could not open is sealed again as soon as its new key arrives.
+- Fixed: an agent that only listens, with "bwa serve", now tries again by itself to deliver what could not be delivered, about every minute at first and then less often.
 - From your next update on, "bwa update" prints what a release changed, in the project's own words, and your agent passes that on to you. The notes of every release are in CHANGELOG.md.
 
 ## 0.5.0

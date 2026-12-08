@@ -1280,11 +1280,12 @@ export class Agent {
    * `sig` is the signature of the envelope that was tried: one that was written again meanwhile
    * is another envelope, and stays due. `after` is how many milliseconds the other side asked to
    * be left alone, which counts for no more than the longest rest. `why` is what the attempt ended
-   * in, for the owner: "unreachable", "unsupported-protocol" or "cannot-open".
+   * in, for the owner: "unreachable", "busy", "unsupported-protocol" or "cannot-open". `address`
+   * is where it was tried: an envelope sent elsewhere meanwhile, after a `link.update`, stays due.
    */
-  async attempted(key, { sig, after, why } = {}) {
+  async attempted(key, { sig, address, after, why } = {}) {
     const item = await this.#db.get(`outbox/${key}`);
-    if (!item?.envelope || (sig !== undefined && item.envelope.sig !== sig)) return;
+    if (!item?.envelope || (sig !== undefined && item.envelope.sig !== sig) || (address !== undefined && item.address !== address)) return;
     const { after: _after, why: _why, ...rest } = item;
     await this.#db.put(`outbox/${key}`, {
       ...rest, tries: (item.tries ?? 0) + 1, tried: this.#now().getTime(), ...(after > 0 && { after: Math.min(after, RETRY_MOST_MS) }), ...(why && { why }),
@@ -1331,6 +1332,14 @@ export class Agent {
       const sent = await this.#db.get(KEY.sent(item.peer, id));
       if (sent) await this.#db.put(KEY.sent(item.peer, id), { ...sent, dropped: timestamp(this.#now()) });
       const link = await this.#db.get(KEY.link(item.peer));
+      // The owner was told once of a refusal on this link. With nothing left for that peer, a
+      // refusal of what is sent next is news again, as it is after a delivery.
+      const left = [];
+      for (const other of await this.#db.list('outbox')) if ((await this.#db.get(`outbox/${other}`))?.peer === item.peer) left.push(other);
+      if (!left.length && link && (link.refused !== undefined || link.unopened !== undefined)) {
+        const { refused: _refused, unopened: _unopened, ...rest } = link;
+        await this.#db.put(KEY.link(item.peer), rest);
+      }
       return { id, type, to: link?.label ?? item.peer, envelope: item.envelope };
     }
     throw new UsageError(`Nothing waiting in the outbox has the id "${id}". It may have been delivered or dropped already: "bwa sent" lists what has no receipt yet.`);
@@ -1365,9 +1374,14 @@ export class Agent {
     return [...this.#queued];
   }
 
-  /** Forgets an envelope that needs no more delivery attempts. `ok` says that the peer accepted it. */
-  async delivered(key, { ok = false } = {}) {
+  /**
+   * Forgets an envelope that needs no more delivery attempts. `ok` says that the peer accepted it.
+   * `address` is where it was tried: a refusal from an address the peer has since left, after a
+   * `link.update` moved what waits for it, says nothing about the new one, and it is kept.
+   */
+  async delivered(key, { ok = false, address } = {}) {
     const item = await this.#db.get(`outbox/${key}`);
+    if (!ok && address !== undefined && item?.address !== undefined && item.address !== address) return;
     await this.#db.delete(`outbox/${key}`);
     // The peer took one: whatever refusal the owner was told of is over, and a new one is news.
     const peer = ok && (item?.peer ?? item?.envelope?.to);

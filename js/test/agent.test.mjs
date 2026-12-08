@@ -729,3 +729,38 @@ test('the owner can drop a message from the outbox: it is not sent, and no longe
   assert.deepEqual(events(await carry(mike)), ['receipt']);
   assert.deepEqual(await ana.read(), []);
 });
+
+test('an attempt at the old address that ends after a link.update moved the envelope does not hold it back, nor end it', async () => {
+  const { clock, mike, ana, carry, link } = await world();
+  await link();
+  await mike.send('Ana', { text: 'Lunch?', ...APPROVED });
+  const [before] = (await mike.outbox()).filter(({ type }) => type === 'message');
+  clock.now += 1000;
+  await ana.update({ address: 'https://ana-new.example/bwa' });
+  await carry(ana);
+  // The attempt at the old address was under way meanwhile, and ends now.
+  await mike.attempted(before.key, { sig: before.envelope.sig, address: before.address, why: 'unreachable' });
+  const [moved] = (await mike.outbox()).filter(({ type }) => type === 'message');
+  assert.deepEqual([moved.address, moved.tries, moved.why], ['https://ana-new.example/bwa', undefined, undefined]);
+  clock.now += 30_000;
+  assert.ok((await mike.due()).includes(moved.key), 'once it is no longer fresh, it is due, with no rest');
+  await mike.delivered(before.key, { ok: false, address: before.address });
+  assert.equal((await mike.outbox()).filter(({ type }) => type === 'message').length, 1, 'a refusal at the old address does not end it');
+  await mike.delivered(before.key, { ok: false, address: moved.address });
+  assert.equal((await mike.outbox()).filter(({ type }) => type === 'message').length, 0, 'one at the new address does');
+});
+
+test('after the owner drops what was refused, a refusal of what is sent next is told again', async () => {
+  const { mike, ana, link } = await world();
+  await link();
+  const { id } = await mike.send('Ana', { text: 'Lunch?', ...APPROVED });
+  const [message] = await mike.outbox();
+  assert.equal(await mike.unopened(message.key), true);
+  assert.deepEqual((await mike.notices()).map(({ kind }) => kind), ['unopened']);
+  await mike.drop(id);
+  assert.equal((await mike.storage.get(`links/${ana.id}/link`)).unopened, undefined);
+  await mike.send('Ana', { text: 'Dinner then?', ...APPROVED });
+  const [next] = await mike.outbox();
+  await mike.unopened(next.key);
+  assert.deepEqual((await mike.notices()).map(({ kind }) => kind), ['unopened']);
+});
