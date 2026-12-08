@@ -341,8 +341,8 @@ test('an answer comes back with the question and the note, and reply finds the s
 
   assert.equal((await ana.run('reply', asked, 'From noon.')).code, 2, 'a reply states its basis');
   assert.match((await ana.run('reply', 'nope', 'hi', '--approved')).text, /Nothing received/);
-  await ana.run('reply', asked, 'From noon.', '--approved');
-  assert.match(mike.received.at(-1), /^OK message from "Ana"/);
+  assert.match((await ana.run('reply', asked, 'From noon.', '--approved')).text, /message \S+: delivered\nSent as/);
+  assert.match(mike.received.at(-1), /^OK message from "Ana"/, mike.received.join(' | '));
 
   const lines = (await mike.run('inbox')).text.split('\n');
   const answer = JSON.parse(lines.at(-1));
