@@ -1,22 +1,27 @@
 {
-  "release": "0.4.0",
-  "sha256": "e4ae3f2950377807c1c899e44245e9c1f9c151a78c71c57337017a8df315bfad",
+  "release": "0.5.0",
+  "sha256": "bf4b550e7d41a91b5901174cf481c11c5b87aab2c72bb6991d2b0f847fe58319",
   "protocols": [
     {
       "protocol": "0.2",
       "mark": "stable",
       "encrypted": false
+    },
+    {
+      "protocol": "3",
+      "mark": "unstable",
+      "encrypted": true
     }
   ],
   "files": {
-    "adapters/dots.md": "482493ffaf582e6f5fc0a0ae60aef108a3bee35c580318d7f4ca83eb06455376",
+    "adapters/dots.md": "070db693144545e2d748ea22394f63fa5d71be9a14576667f93cce5f2b895ab1",
     "adapters/dots/site/.gitignore": "ed19d3c9c8a5e34d0179e0b1a9c2907d2e657738733e4a432a8cf81c76ce56f1",
     "adapters/dots/site/.openai/hosting.json": "9677d33ea267ee804b8d8ea332434d2f94901bcf1f895370ce894f3f90962ba1",
     "adapters/dots/site/worker/index.js": "81733f06bafb02ef96e7a93b72e97beb962f1a06c1d7ba189c1c7ee757359ace",
-    "adapters/grok-bot.md": "adfb94a7743558094d47b8ee2aadbe48377e437f54c67ff6b90093ec85ac6b1f",
-    "adapters/openbot.md": "274f4089c633abc6b28fbdde3acf65625bb9557460f4ea6139143893ee6d698a",
-    "adapters/openclaw.md": "244d8203bddd03f32ce909824655279dd449c6945ca75913adee1f9e7d57b226",
+    "adapters/grok-bot.md": "a6bd394a787c4218e7eb81292470e8cb7422e37833f734a56744c01519b65cda",
+    "adapters/openbot.md": "1dbae45eafdc96ae3e02f04d346a8435896bca3262ade08de298ecbee34a0451",
+    "adapters/openclaw.md": "8309a684bb9a5802ea7d708d6ab07de6770ceecf1f23f21e245727fb24146e35",
     "adapters/openclaw/transform.mjs": "523d8a4cfa78bb94050af01755e7ed564c996fac40340b5b113dd57a09dedca4",
-    "dist/bwa.mjs": "e4ae3f2950377807c1c899e44245e9c1f9c151a78c71c57337017a8df315bfad"
+    "dist/bwa.mjs": "bf4b550e7d41a91b5901174cf481c11c5b87aab2c72bb6991d2b0f847fe58319"
   }
 }
