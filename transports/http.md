@@ -1,6 +1,6 @@
-# HTTP binding, protocol 0.2
+# HTTP binding, protocols 0.2 and 3
 
-**Status:** draft. This is the binding for `https` addresses. It implements the delivery contract of [spec/protocol-0.2.md, section 7](../spec/protocol-0.2.md#7-delivery).
+**Status:** draft. This is the binding for `https` addresses. It implements the delivery contract of [spec/protocol-0.2.md, section 7](../spec/protocol-0.2.md#7-delivery), which is also that of [spec/protocol-3.md, section 7](../spec/protocol-3.md#7-delivery). It carries an envelope of either protocol the same way: the examples below show one of protocol 0.2, and a sealed envelope of protocol 3 travels as the same kind of JSON object.
 
 ## Address
 

@@ -359,6 +359,34 @@ test('a new link between two agents that both turned protocol 3 on is sealed fro
   assert.deepEqual((await carry('ana')).map(([{ v }, answer]) => [v, answer]), [['3', 'message']]);
 });
 
+test('a peer that turns protocol 3 off again says nothing of its key, and the key it gave is kept', async () => {
+  const { clock, agents, link, settle, linkOf, recordOf, keysOf, noticesOf } = await world();
+  await link();
+  clock.now += MINUTE;
+  for (const name of ['mike', 'ana']) {
+    await agents[name].setUnstable('3', true);
+    await agents[name].announce();
+  }
+  await settle();
+  const [{ key }] = await keysOf('mike');
+  assert.equal((await recordOf('ana')).kept.key, key);
+
+  clock.now += MINUTE;
+  await agents.mike.setUnstable('3', false);
+  assert.equal(await agents.mike.announce(), 1);
+  const [[update, answer]] = await settle();
+  assert.deepEqual([update.v, update.protocols, update.key, answer], ['0.2', '0.2', undefined, 'link-updated']);
+  assert.deepEqual([(await recordOf('ana')).kept.key, (await recordOf('ana')).protocols], [key, ['0.2']], 'the key stays, and the list says that it is not to be used');
+  assert.equal((await linkOf('ana')).protocol, '0.2');
+
+  clock.now += MINUTE;
+  await agents.mike.setUnstable('3', true);
+  await agents.mike.announce();
+  await settle();
+  assert.deepEqual([(await recordOf('ana')).kept.key, (await keysOf('mike')).length], [key, 1], 'turned on again, it is the same key');
+  assert.deepEqual(await noticesOf('ana'), [], 'so the owner is told of no change');
+});
+
 test('a file by url on an encrypted link is sealed first, and its key travels inside the box', async () => {
   const { agents, link, carry } = await world();
   for (const name of ['mike', 'ana']) await agents[name].setUnstable('3', true);
