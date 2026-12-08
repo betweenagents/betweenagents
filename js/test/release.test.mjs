@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { publishedProtocols } from '../src/protocols.mjs';
 import { sha256Hex } from '../src/update.mjs';
-import { RELEASE_FILES, removedTooEarly } from '../../tools/release.mjs';
+import { RELEASE_FILES, phaseOutDates, removedTooEarly } from '../../tools/release.mjs';
 
 // tools/release.mjs, tried in scratch copies of this repository that have their own git history
 // and their own local tag. Nothing here touches the network, the real clone or its tags.
@@ -294,4 +294,23 @@ test('a protocol is removed only after a release marked it phase-out, and 30 day
 
   // What main holds today passes, with the real date.
   assert.deepEqual(removedTooEarly(published.protocols, publishedProtocols()), []);
+});
+
+test('the 30 days of a phase-out mark count from the day a release publishes it', () => {
+  const today = new Date('2027-03-10T08:00:00Z');
+  const own = (since) => [{ protocol: '0.2', mark: 'phase-out', since }, { protocol: '3', mark: 'stable' }];
+  const stable = [{ protocol: '0.2', mark: 'stable' }, { protocol: '3', mark: 'stable' }];
+
+  // Between releases the sources may carry any date: the pull request cannot know the day of the release.
+  assert.deepEqual(phaseOutDates(stable, own('2027-01-01'), { today }), []);
+  // The release that first publishes the mark refuses a date before its own day.
+  assert.match(phaseOutDates(stable, own('2027-03-09'), { today, releasing: true })[0], /this release would be the first to publish that mark, on 2027-03-10\. .*set "since" to 2027-03-10, or to a later day/);
+  assert.deepEqual(phaseOutDates(stable, own('2027-03-10'), { today, releasing: true }), []);
+  assert.deepEqual(phaseOutDates(stable, own('2027-04-01'), { today, releasing: true }), []);
+  assert.equal(phaseOutDates(undefined, own('2027-03-09'), { today, releasing: true }).length, 1);
+
+  // Once published, the date stays.
+  assert.deepEqual(phaseOutDates(own('2027-01-15'), own('2027-01-15'), { today, releasing: true }), []);
+  assert.match(phaseOutDates(own('2027-01-15'), own('2026-12-01'), { today })[0], /the newest release published that mark with 2027-01-15\. The date of a published mark does not change/);
+  assert.deepEqual(phaseOutDates(published.protocols, publishedProtocols(), { releasing: true }), []);
 });

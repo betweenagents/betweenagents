@@ -196,6 +196,7 @@ export function inviteMessage({ name, owner, string, about }) {
 
 export class Agent {
   #seed;
+  #id;
   #now;
   #wait;
   #random;
@@ -219,7 +220,12 @@ export class Agent {
     this.#wait = wait;
     this.#random = random;
     this.#list = protocols;
-    this.id = idOf(seed);
+  }
+
+  /** This agent's id. Worked out when first asked for, so that an agent given no key can still read its records. */
+  get id() {
+    this.#id ??= idOf(this.#seed);
+    return this.#id;
   }
 
   // --- This agent -------------------------------------------------------------
@@ -463,7 +469,10 @@ export class Agent {
   /**
    * The active links that would wait if this tool were replaced by a release that speaks only
    * `protocols`: those on a protocol this tool speaks and that release does not. Each as the
-   * owner is shown a link. Nothing is changed.
+   * owner is shown a link, with `peerSpeaks`: the higher protocols of that release which the
+   * peer has already said it speaks. Such a link may move as soon as the new tool runs, but only
+   * the new tool knows whether it holds what that protocol needs of the peer, so it is listed
+   * all the same. Nothing is changed, and no key is needed.
    */
   async wouldWait(protocols) {
     const spoken = await this.#spoken();
@@ -471,7 +480,8 @@ export class Agent {
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state !== 'active' || protocols.includes(protocolOf(link)) || !spoken.wire(protocolOf(link))) continue;
-      links.push(await this.#describe(peer, link));
+      const peerSpeaks = (link.protocols ?? []).filter((name) => protocols.includes(name) && higher(name, protocolOf(link)));
+      links.push({ ...(await this.#describe(peer, link)), peerSpeaks });
     }
     return links;
   }
@@ -514,6 +524,8 @@ export class Agent {
       }));
       told.push(label);
     }
+    // Remembered where every command looks, so that a tool that was not replaced after all takes it back.
+    if (told.length) await this.configure({ toldLeaving: timestamp(this.#now()) });
     return { next: next.split(','), told, untold };
   }
 
@@ -529,6 +541,7 @@ export class Agent {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state === 'active' && link.toldLeaving && link.mine && !(await this.#stalled(link))) told += await this.#tell(peer, link.mine, self);
     }
+    if (self.toldLeaving) await this.configure({ toldLeaving: null });
     return told;
   }
 
@@ -1164,7 +1177,8 @@ export class Agent {
   async #resume(peer, link) {
     const { peerLeaving: _peerLeaving, ...rest } = link;
     await this.#db.put(KEY.link(peer), rest);
-    await this.#notify({ kind: 'stays', peer, label: link.label, protocol: protocolOf(link) });
+    // The owner hears that the link carries on only if they heard that it waited.
+    if (link.peerLeaving.told) await this.#notify({ kind: 'stays', peer, label: link.label, protocol: protocolOf(link) });
     await this.#requeue(peer, rest);
     if (rest.owes && rest.mine) await this.#tell(peer, rest.mine, await this.profile());
     return this.#db.get(KEY.link(peer));
@@ -1248,15 +1262,22 @@ export class Agent {
       const peerLeaving = leaving(settled);
       if (peerLeaving) {
         const protocol = protocolOf(settled);
-        settled = { ...settled, peerLeaving };
+        // The owner is told once for each thing the peer said, and at most once a day for each link:
+        // a peer that says so and takes it back, over and over, does not get a line each time.
+        // Of what it wrote, only the protocol names are kept.
+        const same = before?.next === peerLeaving.next && protocol === protocolOf(held);
+        const lately = settled.leavingTold && this.#now().getTime() - Date.parse(settled.leavingTold) < DAY_MS;
+        const tells = !same && !lately;
+        settled = { ...settled, peerLeaving: { ...peerLeaving, ...((tells || (same && before.told)) && { told: true }) }, ...(tells && { leavingTold: timestamp(this.#now()) }) };
         await this.#db.put(key, settled);
         await this.#unwrite(from, protocol);
-        // Told once for each thing the peer said. Of what it wrote, only the protocol names are kept.
-        if (before?.next !== peerLeaving.next || protocol !== protocolOf(held)) {
+        if (tells) {
           const speaks = (await this.#spoken()).announced();
           await this.#notify({ kind: 'leaving', peer: from, label: settled.label, protocol, next: peerLeaving.next, speaks: speaks.join(',') });
         }
-      } else if (before && protocolOf(settled) === protocolOf(held)) {
+      } else if (before?.told && protocolOf(settled) === protocolOf(held) && (v === protocolOf(held) || protocols.includes(protocolOf(held)))) {
+        // Only an update that shows the peer still speaks the link's protocol. One written in a
+        // higher protocol, with a list that leaves this one out, says the opposite.
         await this.#notify({ kind: 'stays', peer: from, label: settled.label, protocol: protocolOf(settled) });
       }
       if (settled.owes && settled.mine) await this.#tell(from, settled.mine, await this.profile());
@@ -1301,7 +1322,15 @@ export class Agent {
    */
   async prune() {
     const now = this.#now().getTime();
-    const self = await this.profile();
+    let self = await this.profile();
+    // Before the daily gate, and one read when there is nothing to do. This agent said it would
+    // stop speaking the protocol of some links, and an hour later a command still runs here:
+    // either the update did not happen, and those peers keep what they would send until they
+    // hear so, or it did, and `stay` finds no such link left to tell.
+    if (self.toldLeaving && now - Date.parse(self.toldLeaving) > HOUR_MS) {
+      await this.stay();
+      self = await this.profile();
+    }
     if (self.pruned && now - Date.parse(self.pruned) < DAY_MS) return;
     const olderThan = (ts, ms) => now - Date.parse(ts) > ms;
     const db = this.#db;
@@ -1335,9 +1364,6 @@ export class Agent {
       if (link?.state !== 'active' || !link.mine) continue;
       const stalled = await this.#stalled(link);
       if (stalled === 'peer' || stalled === 'self') await this.#tell(peer, link.mine, self);
-      // This agent said it would stop speaking the link's protocol, and an hour later still speaks it:
-      // the update did not happen. The peer keeps what it would send until it hears so.
-      else if (!stalled && link.toldLeaving && olderThan(link.toldLeaving.ts, HOUR_MS)) await this.#tell(peer, link.mine, self);
     }
     await db.put('self', { ...(await this.profile()), pruned: timestamp(this.#now()) });
   }

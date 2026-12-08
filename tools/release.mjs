@@ -11,7 +11,8 @@
 // the tool's own list in js/src/protocols.mjs when the release is made. "bwa update" compares
 // that list with an agent's links before it installs anything, and the website's page of
 // protocols is made from it. The check keeps the published list equal to the released tool's
-// own, and refuses a list on main that drops a protocol too early: see "Protocols" in
+// own, and refuses a list on main that drops a protocol too early. A release refuses to be the
+// first to publish a phase-out mark with a date before its own day. See "Protocols" in
 // CONTRIBUTING.md.
 //
 //   node tools/release.mjs --check             fail if any of that is untrue
@@ -34,7 +35,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FIRST_PROTOCOL } from '../js/src/envelope.mjs';
-import { publishedProtocols, readPublishedProtocols } from '../js/src/protocols.mjs';
+import { MARKS, publishedProtocols, readPublishedProtocols } from '../js/src/protocols.mjs';
 import { compareReleases, isReleaseNumber, sha256Hex } from '../js/src/update.mjs';
 
 const root = new URL('..', import.meta.url);
@@ -135,7 +136,7 @@ function problems({ needTag = false } = {}) {
   // The protocols the release speaks. Releases up to 0.3.0 published none.
   const listed = published.protocols === undefined ? undefined : readPublishedProtocols(published.protocols);
   const own = publishedProtocols();
-  if (listed === null || (listed === undefined && compareReleases(release, LAST_WITHOUT_PROTOCOLS) > 0)) {
+  if (listed === null || listed?.some(({ mark }) => !MARKS.includes(mark)) || (listed === undefined && compareReleases(release, LAST_WITHOUT_PROTOCOLS) > 0)) {
     return [...found, `${PUBLISHED} needs "protocols": the protocols release ${release} speaks, each as { "protocol", "mark", "encrypted" }, with "since" for one in phase-out. Restore it: only a release writes it`];
   }
   // The same list as the released tool's own. Where the tool here is the released file, its
@@ -144,7 +145,7 @@ function problems({ needTag = false } = {}) {
     found.push(`${PUBLISHED} lists the protocols ${JSON.stringify(listed)}, and the released tool's own list in js/src/protocols.mjs is ${JSON.stringify(own)}. They are always the same: only a release writes ${PUBLISHED}, so restore it`);
   }
   // What main would release next may not drop a protocol too early.
-  found.push(...removedTooEarly(listed, own));
+  found.push(...removedTooEarly(listed, own), ...phaseOutDates(listed, own));
 
   // The number is that of the newest release until the next release is made.
   if (packageRelease !== release) {
@@ -211,6 +212,31 @@ export function removedTooEarly(published, own, today = new Date()) {
   return found;
 }
 
+/**
+ * Why the dates of the tool's own phase-out marks will not do, one line each. The 30 days are a
+ * promise to owners, and an owner is warned by a release, not by a line in the sources. So:
+ *
+ *   - a mark the newest release already published keeps the date it was published with;
+ *   - with `releasing`, a mark that this release is the first to publish carries a date no
+ *     earlier than `today`, the day of the release.
+ *
+ * A date can be later than the release that publishes it. That only makes the wait longer.
+ */
+export function phaseOutDates(published, own, { today = new Date(), releasing = false } = {}) {
+  const found = [];
+  const day = today.toISOString().slice(0, 10);
+  for (const { protocol, mark, since } of own) {
+    if (mark !== 'phase-out') continue;
+    const before = (published ?? []).find((entry) => entry.protocol === protocol && entry.mark === 'phase-out');
+    if (before && before.since !== since) {
+      found.push(`js/src/protocols.mjs marks protocol ${protocol} phase-out since ${since}, and the newest release published that mark with ${before.since}. The date of a published mark does not change: put ${before.since} back`);
+    } else if (!before && releasing && since < day) {
+      found.push(`js/src/protocols.mjs marks protocol ${protocol} phase-out since ${since}, and this release would be the first to publish that mark, on ${day}. Owners are warned from the day of the release: set "since" to ${day}, or to a later day, and release then`);
+    }
+  }
+  return found;
+}
+
 /** The number after `release`, with the given part raised and the parts after it at zero. */
 function raised(release, part) {
   const numbers = release.split('.').map(Number);
@@ -245,6 +271,9 @@ function release(part) {
   if (before.length) throw new Stop(`${before.join('\n')}\nmain does not pass the release check, so it cannot be released.`);
 
   const published = JSON.parse(read(PUBLISHED));
+  // A phase-out mark counts from the day a release publishes it.
+  const dates = phaseOutDates(published.protocols && readPublishedProtocols(published.protocols), publishedProtocols(), { releasing: true });
+  if (dates.length) throw new Stop(dates.join('\n'));
   const now = current();
   const changed = [...new Set([...Object.keys(published.files), ...RELEASE_FILES])].filter((path) => now[path] !== published.files[path]);
   if (!changed.length) {

@@ -994,9 +994,57 @@ test('a release publishes its protocols, and reads back only a list it understan
   assert.deepEqual(publishedProtocols(), [{ protocol: '0.2', mark: 'stable', encrypted: false }], 'what the next release will publish');
   assert.deepEqual(readPublishedProtocols([{ protocol: '4', mark: 'stable', url: 'https://evil.example' }, { protocol: '3', mark: 'stable' }]), [{ protocol: '3', mark: 'stable' }, { protocol: '4', mark: 'stable' }]);
   const unreadable = [
-    undefined, null, 'x', {}, [], [null], [{ protocol: '1', mark: 'stable' }], [{ protocol: '3' }], [{ protocol: '3', mark: 'new' }],
+    undefined, null, 'x', {}, [], [null], [{ protocol: '1', mark: 'stable' }], [{ protocol: '3' }], [{ protocol: '3', mark: 'Not a mark!' }], [{ protocol: '3', mark: 3 }],
     [{ protocol: '3', mark: 'phase-out' }], [{ protocol: '3', mark: 'phase-out', since: 'soon' }],
-    [{ protocol: '3', mark: 'stable' }, { protocol: '3', mark: 'stable' }], Array.from({ length: 17 }, (_, index) => ({ protocol: String(index + 3), mark: 'stable' })),
+    [{ protocol: '3', mark: 'stable' }, { protocol: '3', mark: 'stable' }], Array.from({ length: 65 }, (_, index) => ({ protocol: String(index + 3), mark: 'stable' })),
   ];
+  // A mark from a later release is kept as it is: a tool that refused it could never be updated again.
+  assert.deepEqual(readPublishedProtocols([{ protocol: '3', mark: 'long-term' }]), [{ protocol: '3', mark: 'long-term' }]);
   for (const list of unreadable) assert.equal(readPublishedProtocols(list), null, JSON.stringify(list));
+});
+
+test('a notice from a tool that was not replaced is taken back an hour later, by whatever command runs next', async () => {
+  const { agents, carry, link, linkOf, clock } = await world({ mike: OLD, ana: OLD });
+  await link();
+  const { mike } = agents;
+  await mike.prune(); // the daily housekeeping has just run
+  await mike.leave(releaseOf(OPEN3));
+  await carry('mike');
+  clock.now += 30 * MINUTE;
+  await mike.prune();
+  assert.deepEqual(await mike.outbox(), [], 'not while the update may still be under way');
+  clock.now += 31 * MINUTE;
+  await mike.prune();
+  assert.deepEqual(await carry('mike'), ['link-updated']);
+  assert.equal((await linkOf('ana')).waits, undefined);
+  clock.now += 61 * MINUTE;
+  await mike.prune();
+  assert.deepEqual(await mike.outbox(), [], 'and once');
+});
+
+test('a peer that says it leaves and takes it back, over and over, gets the owner one pair of notices a day', async () => {
+  const { agents, carry, link, linkOf, clock } = await world({ mike: OLD, ana: OLD });
+  await link();
+  const { mike, ana } = agents;
+  for (let round = 0; round < 3; round += 1) {
+    await mike.leave(releaseOf(OPEN3));
+    await carry('mike');
+    assert.equal((await linkOf('ana')).waits, 'leaving', 'the link waits each time, told or not');
+    await mike.stay();
+    await carry('mike');
+    assert.equal((await linkOf('ana')).waits, undefined);
+  }
+  assert.deepEqual((await ana.notices()).map(({ kind }) => kind), ['leaving', 'stays']);
+  clock.now += DAY;
+  await mike.leave(releaseOf(OPEN3));
+  await carry('mike');
+  assert.deepEqual((await ana.notices()).map(({ kind }) => kind), ['leaving']);
+});
+
+test('links are compared without the agent\'s key, and a link whose peer already speaks a protocol of the new release says so', async () => {
+  const { agents, link, storages } = await world({ mike: OLD, ana: OLD_AND_OPEN3 });
+  await link();
+  const keyless = new Agent({ storage: storages.mike, protocols: OLD });
+  assert.deepEqual((await keyless.wouldWait(['3'])).map(({ label, protocol, peerSpeaks }) => [label, protocol, peerSpeaks]), [['Ana', '0.2', ['3']]]);
+  assert.deepEqual((await agents.mike.wouldWait(['4'])).map(({ peerSpeaks }) => peerSpeaks), [[]]);
 });

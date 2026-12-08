@@ -28,8 +28,10 @@ export const PROTOCOLS = [
 ];
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-/** More than any release speaks. A published list longer than this is not read. */
-const MAX_PUBLISHED = 16;
+/** Far more than any release speaks. A published list longer than this is not read. */
+const MAX_PUBLISHED = 64;
+/** What a mark looks like, whether or not this release knows it. */
+const MARK = /^[a-z][a-z-]{0,31}$/;
 
 /**
  * The list as a release publishes it, in "protocols" of dist/release.json: every protocol the
@@ -46,15 +48,18 @@ export function publishedProtocols(list = PROTOCOLS) {
 
 /**
  * Reads a published list. Null unless it is such a list: at least one protocol, none twice,
- * each with a mark this tool knows, and a date for each one in phase-out. Members it does not
- * know are left out.
+ * each with a mark, and a date for each one in phase-out. Members it does not know are left out.
+ *
+ * A mark this release does not know is kept as it is. A later release may add one, and a tool
+ * that then refused the list could never be updated again. What the tool does with the list
+ * needs the names, and of the marks only "unstable".
  */
 export function readPublishedProtocols(value) {
   if (!Array.isArray(value) || !value.length || value.length > MAX_PUBLISHED) return null;
   const read = [];
   for (const entry of value) {
     const { protocol, mark, since, encrypted } = entry ?? {};
-    if (!isProtocol(protocol) || read.some((earlier) => earlier.protocol === protocol) || !MARKS.includes(mark)) return null;
+    if (!isProtocol(protocol) || read.some((earlier) => earlier.protocol === protocol) || typeof mark !== 'string' || !MARK.test(mark)) return null;
     if (mark === 'phase-out' && !(typeof since === 'string' && DATE.test(since))) return null;
     read.push({ protocol, mark, ...(mark === 'phase-out' && { since }), ...(typeof encrypted === 'boolean' && { encrypted }) });
   }

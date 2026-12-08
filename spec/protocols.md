@@ -190,7 +190,7 @@ Each release fixes the protocols it speaks, and marks each one:
 
 **Long-term support** is a promise, made in the project's documents, that a protocol stays `stable` for a stated time. The tool treats such a protocol as `stable`.
 
-**How long a protocol stays in `phase-out`.** The project removes a protocol only after it has been in `phase-out` for at least one release and for at least 30 days, whichever is longer. An owner who is warned therefore has at least a month.
+**How long a protocol stays in `phase-out`.** The project removes a protocol only after it has been in `phase-out` for at least one release and for at least 30 days, whichever is longer. The 30 days count from the date the mark carries, and the release that first publishes a mark refuses a date earlier than its own day. An owner who is warned therefore has at least a month.
 
 A peer never learns another agent's marks. It sees only the list.
 
@@ -201,6 +201,8 @@ A peer never learns another agent's marks. It sees only the list.
 - When the new release no longer speaks the protocol of one or more `active` links, it installs nothing. It lists those links for the owner, says that each will wait until the other agent's tool is updated too, and asks for the update to be run again with an option that says to go ahead.
 - When the owner goes ahead, the tool first delivers the notice of section 6.1 to the peer of each such link, and replaces itself only then. `next` in it is what the new release will announce: its protocols, without the `unstable` ones this owner has not turned on. The notice is queued like any other envelope before the tool is replaced, so it is still delivered when the peer cannot be reached at that moment.
 - A release from before lists were published has none. There is nothing to compare, and nothing is asked.
+- If the tool is not replaced after all, it delivers the `link.update` without `next` that section 6.1 asks for: at once when putting the new file in place fails, and otherwise with the first command that runs an hour or more after the notice.
+- The agent that receives a notice tells its owner at most once a day for each link, however often the peer says it and takes it back. The link waits and carries on each time all the same, and `bwa links` shows which.
 
 Nothing a peer sends starts any of this. The option only says that links may wait: it names no release and no address.
 

@@ -119,8 +119,9 @@ function replaceFile(tool, bytes) {
  *
  *   `ask(protocols)`   is called before anything of the release is downloaded. When it answers
  *                      false nothing is installed, and the result has `stopped`: true.
- *   `tell(protocols)`  is called when the download has been checked and is about to replace the
- *                      tool. What it returns, if anything, is called should the replacing fail.
+ *   `tell(protocols)`  is called when the download has been checked, the tool's file and folder
+ *                      can be written, and the new file is about to replace the tool. What it
+ *                      returns, if anything, is called should the replacing fail all the same.
  *
  * `protocols` is the list as published: [{ protocol, mark }]. Neither is called for a release
  * from before lists were published: there is nothing to compare.
@@ -159,11 +160,25 @@ export async function update({ tool, current = RELEASE, fetch = globalThis.fetch
   if (found !== sha256) {
     throw new UpdateError(`the file downloaded for release ${release} has SHA-256 ${found}, and the published one is ${sha256}`);
   }
+  // Nobody is told anything while it is plain that the new file cannot be put in place.
+  if (protocols && tell) {
+    try {
+      fs.accessSync(tool, fs.constants.W_OK);
+      fs.accessSync(path.dirname(tool), fs.constants.W_OK);
+    } catch (error) {
+      throw new UpdateError(`could not write ${tool} (${error.code ?? error.message})`);
+    }
+  }
   const undo = protocols && tell ? await tell(protocols) : undefined;
   try {
     replaceFile(tool, bytes);
   } catch (error) {
-    await undo?.();
+    // The reason the tool was not replaced is what the caller hears, whatever the undoing does.
+    try {
+      await undo?.();
+    } catch {
+      // The caller's own record says what was and was not taken back.
+    }
     throw error;
   }
   return { updated: true, from: current, release, sha256 };

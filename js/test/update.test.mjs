@@ -388,17 +388,21 @@ test('when the checked download does not match, nobody has been told anything', 
   assert.equal(fs.readFileSync(mike.tool, 'utf8'), OLD_TOOL);
 });
 
-test('when the new file cannot be put in place, the peer is told that the tool stays', async (t) => {
-  const pages = { [NEWEST_RELEASE_URL]: withProtocols(NEXT, ONLY_3), [releaseUrl(NEXT)]: NEW_TOOL };
-  const { mike, ana, net } = await linkedPair(t, pages);
-  const lines = [];
-  const fetch = async (url) => new Response(pages[url]);
-  const missing = path.join(path.dirname(mike.tool), 'gone', 'bwa.mjs');
-  const code = await main(['update', '--let-links-wait'], { env: { BWA_HOME: path.join(mike.directory, 'home') }, out: (line) => void lines.push(line), fetch, tool: missing });
+test('when the new file cannot be put in place, the peer is told that the tool stays, and the owner hears how that went', async (t) => {
+  const { mike, ana, net } = await linkedPair(t, { [NEWEST_RELEASE_URL]: withProtocols(NEXT, ONLY_3), [releaseUrl(NEXT)]: NEW_TOOL });
+  // The tool and its folder can be written. What is in the way shows only when the file is put in place.
+  const inTheWay = path.join(mike.directory, `.bwa.mjs.${process.pid}.new`);
+  fs.writeFileSync(inTheWay, 'left by something else');
+  const { code, text } = await mike.run('update', '--let-links-wait');
+  fs.rmSync(inTheWay, { force: true });
+  const lines = text.split('\n');
   assert.equal(code, 1);
   assert.match(lines[0], /^Told "Ana" that this tool is about to stop speaking/);
-  assert.match(lines.at(-2), /^Not updated: could not write .*\(ENOENT\)\. The tool is unchanged/);
-  assert.equal(lines.at(-1), '"Ana" had been told that this tool was about to stop speaking the protocol of the link, and has now been told that it still speaks it.');
+  assert.match(lines[1], /^link\.update \S+: delivered$/);
+  assert.match(lines[2], /^Not updated: could not write .*\(EEXIST\)\. The tool is unchanged/);
+  assert.equal(lines[3], '"Ana" had been told that this tool was about to stop speaking the protocol of the link. 1 update(s) that take this back were written:');
+  assert.match(lines[4], /^link\.update \S+: delivered$/);
+  assert.equal(lines.length, 5);
   assert.equal(fs.readFileSync(mike.tool, 'utf8'), OLD_TOOL);
 
   // Two updates reached the peer: the notice, and the one that takes it back.
@@ -407,6 +411,64 @@ test('when the new file cannot be put in place, the peer is told that the tool s
   assert.doesNotMatch(shown, /Waiting/);
   assert.match(shown, /Tell your owner: "Mike" said .*\nTell your owner: the link with "Mike" carries on, on protocol 0\.2: the other agent's tool still speaks it\. What was kept for it is sent\.$/);
   assert.match((await ana.run('send', 'Mike', 'Good', '--approved')).text, /message \S+: delivered\nSent as /);
+
+  // When the take-back itself cannot be delivered, that is what the owner reads.
+  net.down = true;
+  fs.writeFileSync(inTheWay, 'left by something else');
+  const again = (await mike.run('update', '--let-links-wait')).text.split('\n');
+  fs.rmSync(inTheWay, { force: true });
+  assert.match(again.at(-1), /^link\.update \S+: not delivered yet, will retry/);
+});
+
+test('nobody is told when the tool plainly cannot be replaced', async (t) => {
+  const pages = { [NEWEST_RELEASE_URL]: withProtocols(NEXT, ONLY_3), [releaseUrl(NEXT)]: NEW_TOOL };
+  const { mike, net } = await linkedPair(t, pages);
+  const lines = [];
+  const missing = path.join(mike.directory, 'gone', 'bwa.mjs');
+  const code = await main(['update', '--let-links-wait'], { env: { BWA_HOME: path.join(mike.directory, 'home') }, out: (line) => void lines.push(line), fetch: async (url) => new Response(pages[url]), tool: missing });
+  assert.equal(code, 1);
+  assert.match(lines[0], /^Not updated: could not write .*\(ENOENT\)\. The tool is unchanged/);
+  assert.equal(lines.length, 1);
+  assert.deepEqual(net.delivered, []);
+});
+
+test('an agent whose key is not at hand is still updated when no link would wait, and refused in words when one would', async (t) => {
+  const still = [{ protocol: '0.2', mark: 'stable', encrypted: false }, ...ONLY_3];
+  const { mike, net } = await linkedPair(t, { [NEWEST_RELEASE_URL]: withProtocols(NEXT, still), [releaseUrl(NEXT)]: NEW_TOOL });
+  const key = path.join(mike.directory, 'home', 'key');
+  const kept = fs.readFileSync(key);
+  fs.rmSync(key); // as when the key is given in $BWA_KEY, and this run was not given it
+  assert.match((await mike.run('update')).text, /^Updated bwa from /);
+
+  fs.writeFileSync(mike.tool, OLD_TOOL);
+  mike.requests.length = 0;
+  const dropped = installed({ [NEWEST_RELEASE_URL]: withProtocols(NEXT, ONLY_3), [releaseUrl(NEXT)]: NEW_TOOL });
+  const run = async (...argv) => {
+    const lines = [];
+    const code = await main(argv, { env: { BWA_HOME: path.join(mike.directory, 'home') }, out: (line) => void lines.push(line), fetch: async (url) => new Response({ [NEWEST_RELEASE_URL]: withProtocols(NEXT, ONLY_3), [releaseUrl(NEXT)]: NEW_TOOL }[url]), tool: dropped.tool });
+    return { code, text: lines.join('\n') };
+  };
+  assert.match((await run('update')).text, /^Not updated yet: .*\n {2}"Ana" {2}on protocol 0\.2/, 'the links are listed without the key');
+  const refused = await run('update', '--let-links-wait');
+  assert.equal(refused.code, 1);
+  assert.match(refused.text, /^Not updated: the linked agents could not be told first \(.*ENOENT.*\)\. The tool is unchanged/);
+  dropped.unchanged();
+  assert.deepEqual(net.delivered, []);
+  fs.writeFileSync(key, kept);
+
+  // A home that cannot be read at all is a reason not to update, said as one.
+  fs.writeFileSync(path.join(mike.directory, 'home', 'self.json'), 'not json');
+  const unreadable = await run('update');
+  assert.equal(unreadable.code, 1);
+  assert.match(unreadable.text, /^Not updated: this agent's links could not be compared with the protocols of the newest release \(/);
+});
+
+test('a mark this tool does not know does not stop an update', async () => {
+  const later = [{ protocol: '0.2', mark: 'long-term', encrypted: false }];
+  const { run, tool } = installed({ [NEWEST_RELEASE_URL]: withProtocols(NEXT, later), [releaseUrl(NEXT)]: NEW_TOOL });
+  await run('init', '--name', 'Mike', '--address', 'https://mike.example/in');
+  assert.match((await run('update')).text, /^Updated bwa from /);
+  assert.equal(fs.readFileSync(tool, 'utf8'), NEW_TOOL);
 });
 
 test('a tool from before `next` reads the notice as an ordinary update and is unharmed', async (t) => {

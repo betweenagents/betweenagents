@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { Agent, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, inviteMessage } from './agent.mjs';
-import { EnvelopeError, isProtocol, isWebhookKey, unb64u } from './envelope.mjs';
+import { EnvelopeError, compareProtocols, isProtocol, isWebhookKey, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
 import { bearerOf, deliver, sameSecret, serve, webhookPlausible, webhookVerifies } from './http.mjs';
 import { reasonNow } from './protocols.mjs';
@@ -198,7 +198,7 @@ const NOTICES = {
   waits: (notice) => `${waitText(notice)}. What you send on that link is kept meanwhile.`,
   leaving: ({ label, protocol, next, speaks }) => {
     const names = next.split(',');
-    const needs = names.filter((name) => speaks.split(',').includes(name) && Number(name) > Number(protocol));
+    const needs = names.filter((name) => speaks.split(',').includes(name) && compareProtocols(name, protocol) > 0);
     return `${leavingText({ label, protocol, next: names })}. From now on the link waits: what you send on it is kept, not delivered. ${afterLeaving({ protocol, needs })}. Nothing was fetched or installed.`;
   },
   stays: ({ label, protocol }) =>
@@ -261,23 +261,41 @@ async function updateTool({ args, argv, options, env, out, fetch, tool, clock })
   let waiting = [];
   let speaks = [];
   let said;
+  // Should the tool not be replaced after all: it stays, and the agents that were told hear so.
+  const takeBack = async () => {
+    try {
+      const written = await inTransaction(store, (agent) => agent.stay());
+      const { lines, later } = await flush({ store, env });
+      said.back = { written, lines: [...lines, ...later] };
+    } catch (error) {
+      said.back = { failed: error.message };
+    }
+  };
   // Without an agent in the home there are no links to compare.
   const links = !store.exists() ? {} : {
+    // Reading the links needs no key, so an agent whose key is not at hand can still be updated
+    // when no link would wait. What cannot be read is a reason not to update, said as one.
     async ask(protocols) {
       speaks = protocols.map(({ protocol }) => protocol);
-      waiting = await inTransaction(store, (agent) => agent.wouldWait(speaks));
+      try {
+        waiting = await store.transaction((records) => new Agent({ storage: records, ...store.clock }).wouldWait(speaks));
+      } catch (error) {
+        throw new UpdateError(`this agent's links could not be compared with the protocols of the newest release (${error.message})`);
+      }
       return !waiting.length || goAhead;
     },
     async tell(protocols) {
       if (!waiting.length) return undefined;
-      said = await inTransaction(store, (agent) => agent.leave(protocols));
-      const { lines, later } = await flush({ store, env });
-      said.lines = [...lines, ...later];
-      // Should the new file not get into place: this tool stays, and those agents hear so.
-      return async () => {
-        await inTransaction(store, (agent) => agent.stay());
-        await flush({ store, env });
-      };
+      try {
+        said = await inTransaction(store, (agent) => agent.leave(protocols));
+        const { lines, later } = await flush({ store, env });
+        said.lines = [...lines, ...later];
+      } catch (error) {
+        // Written and perhaps not delivered, or not written at all: either way the tool stays.
+        if (said) await takeBack();
+        throw new UpdateError(`the linked agents could not be told first (${error.message})`);
+      }
+      return takeBack;
     },
   };
   /** What was said to the linked agents before the tool was replaced, and how each delivery went. */
@@ -290,7 +308,10 @@ async function updateTool({ args, argv, options, env, out, fetch, tool, clock })
     const { updated, stopped, from, release, published, sha256 } = await update({ tool, fetch, ...links });
     if (stopped) {
       out(`Not updated yet: release ${published} no longer speaks a protocol that ${waiting.length} of this agent's links ${waiting.length > 1 ? 'are' : 'is'} on. Nothing was installed, and the tool is unchanged, still bwa ${RELEASE}.`);
-      for (const link of waiting) out(`  ${called(link.label)}  on protocol ${link.protocol}  ${link.id}`);
+      for (const link of waiting) {
+        const moves = link.peerSpeaks.length ? `  (that agent already speaks protocol ${listed(link.peerSpeaks)}, so this link may move as soon as the update is done)` : '';
+        out(`  ${called(link.label)}  on protocol ${link.protocol}  ${link.id}${moves}`);
+      }
       out(`Release ${published} speaks protocol ${listed(speaks)}. After the update each of these links waits, and carries nothing, until the other agent's tool is updated to a release that speaks a protocol this one speaks too. What is sent on them meanwhile is kept.`);
       out('Tell your owner this. Only if they say to go ahead, run "bwa update --let-links-wait". It first tells each of these agents, in the protocol its link is still on, that this tool is about to stop speaking it and which protocols it will speak. Then it updates.');
       return 1;
@@ -310,7 +331,13 @@ async function updateTool({ args, argv, options, env, out, fetch, tool, clock })
     if (!(error instanceof UpdateError)) throw error;
     toldLines();
     out(`Not updated: ${error.message}. The tool is unchanged, still bwa ${RELEASE}.`);
-    if (said?.told.length) out(`${names(said.told)} had been told that this tool was about to stop speaking the protocol of the link, and ${said.told.length > 1 ? 'have' : 'has'} now been told that it still speaks it.`);
+    if (said?.told.length) {
+      const before = `${names(said.told)} had been told that this tool was about to stop speaking the protocol of the link`;
+      const { written, lines = [], failed } = said.back ?? {};
+      if (written) out(`${before}. ${written} update(s) that take this back were written:`);
+      else out(`${before}, and could not be told that it still speaks it${failed ? ` (${failed})` : ''}. A later command of this tool tells them, once an hour has passed.`);
+      for (const line of lines) out(line);
+    }
     return 1;
   }
 }
