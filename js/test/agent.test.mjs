@@ -207,6 +207,13 @@ test('receipts are the receiver\'s choice, and silence means nothing', async () 
   assert.deepEqual(events(await carry(ana)), ['receipt'], 'receipts are sent unless the owner turned them off');
   assert.equal((await mike.unconfirmed()).length, 0);
 
+  // Release 0.3.0 and earlier recorded this at set-up for every agent: it is not the owner's choice.
+  await ana.storage.put('self', { ...(await ana.profile()), receipts: false });
+  await mike.send('Ana', { text: 'from an earlier release', ...APPROVED });
+  await carry(mike);
+  await ana.read();
+  assert.deepEqual(events(await carry(ana)), ['receipt'], 'an "off" that nobody chose is not kept');
+
   await ana.configure({ receipts: false });
   await mike.send('Ana', { text: 'two', ...APPROVED });
   await carry(mike);
