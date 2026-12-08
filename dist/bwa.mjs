@@ -1670,9 +1670,15 @@ class Agent {
   /**
    * A delivery to a peer was refused with the answer that the other side does not speak the
    * protocol the envelope is written in. The caller keeps the envelope. The owner is told once
-   * for each link and protocol. Nothing else is done on that answer: it is unsigned.
+   * for each link and protocol. Nothing else is done on that answer: it is unsigned. `key` and
+   * `address` say which envelope was refused, and where: an answer from an address the peer has
+   * left since, after a `link.update` moved that envelope, says nothing about the link.
    */
-  async refused(peer, protocol) {
+  async refused(peer, protocol, { key: which, address } = {}) {
+    if (which !== undefined && address !== undefined) {
+      const item = await this.#db.get(`outbox/${which}`);
+      if (item?.address !== undefined && item.address !== address) return;
+    }
     const link = await this.#db.get(KEY.link(peer));
     const key = link?.state === 'active' ? KEY.link(peer) : KEY.request(peer);
     const held = link?.state === 'active' ? link : await this.#db.get(key);
@@ -1716,12 +1722,25 @@ class Agent {
     await this.#db.put(`notices/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, notice);
   }
 
-  /** What the owner is to be told since the last call, oldest first. Each notice is returned once. */
+  /**
+   * What the owner is to be told since the last call, oldest first. Each notice is returned once.
+   * One that something is late is left out once that is no longer in the outbox: it was raised by
+   * a listener's timer, perhaps hours ago, and was delivered or dropped since.
+   */
   async notices() {
     const notices = [];
+    let waiting;
     for (const key of await this.#db.list('notices')) {
-      notices.push(await this.#db.get(`notices/${key}`));
+      const notice = await this.#db.get(`notices/${key}`);
       await this.#db.delete(`notices/${key}`);
+      if (notice?.kind === 'late') {
+        if (!waiting) {
+          waiting = new Set();
+          for (const item of await this.#db.list('outbox')) waiting.add((await this.#db.get(`outbox/${item}`))?.content?.id);
+        }
+        if (!waiting.has(notice.id)) continue;
+      }
+      notices.push(notice);
     }
     return notices;
   }
@@ -2548,8 +2567,8 @@ class Agent {
       if (!content || item.late || !OWNED.includes(content.type) || age < DAY_MS || age > RETENTION_MS) continue;
       const link = await this.#db.get(KEY.link(item.peer));
       if (link?.state !== 'active') continue;
-      // What is held, unwritten, waits for a tool to be updated. Of the rest, the last attempt says why.
-      const why = item.envelope ? item.why : 'waits';
+      // What is held, unwritten, waits for its link: `#stalled` says why. Of the rest, the last attempt does.
+      const why = item.envelope ? item.why : (await this.#stalled(link)) ?? 'waits';
       const { text, filename } = content.fields;
       await this.#notify(defined({ kind: 'late', peer: item.peer, label: link.label, type: content.type, id: content.id, ts: content.ts, about: text ?? filename, why }));
       await this.#db.put(`outbox/${key}`, { ...item, late: true });
@@ -2622,12 +2641,14 @@ class Agent {
 
   /**
    * Forgets an envelope that needs no more delivery attempts. `ok` says that the peer accepted it.
-   * `address` is where it was tried: a refusal from an address the peer has since left, after a
-   * `link.update` moved what waits for it, says nothing about the new one, and it is kept.
+   * `address` is where it was tried, and `sig` what: a refusal from an address the peer has since
+   * left, after a `link.update` moved what waits for it, or of an envelope that was written again
+   * or is held again meanwhile, says nothing about what is there now, and it is kept.
    */
-  async delivered(key, { ok = false, address } = {}) {
+  async delivered(key, { ok = false, address, sig } = {}) {
     const item = await this.#db.get(`outbox/${key}`);
     if (!ok && address !== undefined && item?.address !== undefined && item.address !== address) return;
+    if (!ok && sig !== undefined && item && item.envelope?.sig !== sig) return;
     await this.#db.delete(`outbox/${key}`);
     // The peer took one: whatever refusal the owner was told of is over, and a new one is news.
     const peer = ok && (item?.peer ?? item?.envelope?.to);
@@ -4265,7 +4286,7 @@ const NOTICES = {
   rekeyed: ({ label, protocol }) =>
     `${called(label)} has a new encryption key for protocol ${protocol}. A tool replaces that key by itself about every 30 days, and the new one is signed with the id you approved, so nothing has to be done. If it happens much more often, ask the other owner.`,
   late: ({ label, type, id, ts, about, why }) =>
-    `the ${type} you sent to ${called(label)} at ${ts}, ${id}${about ? `, ${brief(about)}` : ''}, has not been delivered after a day. ${LATE_WHY[why] ?? 'Why is not known.'} It is ${why === 'waits' ? 'kept' : 'tried again by itself'} until ${timestamp(new Date(Date.parse(ts) + RETENTION_MS))}, and then dropped. The owner may leave it so, or have it dropped now. Only on the owner's word: bwa outbox --drop ${id} --approved. Without an answer it is kept.`,
+    `the ${type} you sent to ${called(label)} at ${ts}, ${id}${about ? `, ${brief(about)}` : ''}, has not been delivered after a day. ${LATE_WHY[why] ?? 'Why is not known.'} It is ${HELD.includes(why) ? 'kept' : 'tried again by itself'} until ${timestamp(new Date(Date.parse(ts) + RETENTION_MS))}, and then dropped. The owner may leave it so, or have it dropped now. Only on the owner's word: bwa outbox --drop ${id} --approved. Without an answer it is kept.`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -4277,7 +4298,13 @@ const LATE_WHY = {
   'unsupported-protocol': 'The other side answered that it does not speak the protocol it is written in.',
   'cannot-open': 'The other side answered that it could not open it. It is sealed again by itself when that agent\'s new key arrives.',
   waits: 'The link waits for a tool to be updated: "bwa links" says whose.',
+  peer: 'The link waits until the other agent\'s tool is updated.',
+  self: 'The link waits until this tool is updated: "bwa update" does that, when the owner asks for it.',
+  leaving: 'The other agent\'s tool is about to stop speaking the protocol of the link. It is sent when the link has moved, or when that agent writes again in that protocol.',
 };
+
+/** The reasons of what is held, unwritten, rather than tried. */
+const HELD = ['waits', 'peer', 'self', 'leaving'];
 
 /** This agent's own words, cut short for a notice, on one line. */
 const brief = (text) => `"${plain(text.length > 80 ? `${text.slice(0, 80)}…` : text).replaceAll('"', "'")}"`;
@@ -4519,9 +4546,9 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     // And one more, for an envelope that can be written again: the other side may hold a new key,
     // and tells it on this very envelope. It is kept, and sealed again when the key arrives.
     const sealedOut = outcome.result === 'rejected' && outcome.reason === 'cannot-open' && Boolean(item.content);
-    if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
+    if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v, key, address: item.address });
     else if (sealedOut) unopened.push({ key, sig: item.envelope.sig, address: item.address });
-    else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok', address: item.address });
+    else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok', sig: item.envelope.sig, address: item.address });
     // Kept after this attempt, whatever the reason: it rests before "serve" tries it again.
     if (unspoken || sealedOut || outcome.result === 'retry') {
       // An answer in HTTP, such as 503, came from the other side: it is there, and did not take it now.
@@ -4542,7 +4569,7 @@ async function flush({ store, env, only, tell = true, within, halted }) {
   const later = await inTransaction(store, async (agent) => {
     for (const { key, ...attempt } of tried) await agent.attempted(key, attempt);
     for (const { key, ...outcome } of finished) await agent.delivered(key, outcome);
-    for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
+    for (const { peer, protocol, ...tried } of refused) await agent.refused(peer, protocol, tried);
     // One that cannot be kept after all, because its link is over, is done with.
     for (const { key, ...refused } of unopened) if (!(await agent.unopened(key, refused))) await agent.delivered(key);
     return (refused.length || unopened.length) && tell ? (await agent.notices()).map(noticeLine) : [];

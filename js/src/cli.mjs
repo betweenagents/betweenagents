@@ -244,7 +244,7 @@ const NOTICES = {
   rekeyed: ({ label, protocol }) =>
     `${called(label)} has a new encryption key for protocol ${protocol}. A tool replaces that key by itself about every 30 days, and the new one is signed with the id you approved, so nothing has to be done. If it happens much more often, ask the other owner.`,
   late: ({ label, type, id, ts, about, why }) =>
-    `the ${type} you sent to ${called(label)} at ${ts}, ${id}${about ? `, ${brief(about)}` : ''}, has not been delivered after a day. ${LATE_WHY[why] ?? 'Why is not known.'} It is ${why === 'waits' ? 'kept' : 'tried again by itself'} until ${timestamp(new Date(Date.parse(ts) + RETENTION_MS))}, and then dropped. The owner may leave it so, or have it dropped now. Only on the owner's word: bwa outbox --drop ${id} --approved. Without an answer it is kept.`,
+    `the ${type} you sent to ${called(label)} at ${ts}, ${id}${about ? `, ${brief(about)}` : ''}, has not been delivered after a day. ${LATE_WHY[why] ?? 'Why is not known.'} It is ${HELD.includes(why) ? 'kept' : 'tried again by itself'} until ${timestamp(new Date(Date.parse(ts) + RETENTION_MS))}, and then dropped. The owner may leave it so, or have it dropped now. Only on the owner's word: bwa outbox --drop ${id} --approved. Without an answer it is kept.`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -256,7 +256,13 @@ const LATE_WHY = {
   'unsupported-protocol': 'The other side answered that it does not speak the protocol it is written in.',
   'cannot-open': 'The other side answered that it could not open it. It is sealed again by itself when that agent\'s new key arrives.',
   waits: 'The link waits for a tool to be updated: "bwa links" says whose.',
+  peer: 'The link waits until the other agent\'s tool is updated.',
+  self: 'The link waits until this tool is updated: "bwa update" does that, when the owner asks for it.',
+  leaving: 'The other agent\'s tool is about to stop speaking the protocol of the link. It is sent when the link has moved, or when that agent writes again in that protocol.',
 };
+
+/** The reasons of what is held, unwritten, rather than tried. */
+const HELD = ['waits', 'peer', 'self', 'leaving'];
 
 /** This agent's own words, cut short for a notice, on one line. */
 const brief = (text) => `"${plain(text.length > 80 ? `${text.slice(0, 80)}…` : text).replaceAll('"', "'")}"`;
@@ -498,9 +504,9 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     // And one more, for an envelope that can be written again: the other side may hold a new key,
     // and tells it on this very envelope. It is kept, and sealed again when the key arrives.
     const sealedOut = outcome.result === 'rejected' && outcome.reason === 'cannot-open' && Boolean(item.content);
-    if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
+    if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v, key, address: item.address });
     else if (sealedOut) unopened.push({ key, sig: item.envelope.sig, address: item.address });
-    else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok', address: item.address });
+    else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok', sig: item.envelope.sig, address: item.address });
     // Kept after this attempt, whatever the reason: it rests before "serve" tries it again.
     if (unspoken || sealedOut || outcome.result === 'retry') {
       // An answer in HTTP, such as 503, came from the other side: it is there, and did not take it now.
@@ -521,7 +527,7 @@ async function flush({ store, env, only, tell = true, within, halted }) {
   const later = await inTransaction(store, async (agent) => {
     for (const { key, ...attempt } of tried) await agent.attempted(key, attempt);
     for (const { key, ...outcome } of finished) await agent.delivered(key, outcome);
-    for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
+    for (const { peer, protocol, ...tried } of refused) await agent.refused(peer, protocol, tried);
     // One that cannot be kept after all, because its link is over, is done with.
     for (const { key, ...refused } of unopened) if (!(await agent.unopened(key, refused))) await agent.delivered(key);
     return (refused.length || unopened.length) && tell ? (await agent.notices()).map(noticeLine) : [];

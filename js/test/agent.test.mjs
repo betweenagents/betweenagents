@@ -800,3 +800,41 @@ test('what is 7 days old gives no notice of being late: the housekeeping takes i
   clock.now += 7 * DAY + MINUTE;
   assert.equal(await mike.overdue(), 0);
 });
+
+test('an unsupported-protocol from the address the peer left does not mark the link refused', async () => {
+  const { clock, mike, ana, carry, link } = await world();
+  await link();
+  await mike.send('Ana', { text: 'Lunch?', ...APPROVED });
+  const [before] = (await mike.outbox()).filter(({ type }) => type === 'message');
+  clock.now += 1000;
+  await ana.update({ address: 'https://ana-new.example/bwa' });
+  await carry(ana);
+  await mike.notices();
+  await mike.refused(ana.id, '0.2', { key: before.key, address: before.address });
+  assert.deepEqual(await mike.notices(), []);
+  assert.equal((await mike.storage.get(`links/${ana.id}/link`)).refused, undefined);
+  await mike.refused(ana.id, '0.2', { key: before.key, address: 'https://ana-new.example/bwa' });
+  assert.deepEqual((await mike.notices()).map(({ kind }) => kind), ['refused'], 'one from where it is now counts');
+});
+
+test('a notice that something is late is left out once it was delivered meanwhile', async () => {
+  const { clock, mike, carry, link } = await world();
+  await link();
+  await mike.send('Ana', { text: 'Lunch?', ...APPROVED });
+  await mike.notices();
+  clock.now += DAY + MINUTE;
+  assert.equal(await mike.overdue(), 1);
+  await carry(mike);
+  assert.deepEqual(await mike.notices(), []);
+});
+
+test('a refusal of an envelope that was written again meanwhile does not end it', async () => {
+  const { mike, link } = await world();
+  await link();
+  await mike.send('Ana', { text: 'Lunch?', ...APPROVED });
+  const [item] = await mike.outbox();
+  await mike.delivered(item.key, { ok: false, sig: 'another', address: item.address });
+  assert.equal((await mike.outbox()).length, 1);
+  await mike.delivered(item.key, { ok: false, sig: item.envelope.sig, address: item.address });
+  assert.equal((await mike.outbox()).length, 0);
+});
