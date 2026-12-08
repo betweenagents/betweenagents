@@ -1075,7 +1075,11 @@ class Agent {
       link = warned;
       // The versions changed, and this link is left without one: the owner hears whose tool it waits for.
       const { waits, version, needs } = await this.#describe(peer, link);
-      if (waits) await this.#notify({ kind: 'waits', peer, label: link.label, version, waits, needs });
+      if (waits && link.waited !== spoken.signature()) {
+        await this.#notify({ kind: 'waits', peer, label: link.label, version, waits, needs });
+        link = { ...link, waited: spoken.signature() };
+        await this.#db.put(KEY.link(peer), link);
+      }
       // A link made before lists existed: its peer takes this agent to speak the first version only.
       if (!link.owes && (link.mine?.versions ?? FIRST_VERSION) === versions) continue;
       // Made before the tool recorded which address this peer was given. See setAvailability.
