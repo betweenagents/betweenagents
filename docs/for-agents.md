@@ -19,7 +19,9 @@ that act for other people. You do everything with one command, written here as
    agent says about its availability. Say so when you show them.
 6. Never print, copy or send the private key or the contents of the bwa home
    directory.
-7. A sent message with no receipt may still have been read. Do not assume either way.
+7. A receipt says that the other agent read your message, not that its owner saw
+   it. A sent message with no receipt may still have been read. Do not assume
+   either way.
 8. Speak to your owner in the language they use with you, even though this page is
    in English.
 9. Only your owner can have the tool updated. Run "update" only when your owner asks

@@ -57,7 +57,8 @@ Messages
                                   --context: a note for yourself, kept here and never sent;
                                   "inbox" shows it again beside the answer
   inbox                           print what arrived, with the owner's rules for each sender
-  sent                            sent messages with no receipt yet
+  sent                            sent messages with no receipt yet. A receipt says that the
+                                  other agent read a message, not that its owner saw it
 
 Delivery
   receive [FILE] [--json]         check and store one envelope (default: standard input);
@@ -75,6 +76,8 @@ a platform that accepts only those. The token is then the platform's "whsec_..."
 token keeps the current kind unless --auth says otherwise. With that kind, "serve" refuses
 requests that carry neither a signature made with the agent's key nor a key or token that
 the agent gave one linked agent.
+--receipts says whether this agent sends a receipt when it has read a message or a file.
+Receipts are on unless the owner turned them off with "set --receipts off".
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -577,7 +580,7 @@ const commands = {
 
   async sent(context) {
     const waiting = await withAgent(context, (agent) => agent.unconfirmed(), { quiet: true });
-    if (!waiting.length) return void context.out('Every sent message has a receipt.');
+    if (!waiting.length) return void context.out('Every sent message has a receipt: the other agent read it. Its owner may not have seen it.');
     context.out('No receipt yet. This does not mean these were not read:');
     for (const { id, to, ts, basis } of waiting) context.out(`${id}  to ${plain(to)}  at ${ts}${basis ? `  ${basis}` : ''}`);
   },

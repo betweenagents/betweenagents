@@ -141,7 +141,7 @@ const KEY = {
 /** Writes the records of a new agent. "self" comes last: its presence means the agent exists. */
 export async function setUp(storage, self, rules = BASELINE_RULES) {
   await storage.put('rules', rules);
-  await storage.put('self', { receipts: false, ...self });
+  await storage.put('self', self);
 }
 
 /** A label with "-2", "-3"... added, still within the length limit. */
@@ -897,11 +897,12 @@ export class Agent {
 
   /**
    * Returns what has arrived since the last call, oldest first, and forgets it.
-   * Sends receipts if the owner turned them on. An item that answers something this agent sent to
+   * Sends receipts unless the owner turned them off. An item that answers something this agent sent to
    * that same peer carries `answers`: { ts, text, note }, taken from this agent's own sent record.
    */
   async read() {
-    const { receipts } = await this.profile();
+    // Receipts are sent unless the owner turned them off: only a recorded "false" is off.
+    const receipts = (await this.profile()).receipts !== false;
     const links = new Map();
     const items = [];
     for (const key of await this.#db.list('inbox')) {

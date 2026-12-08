@@ -201,16 +201,25 @@ test('receipts are the receiver\'s choice, and silence means nothing', async () 
   await link();
   await mike.send('Ana', { text: 'one', ...APPROVED });
   await carry(mike);
+  assert.equal((await mike.unconfirmed()).length, 1, 'unconfirmed until it is read');
+  assert.equal('receipts' in await ana.profile(), false, 'the owner has made no choice');
   await ana.read();
-  assert.equal((await queued(ana)).length, 0, 'receipts are off by default');
-  assert.equal((await mike.unconfirmed()).length, 1);
+  assert.deepEqual(events(await carry(ana)), ['receipt'], 'receipts are sent unless the owner turned them off');
+  assert.equal((await mike.unconfirmed()).length, 0);
 
-  await ana.configure({ receipts: true });
+  await ana.configure({ receipts: false });
   await mike.send('Ana', { text: 'two', ...APPROVED });
   await carry(mike);
   await ana.read();
+  assert.equal((await queued(ana)).length, 0, 'the owner turned them off');
+  assert.equal((await mike.unconfirmed()).length, 1, 'and silence leaves the message unconfirmed');
+
+  await ana.configure({ receipts: true });
+  await mike.send('Ana', { text: 'three', ...APPROVED });
+  await carry(mike);
+  await ana.read();
   assert.deepEqual(events(await carry(ana)), ['receipt']);
-  assert.equal((await mike.unconfirmed()).length, 1, 'only the first is still unconfirmed');
+  assert.equal((await mike.unconfirmed()).length, 1, 'only the second is still unconfirmed');
 });
 
 test('availability is stated only when the owner chose to, and reaches peers old and new', async () => {

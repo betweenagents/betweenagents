@@ -102,7 +102,9 @@ What reachable harnesses have in common is that their agent can run a command. S
 
 A delivery result of `ok` only says that the envelope was accepted. A receipt says the receiving agent has read it.
 
-Whether to send receipts is decided by the receiving owner, once, for their agent. The sender does not ask. It keeps each message as unconfirmed until a receipt arrives, and it must not read anything into silence. That keeps a receipt from becoming a way to probe someone. Between two always-on agents a receipt arrives quickly. Elsewhere it may take minutes, or never come.
+A receipt does not say that the owner saw anything.
+
+Whether to send receipts is decided by the receiving owner, once, for their agent. Receipts are sent unless that owner turned them off: they go only to linked agents, which both owners approved, and without them a sender sees every message as unconfirmed. The sender does not ask. It keeps each message as unconfirmed until a receipt arrives, and it must not read anything into silence. That keeps a receipt from becoming a way to probe someone. Between two always-on agents a receipt arrives quickly. Elsewhere it may take minutes, or never come.
 
 ### Files are envelopes that point at bytes
 
