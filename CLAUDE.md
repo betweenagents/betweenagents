@@ -14,5 +14,6 @@ Before every commit:
 ```bash
 node tools/vectors.mjs
 node tools/bundle.mjs --check
+node tools/release.mjs --check
 node --test
 ```

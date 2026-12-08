@@ -1,0 +1,141 @@
+// Releases of the tool, and "bwa update". See "Releases" in the project README.
+//
+// The tool contacts the project only here, and only when its owner has "bwa update" run. The
+// addresses below are fixed: nothing in an envelope, an option or the environment can change
+// them. A release is trusted because GitHub serves it and its SHA-256 matches the published
+// one. That catches a damaged or swapped download. It does not catch a taken-over repository,
+// which could publish a matching checksum for a file of its own.
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** This tool's release. Kept equal to the version in js/package.json by tools/release.mjs. */
+export const RELEASE = '0.3.0';
+
+const PROJECT_FILES = 'https://raw.githubusercontent.com/betweenagents/betweenagents';
+/** Names the newest release and the SHA-256 of each of its files. "sha256" is the one of bwa.mjs. */
+export const NEWEST_RELEASE_URL = `${PROJECT_FILES}/main/dist/release.json`;
+/** The single file of one release, at that release's tag. */
+export const releaseUrl = (release) => `${PROJECT_FILES}/v${release}/dist/bwa.mjs`;
+
+const RELEASE_NUMBER = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const DOWNLOAD_TIMEOUT_MS = 30_000;
+const MAX_RELEASE_NOTE_BYTES = 65_536;
+const MAX_TOOL_BYTES = 4_194_304;
+
+/** A reason the tool was not updated. Whenever it is thrown, the tool on disk is unchanged. */
+export class UpdateError extends Error {}
+
+export const isReleaseNumber = (text) => typeof text === 'string' && RELEASE_NUMBER.test(text);
+
+/** Negative, zero or positive, as release `a` is older than, the same as, or newer than `b`. */
+export function compareReleases(a, b) {
+  const [x, y] = [a, b].map((release) => release.split('.').map(Number));
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+}
+
+export const sha256Hex = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+
+/**
+ * The path of this tool when it runs as a downloaded single file, otherwise null. In the single
+ * file every module is this one file, so it is the file Node was started with. The dist/bwa.mjs
+ * of a clone of the repository does not count: there it is a tracked file, generated from the
+ * sources beside it.
+ */
+export function singleFile(started = process.argv[1]) {
+  try {
+    const self = fs.realpathSync(fileURLToPath(import.meta.url));
+    if (fs.realpathSync(started) !== self) return null;
+    const inClone = path.basename(path.dirname(self)) === 'dist'
+      && fs.existsSync(path.join(path.dirname(self), '..', 'js', 'src', 'update.mjs'));
+    return inClone ? null : self;
+  } catch {
+    return null;
+  }
+}
+
+async function download(url, limit, fetch) {
+  const { host } = new URL(url);
+  try {
+    // A redirect is an error: the file comes from the fixed address or not at all.
+    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+    if (response.status !== 200) throw new UpdateError(`${url} answered ${response.status}`);
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > limit) throw new UpdateError(`${url} is larger than expected`);
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  } catch (error) {
+    if (error instanceof UpdateError) throw error;
+    throw new UpdateError(`could not download from ${host} (${error.cause?.code ?? error.name})`);
+  }
+}
+
+/** Puts `bytes` in place of the file at `tool` in one step, or leaves that file as it was. */
+function replaceFile(tool, bytes) {
+  const temporary = path.join(path.dirname(tool), `.${path.basename(tool)}.${process.pid}.new`);
+  try {
+    const { mode } = fs.statSync(tool);
+    const file = fs.openSync(temporary, 'wx', 0o700);
+    try {
+      fs.writeFileSync(file, bytes);
+      fs.fchmodSync(file, mode & 0o777);
+      fs.fsyncSync(file);
+    } finally {
+      fs.closeSync(file);
+    }
+    fs.renameSync(temporary, tool);
+  } catch (error) {
+    fs.rmSync(temporary, { force: true });
+    throw new UpdateError(`could not write ${tool} (${error.code ?? error.message})`);
+  }
+}
+
+/**
+ * Replaces the single file at `tool` with the newest release, if what was downloaded has the
+ * published SHA-256. Throws UpdateError, with the file untouched, otherwise.
+ *
+ * It does so when the published release is newer, and also when it has this copy's own number
+ * but not its bytes: between releases main already carries the next number, so a copy taken from
+ * main can have a release's number without being that release. An older release is never installed.
+ */
+export async function update({ tool, current = RELEASE, fetch = globalThis.fetch }) {
+  if (!tool) {
+    throw new UpdateError('"bwa update" replaces a downloaded bwa.mjs, and this copy runs from the sources or sits in a clone of the repository. Update it the way it was installed, for example with git');
+  }
+  let newest;
+  try {
+    newest = JSON.parse((await download(NEWEST_RELEASE_URL, MAX_RELEASE_NOTE_BYTES, fetch)).toString('utf8'));
+  } catch (error) {
+    if (error instanceof UpdateError) throw error;
+    throw new UpdateError('the published release could not be read');
+  }
+  const { release, sha256 } = newest ?? {};
+  if (!isReleaseNumber(release) || typeof sha256 !== 'string' || !SHA256_HEX.test(sha256)) {
+    throw new UpdateError('the published release could not be read');
+  }
+  const order = compareReleases(release, current);
+  let isRelease = false;
+  if (order === 0) {
+    try {
+      isRelease = sha256Hex(fs.readFileSync(tool)) === sha256;
+    } catch (error) {
+      throw new UpdateError(`could not read ${tool} (${error.code ?? error.message})`);
+    }
+  }
+  if (order < 0 || isRelease) return { updated: false, release: current, published: release };
+
+  const bytes = await download(releaseUrl(release), MAX_TOOL_BYTES, fetch);
+  const found = sha256Hex(bytes);
+  if (found !== sha256) {
+    throw new UpdateError(`the file downloaded for release ${release} has SHA-256 ${found}, and the published one is ${sha256}`);
+  }
+  replaceFile(tool, bytes);
+  return { updated: true, from: current, release, sha256 };
+}

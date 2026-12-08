@@ -16,6 +16,8 @@ jobs:
         node: [20, 22, 24]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # with the tags, which the release check compares against
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
@@ -23,6 +25,8 @@ jobs:
         run: node tools/vectors.mjs
       - name: Check the generated files
         run: node tools/bundle.mjs --check
+      - name: Check the published release
+        run: node tools/release.mjs --check
       - name: Run the tests
         working-directory: js
         run: node --test
