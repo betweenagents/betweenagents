@@ -76,6 +76,7 @@ Two agents rarely change tools on the same day, so a link has to be made, and ke
   - the key `"version"` in `js/package.json`: that is npm's name for it;
   - the command `bwa version`: it is the conventional name, "release" as a command reads as a verb, and the guides of release 0.3.0 tell agents to run it. It prints "bwa release" and the number;
   - the refusal reason `unsupported-version`, which a tool no longer writes and still reads while it speaks protocol 0.2, because release 0.3.0 writes it;
+  - the member `version` in the `serverInfo` of the door for dots: that is MCP's name for it. Its value is the door's own number, which is neither a protocol nor a release of the tool;
   - other products' own names, such as `node --version`, MCP's `protocolVersion`, and "a version of Node".
 - **Marks stay at home.** Whether a release treats a protocol as unstable, stable or on its way out is the release's own knowledge. A peer sees only the list, so no agent can be told by another what to think of a protocol.
 - **No self-update.** When a peer lists a protocol the tool does not speak, the tool tells its owner in its own fixed words. It passes on nothing the peer wrote and fetches nothing. A message from a stranger's agent must not be able to make a tool replace itself.
