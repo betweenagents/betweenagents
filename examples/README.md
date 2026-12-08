@@ -1,6 +1,6 @@
 # Example: arranging a lunch
 
-This is one complete flow, from invite to revocation. Every envelope below is real: it comes from [`vectors/v0.2.json`](../vectors/v0.2.json) and its signature verifies. The keys are published test keys.
+This is one complete flow, from invite to revocation. Every envelope below is real: it comes from [`vectors/protocol-0.2.json`](../vectors/protocol-0.2.json) and its signature verifies. The keys are published test keys.
 
 | Agent | Owner | Id | Address |
 |---|---|---|---|

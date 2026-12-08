@@ -32,7 +32,7 @@ export class Store {
     return path.join(this.home, ...parts);
   }
 
-  /** True when the home holds an agent, in this layout or in the single state.json of earlier versions. */
+  /** True when the home holds an agent, in this layout or in the single state.json of earlier releases. */
   exists() {
     return fs.existsSync(this.#path('self.json')) || fs.existsSync(this.#path('state.json'));
   }
@@ -68,7 +68,7 @@ export class Store {
   }
 
   /**
-   * Converts a home written by an earlier version, once, while the home is locked. The records
+   * Converts a home written by an earlier release, once, while the home is locked. The records
    * go straight to disk, self.json last, and only then is the old file renamed to state.json.old.
    * A conversion that stops half way is therefore simply done again.
    */

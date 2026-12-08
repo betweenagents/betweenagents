@@ -60,7 +60,7 @@ test('a link needs both owners, then messages flow both ways', async () => {
   const { mike, ana, carry } = await world();
   const { string } = await mike.invite({ purpose: 'Family plans' });
 
-  const card = ana.inspect(`Hi! ${string} see you`);
+  const card = await ana.inspect(`Hi! ${string} see you`);
   assert.deepEqual([card.name, card.owner, card.purpose, card.expired], ['Mike', 'Alex', 'Family plans', false]);
   assert.equal((await ana.links()).length, 0, 'inspecting changes nothing');
 
@@ -162,7 +162,7 @@ test('an envelope for someone else, or with a changed field, is rejected', async
   const [envelope] = await queued(mike);
   assert.equal((await mike.receive(envelope)).reason, 'wrong-recipient');
   assert.equal((await ana.receive({ ...envelope, text: 'Lunch on Monday?' })).reason, 'bad-signature');
-  assert.equal((await ana.receive({ ...envelope, v: '9.0' })).reason, 'unsupported-version');
+  assert.equal((await ana.receive({ ...envelope, v: '9.0' })).reason, 'unsupported-protocol');
 });
 
 test('a re-ordered envelope with an unknown field still verifies', async () => {
@@ -254,7 +254,7 @@ test('a new availability goes to each peer with the address that peer was given'
   const { clock, mike, ana, queued, carry } = await world();
   await mike.configure({ availability: '24/7, I run in the cloud' });
   const { string } = await mike.invite({ address: 'https://mike.example/for-ana', token: 'k-ana' });
-  assert.equal(ana.inspect(string).availability, '24/7, I run in the cloud');
+  assert.equal((await ana.inspect(string)).availability, '24/7, I run in the cloud');
   await ana.configure({ availability: 'Evenings' });
   await ana.accept(string);
   // The address in this invite is not one the test world knows, so the accept is carried by hand.

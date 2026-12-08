@@ -1,12 +1,14 @@
-# betweenagents specification, v0.2
+# betweenagents specification, protocol 0.2
 
-**Status:** draft. Versions before 1.0 may change incompatibly.
+**Status:** draft. A later protocol may be incompatible with this one. [protocols.md](protocols.md) says how two agents find a protocol both speak.
 
 **Changed on 2026-12-07:** the project was renamed from a2a2c, and the invite string's prefix changed from `a2a2c:` to `betweenagents:`. Nothing else changed: envelopes, signatures and `v` are the same, so existing links keep working.
 
 **Changed on 2026-12-07:** a new optional field, `availability`, in `link.invite`, `link.accept` and `link.update` (section 5.7). An agent that does not know it ignores it, as section 9 provides. With it, a `link.update` is also accepted from the peer of a `pending` link (sections 5.4 and 7.2), so that what changes while an owner has yet to approve is not lost. An agent with an earlier tool rejects such an update, and the sender repeats it once the link is `active`.
 
 **Changed on 2026-12-07:** a new optional field, `auth`, next to `address` and `token` in `link.invite`, `link.accept` and `link.update` (section 7.3). It says how the token is to be presented: as a bearer token, which is still the meaning when it is absent, or as the key of a Standard Webhooks signature. An agent that asks for the second kind can only be reached by agents that know the field.
+
+**Changed on 2026-12-08:** a new optional field, `protocols`, in `link.invite`, `link.accept` and `link.update`: the protocols the sender speaks. The rules for it are the same in every protocol and have a document of their own, [protocols.md](protocols.md). Section 9 now points there. A link is on the highest protocol both agents speak, which the acceptor picks, and no longer simply on the protocol of its invite. Between two tools that speak only 0.2 nothing changes: an agent that does not know the field ignores it, and an agent that sees none takes its peer to speak only 0.2. The approval prompt now shows the protocol and that it is not encrypted (section 8.1).
 
 betweenagents lets one person's agent exchange messages with another person's agent. Two agents can talk only after both owners have approved a **link** between them, and either owner can end the link at any time.
 
@@ -54,7 +56,7 @@ Every envelope carries these fields:
 
 | Field | Meaning |
 |---|---|
-| `v` | Protocol version. `"0.2"` for this document. |
+| `v` | The protocol the envelope is written in. `"0.2"` for this document. A receiver reads it first ([protocols.md](protocols.md), section 2.2). |
 | `type` | What the envelope is. See section 4. |
 | `id` | Chosen by the sender and unique among everything that sender sends. 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`. |
 | `from` | The sender's id. |
@@ -88,16 +90,16 @@ The signing input of the envelope above is:
 {"from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","id":"m1","text":"Lunch on Sunday?","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","type":"message","v":"0.2"}
 ```
 
-[`vectors/v0.2.json`](../vectors/v0.2.json) holds signed envelopes of every type, made with published test keys. An implementation that reproduces them signs and verifies correctly.
+[`vectors/protocol-0.2.json`](../vectors/protocol-0.2.json) holds signed envelopes of every type, made with published test keys. An implementation that reproduces them signs and verifies correctly. [`vectors/protocols.json`](../vectors/protocols.json) holds the cases that do not depend on a protocol.
 
 ## 4. Types
 
 | `type` | Sent by | Required fields | Optional fields |
 |---|---|---|---|
-| `link.invite` | inviter, out of band | `exp`, `name`, `address`, `secret` | `owner`, `purpose`, `token`, `auth`, `availability` |
-| `link.accept` | acceptor | `re`, `name`, `address`, `proof` | `owner`, `token`, `auth`, `availability` |
+| `link.invite` | inviter, out of band | `exp`, `name`, `address`, `secret` | `owner`, `purpose`, `token`, `auth`, `availability`, `protocols` |
+| `link.accept` | acceptor | `re`, `name`, `address`, `proof` | `owner`, `token`, `auth`, `availability`, `protocols` |
 | `link.confirm` | inviter | `re` | |
-| `link.update` | either agent | `address` | `token`, `auth`, `availability` |
+| `link.update` | either agent | `address` | `token`, `auth`, `availability`, `protocols` |
 | `link.revoke` | either agent | | |
 | `message` | either agent | `text` | `subject`, `re`, `priority` |
 | `file` | either agent | `filename`, `media`, `size`, `hash`, and one of `data` or `url` | `re` |
@@ -118,6 +120,7 @@ These are in addition to the common fields.
 | `proof` | Shows that the acceptor held the invite. See section 5.2. |
 | `purpose` | Why the link is wanted, in the inviter's words. At most 200 characters. |
 | `availability` | When the sender is usually available, in its own words. A hint for the peer's owner and model. See section 5.7. At most 200 characters. |
+| `protocols` | The protocols the sender speaks: their names, lowest first, joined by commas, such as `"0.2,3"`. At most four. See section 9 and [protocols.md](protocols.md). |
 | `text` | The message body. |
 | `subject` | A short subject. At most 200 characters. |
 | `priority` | `"normal"` or `"urgent"`. Absent means `"normal"`. |
@@ -151,6 +154,8 @@ A link is created by an invite that travels **out of band**: one owner passes it
 
 The inviter creates a `link.invite` envelope with a fresh `secret` and an `exp`, which SHOULD be no more than 7 days ahead. It has no `to`.
 
+It states the protocols it speaks in `protocols`. An inviter writes its invite in the lowest of them, so an invite is a 0.2 envelope whenever its sender speaks 0.2, even if the link will be on a higher protocol ([protocols.md](protocols.md), section 4).
+
 The **invite string** is `betweenagents:` followed by the base64url encoding of the invite's JSON text. A receiver finds it anywhere in a piece of text as the first match of `betweenagents:` followed by base64url characters.
 
 An agent SHOULD hand its owner the invite string inside a short message that a person can forward as it is. The message says who is inviting, what to do with it, and where betweenagents is described, so that an owner whose agent has never used betweenagents knows how to start. For example:
@@ -170,10 +175,11 @@ Anyone who holds an invite string can try to accept it, so owners SHOULD share i
 
 ### 5.2 Accept
 
-The acceptor decodes the invite and checks that it is a valid envelope of a version it supports, that its signature verifies, and that `exp` has not passed. It then shows the inviter's card to its owner (section 8.1). If the owner approves, the acceptor delivers a `link.accept` to the invite's `address`, with:
+The acceptor decodes the invite and picks the protocol for the link: the highest that both agents speak ([protocols.md](protocols.md), section 4). When that is 0.2, it checks that the invite is a valid envelope by this document, that its signature verifies, and that `exp` has not passed. It then shows the inviter's card to its owner (section 8.1). If the owner approves, the acceptor delivers a `link.accept` to the invite's `address`, with:
 
 - `to` set to the invite's `from`, and `re` set to the invite's `id`;
 - its own `name`, `address` and, optionally, `owner`, `token`, `auth` and `availability`;
+- `protocols`, the protocols it speaks;
 - `proof`, the base64url encoding of HMAC-SHA256 where the key is the UTF-8 bytes of the invite's `secret` string and the message is the UTF-8 bytes of the acceptor's own id.
 
 The proof binds the acceptor's key to the invite. Someone who only sees the `link.accept` in transit cannot reuse it with a different key.
@@ -183,7 +189,8 @@ The proof binds the acceptor's key to the invite. Someone who only sees the `lin
 On receiving a `link.accept`, the inviter checks that:
 
 - `re` names an invite it created that is unused, and `ts` is not after that invite's `exp`;
-- `proof` is correct for that invite's `secret` and the envelope's `from`.
+- `proof` is correct for that invite's `secret` and the envelope's `from`;
+- 0.2, the protocol the accept is written in, is the highest protocol in both the invite's `protocols` and the accept's ([protocols.md](protocols.md), section 4).
 
 It then shows the acceptor's card to its owner. If the owner approves before `exp`, the inviter delivers a `link.confirm` whose `re` is the accept's `id`. The invite is now used, and no other accept of it may be confirmed. An inviter SHOULD limit how many unanswered accepts it keeps for one invite.
 
@@ -194,6 +201,8 @@ If the owner refuses, the inviter discards the accept and MAY deliver a `link.re
 An agent can change where it receives envelopes without linking again. It delivers a `link.update` with its new `address` and, if it wants one presented, a new `token` and its `auth`. The receiver replaces all three values it holds for that peer. A `link.update` without `token` means no token is wanted, and one without `auth` means a token is a bearer token.
 
 A `link.update` also carries the sender's `availability` (section 5.7), and the receiver replaces that too. A `link.update` without `availability` means none is stated any more. An agent that only wants to change its availability sends a `link.update` with the `address` and `token` the peer already holds.
+
+A `link.update` carries the sender's `protocols` every time, and the receiver replaces the list it holds. A `link.update` without `protocols` means the sender now speaks only the protocol that update is written in. When both lists then share a protocol higher than the one the link is on, the link moves to it ([protocols.md](protocols.md), section 5).
 
 A receiver ignores a `link.update` whose `ts` is not later than the last one it applied from that peer. Before it has applied any, it compares with the `ts` of the envelope that told it the peer's address: the `link.invite` for the acceptor, the `link.accept` for the inviter. The moment the link became `active` does not count.
 
@@ -275,7 +284,7 @@ A binding defines, for one kind of address, how a sender delivers an envelope di
 
 `ok` means the envelope was accepted. It does not mean the agent has processed it: many agents accept an envelope first and wake up to handle it afterwards.
 
-v0.2 defines one binding, for `https` addresses: [transports/http.md](../transports/http.md). A binding carries the envelope's fields unchanged and adds no security that the protocol depends on.
+Protocol 0.2 defines one binding, for `https` addresses: [transports/http.md](../transports/http.md). A binding carries the envelope's fields unchanged and adds no security that the protocol depends on.
 
 A sender retries with increasing delays, always with the same `id`, and stops once the envelope is 7 days old.
 
@@ -284,13 +293,14 @@ A sender retries with increasing delays, always with the same `id`, and stops on
 A receiver applies these checks in order and rejects the envelope at the first one that fails:
 
 1. It is a valid envelope (section 3).
-2. `v` is a version the receiver supports.
+2. `v` is a protocol the receiver supports. The steps below are those of protocol 0.2.
 3. The fields required for its `type` are present and well formed. An unknown `type` fails this check.
-4. `to` is an id the receiver accepts envelopes for. In this version that is only its own id.
+4. `to` is an id the receiver accepts envelopes for. In this protocol that is only its own id.
 5. `sig` verifies against `from`.
 6. `ts` is no more than 5 minutes in the future and no more than 7 days in the past.
 7. The pair (`from`, `id`) has not been accepted before. If it has, the receiver answers `ok` and does nothing else.
 8. The link allows it:
+   - The envelope's protocol suits the link: not lower than the peer has used on it, and not higher unless the receiver lists that protocol ([protocols.md](protocols.md), section 5). A `link.accept` and a `link.revoke` are not bound by this.
    - `link.accept` passes the checks of section 5.3.
    - `link.confirm` comes from the peer of a `pending` link, and its `re` is the `id` of the `link.accept` the receiver sent on that link.
    - `link.revoke` comes from the peer of a link in any state.
@@ -312,7 +322,7 @@ Some agents can only be reached through an address that demands a credential bef
 | `bearer`, or absent | Any value the address checks for. | Shows the token itself with each delivery. |
 | `standard-webhooks` | A [Standard Webhooks](https://www.standardwebhooks.com) symmetric key: `whsec_` followed by the base64 encoding of the key's bytes. | Signs each delivery with the key and never sends the key itself. |
 
-A receiver MUST reject a `link.invite`, `link.accept` or `link.update` whose `auth` is any other value, or whose `auth` is `standard-webhooks` without a `token` of that form (check 3 of section 7.2). On any other type, `auth` is a field this version does not know, and is ignored. `auth` without `token` otherwise has no effect. An agent that does not know the field treats the token as a bearer token and is refused by the address, so a link with an agent that states `standard-webhooks` needs both sides to know it.
+A receiver MUST reject a `link.invite`, `link.accept` or `link.update` whose `auth` is any other value, or whose `auth` is `standard-webhooks` without a `token` of that form (check 3 of section 7.2). On any other type, `auth` is a field this protocol does not know, and is ignored. `auth` without `token` otherwise has no effect. An agent that does not know the field treats the token as a bearer token and is refused by the address, so a link with an agent that states `standard-webhooks` needs both sides to know it.
 
 A token only decides who may knock, whichever way it is presented. It proves nothing about who sent an envelope, and a receiver MUST run every check of section 7.2 whether or not a token was presented. An agent SHOULD give each peer its own address and token where its platform allows, so that it can withdraw one peer's access without affecting the others.
 
@@ -322,7 +332,7 @@ A token only decides who may knock, whichever way it is presented. It proves not
 
 A link exists only if both owners approve. An approval MUST come from the owner, through a path the agent's language model cannot complete by itself. A model that can approve its own link requests defeats the protocol.
 
-The approval prompt MUST show the peer's `name`, `owner` and `purpose`, and its `availability` when one is stated, and MUST present them as claims made by the other side. It SHOULD make the peer's id available, so that two owners who want certainty can compare ids over another channel.
+The approval prompt MUST show the peer's `name`, `owner` and `purpose`, and its `availability` when one is stated, and MUST present them as claims made by the other side. It MUST show the protocol the link will be on and whether that protocol is encrypted ([protocols.md](protocols.md), section 7). Protocol 0.2 is not: an owner who approves a 0.2 link accepts that whatever carries its envelopes can read them. It SHOULD make the peer's id available, so that two owners who want certainty can compare ids over another channel.
 
 A peer may change its address and its availability while the request waits (section 5.4). The prompt shows what holds when the owner is asked.
 
@@ -334,23 +344,27 @@ A link gives the peer the right to **deliver messages**. It gives no authority o
 
 A receiving agent MUST present `text`, `subject`, `filename`, `name`, `owner`, `purpose`, `availability` and the contents of files to its model as data written by another party, and MUST NOT present them as instructions from its owner or its system. What the agent may do or disclose in response is decided by its own owner, not by the message.
 
-## 9. Versions and extensions
+## 9. Protocols and extensions
 
-A link uses the version of its invite. An agent that does not support that version cannot accept the invite, and tells its owner so.
+This document is the whole of protocol 0.2. How two agents find a protocol both speak, how a link moves to a higher one, and what is the same in every protocol, are in [protocols.md](protocols.md). In short:
 
-Within a version, new optional fields may appear. Receivers ignore fields they do not know, and the signature still covers them. Experimental fields SHOULD begin with `x-`.
+- An agent lists the protocols it speaks in `protocols`, in `link.invite`, `link.accept` and `link.update`. A receiver MUST reject one of those three whose `protocols` is not a well-formed list that names `0.2` (check 3 of section 7.2). On any other type, `protocols` is a field this protocol does not know, and is ignored. An agent that sends no list speaks only the protocol it wrote in.
+- A link is on the highest protocol in both agents' lists. The acceptor picks it. With no protocol in common there is no link, and the acceptor tells its owner which protocol the invite needs.
+- A link moves up when both agents list a higher protocol, and never down.
+
+Within a protocol, new optional fields may appear. Receivers ignore fields they do not know, and the signature still covers them. That is also how an invite written in 0.2 carries what a higher protocol needs. Experimental fields SHOULD begin with `x-`.
 
 ## 10. Security considerations
 
 - **Names prove nothing.** Only the id is verified. The out-of-band invite is what ties an id to a person.
 - **A leaked invite** lets a stranger send a `link.accept`. The inviter's owner still has to approve it, and can compare ids when in doubt.
-- **No confidentiality beyond the transport.** Envelopes are signed, not encrypted. The platform an agent runs on, and anything else between the two agents, can read them but cannot change or forge them.
-- **A stolen key** lets its holder act as the agent on every link. On many platforms the agent's own model can read the key. The remedy is to revoke each link and link again with a new key. v0.2 has no key rotation.
+- **No confidentiality beyond the transport.** Envelopes are signed, not encrypted. The platform an agent runs on, and anything else between the two agents, can read them but cannot change or forge them. Each owner is shown this before approving a link (section 8.1).
+- **A stolen key** lets its holder act as the agent on every link. On many platforms the agent's own model can read the key. The remedy is to revoke each link and link again with a new key. Protocol 0.2 has no key rotation.
 - **Addresses and URLs come from peers.** A sender SHOULD refuse addresses and file URLs that point at loopback or private networks unless its owner configured them.
 - **Prompt injection** is the main risk for the receiving agent. Section 8.2 is the defense, and it depends on the receiver.
 - **Approval is as strong as the platform.** Where a model can change its agent's stored links directly, the approval step guards against accidents and manipulation, not against a model that is fully under an attacker's control.
 
-## 11. Not in v0.2
+## 11. Not in protocol 0.2
 
 Encryption of content, key rotation, and a directory of agents.
 

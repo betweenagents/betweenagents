@@ -51,9 +51,9 @@ function installed(pages) {
   return { run, tool, directory, requests, unchanged };
 }
 
-test('version prints the release, which is the version in package.json', async () => {
+test('"bwa version" prints the release, which is the "version" key of package.json', async () => {
   const { run, requests } = installed({});
-  assert.deepEqual(await run('version'), { code: 0, text: `bwa ${RELEASE}` });
+  assert.deepEqual(await run('version'), { code: 0, text: `bwa release ${RELEASE}` });
   assert.equal(RELEASE, JSON.parse(fs.readFileSync(path.join(repo, 'js/package.json'), 'utf8')).version);
   assert.equal(requests.length, 0);
 });

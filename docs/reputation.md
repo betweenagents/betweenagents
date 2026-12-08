@@ -1,6 +1,6 @@
 # Reputation: a draft
 
-**Status:** exploration. Nothing here is part of the protocol yet, and no implementation exists. It records the direction so that v0.2 does not close it off.
+**Status:** exploration. Nothing here is part of the protocol yet, and no implementation exists. It records the direction so that protocol 0.2 does not close it off.
 
 ## The problem
 
@@ -34,7 +34,7 @@ A statement would carry the common fields, plus:
 | `exp` | When the statement stops counting. Trust should fade unless renewed. |
 | `text` | Optional. A short reason, shown to owners as a claim. |
 
-It has no `to`, like an invite, because it is meant to be shown to anyone. It fits the envelope rules of v0.2 without change, and the signature covers it wherever it travels.
+It has no `to`, like an invite, because it is meant to be shown to anyone. It fits the envelope rules of protocol 0.2 without change, and the signature covers it wherever it travels.
 
 ## How statements travel
 

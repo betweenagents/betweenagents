@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// betweenagents 0.3.0: the whole command-line tool in one file. Needs Node 20 or later, nothing else.
+// betweenagents release 0.3.0: the whole command-line tool in one file. Needs Node 20 or later, nothing else.
 // Generated from js/src by tools/bundle.mjs. Edit the sources, not this file.
 // https://github.com/betweenagents/betweenagents
 
@@ -16,11 +16,13 @@ import { parseArgs } from 'node:util';
 
 // --- envelope --------------------------------------------------------------
 
-// Envelopes: the one thing agents send each other. See spec/v0.2.md, sections 2 to 5.
+// What every protocol shares: encodings, identity, the flat signed object that an invite
+// is in every protocol, protocol names and lists, and the invite string. See spec/protocols.md.
+// The rules of one protocol (its types, its fields, its envelope shape) live in that protocol's
+// own file, such as protocol-0.2.mjs, and protocols.mjs lists the protocols this release speaks.
 // Everything here is a pure function. Nothing reads a file, a clock or the network.
 
 
-const VERSION = '0.2';
 const MAX_SIGNING_BYTES = 65536;
 
 /** A problem with an envelope. `reason` is one of the short codes a binding may report. */
@@ -69,63 +71,23 @@ function idOf(seed) {
 const isAgentId = (value) =>
   typeof value === 'string' && value.length === 43 && unb64u(value).length === 32 && b64u(unb64u(value)) === value;
 
-// --- Structure -------------------------------------------------------------
+// --- Delivery tokens --------------------------------------------------------
 
-const FIELD_NAME = /^[a-z][a-z0-9._-]{0,31}$/;
-const ENVELOPE_ID = /^[A-Za-z0-9._-]{1,64}$/;
-const BASE64URL = /^[A-Za-z0-9_-]+$/;
-
-const isEnvelopeId = (value) => ENVELOPE_ID.test(value);
-const text = (max) => (value) => value.length >= 1 && [...value].length <= max;
-const isUrl = (value) => value.length <= 2048 && URL.canParse(value);
-const isDigest = (value) => value.length === 43 && BASE64URL.test(value);
-
-/** The ways a delivery token can be presented. Absent means the first. See spec section 7.3. */
+/** The ways a delivery token can be presented. Absent means the first. See spec/protocol-0.2.md, section 7.3. */
 const AUTH_KINDS = ['bearer', 'standard-webhooks'];
 
 /** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */
 const WEBHOOK_KEY = /^whsec_(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
 const isWebhookKey = (value) => typeof value === 'string' && WEBHOOK_KEY.test(value);
 
-/** How each known field must look. Every value is already known to be a string. */
-const FIELD_RULES = {
-  re: isEnvelopeId,
-  name: text(64),
-  owner: text(64),
-  purpose: text(200),
-  availability: text(200),
-  address: isUrl,
-  token: (value) => /^[\x21-\x7e]{1,512}$/.test(value),
-  auth: (value) => AUTH_KINDS.includes(value),
-  exp: isTimestamp,
-  secret: (value) => value.length >= 22 && BASE64URL.test(value),
-  proof: isDigest,
-  text: (value) => value.length >= 1,
-  subject: text(200),
-  priority: (value) => value === 'normal' || value === 'urgent',
-  filename: text(255),
-  media: (value) => /^[\x21-\x7e]{1,127}$/.test(value),
-  size: (value) => /^(0|[1-9]\d{0,14})$/.test(value),
-  hash: isDigest,
-  data: (value) => BASE64URL.test(value),
-  url: (value) => isUrl(value) && value.startsWith('https://'),
-};
+// --- The flat signed object --------------------------------------------------
 
-/** The fields of each type, beyond the common ones. `oneOf` means exactly one of them. */
-const TYPES = {
-  'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'auth', 'availability'], addressed: false },
-  'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'auth', 'availability'] },
-  'link.confirm': { required: ['re'] },
-  'link.update': { required: ['address'], optional: ['token', 'auth', 'availability'] },
-  'link.revoke': {},
-  message: { required: ['text'], optional: ['subject', 're', 'priority'] },
-  file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },
-  receipt: { required: ['re'] },
-};
+const FIELD_NAME = /^[a-z][a-z0-9._-]{0,31}$/;
 
 /**
- * The exact text that is signed: the envelope without `sig`, names sorted, no whitespace.
- * Also enforces the rules every envelope must follow (spec section 3).
+ * The exact text that is signed: the object without `sig`, names sorted, no whitespace.
+ * Also enforces the rules a flat object must follow: string or boolean values, plain field names,
+ * and a size limit. An invite is such an object in every protocol, and so is a 0.2 envelope.
  */
 function signingInput(envelope) {
   if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope)) fail('bad-envelope', 'not an object');
@@ -140,41 +102,6 @@ function signingInput(envelope) {
   const input = `{${members.join(',')}}`;
   if (Buffer.byteLength(input) > MAX_SIGNING_BYTES) fail('too-large');
   return input;
-}
-
-/** Checks 1 to 3 of spec section 7.2: a valid envelope, a known version, the right fields. */
-function checkStructure(envelope) {
-  signingInput(envelope);
-  if (typeof envelope.v !== 'string') fail('bad-envelope', 'field "v"');
-  if (envelope.v !== VERSION) fail('unsupported-version', envelope.v);
-
-  const type = TYPES[envelope.type];
-  if (!type) fail('bad-envelope', `type "${envelope.type}"`);
-
-  const need = (name, rule) => {
-    const value = envelope[name];
-    if (typeof value !== 'string' || !rule(value)) fail('bad-envelope', `field "${name}"`);
-  };
-  need('id', isEnvelopeId);
-  need('from', isAgentId);
-  need('ts', isTimestamp);
-  need('sig', (value) => value.length === 86 && BASE64URL.test(value));
-  if (type.addressed === false) {
-    if ('to' in envelope) fail('bad-envelope', 'field "to"');
-  } else {
-    need('to', isAgentId);
-  }
-
-  for (const name of type.required ?? []) need(name, FIELD_RULES[name]);
-  for (const name of [...(type.optional ?? []), ...(type.oneOf ?? [])]) {
-    if (name in envelope) need(name, FIELD_RULES[name]);
-  }
-  // Only where `auth` is a field of the type. Elsewhere it is a field this version does not know.
-  if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
-  if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {
-    fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
-  }
-  return envelope;
 }
 
 // --- Signatures ------------------------------------------------------------
@@ -192,12 +119,51 @@ function verifySignature(envelope) {
   if (!crypto.verify(null, Buffer.from(input), publicKey(envelope.from), unb64u(envelope.sig))) fail('bad-signature');
 }
 
-/** Structure and signature together. Returns the envelope. */
-function verify(envelope) {
-  checkStructure(envelope);
-  verifySignature(envelope);
-  return envelope;
+// --- Protocol names and lists ------------------------------------------------
+
+/** A link made before links recorded their protocol is on this one. Only a name: no code is needed to say it. */
+const FIRST_PROTOCOL = '0.2';
+
+/** How many protocols an agent may announce. */
+const MAX_PROTOCOLS = 4;
+
+const PROTOCOL_NAME = /^(?:0\.2|[3-9]|[1-9][0-9]{1,3})$/;
+
+/** A protocol name: "0.2", or a whole number from 3 with no leading zero. */
+const isProtocol = (value) => typeof value === 'string' && PROTOCOL_NAME.test(value);
+
+/** Orders two protocol names, lowest first. "0.2" comes before every whole number. */
+const compareProtocols = (a, b) => Number(a) - Number(b);
+
+/** A list of protocols as it travels: the names in ascending order, joined by commas. */
+const formatProtocols = (protocols) => [...protocols].sort(compareProtocols).join(',');
+
+/**
+ * Reads a protocol list as it travels. Null unless it is one to four different names, in
+ * ascending order, joined by commas and nothing else.
+ */
+function parseProtocols(text) {
+  if (typeof text !== 'string') return null;
+  const protocols = text.split(',');
+  if (protocols.length > MAX_PROTOCOLS || !protocols.every(isProtocol)) return null;
+  return protocols.every((protocol, index) => index === 0 || compareProtocols(protocols[index - 1], protocol) < 0) ? protocols : null;
 }
+
+/**
+ * The protocols the sender of a handshake envelope speaks. Without a list, the sender is a tool
+ * from before lists existed, and speaks only the protocol it wrote the envelope in.
+ * Throws unless the list is well formed and names the envelope's own protocol.
+ */
+function protocolsOf(envelope) {
+  if (!isProtocol(envelope.v)) fail('bad-envelope', 'field "v"');
+  if (!('protocols' in envelope)) return [envelope.v];
+  const protocols = parseProtocols(envelope.protocols);
+  if (!protocols?.includes(envelope.v)) fail('bad-envelope', 'field "protocols"');
+  return protocols;
+}
+
+/** The highest protocol in both lists, or null when they share none. */
+const pickProtocol = (mine, theirs) => mine.filter((protocol) => theirs.includes(protocol)).sort(compareProtocols).at(-1) ?? null;
 
 // --- Invites ---------------------------------------------------------------
 
@@ -206,7 +172,12 @@ const INVITE = /betweenagents:([A-Za-z0-9_-]+)/;
 /** The string an owner passes on: `betweenagents:` and the base64url of the invite's JSON. */
 const inviteString = (invite) => `betweenagents:${b64u(JSON.stringify(invite))}`;
 
-/** Finds the invite string anywhere in a piece of text and returns the verified invite. */
+/**
+ * Finds the invite string anywhere in a piece of text and returns the invite, checked by the
+ * rules that hold in every protocol: it is a flat object, signed by `from`, of type `link.invite`,
+ * with a readable `v` and protocol list. Its other fields are for the protocol the link will use
+ * to check: an agent can read an invite written in a protocol it does not speak.
+ */
 function readInvite(text) {
   const match = INVITE.exec(text);
   if (!match) fail('bad-envelope', 'no invite string found');
@@ -216,8 +187,9 @@ function readInvite(text) {
   } catch {
     fail('bad-envelope', 'invite is not JSON');
   }
-  verify(invite);
+  verifySignature(invite);
   if (invite.type !== 'link.invite') fail('bad-envelope', 'not an invite');
+  protocolsOf(invite);
   return invite;
 }
 
@@ -228,6 +200,306 @@ const sameProof = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buff
 
 /** The base64url SHA-256 of some bytes, as used by the `hash` field of a file. */
 const digest = (bytes) => b64u(crypto.createHash('sha256').update(bytes).digest());
+
+// --- protocol-0.2 ----------------------------------------------------------
+
+// Protocol 0.2 on the wire: what its envelopes look like, how they are signed, and which
+// types and fields they carry. See spec/protocol-0.2.md, sections 3 and 4.
+//
+// This file is the whole of protocol 0.2. Links, storage, rules and the command line are shared by
+// every protocol and reach it only through the object below, which protocols.mjs lists. Removing
+// the protocol is deleting this file and its entry in that list.
+//
+// Everything is inside one object, so that two protocol files never need different names for the
+// same thing. A protocol file imports only what every protocol shares, never another protocol.
+
+
+const PROTOCOL_0_2 = (() => {
+  const PROTOCOL = '0.2';
+
+  const fail = (reason, detail) => {
+    throw new EnvelopeError(reason, detail);
+  };
+
+  const ENVELOPE_ID = /^[A-Za-z0-9._-]{1,64}$/;
+  const BASE64URL = /^[A-Za-z0-9_-]+$/;
+
+  const isEnvelopeId = (value) => ENVELOPE_ID.test(value);
+  const text = (max) => (value) => value.length >= 1 && [...value].length <= max;
+  const isUrl = (value) => value.length <= 2048 && URL.canParse(value);
+  const isDigest = (value) => value.length === 43 && BASE64URL.test(value);
+
+  /** How each known field must look. Every value is already known to be a string. */
+  const FIELD_RULES = {
+    re: isEnvelopeId,
+    name: text(64),
+    owner: text(64),
+    purpose: text(200),
+    availability: text(200),
+    address: isUrl,
+    token: (value) => /^[\x21-\x7e]{1,512}$/.test(value),
+    auth: (value) => AUTH_KINDS.includes(value),
+    // Checked as a whole further down, because it must name the envelope's own protocol.
+    protocols: () => true,
+    exp: isTimestamp,
+    secret: (value) => value.length >= 22 && BASE64URL.test(value),
+    proof: isDigest,
+    text: (value) => value.length >= 1,
+    subject: text(200),
+    priority: (value) => value === 'normal' || value === 'urgent',
+    filename: text(255),
+    media: (value) => /^[\x21-\x7e]{1,127}$/.test(value),
+    size: (value) => /^(0|[1-9]\d{0,14})$/.test(value),
+    hash: isDigest,
+    data: (value) => BASE64URL.test(value),
+    url: (value) => isUrl(value) && value.startsWith('https://'),
+  };
+
+  /** The fields of each type, beyond the common ones. `oneOf` means exactly one of them. */
+  const TYPES = {
+    'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'auth', 'availability', 'protocols'], addressed: false },
+    'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'] },
+    'link.confirm': { required: ['re'] },
+    'link.update': { required: ['address'], optional: ['token', 'auth', 'availability', 'protocols'] },
+    'link.revoke': {},
+    message: { required: ['text'], optional: ['subject', 're', 'priority'] },
+    file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },
+    receipt: { required: ['re'] },
+  };
+
+  const COMMON = ['v', 'type', 'id', 'from', 'to', 'ts', 'sig'];
+
+  /**
+   * Checks 1 to 3 of spec section 7.2: a valid envelope, this protocol, the right fields.
+   * An invite is also checked here when its `v` is another protocol: a link uses the protocol
+   * both agents chose, and that protocol's rules decide whether the invite will do.
+   */
+  function checkStructure(envelope, { invite = false } = {}) {
+    signingInput(envelope);
+    if (typeof envelope.v !== 'string') fail('bad-envelope', 'field "v"');
+    if (!invite && envelope.v !== PROTOCOL) fail('unsupported-protocol', envelope.v);
+
+    // Only a type of its own: "constructor" is in every object, and is not a type.
+    const type = Object.hasOwn(TYPES, envelope.type) ? TYPES[envelope.type] : undefined;
+    if (!type || (invite && envelope.type !== 'link.invite')) fail('bad-envelope', `type "${envelope.type}"`);
+
+    const need = (name, rule) => {
+      const value = envelope[name];
+      if (typeof value !== 'string' || !rule(value)) fail('bad-envelope', `field "${name}"`);
+    };
+    need('id', isEnvelopeId);
+    need('from', isAgentId);
+    need('ts', isTimestamp);
+    need('sig', (value) => value.length === 86 && BASE64URL.test(value));
+    if (type.addressed === false) {
+      if ('to' in envelope) fail('bad-envelope', 'field "to"');
+    } else {
+      need('to', isAgentId);
+    }
+
+    for (const name of type.required ?? []) need(name, FIELD_RULES[name]);
+    for (const name of [...(type.optional ?? []), ...(type.oneOf ?? [])]) {
+      if (name in envelope) need(name, FIELD_RULES[name]);
+    }
+    // Only where these are fields of the type. Elsewhere they are fields this protocol does not know.
+    if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
+    if (type.optional?.includes('protocols')) protocolsOf(envelope);
+    if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {
+      fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
+    }
+    return envelope;
+  }
+
+  const fieldsOf = (envelope) => Object.fromEntries(Object.entries(envelope).filter(([name]) => !COMMON.includes(name)));
+
+  return {
+    protocol: PROTOCOL,
+
+    /**
+     * Reasons for a refusal as earlier releases spelled them, with the spelling used now. Every
+     * release that writes "unsupported-version" speaks only this protocol, so the old spelling
+     * is read for as long as this protocol is spoken, and goes when this file does. A tool
+     * writes only the new spelling.
+     */
+    reasons: { 'unsupported-version': 'unsupported-protocol' },
+
+    /** Envelopes of this protocol are signed, not encrypted: whatever carries one can read it. */
+    encrypted: false,
+
+    /**
+     * Checks 1 to 3 on what travels in clear, which in this protocol is everything.
+     * Returns what the shared checks need: { id, from, to, ts }.
+     */
+    outer(envelope) {
+      const { id, from, to, ts } = checkStructure(envelope);
+      return { id, from, to, ts };
+    },
+
+    /** Check 5: throws unless `sig` is a valid signature by the key named in `from`. */
+    verify: verifySignature,
+
+    /**
+     * The type and fields of an envelope that passed `outer` and `verify`. A protocol that seals
+     * its envelopes opens them here, with what `context` gives it: { seed, from }, this agent's
+     * key and id; `peer`, what was kept of the sender for its active link; and `pending`, what was
+     * kept of it for a link that is still pending. This one has nothing to open.
+     */
+    open(envelope) {
+      return { type: envelope.type, fields: fieldsOf(envelope) };
+    },
+
+    /**
+     * Writes and signs one envelope. `fields` holds the fields of the type; an absent one is
+     * undefined or null. `context` is { seed, from } and, for a protocol that needs it, what the
+     * agent holds about the receiver.
+     */
+    write({ type, id, to, ts, fields }, { seed, from }) {
+      const defined = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null));
+      return checkStructure(sign({ v: PROTOCOL, type, id, from, ...(to && { to }), ts, ...defined }, seed));
+    },
+
+    /**
+     * Checks an invite, already read by the rules every protocol shares, against this protocol's
+     * rules for one, and returns its fields. The invite may be written in an older protocol.
+     */
+    invite(invite) {
+      return fieldsOf(checkStructure(invite, { invite: true }));
+    },
+
+    /**
+     * What this protocol adds, as extra fields, to this agent's `link.invite`, `link.accept` and
+     * `link.update` in whichever protocol they are written, so that a peer that speaks this
+     * protocol finds there what it needs. Protocol 0.2 adds nothing.
+     */
+    hello() {
+      return {};
+    },
+
+    /**
+     * What this protocol keeps of a peer's `link.invite`, `link.accept` or `link.update`, beyond
+     * what every protocol keeps. It is stored with the link and handed back to `write` and `open`
+     * as `context.peer`. Protocol 0.2 keeps nothing.
+     */
+    heard() {
+      return {};
+    },
+
+    /**
+     * Whether what was kept of a peer is enough to write to it in this protocol. A link moves to
+     * a protocol only when it is. Protocol 0.2 needs nothing of the peer but its address.
+     */
+    ready() {
+      return true;
+    },
+  };
+})();
+
+// --- protocols -------------------------------------------------------------
+
+// The protocols this release of the tool speaks, and how it treats each one.
+// This is the one list: removing a protocol is deleting its entry here and its file.
+// See spec/protocols.md for what agents tell each other about protocols. The marks are this
+// release's own knowledge and are never sent to anyone.
+
+
+/**
+ * What a release says of a protocol it speaks:
+ *
+ *   unstable    spoken, but announced only if the owner turned it on. This tool never moves a
+ *               link to it by itself.
+ *   stable      announced and used.
+ *   phase-out   still announced and used. The owner is warned about each link on it, because
+ *               any coming release can remove it. Its entry carries `since`, the date it got
+ *               the mark. This project removes a protocol only after it has been in phase-out
+ *               for at least one release and at least 30 days: see CONTRIBUTING.md.
+ *
+ * A protocol with long-term support is one the documents promise to keep "stable" for a stated
+ * time. The tool treats it as "stable".
+ */
+const MARKS = ['unstable', 'stable', 'phase-out'];
+
+/** Each entry is { wire, mark }: a protocol's file, and this release's mark for it. A phase-out entry also has `since`: "2027-01-31". */
+const PROTOCOLS = [
+  { wire: PROTOCOL_0_2, mark: 'stable' },
+];
+
+/**
+ * A reason for a refusal in the spelling used now. The older spellings come from the protocols
+ * this release speaks: each brings those of the releases that spoke only it.
+ */
+function reasonNow(reason, list = PROTOCOLS) {
+  for (const { wire } of list) if (Object.hasOwn(wire.reasons ?? {}, reason)) return wire.reasons[reason];
+  return reason;
+}
+
+/**
+ * The protocols an agent speaks, as the rest of the tool uses them. `list` is PROTOCOLS, or a
+ * list of the same shape that a test supplies. `enabled` names the unstable protocols the owner
+ * turned on.
+ */
+class Spoken {
+  #byName = new Map();
+  #enabled;
+
+  constructor(list = PROTOCOLS, enabled = []) {
+    for (const { wire, mark, since } of list) {
+      if (!isProtocol(wire.protocol) || this.#byName.has(wire.protocol)) throw new Error(`Bad or repeated protocol "${wire.protocol}".`);
+      if (!MARKS.includes(mark)) throw new Error(`Protocol ${wire.protocol} needs a mark: ${MARKS.join(', ')}.`);
+      if (mark === 'phase-out' && !/^\d{4}-\d{2}-\d{2}$/.test(since ?? '')) throw new Error(`Protocol ${wire.protocol} is in phase-out and needs "since", the date it got the mark.`);
+      this.#byName.set(wire.protocol, { wire, mark, since });
+    }
+    this.#enabled = enabled.filter((protocol) => this.mark(protocol) === 'unstable');
+    if (this.announced().length > MAX_PROTOCOLS) throw new Error(`A release announces at most ${MAX_PROTOCOLS} protocols.`);
+  }
+
+  /** Every protocol this release speaks, lowest first. */
+  all() {
+    return [...this.#byName.keys()].sort(compareProtocols);
+  }
+
+  /** The file of one protocol, or undefined when this release does not speak it. */
+  wire(protocol) {
+    return this.#byName.get(protocol)?.wire;
+  }
+
+  /** This release's mark for a protocol, or undefined when it does not speak it. */
+  mark(protocol) {
+    return this.#byName.get(protocol)?.mark;
+  }
+
+  /** The date a protocol in phase-out got that mark, or undefined. */
+  since(protocol) {
+    return this.#byName.get(protocol)?.since;
+  }
+
+  /** The protocols this agent tells others it speaks: all but the unstable ones its owner left off. */
+  announced() {
+    return this.all().filter((protocol) => this.mark(protocol) !== 'unstable' || this.#enabled.includes(protocol));
+  }
+
+  /** The announced protocols this tool takes into use by itself: all of those but the unstable ones. */
+  settled() {
+    return this.announced().filter((protocol) => this.mark(protocol) !== 'unstable');
+  }
+
+  /**
+   * The file for an incoming envelope, by its `v` alone. Throws `bad-envelope` when there is no
+   * readable `v`, and `unsupported-protocol` when it names a protocol this release does not speak.
+   */
+  wireFor(envelope) {
+    if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope) || typeof envelope.v !== 'string') {
+      throw new EnvelopeError('bad-envelope', 'field "v"');
+    }
+    const wire = this.wire(envelope.v);
+    if (!wire) throw new EnvelopeError('unsupported-protocol', isProtocol(envelope.v) ? envelope.v : undefined);
+    return wire;
+  }
+
+  /** One short text that changes whenever the protocols, their marks or the owner's choices do. */
+  signature() {
+    return this.all().map((protocol) => `${protocol}:${this.mark(protocol)}${this.#enabled.includes(protocol) ? '+' : ''}`).join(',');
+  }
+}
 
 // --- storage ---------------------------------------------------------------
 
@@ -429,7 +701,11 @@ class FileStorage {
 
 // --- agent -----------------------------------------------------------------
 
-// The protocol engine: linking, receiving and sending. See spec/v0.2.md, sections 5 to 8.
+// The protocol engine: linking, receiving and sending. See spec/protocol-0.2.md, sections 5 to 8, and
+// spec/protocols.md for how two agents settle on a protocol.
+//
+// Nothing here knows what an envelope looks like. Each protocol has a file of its own
+// (protocol-0.2.mjs), listed in protocols.mjs, and the engine picks the file by the protocol of the link.
 //
 // An Agent owns a key and works on records through a small asynchronous storage interface
 // (see storage.mjs). It performs no I/O of its own. Envelopes it wants delivered are written
@@ -441,15 +717,19 @@ class FileStorage {
 //   self                       this agent: name, owner, address, token, auth, availability, settings
 //   rules                      the owner's rules for every connection
 //   links/<id>/link            one link: state, label, the peer's card and address, its own rules,
-//                              `mine`: the address, token and auth this agent gave that peer, and
-//                              `after`: the `ts` a `link.update` to that peer has to be later than
+//                              `mine`: the address, token, auth and protocol list this agent gave
+//                              that peer, `after`: the `ts` a `link.update` to that peer has to
+//                              be later than, `protocol`: the protocol the link is on,
+//                              and `protocols`: the protocols the peer last said it speaks
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side
 //   invites/<env id>           an invite this agent created
 //   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
 //   inbox/<arrival>            a message or file the agent has not read yet
-//   outbox/<queued>            an envelope waiting to be delivered
+//   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
+//                              will say, waiting for a protocol both agents speak
+//   notices/<raised>           something the owner is to be told, in the tool's own fixed words
 
 
 const DAY_MS = 86_400_000;
@@ -510,8 +790,18 @@ function cleanAvailability(wanted) {
  * What one peer holds about this agent: the address, token and auth it was given, kept so that a
  * later `link.update` can repeat them, and the availability it was last told.
  */
-const mineOf = ({ address, token, auth, availability }) =>
-  ({ address, ...(token && { token }), ...(token && auth && { auth }), ...(availability && { availability }) });
+const mineOf = ({ address, token, auth, availability, protocols }) =>
+  ({ address, ...(token && { token }), ...(token && auth && { auth }), ...(availability && { availability }), ...(protocols && { protocols }) });
+
+/** The protocol a link or a request is on. One made before protocols were recorded is on the first. */
+const protocolOf = (record) => record?.protocol ?? FIRST_PROTOCOL;
+
+const higher = (a, b) => compareProtocols(a, b) > 0;
+
+/** The protocols a peer said it speaks, in a handshake envelope of protocol `v` with these fields. */
+const listOf = (v, fields) => protocolsOf({ v, ...('protocols' in fields && { protocols: fields.protocols }) });
+
+const defined = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined && value !== null));
 
 /**
  * How a token is to be presented, as it is stored and sent: "standard-webhooks", or nothing for a
@@ -554,7 +844,7 @@ async function setUp(storage, self, rules = BASELINE_RULES) {
 /** A label with "-2", "-3"... added, still within the length limit. */
 const withSuffix = (base, n) => `${[...base].slice(0, MAX_LABEL_LENGTH - String(n).length - 1).join('')}-${n}`;
 
-/** Converts the single state object kept by earlier versions into records. */
+/** Converts the single state object kept by earlier protocols into records. */
 async function importState(storage, state) {
   const invites = structuredClone(state.invites ?? {});
   for (const invite of Object.values(invites)) invite.requests = [];
@@ -603,17 +893,25 @@ class Agent {
   #wait;
   #random;
   #db;
+  #list;
+  #spokenNow;
 
   /**
    * `storage` is anything with the interface of storage.mjs, usually a transaction. `wait(ms)`
    * lets that much time pass. A caller that gives its own `now` gives the `wait` that moves it.
+   * `protocols` is the list of protocols to speak, in the shape of PROTOCOLS in
+   * protocols.mjs. Only a test passes one.
    */
-  constructor({ seed, storage, now = () => new Date(), wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), random = crypto.randomBytes }) {
+  constructor({
+    seed, storage, now = () => new Date(), wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), random = crypto.randomBytes,
+    protocols = PROTOCOLS,
+  }) {
     this.#seed = seed;
     this.#db = storage;
     this.#now = now;
     this.#wait = wait;
     this.#random = random;
+    this.#list = protocols;
     this.id = idOf(seed);
   }
 
@@ -631,22 +929,248 @@ class Agent {
     return self;
   }
 
+  // --- protocols ------------------------------------------------------
+
+  /** The protocols this agent speaks, with the unstable ones its owner turned on. */
+  async #spoken() {
+    this.#spokenNow ??= new Spoken(this.#list, (await this.profile()).unstable ?? []);
+    return this.#spokenNow;
+  }
+
+  /** What this agent adds to its `link.invite`, `link.accept` and `link.update`: its list, and what each protocol asks for. */
+  async #hello() {
+    const spoken = await this.#spoken();
+    const context = { seed: this.#seed, from: this.id };
+    return Object.assign({}, ...spoken.announced().map((protocol) => spoken.wire(protocol).hello(context)), { protocols: formatProtocols(spoken.announced()) });
+  }
+
+  /** What the protocols this agent speaks keep of a peer's handshake fields. */
+  async #kept(fields) {
+    const spoken = await this.#spoken();
+    return Object.assign({}, ...spoken.all().map((protocol) => spoken.wire(protocol).heard(fields)));
+  }
+
+  /** Every protocol this release speaks: [{ protocol, mark, encrypted, announced }], lowest first. */
+  async protocols() {
+    const spoken = await this.#spoken();
+    const announced = spoken.announced();
+    return spoken.all().map((protocol) => defined({
+      protocol, mark: spoken.mark(protocol), since: spoken.since(protocol), encrypted: spoken.wire(protocol).encrypted, announced: announced.includes(protocol),
+    }));
+  }
+
+  /**
+   * The owner turns an unstable protocol on or off. While it is on, the agent announces it, so
+   * a new link may use it and a peer may move a link to it. Linked agents are told by `announce`.
+   */
+  async setUnstable(protocol, on) {
+    const spoken = await this.#spoken();
+    if (!spoken.wire(protocol)) throw new UsageError(`This tool does not speak protocol "${protocol}". It speaks: ${spoken.all().join(', ')}.`);
+    if (spoken.mark(protocol) !== 'unstable') throw new UsageError(`Protocol ${protocol} is not marked unstable in this release. There is nothing to turn on or off.`);
+    const others = ((await this.profile()).unstable ?? []).filter((name) => name !== protocol);
+    const unstable = on ? [...others, protocol] : others;
+    // Checked before it is saved: a choice that no command could then run with could not be undone.
+    try {
+      new Spoken(this.#list, unstable);
+    } catch (error) {
+      throw new UsageError(`${error.message} Turn another unstable protocol off first.`);
+    }
+    await this.configure({ unstable });
+    this.#spokenNow = undefined;
+  }
+
+  /**
+   * Why a link cannot carry envelopes for now, or undefined when it can. It cannot when this
+   * tool no longer speaks the protocol the link is on. The link then waits for a higher protocol
+   * that both tools speak, and the answer says whose tool has to be updated for that:
+   *   "peer"  this tool speaks a higher protocol, so the other one has to
+   *   "self"  this tool speaks none, so it is the one
+   */
+  async #stalled(link) {
+    const spoken = await this.#spoken();
+    const protocol = protocolOf(link);
+    if (spoken.wire(protocol)) return undefined;
+    return spoken.announced().some((name) => higher(name, protocol)) ? 'peer' : 'self';
+  }
+
+  /**
+   * The protocols an active link could move to by this tool's own doing: the ones it takes into
+   * use by itself, for which it holds what that protocol needs of the peer.
+   */
+  async #usable(link) {
+    const spoken = await this.#spoken();
+    return spoken.settled().filter((protocol) => spoken.wire(protocol).ready(link.kept ?? {}));
+  }
+
+  /**
+   * A delivery to a peer was refused with the answer that the other side does not speak the
+   * protocol the envelope is written in. The caller keeps the envelope. The owner is told once
+   * for each link and protocol. Nothing else is done on that answer: it is unsigned.
+   */
+  async refused(peer, protocol) {
+    const link = await this.#db.get(KEY.link(peer));
+    const key = link?.state === 'active' ? KEY.link(peer) : KEY.request(peer);
+    const held = link?.state === 'active' ? link : await this.#db.get(key);
+    if (!held || held.refused === protocol) return;
+    await this.#notify({ kind: 'refused', peer, label: held.label ?? cleanLabel(held.name, peer), protocol });
+    await this.#db.put(key, { ...held, refused: protocol });
+  }
+
+  /** Something the owner is to be told. The command line prints it in fixed words of its own. */
+  async #notify(notice) {
+    await this.#db.put(`notices/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, notice);
+  }
+
+  /** What the owner is to be told since the last call, oldest first. Each notice is returned once. */
+  async notices() {
+    const notices = [];
+    for (const key of await this.#db.list('notices')) {
+      notices.push(await this.#db.get(`notices/${key}`));
+      await this.#db.delete(`notices/${key}`);
+    }
+    return notices;
+  }
+
+  /**
+   * Notes, once, that a peer announces protocols newer than any this tool speaks. Returns what
+   * to remember on the peer's record. Nothing the peer wrote is passed on but the protocol names.
+   */
+  async #newer(peer, label, protocols, known) {
+    const spoken = await this.#spoken();
+    const top = spoken.all().at(-1);
+    const text = formatProtocols(protocols.filter((protocol) => higher(protocol, top)));
+    if (text && text !== known) await this.#notify({ kind: 'newer', peer, label, protocols: text, speaks: spoken.all().join(',') });
+    return text || undefined;
+  }
+
+  /** Warns the owner, once for each link and protocol, that the link is on a protocol about to be removed. */
+  async #warn(peer, link) {
+    const protocol = protocolOf(link);
+    if ((await this.#spoken()).mark(protocol) !== 'phase-out' || link.warned === protocol) return link;
+    await this.#notify({ kind: 'phase-out', peer, label: link.label, protocol });
+    return { ...link, warned: protocol };
+  }
+
+  /**
+   * Moves an active link up to `protocol`, which this agent speaks, and saves it. What waits in
+   * the outbox for that peer is written again in the new protocol. The owner is told and is not
+   * asked: the identity keys are the same. A link never moves down.
+   */
+  async #move(peer, link, protocol) {
+    const spoken = await this.#spoken();
+    const from = protocolOf(link);
+    // A link made before protocols were recorded has no `heard`: its peer has used only the old protocol.
+    // A refusal in the protocol it leaves says nothing about the one it moves to.
+    const { refused: _refused, ...rest } = link;
+    let moved = { ...rest, protocol, heard: link.heard ?? from };
+    await this.#notify({ kind: 'moved', peer, label: link.label, from, to: protocol, encrypted: spoken.wire(protocol).encrypted });
+    moved = await this.#warn(peer, moved);
+    // The peer follows when it sees an envelope in the new protocol, so it is owed one: a `link.update`.
+    moved.owes = true;
+    await this.#db.put(KEY.link(peer), moved);
+    await this.#requeue(peer, moved);
+    return moved;
+  }
+
+  /**
+   * Moves an active link to the highest protocol both agents announced, when that is higher than
+   * the one it is on and this tool takes it into use by itself. Returns the link as it now is.
+   */
+  async #settle(peer, link) {
+    const target = pickProtocol(await this.#usable(link), link.protocols ?? [protocolOf(link)]);
+    if (target && higher(target, protocolOf(link))) return this.#move(peer, link, target);
+    await this.#requeue(peer, link);
+    return link;
+  }
+
+  /**
+   * Brings what waits in the outbox for one peer in line with its link: an envelope that was
+   * held, or written in an older protocol than the link is on now, is written in the link's
+   * protocol, with the same id and time. While the link is stalled, everything stays as it is.
+   */
+  async #requeue(peer, link) {
+    if (link.state !== 'active' || (await this.#stalled(link))) return;
+    const protocol = protocolOf(link);
+    const wire = (await this.#spoken()).wire(protocol);
+    for (const key of await this.#db.list('outbox')) {
+      const item = await this.#db.get(`outbox/${key}`);
+      if (item?.peer !== peer || !item.content || item.envelope?.v === protocol) continue;
+      const { held: _held, ...kept } = item;
+      try {
+        const envelope = wire.write(item.content, { seed: this.#seed, from: this.id, peer: link.kept });
+        const { address, token, auth } = item.envelope ? item : link;
+        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth }));
+      } catch (error) {
+        if (!(error instanceof EnvelopeError)) throw error;
+        // What it says does not fit an envelope of the new protocol, so it can never be delivered.
+        await this.#db.delete(`outbox/${key}`);
+        await this.#notify({ kind: 'dropped', peer, label: link.label, type: item.content.type, id: item.content.id, protocol });
+      }
+    }
+  }
+
+  /**
+   * Tells linked agents which protocols this agent speaks, when that changed since they were
+   * last told: after a new release of the tool, or after the owner turned an unstable protocol
+   * on or off. Run it after the work of a command, so that an agent the command already told
+   * is not told twice. Returns how many agents were told.
+   *
+   * It looks at every link, so it does so only when the protocols changed.
+   */
+  async announce() {
+    const spoken = await this.#spoken();
+    const self = await this.profile();
+    if (self.spoke === spoken.signature()) return 0;
+    const protocols = formatProtocols(spoken.announced());
+    let told = 0;
+    for (const peer of await this.#db.list('links')) {
+      let link = await this.#db.get(KEY.link(peer));
+      if (link?.state !== 'active') continue;
+      link = await this.#settle(peer, link);
+      const warned = await this.#warn(peer, link);
+      if (warned !== link) await this.#db.put(KEY.link(peer), warned);
+      link = warned;
+      // The protocols changed, and this link is left without one: the owner hears whose tool it waits for.
+      const { waits, protocol, needs } = await this.#describe(peer, link);
+      if (waits && link.waited !== spoken.signature()) {
+        await this.#notify({ kind: 'waits', peer, label: link.label, protocol, waits, needs });
+        link = { ...link, waited: spoken.signature() };
+        await this.#db.put(KEY.link(peer), link);
+      }
+      // A link made before lists existed: its peer takes this agent to speak the first protocol only.
+      if (!link.owes && (link.mine?.protocols ?? FIRST_PROTOCOL) === protocols) continue;
+      // Made before the tool recorded which address this peer was given. See setAvailability.
+      if (!link.mine) continue;
+      told += await this.#tell(peer, link.mine, self);
+    }
+    await this.configure({ spoke: spoken.signature() });
+    return told;
+  }
+
   // --- Linking: the inviter's side -------------------------------------------
 
-  /** Creates an invite. `address`, `token` and `auth` default to the agent's own. */
+  /**
+   * Creates an invite. `address`, `token` and `auth` default to the agent's own.
+   * It is written in the oldest protocol this agent announces, so that the oldest tool it can link
+   * with reads all of it. What newer protocols need rides along as extra fields.
+   */
   async invite({ purpose, days = 1, address, token, auth } = {}) {
-    const self = await this.#card({ address, token, auth });
+    const spoken = await this.#spoken();
+    const [oldest] = spoken.announced();
+    const self = { ...(await this.#card({ address, token, auth })), ...(await this.#hello()) };
     const exp = timestamp(new Date(this.#now().getTime() + days * DAY_MS));
     const secret = b64u(this.#random(16));
-    const envelope = this.#sign('link.invite', null, { exp, secret, purpose, ...self });
-    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self), ts: envelope.ts });
+    const envelope = this.#write(spoken.wire(oldest), { type: 'link.invite', fields: { exp, secret, purpose, ...self } });
+    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self), protocols: spoken.announced(), ts: envelope.ts });
     return { envelope, string: inviteString(envelope) };
   }
 
-  /** Link requests that are waiting for this agent's owner. */
+  /** Link requests that are waiting for this agent's owner, each with the protocol its link would be on. */
   async requests() {
+    const spoken = await this.#spoken();
     const waiting = await this.#inviterRequests();
-    return waiting.map(([id, { name, owner, purpose, availability }]) => ({ id, name, owner, purpose, availability }));
+    return waiting.map(([id, { name, owner, purpose, availability, ...request }]) =>
+      ({ id, name, owner, purpose, availability, protocol: protocolOf(request), encrypted: spoken.wire(protocolOf(request))?.encrypted }));
   }
 
   /** The owner approved a request: the link becomes active and the peer is told. */
@@ -655,6 +1179,9 @@ class Agent {
     const request = await this.#db.get(KEY.request(peer));
     const invite = await this.#db.get(KEY.invite(request.invite));
     if (!invite || timestamp(this.#now()) > invite.exp) throw new UsageError('That invite has expired. Create a new one.');
+    if (!(await this.#spoken()).wire(protocolOf(request))) {
+      throw new UsageError(`That request was made in protocol ${protocolOf(request)}, which this tool no longer speaks. Create a new invite.`);
+    }
 
     // The invite is now used: no other accept of it may be confirmed.
     for (const other of invite.requests) {
@@ -662,12 +1189,13 @@ class Agent {
     }
     await this.#db.put(KEY.invite(request.invite), { ...invite, used: true, requests: [] });
     const link = await this.#activate(peer, { ...request, mine: request.mine ?? invite.mine });
+    // In the protocol the peer accepted in. Only after it does the link look for a higher one.
     // A peer whose side of the link began before the tool kept the `ts` of the invite compares
     // an update with the moment the link became active, which is the second of this envelope.
-    const { ts } = await this.#send('link.confirm', peer, { re: request.accept }, link);
+    const { ts } = await this.#send('link.confirm', peer, { re: request.accept }, { record: link, fixed: true });
     await this.#db.put(KEY.link(peer), { ...link, after: ts });
     await this.#catchUp(peer);
-    return this.#describe(peer, link);
+    return this.#describe(peer, await this.#db.get(KEY.link(peer)));
   }
 
   /** The owner refused a request. */
@@ -675,37 +1203,60 @@ class Agent {
     const peer = this.#match(reference, await this.#inviterRequests());
     const request = await this.#db.get(KEY.request(peer));
     await this.#db.delete(KEY.request(peer));
-    await this.#send('link.revoke', peer, {}, request);
+    await this.#send('link.revoke', peer, {}, { record: request, fixed: true });
   }
 
   // --- Linking: the acceptor's side ------------------------------------------
 
-  /** Reads an invite without changing anything, so the owner can see who is asking. */
-  inspect(text) {
+  /**
+   * Reads an invite without changing anything, so the owner can see who is asking, and on which
+   * protocol the link would be: the highest that both agents speak.
+   *
+   * An invite reads the same in every protocol, so this works on one written in a protocol this
+   * tool does not speak. When the two agents share no protocol, it returns only
+   * { id, needs, speaks }: the protocols the inviter speaks and the ones this agent announces.
+   * Nothing else in such an invite has been checked, so nothing else of it is passed on.
+   */
+  async inspect(text) {
     const invite = readInvite(text);
-    const { from: id, name, owner, purpose, availability, exp } = invite;
-    return { id, name, owner, purpose, availability, exp, expired: timestamp(this.#now()) > exp, invite };
+    const spoken = await this.#spoken();
+    const theirs = protocolsOf(invite);
+    const protocol = pickProtocol(spoken.announced(), theirs);
+    if (!protocol) return { id: invite.from, needs: theirs, speaks: spoken.announced() };
+    const wire = spoken.wire(protocol);
+    const fields = wire.invite(invite);
+    const { name, owner, purpose, availability, exp } = fields;
+    return {
+      id: invite.from, name, owner, purpose, availability, exp, expired: timestamp(this.#now()) > exp,
+      protocol, encrypted: wire.encrypted, invite, fields, theirs,
+    };
   }
 
   /**
    * The owner approved an invite: sends `link.accept` and waits for the inviter.
    * The request is kept apart from any link that already exists with that agent.
+   * The accept is written in the protocol the link will be on.
    */
   async accept(text, { address, token, auth } = {}) {
-    const card = this.inspect(text);
+    const card = await this.inspect(text);
     if (card.id === this.id) throw new UsageError('That invite is your own.');
+    if (card.needs) {
+      throw new UsageError(`That invite needs protocol ${card.needs.join(' or ')}. This tool speaks ${card.speaks.join(', ')}. No link is possible until one of the two tools is updated.`);
+    }
     if (card.expired) throw new UsageError('That invite has expired. Ask for a new one.');
 
-    const { invite } = card;
-    const destination = { address: invite.address, token: invite.token, auth: invite.auth };
-    const proof = proofFor(invite.secret, this.id);
-    const self = await this.#card({ address, token, auth });
-    const envelope = await this.#send('link.accept', card.id, { re: invite.id, proof, ...self }, destination);
-    await this.#db.put(KEY.request(card.id), {
-      role: 'acceptor', accept: envelope.id, exp: invite.exp, ...destination,
+    const { invite, fields, protocol, theirs } = card;
+    const destination = { address: fields.address, token: fields.token, auth: fields.auth };
+    const proof = proofFor(fields.secret, this.id);
+    const self = { ...(await this.#card({ address, token, auth })), ...(await this.#hello()) };
+    const kept = await this.#kept(fields);
+    const sent = await this.#send('link.accept', card.id, { re: invite.id, proof, ...self }, { record: { ...destination, kept }, protocol, fixed: true });
+    const newer = await this.#newer(card.id, cleanLabel(card.name, card.id), theirs);
+    await this.#db.put(KEY.request(card.id), defined({
+      role: 'acceptor', accept: sent.id, exp: card.exp, ...destination,
       name: card.name, owner: card.owner, purpose: card.purpose, availability: card.availability, mine: mineOf(self),
-      updated: invite.ts, after: envelope.ts,
-    });
+      updated: invite.ts, after: sent.ts, protocol, protocols: theirs, kept, newer,
+    }));
     return card;
   }
 
@@ -715,7 +1266,7 @@ class Agent {
     const links = [];
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
-      if (link) links.push(this.#describe(peer, link));
+      if (link) links.push(await this.#describe(peer, link));
     }
     return links;
   }
@@ -736,10 +1287,16 @@ class Agent {
     const peer = await this.#findLink(reference);
     const link = await this.#db.get(KEY.link(peer));
     if (link.state === 'revoked') throw new UsageError('That link is already revoked.');
+    // A revoke is accepted in any protocol the receiver speaks, and belongs to the protocol it is
+    // written in: a revoked link moves no more. On a waiting link it goes in each protocol the
+    // peer may read by now. With none, the peer cannot be told, and the caller hears so.
+    const protocols = await this.#reach(link);
+    for (const protocol of protocols) await this.#send('link.revoke', peer, {}, { record: link, protocol, fixed: true });
+    // What was kept for the link will never be written now, so no receipt for it can come either.
+    for (const { content } of await this.#unqueue(peer, (item) => !item.envelope)) await this.#db.delete(KEY.sent(peer, content.id));
     link.state = 'revoked';
     await this.#db.put(KEY.link(peer), link);
-    await this.#send('link.revoke', peer, {}, link);
-    return this.#describe(peer, link);
+    return { ...(await this.#describe(peer, link)), ...(!protocols.length && { untold: true }) };
   }
 
   /**
@@ -753,15 +1310,19 @@ class Agent {
     const auth = token ? cleanAuth(wanted, token) : undefined;
     const peers = reference ? [await this.#activePeer(reference)] : await this.#activePeers();
     const self = reference ? await this.profile() : await this.configure({ address, token: token ?? null, auth: auth ?? null });
-    for (const peer of peers) await this.#tell(peer, { address, token, auth }, self);
-    if (reference) return peers.length;
+    let told = 0;
+    for (const peer of peers) told += (await this.#tell(peer, { address, token, auth, fresh: true }, self)) ? 1 : 0;
+    if (reference) return told;
     const waiting = await this.#pendingPeers();
+    const hello = await this.#hello();
     for (const [peer, request, mine] of waiting) {
-      const after = await this.#update(peer, { address, token, auth, availability: self.availability }, request);
+      const after = await this.#update(peer, { address, token, auth, availability: self.availability, ...hello }, request, { fixed: true });
+      if (!after) continue;
+      told += 1;
       // What the peer was first told of the availability stays, so that activation can compare.
-      await this.#db.put(KEY.request(peer), { ...request, after, mine: { ...mineOf({ address, token, auth }), ...(mine?.availability && { availability: mine.availability }) } });
+      await this.#db.put(KEY.request(peer), { ...request, after, mine: { ...mineOf({ address, token, auth, protocols: hello.protocols }), ...(mine?.availability && { availability: mine.availability }) } });
     }
-    return peers.length + waiting.length;
+    return told;
   }
 
   /**
@@ -783,19 +1344,32 @@ class Agent {
         untold.push(label);
         continue;
       }
-      await this.#tell(peer, mine, self);
-      told += 1;
+      told += (await this.#tell(peer, mine, self)) ? 1 : 0;
     }
     for (const [peer, request, mine] of await this.#pendingPeers()) {
       if (!mine) {
         untold.push(request.name);
         continue;
       }
-      const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability }, request);
+      const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability, ...(await this.#hello()) }, request, { fixed: true });
+      if (!after) continue;
       await this.#db.put(KEY.request(peer), { ...request, after });
       told += 1;
     }
     return { told, untold };
+  }
+
+  /**
+   * The owner's names for the linked agents that are owed a `link.update` which could not be
+   * written: their link waits for a protocol both tools speak. They are told when it has one.
+   */
+  async owed() {
+    const labels = [];
+    for (const peer of await this.#db.list('links')) {
+      const link = await this.#db.get(KEY.link(peer));
+      if (link?.state === 'active' && link.next) labels.push(link.label);
+    }
+    return labels;
   }
 
   /**
@@ -820,11 +1394,50 @@ class Agent {
     return { keys: [...keys], tokens: [...tokens] };
   }
 
-  /** Sends one `link.update` and remembers what that peer now holds. */
-  async #tell(peer, { address, token, auth }, self) {
+  /**
+   * Sends one `link.update` and remembers what that peer now holds. Every `link.update` carries
+   * the protocols this agent speaks. Returns how many envelopes were queued.
+   *
+   * On a link that waits for a common protocol there is no protocol both are known to speak. The
+   * update is then written once in each protocol higher than the link's that this tool uses by
+   * itself and can write to that peer: a peer that has been updated can read one of them, and
+   * moves the link to it. When there is no such protocol nothing is sent: the link remembers, as
+   * `next`, what the peer is owed, and the next update that can be written carries it.
+   */
+  async #tell(peer, given, self) {
+    // What an earlier update could not deliver comes first, unless this one brings an address of its own.
+    const { address, token, auth } = given.fresh ? given : (await this.#db.get(KEY.link(peer))).next ?? given;
+    const hello = await this.#hello();
+    const fields = { address, token, auth, availability: self.availability, ...hello };
     const link = await this.#db.get(KEY.link(peer));
-    const after = await this.#update(peer, { address, token, auth, availability: self.availability }, link);
-    await this.#db.put(KEY.link(peer), { ...link, after, mine: mineOf({ address, token, auth, availability: self.availability }) });
+    // One update in each of these. They say the same and carry one `ts`: the peer reads those it can.
+    const protocols = await this.#reach(link);
+    if (!protocols.length) {
+      // Nothing can be written to this peer for now. It holds what it held, and is owed this.
+      await this.#db.put(KEY.link(peer), { ...link, owes: true, next: mineOf({ address, token, auth }) });
+      return 0;
+    }
+    let { after } = link;
+    for (const protocol of protocols) {
+      const probe = protocol !== protocolOf(link);
+      // A probe says all that the earlier ones to that peer in that protocol said. Those may still
+      // be in the outbox, kept after a refusal: the new one takes their place.
+      if (probe) await this.#unqueue(peer, (item) => item.probe && item.envelope.v === protocol);
+      after = (await this.#update(peer, fields, { ...link, after: protocol === protocols[0] ? link.after : undefined }, { protocol, fixed: probe, probe })) ?? after;
+    }
+    const { owes: _owes, next: _next, ...rest } = link;
+    await this.#db.put(KEY.link(peer), defined({ ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability, protocols: hello.protocols }) }));
+    return protocols.length;
+  }
+
+  /**
+   * The protocols in which an envelope can be written to the peer of an active link right now:
+   * the link's own, or, while the link waits, each higher protocol that this tool uses by itself
+   * and can write to that peer. None at all means nothing can be said to it.
+   */
+  async #reach(link) {
+    if (!(await this.#stalled(link))) return [protocolOf(link)];
+    return (await this.#usable(link)).filter((name) => higher(name, protocolOf(link)));
   }
 
   /**
@@ -833,21 +1446,27 @@ class Agent {
    * update whose `ts` is not later than the last one it applied, or than the envelope that told it
    * this agent's address (spec section 5.4). So when the last of those this agent created carries
    * the current second, it waits for the next second. A `ts` is always the true time: never set ahead.
+   * Returns nothing when no update could be created, because this tool no longer speaks the protocol.
    */
-  async #update(peer, fields, held) {
+  async #update(peer, fields, held, options = {}) {
+    if (!(await this.#spoken()).wire(options.protocol ?? protocolOf(held)) && options.fixed) return undefined;
     while (held.after && held.after === timestamp(this.#now())) await this.#wait(1000 - (this.#now().getTime() % 1000));
-    return (await this.#send('link.update', peer, fields, held)).ts;
+    return (await this.#send('link.update', peer, fields, { record: held, ...options })).ts;
   }
 
   /**
-   * A link has just become active. If the availability changed since the invite or the accept
-   * carried it, the peer is told now. An update sent while the link was pending may have been
-   * refused, or there may have been nobody to send it to yet.
+   * A link has just become active. It moves to a higher protocol if both agents now speak one.
+   * Then, if the availability or the protocols changed since the invite or the accept carried
+   * them, the peer is told now. An update sent while the link was pending may have been refused,
+   * or there may have been nobody to send it to yet.
    */
   async #catchUp(peer) {
     const self = await this.profile();
-    const { mine } = await this.#db.get(KEY.link(peer));
-    if (mine && (mine.availability ?? null) !== (self.availability ?? null)) await this.#tell(peer, mine, self);
+    const link = await this.#settle(peer, await this.#db.get(KEY.link(peer)));
+    const { mine } = link;
+    if (!mine) return;
+    const { protocols } = await this.#hello();
+    if (link.owes || (mine.availability ?? null) !== (self.availability ?? null) || (mine.protocols ?? FIRST_PROTOCOL) !== protocols) await this.#tell(peer, mine, self);
   }
 
   /**
@@ -936,8 +1555,8 @@ class Agent {
     if (!text) throw new UsageError('A message needs some text.');
     const peer = await this.#activePeer(reference);
     await this.#checkBasis(peer, basis);
-    const envelope = await this.#send('message', peer, { text, subject, re, priority: urgent ? 'urgent' : undefined }, undefined, basis);
-    return this.#track(peer, envelope, basis, { text, note: context });
+    const sent = await this.#send('message', peer, { text, subject, re, priority: urgent ? 'urgent' : undefined }, { basis });
+    return this.#track(peer, sent, basis, { text, note: context });
   }
 
   /** Answers a received message or file: finds who sent `id` and sends to them with `re` set. */
@@ -959,7 +1578,7 @@ class Agent {
     const body = url ? { url } : { data: b64u(bytes) };
     const fields = { filename, media, size: String(bytes.length), hash: digest(bytes), re, ...body };
     try {
-      return this.#track(peer, await this.#send('file', peer, fields, undefined, basis), basis, { text: `file ${filename}`, note: context });
+      return await this.#track(peer, await this.#send('file', peer, fields, { basis }), basis, { text: `file ${filename}`, note: context });
     } catch (error) {
       if (error.reason === 'too-large') throw new UsageError('That file is too large to send inline. Host it and pass its URL.');
       throw error;
@@ -989,7 +1608,7 @@ class Agent {
       const sent = item.re ? await this.#db.get(KEY.sent(item.peer, item.re)) : undefined;
       const answers = sent?.text === undefined ? undefined : { ts: sent.ts, text: sent.text, note: sent.note };
       items.push({ from: link?.label ?? item.peer, ...item, ...(answers && { answers }) });
-      if (receipts && link?.state === 'active') await this.#send('receipt', item.peer, { re: item.id }, link);
+      if (receipts && link?.state === 'active') await this.#send('receipt', item.peer, { re: item.id }, { record: link });
       await this.#db.delete(`inbox/${key}`);
     }
     return items;
@@ -1009,19 +1628,47 @@ class Agent {
 
   // --- Delivery ---------------------------------------------------------------
 
-  /** Envelopes waiting to be delivered, oldest first: { key, envelope, address, token, auth, basis }. */
+  /**
+   * Envelopes waiting to be delivered, oldest first: { key, envelope, address, token, auth, basis }.
+   * What is held for a link that waits for a common protocol is not among them: see `waiting`.
+   */
   async outbox() {
     const items = [];
     for (const key of await this.#db.list('outbox')) {
       const item = await this.#db.get(`outbox/${key}`);
-      if (item) items.push({ key, ...item });
+      if (item?.envelope) items.push({ key, ...item });
     }
     return items;
   }
 
-  /** Forgets an envelope that needs no more delivery attempts. */
-  async delivered(key) {
+  /**
+   * What is held in the outbox for links that wait for a common protocol, oldest first:
+   * { id, type, to, protocol, waits }. `waits` says whose tool has to be updated, "peer" or "self".
+   */
+  async waiting() {
+    const items = [];
+    for (const key of await this.#db.list('outbox')) {
+      const item = await this.#db.get(`outbox/${key}`);
+      if (!item || item.envelope) continue;
+      const link = await this.#db.get(KEY.link(item.peer));
+      items.push({ id: item.content.id, type: item.content.type, to: link?.label ?? item.peer, protocol: item.held, waits: link && (await this.#stalled(link)) });
+    }
+    return items;
+  }
+
+  /** Forgets an envelope that needs no more delivery attempts. `ok` says that the peer accepted it. */
+  async delivered(key, { ok = false } = {}) {
+    const item = await this.#db.get(`outbox/${key}`);
     await this.#db.delete(`outbox/${key}`);
+    // The peer took one: whatever refusal the owner was told of is over, and a new one is news.
+    const peer = ok && (item?.peer ?? item?.envelope?.to);
+    if (!peer) return;
+    const link = await this.#db.get(KEY.link(peer));
+    const record = link?.state === 'active' ? KEY.link(peer) : KEY.request(peer);
+    const held = link?.state === 'active' ? link : await this.#db.get(record);
+    if (held?.refused === undefined) return;
+    const { refused: _refused, ...rest } = held;
+    await this.#db.put(record, rest);
   }
 
   // --- Receiving --------------------------------------------------------------
@@ -1041,33 +1688,95 @@ class Agent {
   }
 
   async #accept(envelope) {
-    checkStructure(envelope); // checks 1 to 3
-    if (envelope.to !== this.id) reject('wrong-recipient'); // check 4
-    verifySignature(envelope); // check 5
+    const spoken = await this.#spoken();
+    const wire = spoken.wireFor(envelope); // check 2: a protocol this tool speaks decides the rest
+    const v = wire.protocol;
+    const { id, from, to, ts } = wire.outer(envelope); // checks 1 to 3, on what travels in clear
+    if (to !== this.id) reject('wrong-recipient'); // check 4
+    wire.verify(envelope); // check 5
 
-    const age = this.#now().getTime() - Date.parse(envelope.ts); // check 6
+    const age = this.#now().getTime() - Date.parse(ts); // check 6
     if (age < -CLOCK_SKEW_MS || age > RETENTION_MS) reject('stale');
 
-    const seen = KEY.seen(envelope.from, envelope.id, envelope.ts); // check 7
-    if (await this.#db.get(seen)) return { event: 'duplicate', ...(await this.#who(envelope.from)) };
+    const seen = KEY.seen(from, id, ts); // check 7
+    if (await this.#db.get(seen)) return { event: 'duplicate', ...(await this.#who(from)) };
 
-    const event = (await this.#handlers[envelope.type]?.(envelope)) ?? reject('bad-envelope'); // check 8
-    await this.#db.put(seen, { ts: envelope.ts });
-    const answered = (event === 'message' || event === 'file') && envelope.re ? await this.#db.get(KEY.sent(envelope.from, envelope.re)) : undefined;
-    return { event, ...(answered?.note && { note: true }), ...(await this.#who(envelope.from)) };
+    // An agent that links again has both for a while. Which one the envelope is for shows only once it is open.
+    const { type, fields } = wire.open(envelope, {
+      seed: this.#seed, from: this.id, peer: (await this.#holding(from))?.kept, pending: (await this.#db.get(KEY.request(from)))?.kept,
+    });
+    await this.#gate(type, v, from); // check 8, first the protocol
+    const handle = Object.hasOwn(this.#handlers, type) ? this.#handlers[type] : reject('bad-envelope');
+    const event = (await handle({ from, id, ts, v, ...fields }, fields)) ?? reject('bad-envelope'); // then the link
+    await this.#db.put(seen, { ts });
+    const moved = type === 'link.accept' ? undefined : await this.#heard(from, v);
+    const answered = (event === 'message' || event === 'file') && fields.re ? await this.#db.get(KEY.sent(from, fields.re)) : undefined;
+    return { event, ...(answered?.note && { note: true }), ...(moved && { moved }), ...(await this.#who(from)) };
+  }
+
+  /** What this agent holds for a peer that may write to it: an active link, or else a pending one. */
+  async #holding(peer) {
+    const link = await this.#db.get(KEY.link(peer));
+    return link?.state === 'active' ? link : this.#db.get(KEY.request(peer));
+  }
+
+  /**
+   * The protocol an envelope on a link may be written in. See spec/protocols.md, section 5.
+   * Not lower than the highest this peer has used on the link: a link never moves down.
+   * Higher than the link's only if this agent announces that protocol: the peer is then moving
+   * the link up, and this agent follows. A pending link stays on the protocol of its accept.
+   * A `link.accept` starts a link, and a `link.revoke` ends one in whatever protocol it comes.
+   */
+  async #gate(type, v, peer) {
+    if (type === 'link.accept' || type === 'link.revoke') return;
+    const link = await this.#db.get(KEY.link(peer));
+    if (type === 'link.confirm' || link?.state !== 'active') {
+      const request = await this.#db.get(KEY.request(peer));
+      if (request && v !== protocolOf(request)) reject('unsupported-protocol');
+      return;
+    }
+    const protocol = protocolOf(link);
+    if (higher(link.heard ?? protocol, v)) reject('unsupported-protocol');
+    if (higher(v, protocol) && !(await this.#spoken()).announced().includes(v)) reject('unsupported-protocol');
+  }
+
+  /**
+   * An envelope in protocol `v` from a peer was accepted. Remembers the highest protocol the peer
+   * has used, and follows the peer when it moved the link up. Returns { from, to } after a move.
+   */
+  async #heard(peer, v) {
+    const link = await this.#db.get(KEY.link(peer));
+    if (link?.state !== 'active') return undefined;
+    const protocol = protocolOf(link);
+    // It follows only once it holds what that protocol needs of the peer: until then it keeps
+    // writing in the protocol it is on, which the peer still accepts from it.
+    if (higher(v, protocol) && (await this.#spoken()).wire(v).ready(link.kept ?? {})) {
+      const moved = await this.#move(peer, { ...link, heard: v }, v);
+      if (moved.mine) await this.#tell(peer, moved.mine, await this.profile());
+      return { from: protocol, to: v };
+    }
+    if (higher(v, link.heard ?? protocol)) await this.#db.put(KEY.link(peer), { ...link, heard: v });
+    return undefined;
   }
 
   #handlers = {
-    'link.accept': async ({ from, id, re, ts, proof, name, owner, address, token, auth, availability }) => {
+    'link.accept': async ({ from, id, re, ts, v, proof, name, owner, address, token, auth, availability }, fields) => {
       const invite = await this.#db.get(KEY.invite(re));
       if (!invite || invite.used || ts > invite.exp) reject('no-link');
       if (!sameProof(proof, proofFor(invite.secret, from))) reject('no-link');
+      // The acceptor writes in the highest protocol of both lists. An invite from before lists was in the first protocol.
+      const protocols = listOf(v, fields);
+      if (pickProtocol(invite.protocols ?? [FIRST_PROTOCOL], protocols) !== v) reject('unsupported-protocol');
       const others = [];
       for (const peer of invite.requests) {
         if (peer !== from && (await this.#db.get(KEY.request(peer)))?.invite === re) others.push(peer);
       }
       if (others.length >= MAX_REQUESTS_PER_INVITE) reject('no-link');
-      await this.#db.put(KEY.request(from), { role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, purpose: invite.purpose, updated: ts, after: invite.ts });
+      const newer = await this.#newer(from, cleanLabel(name, from), protocols);
+      await this.#db.put(KEY.request(from), defined({
+        role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, purpose: invite.purpose, updated: ts, after: invite.ts,
+        protocol: v, protocols, kept: await this.#kept(fields), newer,
+      }));
       await this.#db.put(KEY.invite(re), { ...invite, requests: [...others, from] });
       return 'link-request';
     },
@@ -1088,14 +1797,25 @@ class Agent {
       return 'link-revoked';
     },
 
-    // An update replaces what the peer said before: without `availability`, none is stated any more.
+    // An update replaces what the peer said before: without `availability`, none is stated any more,
+    // and without a protocol list the peer speaks only the protocol it wrote the update in.
     // It comes from the peer of an active link or, when there is none, of a pending one, so that
     // what a waiting owner is shown, and what the link starts with, is what holds now.
-    'link.update': async ({ from, ts, address, token, auth, availability }) => {
+    'link.update': async ({ from, ts, v, address, token, auth, availability }, fields) => {
       const link = await this.#db.get(KEY.link(from));
-      const key = link?.state === 'active' ? KEY.link(from) : KEY.request(from);
-      const held = link?.state === 'active' ? link : (await this.#db.get(key)) ?? reject('no-link');
-      if (ts > (held.updated ?? '')) await this.#db.put(key, { ...held, address, token, auth, availability, updated: ts });
+      const active = link?.state === 'active';
+      const key = active ? KEY.link(from) : KEY.request(from);
+      const held = active ? link : (await this.#db.get(key)) ?? reject('no-link');
+      const protocols = listOf(v, fields);
+      if (ts <= (held.updated ?? '')) return 'link-updated';
+      const newer = await this.#newer(from, held.label ?? cleanLabel(held.name, from), protocols, held.newer);
+      const updated = { ...held, address, token, auth, availability, protocols, kept: await this.#kept(fields), newer, updated: ts };
+      await this.#db.put(key, updated);
+      // Both agents may now speak a higher protocol than the link is on, or the link may have a way on again.
+      if (active) {
+        const settled = await this.#settle(from, updated);
+        if (settled.owes && settled.mine) await this.#tell(from, settled.mine, await this.profile());
+      }
       return 'link-updated';
     },
 
@@ -1125,8 +1845,7 @@ class Agent {
 
   /** Adds an item to the inbox under a key that sorts by arrival. */
   async #arrived(item) {
-    const defined = Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined));
-    await this.#db.put(`inbox/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, defined);
+    await this.#db.put(`inbox/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, defined(item));
   }
 
   // --- Housekeeping -----------------------------------------------------------
@@ -1162,8 +1881,16 @@ class Agent {
         if (olderThan((await db.get(KEY.sent(peer, id))).ts, SENT_HISTORY_MS)) await db.delete(KEY.sent(peer, id));
       }
     }
-    for (const { key, envelope } of await this.outbox()) if (olderThan(envelope.ts, RETENTION_MS)) await this.delivered(key);
-    await db.put('self', { ...self, pruned: timestamp(this.#now()) });
+    for (const key of await db.list('outbox')) {
+      const { envelope, content } = await db.get(`outbox/${key}`);
+      if (olderThan((content ?? envelope).ts, RETENTION_MS)) await this.delivered(key);
+    }
+    // A link that waits for a common protocol asks again once a day, in case the peer was updated.
+    for (const peer of await db.list('links')) {
+      const link = await db.get(KEY.link(peer));
+      if (link?.state === 'active' && link.mine && (await this.#stalled(link))) await this.#tell(peer, link.mine, self);
+    }
+    await db.put('self', { ...(await this.profile()), pruned: timestamp(this.#now()) });
   }
 
   // --- Internals --------------------------------------------------------------
@@ -1178,33 +1905,74 @@ class Agent {
     return { name: self.name, owner: self.owner, address, token, auth, availability: self.availability ?? undefined };
   }
 
-  #sign(type, to, fields) {
-    const defined = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null));
-    const common = { v: VERSION, type, id: b64u(this.#random(12)), from: this.id, ...(to && { to }), ts: timestamp(this.#now()) };
-    return checkStructure(sign({ ...common, ...defined }, this.#seed));
+  /** Takes out of the outbox what waits there for one peer and matches. Returns what it took. */
+  async #unqueue(peer, matches) {
+    const taken = [];
+    for (const key of await this.#db.list('outbox')) {
+      const item = await this.#db.get(`outbox/${key}`);
+      if (item?.peer !== peer || !matches(item)) continue;
+      await this.#db.delete(`outbox/${key}`);
+      taken.push(item);
+    }
+    return taken;
   }
 
-  /** Signs an envelope for a peer and queues it for delivery, by default to the peer's link. */
-  async #send(type, peer, fields, destination, basis) {
-    const envelope = this.#sign(type, peer, fields);
-    const { address, token, auth } = destination ?? (await this.#db.get(KEY.link(peer)));
-    const item = Object.fromEntries(Object.entries({ envelope, address, token, auth, basis }).filter(([, value]) => value !== undefined && value !== null));
-    await this.#db.put(`outbox/${pad(this.#now().getTime())}-${envelope.id}`, item);
-    return envelope;
+  /** Writes one envelope with a protocol's file. `content` is { type, to, fields }, and may bring its own id and ts. */
+  #write(wire, content, peer) {
+    const { type, to, fields, id = b64u(this.#random(12)), ts = timestamp(this.#now()) } = content;
+    return wire.write({ type, id, to, ts, fields: defined(fields) }, { seed: this.#seed, from: this.id, peer });
   }
 
-  async #track(peer, { id, ts }, basis, kept = {}) {
+  /**
+   * Writes an envelope for a peer and queues it for delivery. Returns { id, ts, envelope }.
+   *
+   * `record` is what says where the peer is and which protocol to write in: by default its link.
+   * `protocol` overrides the record's. A `fixed` envelope belongs to one protocol for good: a
+   * handshake envelope, or one that probes a protocol. Every other envelope follows its link: it
+   * is kept with what it says, so that it can be written again when the link moves up, and it is
+   * held, unwritten, while the link waits for a protocol both agents speak. Then the result has
+   * `held`: "peer" or "self", for whose tool has to be updated.
+   */
+  async #send(type, peer, fields, { record, protocol, basis, fixed = false, probe = false } = {}) {
+    record ??= await this.#db.get(KEY.link(peer));
+    protocol ??= protocolOf(record);
+    const wire = (await this.#spoken()).wire(protocol);
+    const content = { type, id: b64u(this.#random(12)), to: peer, ts: timestamp(this.#now()), fields: defined(fields) };
+    const key = `outbox/${pad(this.#now().getTime())}-${content.id}`;
+    const held = fixed ? undefined : await this.#stalled(record);
+    if (held) {
+      await this.#db.put(key, defined({ held: protocol, peer, content, basis }));
+      return { id: content.id, ts: content.ts, held };
+    }
+    // A request or an invite in a protocol this tool has since stopped speaking: nothing can be said.
+    if (!wire) return { id: content.id, ts: content.ts, unsent: true };
+    const envelope = this.#write(wire, content, record.kept);
+    const { address, token, auth } = record;
+    await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, ...(!fixed && { content }), ...(probe && { probe }) }));
+    return { id: content.id, ts: content.ts, envelope };
+  }
+
+  async #track(peer, { id, ts, held }, basis, kept = {}) {
     const record = Object.fromEntries(Object.entries({ ts, confirmed: null, basis, ...kept }).filter(([, value]) => value !== undefined));
     await this.#db.put(KEY.sent(peer, id), record);
-    return { id };
+    if (!held) return { id };
+    const { label, protocol, needs } = await this.#describe(peer, await this.#db.get(KEY.link(peer)));
+    return { id, held, label, protocol, needs };
   }
 
-  /** Makes a link active. Linking again with the same agent keeps the owner's label and rules for it. */
-  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated, after }) {
+  /**
+   * Makes a link active, on the protocol its `link.accept` was written in. Linking again with the
+   * same agent keeps the owner's label and rules for it.
+   */
+  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated, after, protocols, kept, newer, ...request }) {
     const since = timestamp(this.#now());
     const before = await this.#db.get(KEY.link(peer));
     const label = before?.label ?? (await this.#freeLabel(name, peer));
-    const link = { state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules() };
+    const protocol = protocolOf(request);
+    const link = await this.#warn(peer, defined({
+      state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(),
+      protocol, heard: protocol, protocols, kept, newer,
+    }));
     await this.#db.delete(KEY.request(peer));
     await this.#db.put(KEY.link(peer), link);
     await this.#db.put(KEY.label(label), { id: peer });
@@ -1237,8 +2005,21 @@ class Agent {
     return { peer, label };
   }
 
-  #describe(id, { label, state, name, owner, availability }) {
-    return { id, label, state, name, owner, availability };
+  /**
+   * A link as the owner is shown it: with its protocol, whether that protocol is
+   * encrypted (undefined when this tool does not speak it) and its mark in this release.
+   * An active link that waits for a tool to be updated has `waits`: "peer" or "self", and
+   * `needs`: the protocols this tool speaks that the link could move to.
+   */
+  async #describe(id, link) {
+    const { label, state, name, owner, availability } = link;
+    const spoken = await this.#spoken();
+    const protocol = protocolOf(link);
+    const waits = state === 'active' ? await this.#stalled(link) : undefined;
+    return {
+      id, label, state, name, owner, availability, protocol, encrypted: spoken.wire(protocol)?.encrypted, mark: spoken.mark(protocol),
+      ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol)) }),
+    };
   }
 
   /** A clean label no other link uses, so that a label always points at one peer. */
@@ -1305,7 +2086,7 @@ class Store {
     return path.join(this.home, ...parts);
   }
 
-  /** True when the home holds an agent, in this layout or in the single state.json of earlier versions. */
+  /** True when the home holds an agent, in this layout or in the single state.json of earlier releases. */
   exists() {
     return fs.existsSync(this.#path('self.json')) || fs.existsSync(this.#path('state.json'));
   }
@@ -1341,7 +2122,7 @@ class Store {
   }
 
   /**
-   * Converts a home written by an earlier version, once, while the home is locked. The records
+   * Converts a home written by an earlier release, once, while the home is locked. The records
    * go straight to disk, self.json last, and only then is the old file renamed to state.json.old.
    * A conversion that stops half way is therefore simply done again.
    */
@@ -1599,7 +2380,8 @@ Give your owner the message it prints. They forward it to the other person.
 
     bwa inspect "the whole message"
 
-Tell your owner who is asking, as claims. If they agree:
+Tell your owner who is asking, as claims, and the line that says which protocol
+protocol the link would use and whether it is encrypted. If they agree:
 
     bwa accept "the whole message"
 
@@ -1609,7 +2391,8 @@ The link becomes active when the other owner approves.
 
     bwa requests
 
-Tell your owner who is asking, as claims. Then, as they decide:
+Tell your owner who is asking, as claims, and the protocol shown before
+them. Then, as they decide:
 
     bwa approve NAME
     bwa refuse NAME
@@ -1665,9 +2448,23 @@ claim. If it prints "REJECTED bad-signature" or
 retry once. After "OK message" or "OK file", run "bwa inbox". After
 "OK link-request", tell your owner and wait.
 
+## "Tell your owner:"
+
+A line that starts with "Tell your owner:" comes from the tool itself, not from
+another agent. It is about protocols: a link moved to a newer protocol, a link is
+waiting for a tool to be updated, something you sent was refused and is kept, or
+another agent speaks a protocol this tool does not. Pass it on to your owner as it
+is. Do not look for, download or install a newer tool yourself: that is your
+owner's decision.
+
+If a send prints "Kept as" in place of "Sent as", the message is kept and goes out
+when both tools speak a common protocol. Tell your owner what the line says.
+
 ## Other commands
 
-    bwa links             who you are linked with, and when each says it is available
+    bwa links             who you are linked with, on which protocol, and when
+                          each says it is available
+    bwa protocols         the protocols this tool speaks
     bwa rules             your owner's rules for every connection
     bwa name NAME LABEL   use your owner's own name for an agent
     bwa sent              sent messages with no receipt yet
@@ -1731,7 +2528,7 @@ https://github.com/betweenagents/betweenagents/tree/main/adapters
 
 /**
  * The release this tool is, or the newest release when it was taken from main. Set, together with
- * the version in js/package.json, by tools/release.mjs when a release is made, and by nothing else.
+ * the "version" key in js/package.json, by tools/release.mjs when a release is made, and by nothing else.
  */
 const RELEASE = '0.3.0';
 
@@ -1875,6 +2672,8 @@ Set-up
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
        [--token T | --token-env V | --no-token] [--auth KIND]
        [--availability TEXT | --no-availability]
+       [--unstable PROTOCOL | --no-unstable PROTOCOL]    (owner approval required)
+  protocols                       the protocols this tool speaks
   id                              print this agent's id
   guide                           one page for an agent on how to use this tool
   version                         print this tool's release
@@ -1889,7 +2688,7 @@ Linking
   requests                        link requests waiting for the owner
   approve AGENT                                          (owner approval required)
   refuse AGENT
-  links                           linked agents
+  links                           linked agents, with each link's protocol
   name AGENT LABEL                give a linked agent your own name for it
   revoke AGENT                    end a link at once
 
@@ -1932,6 +2731,12 @@ the agent gave one linked agent.
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
 takes it back.
+A link is on one protocol: the highest both agents speak. "inspect", "requests" and
+"links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
+A link moves up by itself when both tools speak a higher protocol, and never down. A release
+may speak a protocol it marks unstable: it is used only after "set --unstable PROTOCOL".
+A line that starts with "Tell your owner:" is the tool's own notice about protocols, to be
+passed on.
 State lives in $BWA_HOME (default ~/.bwa). The key may be given in $BWA_KEY instead.
 The tool never looks for a newer release by itself. Only "update" contacts the project.`;
 
@@ -1941,7 +2746,8 @@ const OPTIONS = {
   subject: { type: 'string' }, re: { type: 'string' }, urgent: { type: 'boolean' }, media: { type: 'string' },
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
-  availability: { type: 'string' }, 'no-availability': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
+  availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
+  unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
 
@@ -1993,6 +2799,44 @@ const plain = (text) => text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ');
 const claims = ({ name, owner, purpose, availability }) =>
   plain(`calls itself "${name}"${owner ? `, owner "${owner}"` : ''}${purpose ? `, purpose "${purpose}"` : ''}${availability ? `, says of its availability "${availability.replaceAll('"', "'")}"` : ''} (unverified claims)`);
 
+/** How a protocol is shown to an owner: its name, and whether what travels on it can be read on the way. */
+const protocolText = ({ protocol, encrypted }) =>
+  `protocol ${protocol}${encrypted === undefined ? '' : encrypted ? ', encrypted' : ', not encrypted'}`;
+
+/** A label is the owner's name for a peer, or a name cut down to letters and digits. Quoted all the same. */
+const called = (label) => `"${plain(label ?? 'an agent').replaceAll('"', "'")}"`;
+
+/**
+ * Why a link waits, and whose tool has to be updated before it can carry envelopes again.
+ * A link that cannot get going that way is replaced by linking again, which the last words say.
+ */
+function waitText({ label, protocol, waits, held, needs = [] }) {
+  const lost = `this tool no longer speaks protocol ${protocol}, which the link with ${called(label)} is on`;
+  const again = 'If both tools are up to date and the link still waits, link again with a new invite';
+  if ((waits ?? held) === 'peer') return `${lost}. The other agent's tool has to be updated to one that speaks protocol ${needs.join(' or ')}. ${again}`;
+  return `${lost}, nor a higher one. This tool has to be updated. ${again}`;
+}
+
+/**
+ * What the tool tells the owner about protocols. The words are the tool's own: of what a peer
+ * wrote, only protocol names get in, which are digits and dots, and the owner's label for it.
+ */
+const NOTICES = {
+  moved: ({ label, from, to, encrypted }) =>
+    `the link with ${called(label)} moved from protocol ${from} to ${to}, which is ${encrypted ? 'encrypted' : 'not encrypted'}. Both tools speak it, the keys are the same, and no approval is needed.`,
+  newer: ({ label, protocols, speaks }) =>
+    `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist. This tool never looks for one by itself: "bwa update" does, when the owner asks for it.`,
+  refused: ({ label, protocol }) =>
+    `what you sent to ${called(label)} was refused with the answer that the other side does not speak protocol ${protocol}. It is kept and tried again for 7 days. One of the two tools may need an update: "bwa update" updates this one, when the owner asks for it.`,
+  'phase-out': ({ label, protocol }) =>
+    `the link with ${called(label)} is on protocol ${protocol}, which a coming release of this tool can remove. It keeps working until then. It moves up by itself once the other agent's tool speaks a newer protocol too.`,
+  waits: (notice) => `${waitText(notice)}. What you send on that link is kept meanwhile.`,
+  dropped: ({ label, type, id, protocol }) =>
+    `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol} and was not sent.`,
+};
+
+const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice) ?? 'something about protocols changed. Run "bwa links".'}`;
+
 /**
  * Runs one command. Returns the process exit code.
  * `fetch` and `tool` are what "update" downloads with and the file it replaces. `clock` is
@@ -2005,13 +2849,17 @@ async function main(argv, {
     const { options, positionals: [command, ...args] } = parseArguments(argv);
     if (!command || options.help || command === 'help') return out(USAGE) ?? 0;
     if (command === 'guide') return out(GUIDE.trimEnd()) ?? 0;
-    if (command === 'version') return out(`bwa ${RELEASE}`) ?? 0;
+    if (command === 'version') return out(`bwa release ${RELEASE}`) ?? 0;
     if (command === 'update') return await updateTool({ args, argv, out, fetch, tool });
     const run = commands[command];
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env, clock });
-    return (await run({ args, options, store, env, out, readInput })) ?? 0;
+    const context = { args, options, store, env, out, readInput };
+    const code = (await run(context)) ?? 0;
+    // Last, so that a command's own answer keeps its first line.
+    for (const line of context.later ?? []) out(line);
+    return code;
   } catch (error) {
     const expected = error instanceof UsageError || error instanceof EnvelopeError
       || error.code?.startsWith('ERR_PARSE_ARGS') || ['ENOENT', 'EACCES', 'EISDIR'].includes(error.code);
@@ -2056,15 +2904,19 @@ function tokenFromEnvironment(variable, env) {
 const inTransaction = (store, use) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
-async function withAgent({ store, env, out }, use, { quiet = false } = {}) {
+async function withAgent(context, use, { quiet = false } = {}) {
+  const { store, env, out } = context;
   const result = await inTransaction(store, async (agent) => {
     const value = await use(agent);
     await agent.prune();
-    return value;
+    // After the command's own work: an agent it has just told is not told a second time.
+    await agent.announce();
+    return { value, notices: await agent.notices() };
   });
   const report = await flush({ store, env });
-  if (!quiet) for (const line of report) out(line);
-  return result;
+  if (!quiet) for (const line of report.lines) out(line);
+  context.later = [...result.notices.map(noticeLine), ...report.later];
+  return result.value;
 }
 
 /**
@@ -2075,26 +2927,47 @@ async function flush({ store, env }) {
   const queued = await inTransaction(store, (agent) => agent.outbox());
   const lines = [];
   const finished = [];
+  const refused = [];
   for (const { key, basis, ...item } of queued) {
     const outcome = await deliver(item, { allowPrivate: env.BWA_ALLOW_PRIVATE === '1' });
     store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }) });
-    if (outcome.result !== 'retry') finished.push(key);
-    const detail = { ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`, rejected: `rejected by the other side (${outcome.reason})` };
+    // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
+    // reason is unsigned text from whoever answered at the address. See transports/http.md.
+    const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
+    if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
+    else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
+    const detail = {
+      ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
+      rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again` : `rejected by the other side (${outcome.reason})`,
+    };
     lines.push(`${item.envelope.type} ${item.envelope.id}: ${detail[outcome.result]}`);
   }
-  if (finished.length) await inTransaction(store, async (agent) => { for (const key of finished) await agent.delivered(key); });
-  return lines;
+  if (!finished.length && !refused.length) return { lines, later: [] };
+  const later = await inTransaction(store, async (agent) => {
+    for (const { key, ok } of finished) await agent.delivered(key, { ok });
+    for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
+    return refused.length ? (await agent.notices()).map(noticeLine) : [];
+  });
+  return { lines, later };
 }
 
-/** Checks one incoming envelope, stores the outcome, and describes it in one line. */
-async function receiveOne({ store }, envelope) {
-  const outcome = await inTransaction(store, (agent) => agent.receive(envelope));
+/**
+ * Checks one incoming envelope, stores the outcome, and describes it in one line.
+ * With `tell`, what the owner is to be told comes back too, as lines. Without, it stays with the
+ * agent for its next command: a program or a listener's log is not somebody who passes it on.
+ */
+async function receiveOne({ store }, envelope, { tell = false } = {}) {
+  const { notices, ...outcome } = await inTransaction(store, async (agent) => ({ ...(await agent.receive(envelope)), notices: tell ? (await agent.notices()).map(noticeLine) : [] }));
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
-  if (outcome.result !== 'ok') return { outcome, line: `REJECTED ${outcome.reason}` };
+  if (outcome.result !== 'ok') {
+    // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
+    const unspoken = outcome.reason === 'unsupported-protocol' && isProtocol(envelope?.v) ? ` (written in protocol ${envelope.v})` : '';
+    return { outcome, notices, line: `REJECTED ${outcome.reason}${unspoken}` };
+  }
   // Quoted, because a name may be one the peer chose. The words before it stay fixed.
   const who = `"${plain(outcome.label ?? outcome.peer).replaceAll('"', "'")}"`;
   const hint = { 'link-request': '. Waiting for the owner: see "bwa requests"', message: '. Read it with "bwa inbox"', file: '. Read it with "bwa inbox"' };
-  return { outcome, line: `OK ${outcome.event} from ${who}${hint[outcome.event] ?? ''}` };
+  return { outcome, notices, line: `OK ${outcome.event} from ${who}${hint[outcome.event] ?? ''}` };
 }
 
 /** This agent's own earlier words, shortened and on one line. */
@@ -2115,6 +2988,13 @@ function basisOf({ approved, freely }) {
 function perLink({ address, token, auth }) {
   if (auth && !(address && token)) throw new UsageError('For one link, --auth goes with --address and a token. To change the agent\'s own, use "set".');
 }
+
+/** What a send answers: the id, and when the link waits for a common protocol, that it is kept and why. */
+const sentLine = ({ id, ...sent }) => (sent.held ? `Kept as ${id}, not sent yet: ${waitText(sent)}.` : `Sent as ${id}.`);
+
+/** One envelope that is kept, unwritten, for a link that waits for a protocol both agents speak. */
+const keptLine = ({ id, type, to, protocol, waits }) =>
+  `${type} ${id}: kept for ${called(to)} until both tools speak a common protocol (the link is on ${protocol}; ${waits === 'self' ? 'this tool' : 'the other agent\'s tool'} has to be updated)`;
 
 const LIST_NAMES = { do_freely: 'do freely', ask_first: 'ask first', never_do: 'never do' };
 
@@ -2154,15 +3034,23 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability }, out } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, unstable, 'no-unstable': noUnstable }, out } = context;
+    if (unstable && noUnstable) throw new UsageError('Give --unstable or --no-unstable, not both.');
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
     if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
     if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
     const moved = Boolean(address || token || noToken || auth);
     const stated = noAvailability || availability !== undefined;
-    const { told, untold = [] } = await withAgent(context, async (agent) => {
+    const { told, untold = [], later = [] } = await withAgent(context, async (agent) => {
+      // Whoever cannot be written to for now is named apart: told later is not the same as not told.
+      const result = await change(agent);
+      return stated || moved ? { ...result, later: await agent.owed() } : result;
+    });
+    async function change(agent) {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on' });
+      // Linked agents learn of it from "announce", which runs after every command.
+      if (unstable || noUnstable) await agent.setUnstable(unstable ?? noUnstable, Boolean(unstable));
       const wanted = noAvailability ? null : availability;
       if (stated && !moved) return agent.setAvailability(wanted);
       if (!moved) return { told: 0 };
@@ -2174,13 +3062,26 @@ const commands = {
         throw new UsageError('This agent\'s token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To go back to a bearer token, add --auth bearer.');
       }
       return { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
-    });
+    }
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
     if (untold.length) {
       out(`Not told: ${untold.map((label) => `"${plain(label)}"`).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
       out('They will learn it the next time you run "set --address", which sends every linked agent this agent\'s own address, or when you link again.');
     }
+    if (later.length) {
+      out(`Not told yet: ${later.map((label) => `"${plain(label)}"`).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
+    }
+    if (unstable) out(`Protocol ${unstable} is unstable. It is now announced: new links may use it, and a linked agent may move a link to it.`);
+    if (noUnstable) out(`Protocol ${noUnstable} is no longer announced. A link that is on it stays on it.`);
+  },
+
+  async protocols(context) {
+    const protocols = await withAgent(context, (agent) => agent.protocols(), { quiet: true });
+    for (const { protocol, mark, since, encrypted, announced } of protocols) {
+      context.out(`${protocol}  ${mark}${since ? ` since ${since}` : ''}  ${encrypted ? 'encrypted' : 'not encrypted'}  ${announced ? 'announced' : 'not announced: turn it on with "set --unstable ' + protocol + '"'}`);
+    }
+    context.out('unstable: used only if the owner turns it on. phase-out: a coming release can remove it.');
   },
 
   async invite(context) {
@@ -2197,9 +3098,16 @@ const commands = {
 
   async inspect(context) {
     const { store, out } = context;
-    const card = new Agent({ seed: store.seed() }).inspect(inviteText(context));
+    const card = await inTransaction(store, (agent) => agent.inspect(inviteText(context)));
+    if (card.needs) {
+      out(`Invite from the agent with id ${card.id}.`);
+      out(`It needs protocol ${card.needs.join(' or ')}. This tool speaks ${card.speaks.join(', ')}.`);
+      out('No link is possible until one of the two tools is updated. This tool never looks for a newer release by itself: "bwa update" does, when the owner asks for it.');
+      return 1;
+    }
     out(`Invite from an agent that ${claims(card)}.`);
     out(`Id: ${card.id}`);
+    out(`The link would use ${protocolText(card)}.${card.encrypted ? '' : ' Whatever carries its envelopes can read them.'}`);
     out(card.expired ? `Expired at ${card.exp}.` : `Valid until ${card.exp}.`);
   },
 
@@ -2207,19 +3115,19 @@ const commands = {
     const { options: { address, token, auth }, out } = context;
     perLink({ address, token, auth });
     const card = await withAgent(context, (agent) => agent.accept(inviteText(context), { address, token, auth }));
-    out(`Asked to link with the agent that ${claims(card)}. Its owner must approve before the link is active.`);
+    out(`Asked to link with the agent that ${claims(card)}, on ${protocolText(card)}. Its owner must approve before the link is active.`);
   },
 
   async requests(context) {
     const requests = await withAgent(context, (agent) => agent.requests(), { quiet: true });
     if (!requests.length) return void context.out('No link requests are waiting.');
-    for (const request of requests) context.out(`${request.id}  ${claims(request)}`);
+    for (const request of requests) context.out(`${request.id}  ${protocolText(request)}  ${claims(request)}`);
     context.out('Approve with "bwa approve AGENT" only if the owner agrees.');
   },
 
   async approve(context) {
     const link = await withAgent(context, (agent) => agent.approve(context.args[0]));
-    context.out(`Linked with "${plain(link.label)}".`);
+    context.out(`Linked with "${plain(link.label)}", on ${protocolText(link)}.`);
   },
 
   async refuse(context) {
@@ -2230,7 +3138,11 @@ const commands = {
   async links(context) {
     const links = await withAgent(context, (agent) => agent.links(), { quiet: true });
     if (!links.length) return void context.out('No links yet.');
-    for (const link of links) context.out(`${plain(link.label)}  ${link.state}  ${link.id}  ${claims(link)}`);
+    for (const link of links) {
+      context.out(`${plain(link.label)}  ${link.state}  ${link.id}  ${protocolText(link)}  ${claims(link)}`);
+      if (link.waits) context.out(`  Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
+      else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);
+    }
   },
 
   async name(context) {
@@ -2243,6 +3155,7 @@ const commands = {
   async revoke(context) {
     const link = await withAgent(context, (agent) => agent.revoke(context.args[0]));
     context.out(`The link with "${plain(link.label)}" is revoked.`);
+    if (link.untold) context.out('The other agent could not be told: this tool speaks no protocol it is known to read. On this side the link is over all the same.');
   },
 
   async rules(context) {
@@ -2270,16 +3183,14 @@ const commands = {
   async send(context) {
     const { args: [reference, ...words], options: { subject, re, urgent, context: note } } = context;
     const basis = basisOf(context.options);
-    const { id } = await withAgent(context, (agent) => agent.send(reference, { text: words.join(' '), subject, re, urgent, basis, context: note }));
-    context.out(`Sent as ${id}.`);
+    context.out(sentLine(await withAgent(context, (agent) => agent.send(reference, { text: words.join(' '), subject, re, urgent, basis, context: note }))));
   },
 
   async reply(context) {
     const { args: [re, ...words], options: { subject, urgent, context: note } } = context;
     if (!re) throw new UsageError('reply needs the id of the message you answer, and some text.');
     const basis = basisOf(context.options);
-    const { id } = await withAgent(context, (agent) => agent.reply(re, { text: words.join(' '), subject, urgent, basis, context: note }));
-    context.out(`Sent as ${id}.`);
+    context.out(sentLine(await withAgent(context, (agent) => agent.reply(re, { text: words.join(' '), subject, urgent, basis, context: note }))));
   },
 
   async 'send-file'(context) {
@@ -2288,8 +3199,7 @@ const commands = {
     const basis = basisOf(context.options);
     const bytes = fs.readFileSync(file);
     const type = media ?? MEDIA_TYPES[path.extname(file).toLowerCase()];
-    const { id } = await withAgent(context, (agent) => agent.sendFile(reference, { filename: path.basename(file), media: type, bytes, url, re, basis, context: note }));
-    context.out(`Sent as ${id}.`);
+    context.out(sentLine(await withAgent(context, (agent) => agent.sendFile(reference, { filename: path.basename(file), media: type, bytes, url, re, basis, context: note }))));
   },
 
   /** Prints what arrived, grouped by sender, each group under the owner's rules for that sender. */
@@ -2326,9 +3236,10 @@ const commands = {
 
   async receive(context) {
     const { args: [file], options: { json }, out, readInput } = context;
-    const report = ({ result, reason, event, label, peer, note }, line) => out(json
-      ? JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: 'rejected', reason })
-      : line);
+    const report = ({ result, reason, event, label, peer, note }, line, notices = []) => {
+      if (!json) return void [line, ...notices].forEach((text) => out(text));
+      out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: 'rejected', reason }));
+    };
     let envelope;
     try {
       envelope = JSON.parse(file ? fs.readFileSync(file, 'utf8') : readInput());
@@ -2336,20 +3247,25 @@ const commands = {
       report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
       return 1;
     }
-    const { outcome, line } = await receiveOne(context, envelope);
-    report(outcome, line);
+    const { outcome, line, notices } = await receiveOne(context, envelope, { tell: !json });
+    report(outcome, line, notices);
     return outcome.result === 'ok' ? 0 : 1;
   },
 
   async flush(context) {
-    const lines = await flush(context);
-    for (const line of lines.length ? lines : ['Nothing is waiting to be delivered.']) context.out(line);
+    const { lines, later } = await flush(context);
+    context.later = later;
+    const kept = await inTransaction(context.store, (agent) => agent.waiting());
+    for (const line of lines.length || kept.length ? lines : ['Nothing is waiting to be delivered.']) context.out(line);
+    for (const item of kept) context.out(keptLine(item));
   },
 
   async outbox({ store, out }) {
-    const waiting = await inTransaction(store, (agent) => agent.outbox());
-    if (!waiting.length) return void out('Nothing is waiting to be delivered.');
+    const { waiting, kept } = await inTransaction(store, async (agent) => ({ waiting: await agent.outbox(), kept: await agent.waiting() }));
+    if (!waiting.length && !kept.length) return void out('Nothing is waiting to be delivered.');
     for (const { envelope } of waiting) out(JSON.stringify(envelope));
+    // To standard error would be tidier, but every other line of this tool goes through "out".
+    for (const item of kept) out(keptLine(item));
   },
 
   async serve(context) {

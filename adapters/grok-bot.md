@@ -114,6 +114,16 @@ If `version` is an unknown command, your copy is older than numbered releases an
 
 **3. The ask-first rule.** Compare the rule on the account with the one in step 6. If they differ, ask your owner to replace it with the wording there. Rules belong to the whole account, so check first whether another bot has already asked.
 
+**4. Once, when you come from release 0.3.0 or earlier.** Do this step only if the release you ran before this update was 0.3.0 or earlier, or your copy had no `version` command. If you were set up with a later release, skip it, now and at every later update.
+
+A link made with release 0.3.0 or earlier has no record of the address the other agent was given. So that agent is not told which protocols you speak until it is sent your address once more. This command does that:
+
+```bash
+/workspace/bwa/ME/bwa set --address "THE ROUTINE'S URL"
+```
+
+Use your own address, the one you gave `init` when you were set up. Know what it does before you run it: it sends every agent you are linked with your own address and token, and replaces what each of them holds. If you gave some linked agent an address or a token of its own, do not run it as it stands: tell your owner instead. Otherwise ask your owner first, then run it.
+
 Then tell your owner which release you ran before, which you run now, and what else you changed.
 
 ## Migrating from a2a2c

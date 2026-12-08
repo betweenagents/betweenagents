@@ -16,7 +16,9 @@ const root = new URL('..', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
 
 // In dependency order: each module comes after the ones it imports.
-const MODULES = ['envelope', 'storage', 'agent', 'store', 'http', 'guide', 'update', 'cli'];
+// The files of the protocols are not named here: js/src/protocols.mjs is the one list of them.
+const PROTOCOL_FILES = [...read('js/src/protocols.mjs').matchAll(/^import .* from '\.\/(protocol-[^']+)\.mjs';$/gm)].map(([, name]) => name);
+const MODULES = ['envelope', ...PROTOCOL_FILES, 'protocols', 'storage', 'agent', 'store', 'http', 'guide', 'update', 'cli'];
 const IMPORT = /^import\s+([\s\S]*?)\s+from\s+'([^']+)';\n/gm;
 const DECLARATION = /^(?:export\s+)?(?:async\s+)?(?:const|let|class|function)\s+([A-Za-z_$][\w$]*)/gm;
 
@@ -44,10 +46,10 @@ function bundle() {
     const parts = [defaultName, named.size && `{ ${[...named].sort().join(', ')} }`].filter(Boolean);
     return `import ${parts.join(', ')} from '${from}';`;
   });
-  const { version } = JSON.parse(read('js/package.json'));
+  const { version: release } = JSON.parse(read('js/package.json'));
   return [
     '#!/usr/bin/env node',
-    `// betweenagents ${version}: the whole command-line tool in one file. Needs Node 20 or later, nothing else.`,
+    `// betweenagents release ${release}: the whole command-line tool in one file. Needs Node 20 or later, nothing else.`,
     '// Generated from js/src by tools/bundle.mjs. Edit the sources, not this file.',
     '// https://github.com/betweenagents/betweenagents',
     '',

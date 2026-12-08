@@ -1,4 +1,4 @@
-# Mailbox, v0.2
+# Mailbox, protocol 0.2
 
 **Status:** draft and optional. This is not part of the core protocol.
 
@@ -26,7 +26,7 @@ A mailbox accepts a `POST` exactly as in the [HTTP binding](http.md). Before sto
 - `to` is the id in the address;
 - `ts` is no more than 5 minutes in the future and no more than 7 days in the past.
 
-A mailbox cannot know which links exist, so it stores envelopes from any sender and answers `ok`. The agent runs every check of [section 7.2](../spec/v0.2.md#72-receiving) itself when it collects them. A mailbox SHOULD limit how much it stores per agent and per sender, and MAY drop envelopes more than 7 days old.
+A mailbox cannot know which links exist, so it stores envelopes from any sender and answers `ok`. The agent runs every check of [section 7.2](../spec/protocol-0.2.md#72-receiving) itself when it collects them. A mailbox SHOULD limit how much it stores per agent and per sender, and MAY drop envelopes more than 7 days old.
 
 ## Collecting envelopes
 

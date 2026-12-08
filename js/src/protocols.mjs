@@ -1,0 +1,106 @@
+// The protocols this release of the tool speaks, and how it treats each one.
+// This is the one list: removing a protocol is deleting its entry here and its file.
+// See spec/protocols.md for what agents tell each other about protocols. The marks are this
+// release's own knowledge and are never sent to anyone.
+
+import { EnvelopeError, MAX_PROTOCOLS, compareProtocols, isProtocol } from './envelope.mjs';
+import { PROTOCOL_0_2 } from './protocol-0.2.mjs';
+
+/**
+ * What a release says of a protocol it speaks:
+ *
+ *   unstable    spoken, but announced only if the owner turned it on. This tool never moves a
+ *               link to it by itself.
+ *   stable      announced and used.
+ *   phase-out   still announced and used. The owner is warned about each link on it, because
+ *               any coming release can remove it. Its entry carries `since`, the date it got
+ *               the mark. This project removes a protocol only after it has been in phase-out
+ *               for at least one release and at least 30 days: see CONTRIBUTING.md.
+ *
+ * A protocol with long-term support is one the documents promise to keep "stable" for a stated
+ * time. The tool treats it as "stable".
+ */
+export const MARKS = ['unstable', 'stable', 'phase-out'];
+
+/** Each entry is { wire, mark }: a protocol's file, and this release's mark for it. A phase-out entry also has `since`: "2027-01-31". */
+export const PROTOCOLS = [
+  { wire: PROTOCOL_0_2, mark: 'stable' },
+];
+
+/**
+ * A reason for a refusal in the spelling used now. The older spellings come from the protocols
+ * this release speaks: each brings those of the releases that spoke only it.
+ */
+export function reasonNow(reason, list = PROTOCOLS) {
+  for (const { wire } of list) if (Object.hasOwn(wire.reasons ?? {}, reason)) return wire.reasons[reason];
+  return reason;
+}
+
+/**
+ * The protocols an agent speaks, as the rest of the tool uses them. `list` is PROTOCOLS, or a
+ * list of the same shape that a test supplies. `enabled` names the unstable protocols the owner
+ * turned on.
+ */
+export class Spoken {
+  #byName = new Map();
+  #enabled;
+
+  constructor(list = PROTOCOLS, enabled = []) {
+    for (const { wire, mark, since } of list) {
+      if (!isProtocol(wire.protocol) || this.#byName.has(wire.protocol)) throw new Error(`Bad or repeated protocol "${wire.protocol}".`);
+      if (!MARKS.includes(mark)) throw new Error(`Protocol ${wire.protocol} needs a mark: ${MARKS.join(', ')}.`);
+      if (mark === 'phase-out' && !/^\d{4}-\d{2}-\d{2}$/.test(since ?? '')) throw new Error(`Protocol ${wire.protocol} is in phase-out and needs "since", the date it got the mark.`);
+      this.#byName.set(wire.protocol, { wire, mark, since });
+    }
+    this.#enabled = enabled.filter((protocol) => this.mark(protocol) === 'unstable');
+    if (this.announced().length > MAX_PROTOCOLS) throw new Error(`A release announces at most ${MAX_PROTOCOLS} protocols.`);
+  }
+
+  /** Every protocol this release speaks, lowest first. */
+  all() {
+    return [...this.#byName.keys()].sort(compareProtocols);
+  }
+
+  /** The file of one protocol, or undefined when this release does not speak it. */
+  wire(protocol) {
+    return this.#byName.get(protocol)?.wire;
+  }
+
+  /** This release's mark for a protocol, or undefined when it does not speak it. */
+  mark(protocol) {
+    return this.#byName.get(protocol)?.mark;
+  }
+
+  /** The date a protocol in phase-out got that mark, or undefined. */
+  since(protocol) {
+    return this.#byName.get(protocol)?.since;
+  }
+
+  /** The protocols this agent tells others it speaks: all but the unstable ones its owner left off. */
+  announced() {
+    return this.all().filter((protocol) => this.mark(protocol) !== 'unstable' || this.#enabled.includes(protocol));
+  }
+
+  /** The announced protocols this tool takes into use by itself: all of those but the unstable ones. */
+  settled() {
+    return this.announced().filter((protocol) => this.mark(protocol) !== 'unstable');
+  }
+
+  /**
+   * The file for an incoming envelope, by its `v` alone. Throws `bad-envelope` when there is no
+   * readable `v`, and `unsupported-protocol` when it names a protocol this release does not speak.
+   */
+  wireFor(envelope) {
+    if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope) || typeof envelope.v !== 'string') {
+      throw new EnvelopeError('bad-envelope', 'field "v"');
+    }
+    const wire = this.wire(envelope.v);
+    if (!wire) throw new EnvelopeError('unsupported-protocol', isProtocol(envelope.v) ? envelope.v : undefined);
+    return wire;
+  }
+
+  /** One short text that changes whenever the protocols, their marks or the owner's choices do. */
+  signature() {
+    return this.all().map((protocol) => `${protocol}:${this.mark(protocol)}${this.#enabled.includes(protocol) ? '+' : ''}`).join(',');
+  }
+}

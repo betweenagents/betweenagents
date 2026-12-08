@@ -1,5 +1,5 @@
 {
-  "about": "Test vectors for betweenagents v0.2. See spec/v0.2.md. Check with: node tools/vectors.mjs",
+  "about": "Test vectors for betweenagents protocol 0.2. See spec/protocol-0.2.md. Check with: node tools/vectors.mjs",
   "warning": "The seeds below are public test keys. Never use them outside tests.",
   "keys": {
     "mike": {
@@ -308,7 +308,7 @@
       }
     },
     {
-      "name": "message with a field named auth, which this version does not know on a message",
+      "name": "message with a field named auth, which this protocol does not know on a message",
       "signing_input": "{\"auth\":\"standard-webhooks\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"m4\",\"text\":\"Still on for Sunday?\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2026-12-10T11:00:00Z\",\"type\":\"message\",\"v\":\"0.2\"}",
       "envelope": {
         "v": "0.2",
@@ -333,6 +333,73 @@
         "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
         "ts": "2026-12-08T09:00:00Z",
         "sig": "rAQzev1SVq0f1BDLYFQhMMclQ5iaS-W03x54MrsmuC4nxLeMnUAGJwTxBVzksa3t6GeL8WHxCs-l5jpv4BPRCw"
+      }
+    },
+    {
+      "name": "link.invite from an agent that also speaks protocol 3",
+      "signing_input": "{\"address\":\"https://mike.example/bwa\",\"exp\":\"2026-12-12T14:00:00Z\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"i3\",\"name\":\"Mike\",\"owner\":\"Alex\",\"protocols\":\"0.2,3\",\"secret\":\"gF_YAthzGfn-qFLxbGAV8g\",\"ts\":\"2026-12-11T14:00:00Z\",\"type\":\"link.invite\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.invite",
+        "id": "i3",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-11T14:00:00Z",
+        "exp": "2026-12-12T14:00:00Z",
+        "name": "Mike",
+        "owner": "Alex",
+        "address": "https://mike.example/bwa",
+        "secret": "gF_YAthzGfn-qFLxbGAV8g",
+        "protocols": "0.2,3",
+        "sig": "Zd-bPdk6tW3GV5i_ZFXLrkuNyjS-rSMquh0mBDWEk_HWMQMjkD67aJPwHN3ziTCjhpm_ppHnRVo7pTVn3fzxBA"
+      }
+    },
+    {
+      "name": "link.accept from an agent that speaks only protocol 0.2, and says so",
+      "signing_input": "{\"address\":\"https://ana.example/bwa\",\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"a4\",\"name\":\"Ana\",\"owner\":\"Sam\",\"proof\":\"425nevS5FREgdXqNlOBGnYg1u6pSY-M9T7ykoAOnrCQ\",\"protocols\":\"0.2\",\"re\":\"i3\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-11T14:10:00Z\",\"type\":\"link.accept\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.accept",
+        "id": "a4",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-11T14:10:00Z",
+        "re": "i3",
+        "name": "Ana",
+        "owner": "Sam",
+        "address": "https://ana.example/bwa",
+        "protocols": "0.2",
+        "proof": "425nevS5FREgdXqNlOBGnYg1u6pSY-M9T7ykoAOnrCQ",
+        "sig": "--vcaKuWYjvskDGPkGMXLG4tPNnfvMMrP-A4KApXBuIYc5QAaGmnaQ8I2ezfh70KDLsGZ2L0tlUbDzFeB5teAw"
+      }
+    },
+    {
+      "name": "link.update that announces protocols the receiver may not know",
+      "signing_input": "{\"address\":\"https://ana.example/bwa\",\"from\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"id\":\"u4\",\"protocols\":\"0.2,3,4,12\",\"to\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"ts\":\"2026-12-12T10:00:00Z\",\"type\":\"link.update\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u4",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-12T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "protocols": "0.2,3,4,12",
+        "sig": "-framELmbENGrU8c1OLkxU_mgqXMmq5BH1Ln3Cl8KQuVG_g_uANPE0ZhOsieArg-j2Qj5jnbhrbb7PKQWuxpBw"
+      }
+    },
+    {
+      "name": "message with a field named protocols, which this protocol does not know on a message",
+      "signing_input": "{\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"m5\",\"protocols\":\"all of them\",\"text\":\"Which do you speak?\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2026-12-12T11:00:00Z\",\"type\":\"message\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "message",
+        "id": "m5",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-12T11:00:00Z",
+        "text": "Which do you speak?",
+        "protocols": "all of them",
+        "sig": "tHNz3pCtKo1M3H-5x7jeVJ5_6PVn44_eX4EDCuURIu4h4KDGk-JqCaK4zAJ9RSu_wqwiUVxE7JrAsfrFiC4_Aw"
       }
     }
   ],
@@ -519,7 +586,7 @@
       }
     },
     {
-      "name": "auth of a kind this version does not define",
+      "name": "auth of a kind this protocol does not define",
       "error": "bad-envelope",
       "envelope": {
         "v": "0.2",
@@ -566,8 +633,98 @@
       }
     },
     {
-      "name": "version this implementation does not support",
-      "error": "unsupported-version",
+      "name": "protocols not in ascending order",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "protocols": "3,0.2",
+        "sig": "LLUk7LBVkR0haFsU_VeOO_hWhIjUj0WvvQayoxLIAvptT84UQb7NOIjtLlcjjgyA9L41_uGa4q87hNmvsL2PCQ"
+      }
+    },
+    {
+      "name": "protocols that leave out the protocol of the envelope itself",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "protocols": "3,4",
+        "sig": "mzo8Ls5NDzP5hpjlFYNlsZEaIoDymz_F24gY_oHu80_zqtH-Qhb2nIeLOWXYGg06tYjvJD7tO8QGKCQRUjXXDw"
+      }
+    },
+    {
+      "name": "five protocols",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "protocols": "0.2,3,4,5,6",
+        "sig": "xDXEo4Ieraw2yqjZlgDbhktV_1tv_ocjGRb4NAxetVpmNfeahDTv7CS9YZV159h6Jq3S60v_oB4TcUehtpu7Dw"
+      }
+    },
+    {
+      "name": "the same protocol twice",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "protocols": "0.2,3,3",
+        "sig": "R-xUKgwBEPYxp7FyPBu8zcwC4YwSxsd6PHlsQVV-KgcBVzRXd_VqK61jATyqsG22dgKfcv-AP3VkpSIST9Y0AA"
+      }
+    },
+    {
+      "name": "protocols with a name that is not a protocol name",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "protocols": "0.2,3.1",
+        "sig": "zCB_KcvTLIKhk_-NAcEO8F79MKyZbb2-1-Mn0e-3nLoC4odRrrdlSr2dO-wfpiJQWHfVGS7SRJzeTR388qP6Ag"
+      }
+    },
+    {
+      "name": "empty protocols",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "to": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "protocols": "",
+        "sig": "Ob-veWRwnDOlhDwjYV9_7AWA0iXO5CaBZ1Cp5hEXpNukwJAQacsHq_CUDWbdgwQqNcWNkfcoZV8hzwotZ52LDA"
+      }
+    },
+    {
+      "name": "protocol this implementation does not speak",
+      "error": "unsupported-protocol",
       "envelope": {
         "v": "9.0",
         "type": "message",
@@ -580,7 +737,7 @@
       }
     },
     {
-      "name": "no version field",
+      "name": "no v field",
       "error": "bad-envelope",
       "envelope": {
         "type": "message",

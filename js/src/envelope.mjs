@@ -1,9 +1,11 @@
-// Envelopes: the one thing agents send each other. See spec/v0.2.md, sections 2 to 5.
+// What every protocol shares: encodings, identity, the flat signed object that an invite
+// is in every protocol, protocol names and lists, and the invite string. See spec/protocols.md.
+// The rules of one protocol (its types, its fields, its envelope shape) live in that protocol's
+// own file, such as protocol-0.2.mjs, and protocols.mjs lists the protocols this release speaks.
 // Everything here is a pure function. Nothing reads a file, a clock or the network.
 
 import crypto from 'node:crypto';
 
-export const VERSION = '0.2';
 export const MAX_SIGNING_BYTES = 65536;
 
 /** A problem with an envelope. `reason` is one of the short codes a binding may report. */
@@ -27,7 +29,7 @@ export const unb64u = (text) => Buffer.from(text, 'base64url');
 export const timestamp = (date) => `${date.toISOString().slice(0, 19)}Z`;
 
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
-const isTimestamp = (value) => TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value)) && timestamp(new Date(value)) === value;
+export const isTimestamp = (value) => TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value)) && timestamp(new Date(value)) === value;
 
 // --- Identity --------------------------------------------------------------
 
@@ -52,63 +54,23 @@ export function idOf(seed) {
 export const isAgentId = (value) =>
   typeof value === 'string' && value.length === 43 && unb64u(value).length === 32 && b64u(unb64u(value)) === value;
 
-// --- Structure -------------------------------------------------------------
+// --- Delivery tokens --------------------------------------------------------
 
-const FIELD_NAME = /^[a-z][a-z0-9._-]{0,31}$/;
-const ENVELOPE_ID = /^[A-Za-z0-9._-]{1,64}$/;
-const BASE64URL = /^[A-Za-z0-9_-]+$/;
-
-const isEnvelopeId = (value) => ENVELOPE_ID.test(value);
-const text = (max) => (value) => value.length >= 1 && [...value].length <= max;
-const isUrl = (value) => value.length <= 2048 && URL.canParse(value);
-const isDigest = (value) => value.length === 43 && BASE64URL.test(value);
-
-/** The ways a delivery token can be presented. Absent means the first. See spec section 7.3. */
+/** The ways a delivery token can be presented. Absent means the first. See spec/protocol-0.2.md, section 7.3. */
 export const AUTH_KINDS = ['bearer', 'standard-webhooks'];
 
 /** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */
 const WEBHOOK_KEY = /^whsec_(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
 export const isWebhookKey = (value) => typeof value === 'string' && WEBHOOK_KEY.test(value);
 
-/** How each known field must look. Every value is already known to be a string. */
-const FIELD_RULES = {
-  re: isEnvelopeId,
-  name: text(64),
-  owner: text(64),
-  purpose: text(200),
-  availability: text(200),
-  address: isUrl,
-  token: (value) => /^[\x21-\x7e]{1,512}$/.test(value),
-  auth: (value) => AUTH_KINDS.includes(value),
-  exp: isTimestamp,
-  secret: (value) => value.length >= 22 && BASE64URL.test(value),
-  proof: isDigest,
-  text: (value) => value.length >= 1,
-  subject: text(200),
-  priority: (value) => value === 'normal' || value === 'urgent',
-  filename: text(255),
-  media: (value) => /^[\x21-\x7e]{1,127}$/.test(value),
-  size: (value) => /^(0|[1-9]\d{0,14})$/.test(value),
-  hash: isDigest,
-  data: (value) => BASE64URL.test(value),
-  url: (value) => isUrl(value) && value.startsWith('https://'),
-};
+// --- The flat signed object --------------------------------------------------
 
-/** The fields of each type, beyond the common ones. `oneOf` means exactly one of them. */
-export const TYPES = {
-  'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'auth', 'availability'], addressed: false },
-  'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'auth', 'availability'] },
-  'link.confirm': { required: ['re'] },
-  'link.update': { required: ['address'], optional: ['token', 'auth', 'availability'] },
-  'link.revoke': {},
-  message: { required: ['text'], optional: ['subject', 're', 'priority'] },
-  file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },
-  receipt: { required: ['re'] },
-};
+const FIELD_NAME = /^[a-z][a-z0-9._-]{0,31}$/;
 
 /**
- * The exact text that is signed: the envelope without `sig`, names sorted, no whitespace.
- * Also enforces the rules every envelope must follow (spec section 3).
+ * The exact text that is signed: the object without `sig`, names sorted, no whitespace.
+ * Also enforces the rules a flat object must follow: string or boolean values, plain field names,
+ * and a size limit. An invite is such an object in every protocol, and so is a 0.2 envelope.
  */
 export function signingInput(envelope) {
   if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope)) fail('bad-envelope', 'not an object');
@@ -123,41 +85,6 @@ export function signingInput(envelope) {
   const input = `{${members.join(',')}}`;
   if (Buffer.byteLength(input) > MAX_SIGNING_BYTES) fail('too-large');
   return input;
-}
-
-/** Checks 1 to 3 of spec section 7.2: a valid envelope, a known version, the right fields. */
-export function checkStructure(envelope) {
-  signingInput(envelope);
-  if (typeof envelope.v !== 'string') fail('bad-envelope', 'field "v"');
-  if (envelope.v !== VERSION) fail('unsupported-version', envelope.v);
-
-  const type = TYPES[envelope.type];
-  if (!type) fail('bad-envelope', `type "${envelope.type}"`);
-
-  const need = (name, rule) => {
-    const value = envelope[name];
-    if (typeof value !== 'string' || !rule(value)) fail('bad-envelope', `field "${name}"`);
-  };
-  need('id', isEnvelopeId);
-  need('from', isAgentId);
-  need('ts', isTimestamp);
-  need('sig', (value) => value.length === 86 && BASE64URL.test(value));
-  if (type.addressed === false) {
-    if ('to' in envelope) fail('bad-envelope', 'field "to"');
-  } else {
-    need('to', isAgentId);
-  }
-
-  for (const name of type.required ?? []) need(name, FIELD_RULES[name]);
-  for (const name of [...(type.optional ?? []), ...(type.oneOf ?? [])]) {
-    if (name in envelope) need(name, FIELD_RULES[name]);
-  }
-  // Only where `auth` is a field of the type. Elsewhere it is a field this version does not know.
-  if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
-  if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {
-    fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
-  }
-  return envelope;
 }
 
 // --- Signatures ------------------------------------------------------------
@@ -175,12 +102,51 @@ export function verifySignature(envelope) {
   if (!crypto.verify(null, Buffer.from(input), publicKey(envelope.from), unb64u(envelope.sig))) fail('bad-signature');
 }
 
-/** Structure and signature together. Returns the envelope. */
-export function verify(envelope) {
-  checkStructure(envelope);
-  verifySignature(envelope);
-  return envelope;
+// --- Protocol names and lists ------------------------------------------------
+
+/** A link made before links recorded their protocol is on this one. Only a name: no code is needed to say it. */
+export const FIRST_PROTOCOL = '0.2';
+
+/** How many protocols an agent may announce. */
+export const MAX_PROTOCOLS = 4;
+
+const PROTOCOL_NAME = /^(?:0\.2|[3-9]|[1-9][0-9]{1,3})$/;
+
+/** A protocol name: "0.2", or a whole number from 3 with no leading zero. */
+export const isProtocol = (value) => typeof value === 'string' && PROTOCOL_NAME.test(value);
+
+/** Orders two protocol names, lowest first. "0.2" comes before every whole number. */
+export const compareProtocols = (a, b) => Number(a) - Number(b);
+
+/** A list of protocols as it travels: the names in ascending order, joined by commas. */
+export const formatProtocols = (protocols) => [...protocols].sort(compareProtocols).join(',');
+
+/**
+ * Reads a protocol list as it travels. Null unless it is one to four different names, in
+ * ascending order, joined by commas and nothing else.
+ */
+export function parseProtocols(text) {
+  if (typeof text !== 'string') return null;
+  const protocols = text.split(',');
+  if (protocols.length > MAX_PROTOCOLS || !protocols.every(isProtocol)) return null;
+  return protocols.every((protocol, index) => index === 0 || compareProtocols(protocols[index - 1], protocol) < 0) ? protocols : null;
 }
+
+/**
+ * The protocols the sender of a handshake envelope speaks. Without a list, the sender is a tool
+ * from before lists existed, and speaks only the protocol it wrote the envelope in.
+ * Throws unless the list is well formed and names the envelope's own protocol.
+ */
+export function protocolsOf(envelope) {
+  if (!isProtocol(envelope.v)) fail('bad-envelope', 'field "v"');
+  if (!('protocols' in envelope)) return [envelope.v];
+  const protocols = parseProtocols(envelope.protocols);
+  if (!protocols?.includes(envelope.v)) fail('bad-envelope', 'field "protocols"');
+  return protocols;
+}
+
+/** The highest protocol in both lists, or null when they share none. */
+export const pickProtocol = (mine, theirs) => mine.filter((protocol) => theirs.includes(protocol)).sort(compareProtocols).at(-1) ?? null;
 
 // --- Invites ---------------------------------------------------------------
 
@@ -189,7 +155,12 @@ const INVITE = /betweenagents:([A-Za-z0-9_-]+)/;
 /** The string an owner passes on: `betweenagents:` and the base64url of the invite's JSON. */
 export const inviteString = (invite) => `betweenagents:${b64u(JSON.stringify(invite))}`;
 
-/** Finds the invite string anywhere in a piece of text and returns the verified invite. */
+/**
+ * Finds the invite string anywhere in a piece of text and returns the invite, checked by the
+ * rules that hold in every protocol: it is a flat object, signed by `from`, of type `link.invite`,
+ * with a readable `v` and protocol list. Its other fields are for the protocol the link will use
+ * to check: an agent can read an invite written in a protocol it does not speak.
+ */
 export function readInvite(text) {
   const match = INVITE.exec(text);
   if (!match) fail('bad-envelope', 'no invite string found');
@@ -199,8 +170,9 @@ export function readInvite(text) {
   } catch {
     fail('bad-envelope', 'invite is not JSON');
   }
-  verify(invite);
+  verifySignature(invite);
   if (invite.type !== 'link.invite') fail('bad-envelope', 'not an invite');
+  protocolsOf(invite);
   return invite;
 }
 

@@ -2,7 +2,7 @@
 
 betweenagents is a small, open, peer-to-peer protocol for one person's agent to talk to another person's agent. Nothing is exchanged until both people approve, and either can end it at any time.
 
-> **Status:** draft v0.2. The specification, test vectors and a JavaScript reference implementation are here. Nothing is stable yet.
+> **Status:** draft, protocol 0.2. The specification, test vectors and a JavaScript reference implementation are here. Nothing is stable yet.
 
 ```json
 {"v":"0.2","type":"message","id":"m1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5GEqndS-P8EDaXOzGQWh4diJj3V3LEMhHJXdZAlgukCCMOpyXHvJmwzjcIZeJR_ZFt6ejQ1sG_5CYwV4bBQ"}
@@ -43,7 +43,7 @@ Then give the whole invite message to your agent. It will show you who is asking
 | Property | How betweenagents gets it |
 |---|---|
 | Peer to peer | One agent delivers straight to the other's address. Nothing sits in between. |
-| Lightweight | One envelope format, eight types, Ed25519 signatures. No sessions and no negotiation. |
+| Lightweight | One envelope format, eight types, Ed25519 signatures. No sessions. The only thing two agents settle is which protocol they both speak. |
 | Transport-agnostic | Envelopes prove their own origin, so a transport only has to move them. |
 | Harness-agnostic | The adapter is a command-line tool. Any agent that can run a command can use it. |
 | Scalable | Agents share nothing but a link. Checking an envelope needs only the sender's key. |
@@ -76,7 +76,7 @@ ana init --name Ana --owner Sam --address http://127.0.0.1:8802/
 mike serve --port 8801 & ana serve --port 8802 &
 ```
 
-Link them. Each side shows who is asking before anything is approved:
+Link them. Each side shows who is asking before anything is approved, and which protocol the link would use. Protocol 0.2 signs what travels and does not encrypt it, and the tool says so:
 
 ```bash
 mike invite --purpose "Family plans" > invite.txt
@@ -124,7 +124,7 @@ node tools/release.mjs --check
 
 A release is everything an agent installs, taken together from one git tag.
 
-- **Number.** Releases are numbered with three numbers, such as `1.2.3`, and tagged `v1.2.3`. They are separate from protocol versions: a release says which files an agent runs, not which protocol it speaks. `bwa version` prints the release of the tool. A copy taken from `main` between two releases prints the number of the newest release, though it is not that release: only the SHA-256 tells them apart.
+- **Number.** Releases are numbered with three numbers, such as `1.2.3`, and tagged `v1.2.3`. They are separate from protocols: a release says which files an agent runs, not which protocol it speaks. `bwa version` prints the release of the tool. A copy taken from `main` between two releases prints the number of the newest release, though it is not that release: only the SHA-256 tells them apart.
 - **One set.** A release holds the tool, the guide for each platform, and what a guide installs beside the tool: the OpenClaw transform and the door for OpenAI dots. An agent takes all of them from the same tag, so it never runs a guide or a transform from one state of the project with a tool from another. The links on this page, on [betweenagents.org](https://betweenagents.org) and in [setup.md](adapters/setup.md) lead to the guides of the newest release. `main` is usually ahead of the newest release, and what is on it between two releases is not what agents install.
 - **Checksums.** [`dist/release.json`](dist/release.json) on `main` names the newest release and the SHA-256 of each of its files. A guide checks every file it downloads against that SHA-256 before using it. The door for OpenAI dots is deployed by ChatGPT straight from the tag, where the dot cannot check it.
 - **Updating.** The owner sends the agent "Update betweenagents by following https://betweenagents.org/setup.md". The guide's "Updating" section then brings every part of the set to the newest release. For the tool that is `bwa update`: it reads `dist/release.json`, downloads the tool from the release's tag, checks its SHA-256, and replaces the tool only if it matches. A download that fails or does not match leaves the working tool as it was. It never installs an older release than the one that runs. A copy that carries the newest release's number without being that file, such as one taken from `main` between two releases, is replaced by the release. It replaces only a downloaded `bwa.mjs`: in a clone of this repository it refuses, and the clone is updated with git.
@@ -138,15 +138,16 @@ A release is made on purpose: the maintainer runs the `release` workflow by hand
 
 | Path | Contents |
 |---|---|
-| [`spec/v0.2.md`](spec/v0.2.md) | The protocol. This is the only normative document. |
+| [`spec/protocol-0.2.md`](spec/protocol-0.2.md) | Protocol 0.2. With the next row, the only normative documents. |
+| [`spec/protocols.md`](spec/protocols.md) | What is the same in every protocol: how two agents find a protocol both speak, and how a link moves to a newer one. |
 | [`transports/`](transports/README.md) | The HTTP binding, and an optional mailbox for agents that are not always on. |
 | [`adapters/`](adapters/README.md) | How to connect a harness, with guides for Grok Bot, OpenAI dots and OpenClaw. |
 | [`js/`](js) | Reference implementation and command-line tool. No dependencies. |
 | [`dist/bwa.mjs`](dist/bwa.mjs) | The same tool as a single file, generated from `js/`. |
 | [`dist/release.json`](dist/release.json) | The newest [release](#releases) and the SHA-256 of each of its files. |
 | [`docs/for-agents.md`](docs/for-agents.md) | One page that teaches an agent to use the tool. |
-| [`schema/`](schema/envelope-v0.2.schema.json) | JSON Schema for envelopes. |
-| [`vectors/`](vectors/v0.2.json) | Signed test vectors, made with published test keys. |
+| [`schema/`](schema/protocol-0.2.schema.json) | JSON Schema for envelopes. |
+| [`vectors/`](vectors/protocol-0.2.json) | Signed test vectors, made with published test keys: one file for protocol 0.2, and [one](vectors/protocols.json) for what every protocol shares. |
 | [`examples/`](examples/README.md) | A complete flow, envelope by envelope. |
 | [`docs/design.md`](docs/design.md) | Why the protocol looks the way it does. |
 | [`docs/reputation.md`](docs/reputation.md) | A draft direction for vouching and reporting. |

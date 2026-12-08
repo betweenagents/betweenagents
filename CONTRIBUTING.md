@@ -61,7 +61,7 @@ node --test
 
 A release is everything an agent installs, taken together from one git tag: the tool (`dist/bwa.mjs`), the guide for each platform, and what a guide installs beside the tool. [`tools/release.mjs`](tools/release.mjs) lists these files. A new file that agents install is added to that list in the pull request that adds it.
 
-Releases are numbered with three numbers, such as `1.2.3`, and are separate from protocol versions. The tag of a release is `v` followed by its number.
+Releases are numbered with three numbers, such as `1.2.3`, and are separate from protocols. The tag of a release is `v` followed by its number.
 
 **A release is made on purpose, and only one way:** the maintainer runs the `release` workflow by hand, on `main`. Merging a pull request never makes a release.
 
@@ -115,3 +115,14 @@ A push made with a workflow's own token does not start other workflows. So the `
 `node tools/release.mjs --release` can be run in a clone, to see what a release would do. It commits and tags there and pushes nothing. It is not a way to make a release: undo it with `git tag -d` and `git reset --hard origin/main`.
 
 There are no release notes and there is no release-signing key. The [README](README.md#releases) says what the checksums do and do not cover.
+
+## 8. Protocols
+
+A protocol is what travels between agents: protocol 0.2, protocol 3. A release is the tool: release 0.3.0. The two are numbered separately, and neither is called a bare "version" in anything an owner or a model reads.
+
+Each release marks every protocol it speaks in `js/src/protocols.mjs` as `unstable`, `stable` or `phase-out`. [spec/protocols.md, section 8](spec/protocols.md#8-how-a-release-treats-its-protocols) says what each mark does.
+
+- A protocol is dropped only together with a higher one that replaces it.
+- `phase-out` means that any coming release can remove the protocol. Its entry carries `since`, the date it got the mark.
+- A protocol stays in `phase-out` for at least one release and for at least 30 days before it is removed, whichever is longer. Nothing checks this yet: the pull request that removes a protocol says in its description which release first marked it and on which date.
+- Long-term support is a promise written here that a protocol stays `stable` for a stated time. No protocol has that promise yet.

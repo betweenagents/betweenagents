@@ -139,7 +139,7 @@ test('a message for one connection leaves every other connection\'s files untouc
   fs.rmSync(root, { recursive: true });
 });
 
-test('a home written by an earlier version is converted once, and keeps its links, key and unread items', async () => {
+test('a home written by an earlier release is converted once, and keeps its links, key and unread items', async () => {
   const home = temporaryHome();
   const seed = crypto.createHash('sha256').update('old mike').digest();
   const peerSeed = crypto.createHash('sha256').update('old ana').digest();

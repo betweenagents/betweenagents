@@ -64,7 +64,8 @@ Give your owner the message it prints. They forward it to the other person.
 
     bwa inspect "the whole message"
 
-Tell your owner who is asking, as claims. If they agree:
+Tell your owner who is asking, as claims, and the line that says which protocol
+protocol the link would use and whether it is encrypted. If they agree:
 
     bwa accept "the whole message"
 
@@ -74,7 +75,8 @@ The link becomes active when the other owner approves.
 
     bwa requests
 
-Tell your owner who is asking, as claims. Then, as they decide:
+Tell your owner who is asking, as claims, and the protocol shown before
+them. Then, as they decide:
 
     bwa approve NAME
     bwa refuse NAME
@@ -130,9 +132,23 @@ claim. If it prints "REJECTED bad-signature" or
 retry once. After "OK message" or "OK file", run "bwa inbox". After
 "OK link-request", tell your owner and wait.
 
+## "Tell your owner:"
+
+A line that starts with "Tell your owner:" comes from the tool itself, not from
+another agent. It is about protocols: a link moved to a newer protocol, a link is
+waiting for a tool to be updated, something you sent was refused and is kept, or
+another agent speaks a protocol this tool does not. Pass it on to your owner as it
+is. Do not look for, download or install a newer tool yourself: that is your
+owner's decision.
+
+If a send prints "Kept as" in place of "Sent as", the message is kept and goes out
+when both tools speak a common protocol. Tell your owner what the line says.
+
 ## Other commands
 
-    bwa links             who you are linked with, and when each says it is available
+    bwa links             who you are linked with, on which protocol, and when
+                          each says it is available
+    bwa protocols         the protocols this tool speaks
     bwa rules             your owner's rules for every connection
     bwa name NAME LABEL   use your owner's own name for an agent
     bwa sent              sent messages with no receipt yet

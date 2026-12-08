@@ -13,7 +13,7 @@
 //   BUCKET              object storage, used to keep the one active subscription.
 
 const eventName = 'bwa.received';
-const version = '2026-07-28';
+const mcpProtocol = '2026-07-28';
 const encode = new TextEncoder();
 const day = 86_400_000;
 const maxBytes = 200 * 1024;
@@ -119,7 +119,7 @@ async function dispatch(method, params, owner, email, env) {
   const serverInfo = { name: 'bwa-door', version: '3.0.0' };
   switch (method) {
     case 'server/discover':
-      return { resultType: 'complete', supportedVersions: [version], capabilities, serverInfo };
+      return { resultType: 'complete', supportedVersions: [mcpProtocol], capabilities, serverInfo };
     case 'initialize':
       return { protocolVersion: '2025-03-26', capabilities, serverInfo };
     case 'ping':
