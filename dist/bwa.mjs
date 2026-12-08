@@ -1273,7 +1273,8 @@ class FileStorage {
 //   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
 //   inbox/<arrival>            a message or file the agent has not read yet
 //   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
-//                              will say, waiting for a protocol both agents speak
+//                              will say, waiting for a protocol both agents speak. `tries` and
+//                              `tried`: how many attempts did not end it, and when the last was
 //   notices/<raised>           something the owner is to be told, in the tool's own fixed words
 //   own/<protocol>             what one protocol keeps for this agent itself, such as its encryption
 //                              keys. Only that protocol's file reads it
@@ -1286,6 +1287,10 @@ const HOUR_MS = 3_600_000;
 const RETENTION_MS = 7 * DAY_MS;
 const CLOCK_SKEW_MS = 5 * 60_000;
 const SENT_HISTORY_MS = 30 * DAY_MS;
+// How long an envelope rests after an attempt that did not end it, before it is due again: a
+// minute after the first, twice as long after each further one, and never more than an hour.
+const RETRY_FIRST_MS = 60_000;
+const RETRY_MOST_MS = HOUR_MS;
 const MAX_REQUESTS_PER_INVITE = 3;
 const MAX_RULE_LENGTH = 300;
 const MAX_RULES_PER_LIST = 50;
@@ -1765,7 +1770,8 @@ class Agent {
       // Also what the peer answered it could not open, once another key of that peer is held.
       const resealed = item?.unopened !== undefined && item.unopened !== keptOf(link);
       if (item?.peer !== peer || !item.content || (item.envelope?.v === protocol && !resealed)) continue;
-      const { held: _held, unopened: _unopened, ...kept } = item;
+      // Written anew, it is due at once: what kept it from being taken may be over.
+      const { held: _held, unopened: _unopened, tries: _tries, tried: _tried, ...kept } = item;
       try {
         const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
         const { address, token, auth } = item.envelope ? item : link;
@@ -2482,6 +2488,27 @@ class Agent {
       items.push({ id: item.content.id, type: item.content.type, to: link?.label ?? item.peer, protocol: item.held, waits: link && (await this.#stalled(link)) });
     }
     return items;
+  }
+
+  /**
+   * Notes one more attempt to deliver an envelope that did not end it: the other side could not
+   * be reached, or gave one of the answers after which the envelope is kept. `due` reads it.
+   */
+  async attempted(key) {
+    const item = await this.#db.get(`outbox/${key}`);
+    if (item) await this.#db.put(`outbox/${key}`, { ...item, tries: (item.tries ?? 0) + 1, tried: this.#now().getTime() });
+  }
+
+  /**
+   * The keys of the envelopes in the outbox that are due for an attempt, oldest first: those
+   * never tried, and those whose last attempt is long enough ago. The delays grow, as section 7.1
+   * of the specification asks. This is for a caller that looks at the outbox on a timer. A
+   * command that an owner or a model runs tries everything, whatever this says.
+   */
+  async due() {
+    const now = this.#now().getTime();
+    const rests = ({ tries, tried }) => tries > 0 && now - tried < Math.min(RETRY_FIRST_MS * 2 ** Math.min(tries - 1, 30), RETRY_MOST_MS);
+    return (await this.outbox()).filter((item) => !rests(item)).map(({ key }) => key);
   }
 
   /**
@@ -3494,7 +3521,7 @@ update after a link became active. "bwa receive" delivers that itself and prints
 a line for it after the first, like "link.update ID: delivered". It needs nothing
 from you. It waits at most a few seconds for the other side. If it says "not
 delivered yet", a later "bwa receive" does not try again: "bwa flush" does,
-and so does "bwa inbox".
+and so does "bwa inbox". Where "bwa serve" runs, it tries again by itself.
 
 ## "Tell your owner:"
 
@@ -3841,8 +3868,10 @@ Delivery
                                   then deliver what it made this agent queue;
                                   --json prints the result as one JSON object
   serve [--port N] [--host H] [--on-receive COMMAND]
-                                  listen, and do the same for each envelope that arrives
-  flush                           retry envelopes that could not be delivered
+                                  listen, and do the same for each envelope that arrives.
+                                  It also retries what waits in the outbox by itself, after
+                                  a minute, then two, four, and so on up to an hour
+  flush                           retry envelopes that could not be delivered, now
   outbox                          print undelivered envelopes, to carry to the other agent by hand
 
 AGENT is a label, a name, or an id or the start of one. INVITE may be the whole forwarded message.
@@ -4012,9 +4041,12 @@ const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice
  * Runs one command. Returns the process exit code.
  * `fetch` and `tool` are what "update" downloads with and the file it replaces. `clock` is
  * { now, wait } for the agent to tell and pass the time with, in place of the real clock.
+ * `signal` is an AbortSignal that ends "serve", and `every` is how many milliseconds pass between
+ * two looks it takes at the outbox.
  */
 async function main(argv, {
   env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(), clock,
+  signal, every,
 } = {}) {
   try {
     const { options, positionals: [command, ...args] } = parseArguments(argv);
@@ -4026,7 +4058,7 @@ async function main(argv, {
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env, clock });
-    const context = { args, options, store, env, out, readInput };
+    const context = { args, options, store, env, out, readInput, signal, every };
     const code = (await run(context)) ?? 0;
     // Last, so that a command's own answer keeps its first line.
     for (const line of context.later ?? []) out(line);
@@ -4148,6 +4180,12 @@ async function updateTool({ args, argv, options, env, out, fetch, tool, clock })
  */
 const RECEIVE_DELIVERS_WITHIN_MS = 5_000;
 
+/**
+ * How often `serve` looks at the outbox and at the housekeeping. An envelope is not tried that
+ * often: it rests after each attempt, for longer each time, and only what is due is tried.
+ */
+const SERVE_LOOKS_EVERY_MS = 60_000;
+
 /** Reads a delivery token from an environment variable, so that it never appears in a command. */
 function tokenFromEnvironment(variable, env) {
   if (!variable) return undefined;
@@ -4189,6 +4227,7 @@ async function flush({ store, env, only, tell = true, within }) {
   const finished = [];
   const refused = [];
   const unopened = [];
+  const tried = [];
   for (const { key, basis, ...item } of queued) {
     // A sealed envelope does not show what it is. The agent that wrote it knows.
     // An envelope that was kept before it was written has its type with what it says.
@@ -4209,6 +4248,8 @@ async function flush({ store, env, only, tell = true, within }) {
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
     else if (sealedOut) unopened.push(key);
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
+    // Kept after this attempt, whatever the reason: it rests before "serve" tries it again.
+    if (unspoken || sealedOut || outcome.result === 'retry') tried.push(key);
     const detail = {
       // The reason of a rejection is unsigned text from whoever answered: it stays on this one line.
       ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
@@ -4218,8 +4259,9 @@ async function flush({ store, env, only, tell = true, within }) {
     };
     lines.push(`${type} ${item.envelope.id}: ${detail[outcome.result]}`);
   }
-  if (!finished.length && !refused.length && !unopened.length) return { lines, later: [] };
+  if (!finished.length && !tried.length) return { lines, later: [] };
   const later = await inTransaction(store, async (agent) => {
+    for (const key of tried) await agent.attempted(key);
     for (const { key, ok } of finished) await agent.delivered(key, { ok });
     for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
     // One that cannot be kept after all, because its link is over, is done with.
@@ -4237,9 +4279,10 @@ async function flush({ store, env, only, tell = true, within }) {
  * `deliverQueued` delivers what the envelope made this agent queue, such as the `link.update` it
  * owes a link that has just become active, and returns what `flush` does. The caller runs it once
  * it has said the outcome, and may say how long it may take. It leaves the rest of the outbox to
- * the next command: the sender may still be waiting for the answer to this envelope, with its own
- * outbox not yet cleared, and two agents that each retried everything on every arrival would hand
- * the same envelopes back and forth. A duplicate queues nothing, so nothing is delivered for one.
+ * the next command, or to the timer of `serve`: the sender may still be waiting for the answer to
+ * this envelope, with its own outbox not yet cleared, and two agents that each retried everything
+ * on every arrival would hand the same envelopes back and forth. A duplicate queues nothing, so
+ * nothing is delivered for one. `queued` is the keys of what `deliverQueued` delivers.
  */
 async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   const { notices, queued, ...outcome } = await inTransaction(store, async (agent) => {
@@ -4251,12 +4294,12 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
     const unspoken = outcome.reason === 'unsupported-protocol' && isProtocol(envelope?.v) ? ` (written in protocol ${envelope.v})` : '';
-    return { outcome, notices, deliverQueued, line: `REJECTED ${outcome.reason}${unspoken}` };
+    return { outcome, notices, queued, deliverQueued, line: `REJECTED ${outcome.reason}${unspoken}` };
   }
   // Quoted, because a name may be one the peer chose. The words before it stay fixed.
   const who = `"${plain(outcome.label ?? outcome.peer).replaceAll('"', "'")}"`;
   const hint = { 'link-request': '. Waiting for the owner: see "bwa requests"', message: '. Read it with "bwa inbox"', file: '. Read it with "bwa inbox"' };
-  return { outcome, notices, deliverQueued, line: `OK ${outcome.event} from ${who}${hint[outcome.event] ?? ''}` };
+  return { outcome, notices, queued, deliverQueued, line: `OK ${outcome.event} from ${who}${hint[outcome.event] ?? ''}` };
 }
 
 /** This agent's own earlier words, shortened and on one line. */
@@ -4608,12 +4651,22 @@ const commands = {
   },
 
   async serve(context) {
-    const { options: { port = '8722', host, 'on-receive': onReceive }, env, out } = context;
+    const { options: { port = '8722', host, 'on-receive': onReceive }, env, out, store, signal, every = SERVE_LOOKS_EVERY_MS } = context;
+    // What is being delivered in the background, so that stopping can wait for it.
+    const work = new Set();
+    const background = (deliveries) => {
+      const done = deliveries.then(({ lines }) => lines.forEach((text) => out(text)), (error) => out(`Error: ${error.message}`)).finally(() => work.delete(done));
+      work.add(done);
+      return done;
+    };
+    // The keys of what an arrival is delivering right now: the timer leaves those alone.
+    const arriving = new Set();
     const handle = async (envelope) => {
-      const { outcome, line, deliverQueued } = await receiveOne(context, envelope);
+      const { outcome, line, queued, deliverQueued } = await receiveOne(context, envelope);
       out(line);
+      for (const key of queued) arriving.add(key);
       // Once the sender has its answer: it does not wait while this agent delivers.
-      setImmediate(() => deliverQueued().then(({ lines }) => lines.forEach((text) => out(text)), (error) => out(`Error: ${error.message}`)));
+      background(new Promise((resolve) => { setImmediate(resolve); }).then(() => deliverQueued())).then(() => queued.forEach((key) => arriving.delete(key)));
       if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') {
         const hookEnv = { ...env, BWA_EVENT: outcome.event, BWA_PEER: outcome.peer };
         spawn(onReceive, { shell: true, stdio: 'ignore', env: hookEnv }).on('error', () => {});
@@ -4626,7 +4679,6 @@ const commands = {
     // may come from a peer that was given a key or a bearer token of its own, so those are looked
     // up next, but only for a request that could be one of the two. An agent whose own kind is
     // bearer checks nothing here: its tokens belong to whatever stands in front of this listener.
-    const { store } = context;
     const admit = async (headers, body) => {
       const self = (await store.storage.get('self')) ?? (await inTransaction(store, (agent) => agent.profile()));
       if (self.auth !== 'standard-webhooks') return true;
@@ -4637,9 +4689,45 @@ const commands = {
       const { keys, tokens } = await inTransaction(store, (agent) => agent.handedOut());
       return signed ? keys.some((key) => webhookVerifies(key, headers, body)) : tokens.some((token) => sameSecret(token, shown));
     };
+    // An agent may run nothing but this listener. So, on a timer, it does what every other command
+    // does on its way: the housekeeping, and another attempt at what waits in the outbox. Of that
+    // only what is due, so each envelope is retried on its own schedule, with growing delays, and
+    // never because something arrived: two listeners do not hand the same envelopes back and forth.
+    // What the owner is to be told stays with the agent for its next command.
+    let looking = false;
+    const look = async () => {
+      if (looking) return { lines: [] };
+      looking = true;
+      try {
+        const due = await inTransaction(store, async (agent) => {
+          await agent.renew();
+          await agent.prune();
+          await agent.announce();
+          return agent.due();
+        });
+        const only = due.filter((key) => !arriving.has(key));
+        return only.length ? await flush({ store, env, only, tell: false }) : { lines: [] };
+      } finally {
+        looking = false;
+      }
+    };
     const server = await serve({ port: Number(port), host, handle, admit });
+    const timer = setInterval(() => background(look()), every);
+    // The listener keeps the process running, not the timer.
+    timer.unref();
+    // Asked to stop, it takes nothing new, finishes what it is doing, and ends with code 0.
+    const stop = () => {
+      clearInterval(timer);
+      server.close();
+      server.closeIdleConnections();
+    };
+    for (const name of ['SIGINT', 'SIGTERM']) process.once(name, stop);
+    signal?.addEventListener('abort', stop, { once: true });
     out(`Listening on ${host ?? '127.0.0.1'}:${server.address().port}`);
     await new Promise((resolve) => server.on('close', resolve));
+    clearInterval(timer);
+    for (const name of ['SIGINT', 'SIGTERM']) process.removeListener(name, stop);
+    await Promise.all(work);
   },
 };
 

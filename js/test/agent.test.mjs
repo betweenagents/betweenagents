@@ -612,3 +612,24 @@ test('relinking keeps the owner\'s label and rules for that agent', async () => 
   const { label, own } = await mike.rules(ana.id);
   assert.deepEqual([label, own.ask_first], ['Daughter', ['Anything about school.']]);
 });
+
+test('an envelope rests after each attempt that did not end it, for longer each time and never more than an hour', async () => {
+  const { clock, mike, link } = await world();
+  await link();
+  await mike.send('Ana', { text: 'Lunch?', ...APPROVED });
+  const [{ key }] = await mike.outbox();
+  assert.deepEqual(await mike.due(), [key], 'never tried: due');
+  // After the first attempt one minute, then two, four, and so on up to an hour.
+  for (const rest of [1, 2, 4, 8, 16, 32, 60, 60]) {
+    await mike.attempted(key);
+    assert.deepEqual(await mike.due(), [], `at once after an attempt, before a rest of ${rest} minutes`);
+    clock.now += rest * MINUTE - 1000;
+    assert.deepEqual(await mike.due(), [], `a second before ${rest} minutes are over`);
+    clock.now += 1000;
+    assert.deepEqual(await mike.due(), [key], `after ${rest} minutes`);
+  }
+  const [{ envelope }] = await mike.outbox();
+  assert.equal('tries' in envelope || 'tried' in envelope, false, 'what travels says nothing of it');
+  await mike.attempted('no-such-key');
+  assert.equal((await mike.outbox()).length, 1);
+});

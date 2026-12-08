@@ -331,6 +331,110 @@ test('serve delivers what an envelope queued, after it answered', async () => {
   assert.match((await mike.run('links')).text, /says of its availability "Weekdays"/);
 });
 
+/**
+ * The "serve" command for an agent, in this process, on a clock the test moves: `clock.ahead` is
+ * how far it is ahead of the real one. It looks at the outbox every 10 ms. `stop()` ends it and
+ * returns its exit code.
+ */
+async function servingHere({ home }, extra = {}) {
+  const clock = { ahead: 0 };
+  const printed = [];
+  const stopper = new AbortController();
+  const ended = main(['serve', '--port', '0'], {
+    env: { BWA_HOME: home, BWA_ALLOW_PRIVATE: '1', ...extra }, out: (line) => printed.push(line),
+    clock: { now: () => new Date(Date.now() + clock.ahead) }, signal: stopper.signal, every: 10,
+  });
+  const stop = () => {
+    stopper.abort();
+    return ended;
+  };
+  servers.push({ close: stop });
+  for (let tries = 0; tries < 200 && !printed.length; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  return { clock, printed, stop };
+}
+
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+/** Mike and Ana, linked. Ana's link then points at a door that answers `answer()`, or takes the envelope when that returns nothing. */
+async function behindDoor(name, answer) {
+  const { mike, ana } = await linked(`mike-${name}`, `ana-${name}`);
+  await mike.run('approve', 'Ana');
+  const door = { hits: 0, taken: [] };
+  const server = await serve({
+    port: 0,
+    handle: async (envelope) => {
+      door.hits += 1;
+      const instead = answer();
+      if (instead) return instead;
+      door.taken.push(envelope.id);
+      return { result: 'ok' };
+    },
+  });
+  servers.push(server);
+  const records = new Store({ home: ana.home }).storage;
+  const key = `links/${(await records.list('links'))[0]}/link`;
+  await records.put(key, { ...(await records.get(key)), address: `http://127.0.0.1:${server.address().port}/in` });
+  return { mike, ana, door };
+}
+
+test('serve retries what waits in the outbox, on a timer and with a back-off', async () => {
+  const MINUTE = 60_000;
+  const down = () => { throw new Error('not now'); };
+  for (const [name, refusal, said] of [
+    ['sr', down, /not delivered yet, will retry \(http 500\)/],
+    ['su', () => ({ result: 'rejected', reason: 'unsupported-protocol' }), /Kept, and tried again/],
+  ]) {
+    let answer = refusal;
+    const { ana, door } = await behindDoor(name, () => answer());
+    assert.match((await ana.run('send', 'Mike', 'hello', '--approved')).text, said, name);
+    assert.equal(door.hits, 1, name);
+
+    // Nothing but the listener runs for Ana from here on.
+    const { clock, printed, stop } = await servingHere(ana);
+    await pause(300);
+    assert.equal(door.hits, 1, `${name}: the timer does not try again at once, however often it looks`);
+    clock.ahead += MINUTE + 1000;
+    for (let tries = 0; tries < 200 && door.hits < 2; tries += 1) await pause(10);
+    assert.equal(door.hits, 2, `${name}: a minute after the first attempt it is tried again`);
+    await pause(300);
+    clock.ahead += MINUTE + 1000;
+    await pause(300);
+    assert.equal(door.hits, 2, `${name}: the second wait is longer than the first`);
+    answer = () => undefined;
+    clock.ahead += MINUTE;
+    for (let tries = 0; tries < 200 && !/message \S+: delivered/.test(printed.join('\n')); tries += 1) await pause(10);
+    assert.match(printed.join('\n'), /message \S+: delivered/, name);
+    assert.equal(door.taken.length, 1, name);
+    assert.equal(await stop(), 0, name);
+    assert.equal((await ana.run('outbox')).text, 'Nothing is waiting to be delivered.', name);
+  }
+});
+
+test('serve does the daily housekeeping, for an agent that runs nothing else', async () => {
+  const { ana, door } = await behindDoor('sh', () => { throw new Error('not now'); });
+  await ana.run('send', 'Mike', 'hello', '--approved');
+  const { clock, stop } = await servingHere(ana);
+  // An envelope lives 7 days. The housekeeping runs once a day, so on the ninth day it is gone.
+  clock.ahead += 9 * 86_400_000;
+  const records = new Store({ home: ana.home }).storage;
+  for (let tries = 0; tries < 200 && (await records.list('outbox')).length; tries += 1) await pause(10);
+  assert.deepEqual(await records.list('outbox'), []);
+  assert.equal(await stop(), 0);
+  void door;
+});
+
+test('serve stops cleanly when it is told to', async () => {
+  const ana = agent('ana-stop');
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/');
+  const cli = new URL('../bin/bwa.mjs', import.meta.url).pathname;
+  const child = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, BWA_HOME: ana.home }, stdio: ['ignore', 'pipe', 'inherit'] });
+  servers.push({ close: () => child.kill('SIGKILL') });
+  await new Promise((resolve) => { child.stdout.once('data', resolve); });
+  const ended = new Promise((resolve) => { child.on('exit', (code, signal) => resolve({ code, signal })); });
+  child.kill('SIGTERM');
+  assert.deepEqual(await ended, { code: 0, signal: null });
+});
+
 test('an answer comes back with the question and the note, and reply finds the sender', async () => {
   const { mike, ana } = await linked('mike-note', 'ana-note');
   await mike.run('approve', 'Ana');
