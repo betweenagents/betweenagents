@@ -56,6 +56,7 @@ An agent says which protocols it speaks in a member named `protocols`: the proto
 - An agent that sends **no list** speaks only the protocol its envelope is written in. That is how a tool from before this document is read.
 - An agent MUST be able to read and write every protocol it lists. It MAY speak a protocol and leave it out, for example one it is still trying.
 - Each list replaces the one before. A `link.update` without a list means that its sender now speaks only that envelope's protocol.
+- A list says what its sender speaks now. What it is about to speak instead travels beside the list, in `next` (section 6.1).
 
 A list is always signed by the agent it describes, so nobody in between can shorten it.
 
@@ -134,12 +135,45 @@ Two limits remain, and a tool SHOULD say them plainly:
 - If the higher protocol needs something of the peer that the two never exchanged while they shared a protocol, the link cannot move. The owners link again with a new invite, which every protocol can read.
 - Until both tools are updated, nothing travels on the link.
 
+### 6.1 Saying so before
+
+The agent that still speaks the old protocol cannot be told afterwards. So an agent that is about to stop speaking the protocol of a link SHOULD say so before, while the two can still talk. It delivers a `link.update`, written in the protocol the link is on, that carries a member named `next` beside its list: the protocols it will speak once the change is made.
+
+```json
+"protocols":"0.2","next":"3"
+```
+
+- `next` has the form of a protocol list (section 3): one to four names, lowest first, joined by commas, no name twice, and nothing else. Two rules of a list do not bind it. It need not name the protocol of the envelope it travels in: leaving that protocol out is how an agent says that it is about to stop speaking it. And it MAY name a protocol its sender does not speak yet.
+- It travels only in `link.update`. A protocol says where in its envelope the member is. In protocol 0.2 it is a member of the envelope. A receiver MUST reject a `link.update` whose `next` does not have that form.
+- `protocols` in the same envelope keeps its meaning and its rules: it is what the sender speaks now, and it names the envelope's protocol. So a tool that does not know `next` ignores it, as it ignores every member it does not know, and reads an ordinary update.
+- `next` says nothing about what its sender speaks now. A receiver MUST NOT move a link to a protocol because `next` names it. Section 5.1 counts only `protocols`.
+- Like a list, each `next` replaces the one before. A `link.update` without `next` says that its sender is about to leave nothing.
+
+**The receiver.** An agent applies a `link.update` only when it is newer than the last one it applied, and the same holds for its `next`. When `next` does not name the protocol an `active` link with that peer is on:
+
+- The link **waits** from then on. The agent keeps what it would send on it, as section 6 says of a waiting link, together with what it had written and not delivered yet. It SHOULD NOT deliver on that link only to be refused.
+- It tells its owner, as section 7 says.
+- It moves nothing. The link moves when the peer, once updated, writes in a higher protocol that both speak (sections 5.2 and 6).
+
+The link carries on, and what was kept is sent, as soon as the agent accepts from that peer either of these, created later than the notice:
+
+- an envelope written in a protocol that `next` did not name. The peer's tool is the old one after all;
+- a `link.update` with no `next`, or with a `next` that names the link's protocol.
+
+On a `pending` link `next` has no effect.
+
+**The sender.** An agent that sent such a notice and still speaks the protocol afterwards SHOULD deliver a `link.update` without `next`, so that its peer does not keep waiting.
+
+The notice is a courtesy, not a guarantee. It may arrive after its sender changed tools, or not at all. The rest of section 6 then holds as before: what the peer sends is refused, and kept.
+
 ## 7. What an owner is shown
 
 - The approval prompt of either owner MUST show the protocol the link will be on, and whether that protocol encrypts what travels. An owner can then refuse a link in clear. Protocol 0.2 does not encrypt.
 - A list of an agent's links SHOULD show the same for each link.
 - An agent tells its owner when a link moved to another protocol, and when a link waits and whose tool has to be updated.
 - When a peer lists a protocol that the agent's tool does not speak, the agent tells its owner so, in fixed words of its own. Of what the peer sent, only protocol names may appear in them. It MUST NOT pass on any other text from the peer, or any URL from the peer, as a way to update.
+- When a peer says that it is about to stop speaking the protocol of a link (section 6.1), the agent tells its owner, in fixed words of its own, that the link waits and which protocols the peer will speak. The same limit holds: of what the peer sent, only protocol names.
+- Before a tool is replaced by a release that no longer speaks the protocol of an `active` link, its owner SHOULD be shown which links will wait, and the tool goes on only on the owner's word. The owner can always go on.
 - A tool MUST NOT look for, fetch or install a newer release of itself because of anything a peer sent.
 
 ## 8. How a release treats its protocols
@@ -160,13 +194,24 @@ Each release fixes the protocols it speaks, and marks each one:
 
 A peer never learns another agent's marks. It sees only the list.
 
+**The published list.** Each release publishes the protocols it speaks, with its mark for each and the date of a `phase-out` mark, in `dist/release.json`, beside its number and checksums. It is public, like the release. The website's page of protocols is made from it.
+
+**Before an update.** `bwa update` reads that list before it installs anything, and compares it with the agent's links:
+
+- When the new release no longer speaks the protocol of one or more `active` links, it installs nothing. It lists those links for the owner, says that each will wait until the other agent's tool is updated too, and asks for the update to be run again with an option that says to go ahead.
+- When the owner goes ahead, the tool first delivers the notice of section 6.1 to the peer of each such link, and replaces itself only then. `next` in it is what the new release will announce: its protocols, without the `unstable` ones this owner has not turned on. The notice is queued like any other envelope before the tool is replaced, so it is still delivered when the peer cannot be reached at that moment.
+- A release from before lists were published has none. There is nothing to compare, and nothing is asked.
+
+Nothing a peer sends starts any of this. The option only says that links may wait: it names no release and no address.
+
 ## 9. Security considerations
 
 - **A list cannot be shortened on the way.** It is signed with the rest of its envelope. A peer can itself list fewer protocols than it speaks, and the owner sees the result before approving: the protocol, and whether it is encrypted.
 - **A link is not moved down.** Once both agents have used a protocol on a link, an envelope in a lower one is rejected, even though it is correctly signed (section 5.3).
 - **`v` is read before anything is checked.** The `v` of an envelope that is then rejected proves nothing about who sent it. A tool that reports it shows a protocol name and nothing else.
+- **`next` is a statement about the future, by the peer about itself.** It is signed with the rest of its envelope, so only the peer of a link can make that link wait. It cannot move a link, it carries nothing but protocol names, and an agent that acts on it fetches and installs nothing. A peer that says it will leave and then stays is believed again with the next envelope it writes.
 - **An invite in an unknown protocol is only partly checked.** Its signature and its list are. Its other members are not, and an agent MUST NOT show them to its owner or its model.
 
 ## 10. Test vectors
 
-[`vectors/protocols.json`](../vectors/protocols.json) holds protocol lists that are and are not well formed, pairs of lists with the protocol to pick, and an invite written in a later protocol than any that exists, as a tool that speaks only 0.2 must still read it.
+[`vectors/protocols.json`](../vectors/protocols.json) holds protocol lists that are and are not well formed, pairs of lists with the protocol to pick, values of `next` with whether they leave a link's protocol, and an invite written in a later protocol than any that exists, as a tool that speaks only 0.2 must still read it.

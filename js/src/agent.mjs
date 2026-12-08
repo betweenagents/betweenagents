@@ -17,7 +17,10 @@
 //                              `mine`: the address, token, auth and protocol list this agent gave
 //                              that peer, `after`: the `ts` a `link.update` to that peer has to
 //                              be later than, `protocol`: the protocol the link is on,
-//                              and `protocols`: the protocols the peer last said it speaks
+//                              `protocols`: the protocols the peer last said it speaks,
+//                              `peerLeaving`: { ts, next } while the peer has said that it is
+//                              about to stop speaking the link's protocol, and `toldLeaving`:
+//                              { ts, next } once this agent has said so to that peer
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side
@@ -30,12 +33,13 @@
 
 import crypto from 'node:crypto';
 import {
-  AUTH_KINDS, FIRST_PROTOCOL, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
-  isAgentId, isWebhookKey, pickProtocol, proofFor, readInvite, sameProof, timestamp, protocolsOf,
+  AUTH_KINDS, FIRST_PROTOCOL, MAX_PROTOCOLS, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
+  isAgentId, isWebhookKey, nextOf, pickProtocol, proofFor, readInvite, sameProof, timestamp, protocolsOf,
 } from './envelope.mjs';
 import { Spoken, PROTOCOLS } from './protocols.mjs';
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 export const RETENTION_MS = 7 * DAY_MS;
 const CLOCK_SKEW_MS = 5 * 60_000;
 const SENT_HISTORY_MS = 30 * DAY_MS;
@@ -288,11 +292,14 @@ export class Agent {
    * that both tools speak, and the answer says whose tool has to be updated for that:
    *   "peer"  this tool speaks a higher protocol, so the other one has to
    *   "self"  this tool speaks none, so it is the one
+   * It also waits from the moment the peer said that its tool is about to stop speaking the
+   * link's protocol, so that nothing is delivered only to be refused:
+   *   "leaving"  until the link moves, or the peer writes again in a protocol it was to leave
    */
   async #stalled(link) {
     const spoken = await this.#spoken();
     const protocol = protocolOf(link);
-    if (spoken.wire(protocol)) return undefined;
+    if (spoken.wire(protocol)) return link.peerLeaving ? 'leaving' : undefined;
     return spoken.announced().some((name) => higher(name, protocol)) ? 'peer' : 'self';
   }
 
@@ -364,7 +371,8 @@ export class Agent {
     const from = protocolOf(link);
     // A link made before protocols were recorded has no `heard`: its peer has used only the old protocol.
     // A refusal in the protocol it leaves says nothing about the one it moves to.
-    const { refused: _refused, ...rest } = link;
+    // Nor does what either agent said about leaving it.
+    const { refused: _refused, peerLeaving: _peerLeaving, toldLeaving: _toldLeaving, ...rest } = link;
     let moved = { ...rest, protocol, heard: link.heard ?? from };
     await this.#notify({ kind: 'moved', peer, label: link.label, from, to: protocol, encrypted: spoken.wire(protocol).encrypted });
     moved = await this.#warn(peer, moved);
@@ -434,9 +442,9 @@ export class Agent {
       if (warned !== link) await this.#db.put(KEY.link(peer), warned);
       link = warned;
       // The protocols changed, and this link is left without one: the owner hears whose tool it waits for.
-      const { waits, protocol, needs } = await this.#describe(peer, link);
+      const { waits, protocol, needs, next } = await this.#describe(peer, link);
       if (waits && link.waited !== spoken.signature()) {
-        await this.#notify({ kind: 'waits', peer, label: link.label, protocol, waits, needs });
+        await this.#notify(defined({ kind: 'waits', peer, label: link.label, protocol, waits, needs, next }));
         link = { ...link, waited: spoken.signature() };
         await this.#db.put(KEY.link(peer), link);
       }
@@ -447,6 +455,80 @@ export class Agent {
       told += await this.#tell(peer, link.mine, self);
     }
     await this.configure({ spoke: spoken.signature() });
+    return told;
+  }
+
+  // --- Before an update drops a protocol -----------------------------------------
+
+  /**
+   * The active links that would wait if this tool were replaced by a release that speaks only
+   * `protocols`: those on a protocol this tool speaks and that release does not. Each as the
+   * owner is shown a link. Nothing is changed.
+   */
+  async wouldWait(protocols) {
+    const spoken = await this.#spoken();
+    const links = [];
+    for (const peer of await this.#db.list('links')) {
+      const link = await this.#db.get(KEY.link(peer));
+      if (link?.state !== 'active' || protocols.includes(protocolOf(link)) || !spoken.wire(protocolOf(link))) continue;
+      links.push(await this.#describe(peer, link));
+    }
+    return links;
+  }
+
+  /**
+   * The owner decided to install a release that no longer speaks the protocol of some links.
+   * `release` is that release's published list: [{ protocol, mark }]. The peer of each such link
+   * is told, in the protocol the link is still on, that this tool is about to stop speaking it
+   * and which protocols it will speak: a `link.update` like any other, with `next` beside the
+   * list (spec/protocols.md, section 6.1). It is queued like any other envelope too, so it is
+   * delivered by this tool or by the one that replaces it.
+   *
+   * Returns { next, told, untold }: the protocols named, and the owner's names for the agents
+   * that were and were not told. A link made before the tool recorded which address its peer was
+   * given cannot be told: a `link.update` carries an address, and a guess could move the peer
+   * to another one.
+   */
+  async leave(release) {
+    const self = await this.profile();
+    const turnedOn = self.unstable ?? [];
+    // What the new tool will announce: all but the unstable protocols this owner has not turned on.
+    const names = (entries) => entries.map(({ protocol }) => protocol).sort(compareProtocols);
+    const announced = names(release.filter(({ protocol, mark }) => mark !== 'unstable' || turnedOn.includes(protocol)));
+    const next = formatProtocols((announced.length ? announced : names(release)).slice(-MAX_PROTOCOLS));
+    const hello = await this.#hello();
+    const told = [];
+    const untold = [];
+    for (const { id: peer, label } of await this.wouldWait(names(release))) {
+      const link = await this.#db.get(KEY.link(peer));
+      if (!link.mine) {
+        untold.push(label);
+        continue;
+      }
+      const { address, token, auth } = link.next ?? link.mine;
+      // Fixed to the protocol the link is on: it says something about that protocol, and is never written again in another.
+      const after = await this.#update(peer, { address, token, auth, availability: self.availability, ...hello, next }, link, { fixed: true });
+      const { owes: _owes, next: _next, ...rest } = link;
+      await this.#db.put(KEY.link(peer), defined({
+        ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability, protocols: hello.protocols }), toldLeaving: { ts: after, next },
+      }));
+      told.push(label);
+    }
+    return { next: next.split(','), told, untold };
+  }
+
+  /**
+   * This tool was not replaced after all. Every linked agent that was told it would stop
+   * speaking the link's protocol is told what holds: an ordinary `link.update`, in that
+   * protocol, which takes the notice back. Returns how many were told.
+   */
+  async stay() {
+    const self = await this.profile();
+    let told = 0;
+    for (const peer of await this.#db.list('links')) {
+      const link = await this.#db.get(KEY.link(peer));
+      if (link?.state === 'active' && link.toldLeaving && link.mine && !(await this.#stalled(link))) told += await this.#tell(peer, link.mine, self);
+    }
     return told;
   }
 
@@ -593,7 +675,10 @@ export class Agent {
     // A revoke is accepted in any protocol the receiver speaks, and belongs to the protocol it is
     // written in: a revoked link moves no more. On a waiting link it goes in each protocol the
     // peer may read by now. With none, the peer cannot be told, and the caller hears so.
-    const protocols = await this.#reach(link);
+    // A peer that said it is about to leave the link's protocol may or may not have left it yet.
+    const protocols = link.peerLeaving && (await this.#spoken()).wire(protocolOf(link))
+      ? [protocolOf(link), ...(await this.#usable(link)).filter((name) => higher(name, protocolOf(link)))]
+      : await this.#reach(link);
     for (const protocol of protocols) await this.#send('link.revoke', peer, {}, { record: link, protocol, fixed: true });
     // What was kept for the link will never be written now, so no receipt for it can come either.
     for (const { content } of await this.#unqueue(peer, (item) => !item.envelope)) await this.#db.delete(KEY.sent(peer, content.id));
@@ -728,7 +813,8 @@ export class Agent {
       if (probe) await this.#unqueue(peer, (item) => item.probe && item.envelope.v === protocol);
       after = (await this.#update(peer, fields, { ...link, after: protocol === protocols[0] ? link.after : undefined }, { protocol, fixed: probe, probe })) ?? after;
     }
-    const { owes: _owes, next: _next, ...rest } = link;
+    // A `link.update` replaces the one before, so this one also takes back a notice of leaving.
+    const { owes: _owes, next: _next, toldLeaving: _toldLeaving, ...rest } = link;
     await this.#db.put(KEY.link(peer), defined({ ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability, protocols: hello.protocols }) }));
     return protocols.length;
   }
@@ -739,7 +825,10 @@ export class Agent {
    * and can write to that peer. None at all means nothing can be said to it.
    */
   async #reach(link) {
-    if (!(await this.#stalled(link))) return [protocolOf(link)];
+    const stalled = await this.#stalled(link);
+    if (!stalled) return [protocolOf(link)];
+    // The peer said it is about to leave the link's protocol, and has not been heard in a higher one.
+    if (stalled === 'leaving') return [];
     return (await this.#usable(link)).filter((name) => higher(name, protocolOf(link)));
   }
 
@@ -1012,7 +1101,7 @@ export class Agent {
     const handle = Object.hasOwn(this.#handlers, type) ? this.#handlers[type] : reject('bad-envelope');
     const event = (await handle({ from, id, ts, v, ...fields }, fields)) ?? reject('bad-envelope'); // then the link
     await this.#db.put(seen, { ts });
-    const moved = type === 'link.accept' ? undefined : await this.#heard(from, v);
+    const moved = type === 'link.accept' ? undefined : await this.#heard(from, v, ts);
     const answered = (event === 'message' || event === 'file') && fields.re ? await this.#db.get(KEY.sent(from, fields.re)) : undefined;
     return { event, ...(answered?.note && { note: true }), ...(moved && { moved }), ...(await this.#who(from)) };
   }
@@ -1044,12 +1133,18 @@ export class Agent {
   }
 
   /**
-   * An envelope in protocol `v` from a peer was accepted. Remembers the highest protocol the peer
-   * has used, and follows the peer when it moved the link up. Returns { from, to } after a move.
+   * An envelope in protocol `v` from a peer, created at `ts`, was accepted. Remembers the highest
+   * protocol the peer has used, and follows the peer when it moved the link up. Returns
+   * { from, to } after a move.
+   *
+   * A peer that said it was about to stop speaking the link's protocol, and then writes in a
+   * protocol it was to leave, did not update after all: the link carries on.
    */
-  async #heard(peer, v) {
-    const link = await this.#db.get(KEY.link(peer));
+  async #heard(peer, v, ts) {
+    let link = await this.#db.get(KEY.link(peer));
     if (link?.state !== 'active') return undefined;
+    const { peerLeaving } = link;
+    if (peerLeaving && ts > peerLeaving.ts && !peerLeaving.next.split(',').includes(v)) link = await this.#resume(peer, link);
     const protocol = protocolOf(link);
     // It follows only once it holds what that protocol needs of the peer: until then it keeps
     // writing in the protocol it is on, which the peer still accepts from it.
@@ -1060,6 +1155,33 @@ export class Agent {
     }
     if (higher(v, link.heard ?? protocol)) await this.#db.put(KEY.link(peer), { ...link, heard: v });
     return undefined;
+  }
+
+  /**
+   * A link that waited because its peer was about to leave its protocol carries on: the peer is
+   * still there. What was kept is written, the peer is told what it is owed, and so is the owner.
+   */
+  async #resume(peer, link) {
+    const { peerLeaving: _peerLeaving, ...rest } = link;
+    await this.#db.put(KEY.link(peer), rest);
+    await this.#notify({ kind: 'stays', peer, label: link.label, protocol: protocolOf(link) });
+    await this.#requeue(peer, rest);
+    if (rest.owes && rest.mine) await this.#tell(peer, rest.mine, await this.profile());
+    return this.#db.get(KEY.link(peer));
+  }
+
+  /**
+   * The peer of a link said that its tool is about to stop speaking the link's protocol. What is
+   * written for it and not delivered yet goes back to being kept, as on any link that waits, so
+   * that it is not delivered to be refused. `#requeue` writes it again when the link has a way on.
+   */
+  async #unwrite(peer, protocol) {
+    for (const key of await this.#db.list('outbox')) {
+      const item = await this.#db.get(`outbox/${key}`);
+      if (item?.peer !== peer || !item.content || !item.envelope) continue;
+      const { envelope: _envelope, address: _address, token: _token, auth: _auth, ...kept } = item;
+      await this.#db.put(`outbox/${key}`, { ...kept, held: protocol });
+    }
   }
 
   #handlers = {
@@ -1110,15 +1232,34 @@ export class Agent {
       const key = active ? KEY.link(from) : KEY.request(from);
       const held = active ? link : (await this.#db.get(key)) ?? reject('no-link');
       const protocols = listOf(v, fields);
+      const next = nextOf(fields);
       if (ts <= (held.updated ?? '')) return 'link-updated';
       const newer = await this.#newer(from, held.label ?? cleanLabel(held.name, from), protocols, held.newer);
-      const updated = { ...held, address, token, auth, availability, protocols, kept: await this.#kept(fields), newer, updated: ts };
+      // `next` is replaced like the list: an update without it says that the peer leaves nothing.
+      // It counts on an active link only, and only when it does not name the protocol the link is on.
+      const { peerLeaving: before, ...rest } = held;
+      const leaving = (link) => (active && next && !next.includes(protocolOf(link)) ? { ts, next: formatProtocols(next) } : undefined);
+      const updated = { ...rest, address, token, auth, availability, protocols, kept: await this.#kept(fields), newer, updated: ts, peerLeaving: leaving(rest) };
       await this.#db.put(key, updated);
+      if (!active) return 'link-updated';
       // Both agents may now speak a higher protocol than the link is on, or the link may have a way on again.
-      if (active) {
-        const settled = await this.#settle(from, updated);
-        if (settled.owes && settled.mine) await this.#tell(from, settled.mine, await this.profile());
+      // `next` moves no link: it names what the peer will speak, and a link moves only to what it speaks.
+      let settled = await this.#settle(from, updated);
+      const peerLeaving = leaving(settled);
+      if (peerLeaving) {
+        const protocol = protocolOf(settled);
+        settled = { ...settled, peerLeaving };
+        await this.#db.put(key, settled);
+        await this.#unwrite(from, protocol);
+        // Told once for each thing the peer said. Of what it wrote, only the protocol names are kept.
+        if (before?.next !== peerLeaving.next || protocol !== protocolOf(held)) {
+          const speaks = (await this.#spoken()).announced();
+          await this.#notify({ kind: 'leaving', peer: from, label: settled.label, protocol, next: peerLeaving.next, speaks: speaks.join(',') });
+        }
+      } else if (before && protocolOf(settled) === protocolOf(held)) {
+        await this.#notify({ kind: 'stays', peer: from, label: settled.label, protocol: protocolOf(settled) });
       }
+      if (settled.owes && settled.mine) await this.#tell(from, settled.mine, await this.profile());
       return 'link-updated';
     },
 
@@ -1191,7 +1332,12 @@ export class Agent {
     // A link that waits for a common protocol asks again once a day, in case the peer was updated.
     for (const peer of await db.list('links')) {
       const link = await db.get(KEY.link(peer));
-      if (link?.state === 'active' && link.mine && (await this.#stalled(link))) await this.#tell(peer, link.mine, self);
+      if (link?.state !== 'active' || !link.mine) continue;
+      const stalled = await this.#stalled(link);
+      if (stalled === 'peer' || stalled === 'self') await this.#tell(peer, link.mine, self);
+      // This agent said it would stop speaking the link's protocol, and an hour later still speaks it:
+      // the update did not happen. The peer keeps what it would send until it hears so.
+      else if (!stalled && link.toldLeaving && olderThan(link.toldLeaving.ts, HOUR_MS)) await this.#tell(peer, link.mine, self);
     }
     await db.put('self', { ...(await this.profile()), pruned: timestamp(this.#now()) });
   }
@@ -1259,8 +1405,8 @@ export class Agent {
     const record = Object.fromEntries(Object.entries({ ts, confirmed: null, basis, ...kept }).filter(([, value]) => value !== undefined));
     await this.#db.put(KEY.sent(peer, id), record);
     if (!held) return { id };
-    const { label, protocol, needs } = await this.#describe(peer, await this.#db.get(KEY.link(peer)));
-    return { id, held, label, protocol, needs };
+    const { label, protocol, needs, next } = await this.#describe(peer, await this.#db.get(KEY.link(peer)));
+    return { id, held, label, protocol, needs, ...(next && { next }) };
   }
 
   /**
@@ -1312,16 +1458,20 @@ export class Agent {
    * A link as the owner is shown it: with its protocol, whether that protocol is
    * encrypted (undefined when this tool does not speak it) and its mark in this release.
    * An active link that waits for a tool to be updated has `waits`: "peer" or "self", and
-   * `needs`: the protocols this tool speaks that the link could move to.
+   * `needs`: the protocols this tool speaks that the link could move to. One that waits because
+   * its peer is about to leave its protocol has `waits`: "leaving", `next`: the protocols the
+   * peer said it will speak, and `needs`: those of them this tool speaks.
    */
   async #describe(id, link) {
     const { label, state, name, owner, availability } = link;
     const spoken = await this.#spoken();
     const protocol = protocolOf(link);
     const waits = state === 'active' ? await this.#stalled(link) : undefined;
+    const next = waits === 'leaving' ? link.peerLeaving.next.split(',') : undefined;
     return {
       id, label, state, name, owner, availability, protocol, encrypted: spoken.wire(protocol)?.encrypted, mark: spoken.mark(protocol),
-      ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol)) }),
+      ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
+      ...(next && { next }),
     };
   }
 

@@ -7,6 +7,13 @@
 // guides, and the pages that send an agent to a guide, name the same tag, and each download
 // step in them carries the checksum of the file it downloads.
 //
+// dist/release.json also lists the protocols the release speaks, each with its mark, taken from
+// the tool's own list in js/src/protocols.mjs when the release is made. "bwa update" compares
+// that list with an agent's links before it installs anything, and the website's page of
+// protocols is made from it. The check keeps the published list equal to the released tool's
+// own, and refuses a list on main that drops a protocol too early: see "Protocols" in
+// CONTRIBUTING.md.
+//
 //   node tools/release.mjs --check             fail if any of that is untrue
 //   node tools/release.mjs --check --need-tag  the same, and fail if the release's tag is not
 //                                              in this clone. CI runs this one.
@@ -26,7 +33,9 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isReleaseNumber, sha256Hex } from '../js/src/update.mjs';
+import { FIRST_PROTOCOL } from '../js/src/envelope.mjs';
+import { publishedProtocols, readPublishedProtocols } from '../js/src/protocols.mjs';
+import { compareReleases, isReleaseNumber, sha256Hex } from '../js/src/update.mjs';
 
 const root = new URL('..', import.meta.url);
 const here = fileURLToPath(root);
@@ -51,6 +60,12 @@ export const RELEASE_FILES = [TOOL, ...GUIDES, ...SIDE_FILES].sort();
 const POINTERS = ['README.md', 'js/README.md', 'adapters/README.md', 'adapters/setup.md', 'site/index.html'];
 const NAMING_THE_TAG = [...POINTERS, ...GUIDES];
 const PUBLISHED = 'dist/release.json';
+// Made from dist/release.json by tools/bundle.mjs, so a release writes it again.
+const PAGE = 'site/protocols.html';
+// The last release made before a release published its protocols. Every later one has the list.
+const LAST_WITHOUT_PROTOCOLS = '0.3.0';
+// How long a protocol stays in phase-out, at the least, before a release may remove it.
+const PHASE_OUT_DAYS = 30;
 // Where the number lives, besides dist/release.json and the files generated from these two.
 const NUMBER_IN = {
   'js/package.json': /("version":\s*")([^"]*)(")/,
@@ -117,14 +132,38 @@ function problems({ needTag = false } = {}) {
     return [...found, `${PUBLISHED} needs "release", like 1.2.3, "files", with the SHA-256 of each file of the release, and "sha256", the one of ${TOOL}. Restore it: only a release writes it`];
   }
 
+  // The protocols the release speaks. Releases up to 0.3.0 published none.
+  const listed = published.protocols === undefined ? undefined : readPublishedProtocols(published.protocols);
+  const own = publishedProtocols();
+  if (listed === null || (listed === undefined && compareReleases(release, LAST_WITHOUT_PROTOCOLS) > 0)) {
+    return [...found, `${PUBLISHED} needs "protocols": the protocols release ${release} speaks, each as { "protocol", "mark", "encrypted" }, with "since" for one in phase-out. Restore it: only a release writes it`];
+  }
+  // The same list as the released tool's own. Where the tool here is the released file, its
+  // sources are here too: tools/bundle.mjs --check ties dist/bwa.mjs to js/src.
+  if (listed && sha256Hex(readFileSync(new URL(TOOL, root))) === sha256 && JSON.stringify(listed) !== JSON.stringify(readPublishedProtocols(own))) {
+    found.push(`${PUBLISHED} lists the protocols ${JSON.stringify(listed)}, and the released tool's own list in js/src/protocols.mjs is ${JSON.stringify(own)}. They are always the same: only a release writes ${PUBLISHED}, so restore it`);
+  }
+  // What main would release next may not drop a protocol too early.
+  found.push(...removedTooEarly(listed, own));
+
   // The number is that of the newest release until the next release is made.
   if (packageRelease !== release) {
     found.push(`js/package.json says ${packageRelease}, and the newest release is ${release}. Nobody raises the number by hand: put ${release} back, then run: node tools/bundle.mjs. The release workflow sets the next number`);
   }
 
-  // The files at the tag are the published ones.
+  // The files at the tag are the published ones, and so is the list of protocols.
   const tagged = atTag(release, Object.keys(files));
   if (tagged) {
+    const then = git(['show', `refs/tags/v${release}:${PUBLISHED}`]);
+    let thenListed = null;
+    try {
+      thenListed = JSON.parse(then).protocols;
+    } catch {
+      // No such file at the tag, or not JSON: reported as a list that differs.
+    }
+    if (then === null || JSON.stringify(thenListed) !== JSON.stringify(published.protocols)) {
+      found.push(`"protocols" in ${PUBLISHED} is not what it is at the tag v${release}. A release's list never changes, and only a release writes ${PUBLISHED}: restore it`);
+    }
     for (const path of Object.keys(files)) {
       if (tagged[path] !== files[path]) {
         found.push(`${path} at the tag v${release} is not the file ${PUBLISHED} gives for it. A released file never changes, and only a release writes ${PUBLISHED}: restore it`);
@@ -145,6 +184,29 @@ function problems({ needTag = false } = {}) {
     }
     const unchecked = [...text.matchAll(FETCHES)].length - checked.length;
     if (unchecked) found.push(`${path} has ${unchecked} download(s) of a release file with no SHA-256 check on the next line`);
+  }
+  return found;
+}
+
+/**
+ * Why the tool's own list may not be released after `published`, the list of the newest
+ * release: one line for each protocol it drops too early. A release may remove a protocol only
+ * if the newest release already marks it phase-out, and did so at least 30 days before `today`.
+ * This reads the published list, which is what owners were warned from, and no tag.
+ *
+ * A release from before lists were published has none. It speaks the first protocol, and
+ * marked nothing phase-out.
+ */
+export function removedTooEarly(published, own, today = new Date()) {
+  const found = [];
+  const kept = own.map(({ protocol }) => protocol);
+  for (const { protocol, mark, since } of published ?? [{ protocol: FIRST_PROTOCOL, mark: 'stable' }]) {
+    if (kept.includes(protocol)) continue;
+    const removes = `js/src/protocols.mjs no longer has protocol ${protocol}, which the newest release speaks`;
+    const rule = `A protocol is removed only after a release has marked it phase-out, and at least ${PHASE_OUT_DAYS} days after the date of that mark`;
+    const days = Math.floor((Date.parse(today.toISOString().slice(0, 10)) - Date.parse(since)) / 86_400_000);
+    if (mark !== 'phase-out') found.push(`${removes} and marks ${mark}. ${rule}: mark it phase-out, with "since", and remove it in a later release`);
+    else if (!(days >= PHASE_OUT_DAYS)) found.push(`${removes} and marks phase-out since ${since}, ${days} day(s) ago. ${rule}`);
   }
   return found;
 }
@@ -219,8 +281,13 @@ function release(part) {
     }
     written.add(PUBLISHED);
     const recorded = current();
-    writeFileSync(new URL(PUBLISHED, root), `${JSON.stringify({ release: next, sha256: recorded[TOOL], files: recorded }, null, 2)}\n`);
-    console.log(`wrote ${PUBLISHED}: release ${next}, ${RELEASE_FILES.length} files`);
+    // The protocols this release speaks, from the tool's own list: the one dist/bwa.mjs was just built from.
+    const protocols = publishedProtocols();
+    writeFileSync(new URL(PUBLISHED, root), `${JSON.stringify({ release: next, sha256: recorded[TOOL], protocols, files: recorded }, null, 2)}\n`);
+    console.log(`wrote ${PUBLISHED}: release ${next}, ${RELEASE_FILES.length} files, protocols ${protocols.map(({ protocol, mark }) => `${protocol} (${mark})`).join(', ')}`);
+    // The page of protocols is made from what was just written.
+    written.add(PAGE);
+    step('Rebuild the page of protocols', process.execPath, ['tools/bundle.mjs']);
 
     // Every check, on exactly what will be committed.
     step('Check the test vectors', process.execPath, ['tools/vectors.mjs']);
@@ -269,9 +336,12 @@ if (mode === '--check') {
   const published = JSON.parse(read(PUBLISHED));
   const now = current();
   const ahead = [...new Set([...Object.keys(published.files), ...RELEASE_FILES])].filter((path) => now[path] !== published.files[path]).length;
+  const speaks = published.protocols
+    ? ` It speaks protocol ${published.protocols.map(({ protocol, mark }) => `${protocol} (${mark})`).join(', ')}.`
+    : ' It was made before a release published its protocols: the next release writes the list.';
   console.log(`ok: the newest release is ${published.release}${hasTag(published.release) ? ', and its files at the tag have the published SHA-256' : `. Its tag is not in this clone, so the files at the tag were not compared: git fetch --tags brings it`}. ${ahead
     ? `${ahead} file(s) of the release have changed since, and will be in the next release`
-    : 'No file of the release has changed since'}`);
+    : 'No file of the release has changed since'}.${speaks}`);
 } else if (mode === '--release') {
   const [part = 'last'] = rest;
   if (rest.length > 1 || !PARTS.includes(part)) usage();

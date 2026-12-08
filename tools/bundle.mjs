@@ -1,16 +1,20 @@
 #!/usr/bin/env node
 // Builds the files that are generated from js/src:
 //
-//   dist/bwa.mjs       the whole tool as one file, for agents that fetch a single file
-//   docs/for-agents.md   the guide that "bwa guide" prints
+//   dist/bwa.mjs          the whole tool as one file, for agents that fetch a single file
+//   docs/for-agents.md    the guide that "bwa guide" prints
+//   site/protocols.html   the website's page of protocols: the tool's list in js/src/protocols.mjs
+//                         beside the one the newest release published in dist/release.json
 //
 //   node tools/bundle.mjs           write them
 //   node tools/bundle.mjs --check   fail if they are out of date
 //
 // The sources use only named exports and imports, which is what makes this simple.
 
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { GUIDE } from '../js/src/guide.mjs';
+import { publishedProtocols } from '../js/src/protocols.mjs';
+import { protocolsPage } from './site.mjs';
 
 const root = new URL('..', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
@@ -61,7 +65,12 @@ function bundle() {
   ].join('\n');
 }
 
-const outputs = { 'dist/bwa.mjs': bundle(), 'docs/for-agents.md': GUIDE };
+const page = protocolsPage({
+  published: JSON.parse(read('dist/release.json')),
+  own: publishedProtocols(),
+  hasSpec: (protocol) => existsSync(new URL(`spec/protocol-${protocol}.md`, root)),
+});
+const outputs = { 'dist/bwa.mjs': bundle(), 'docs/for-agents.md': GUIDE, 'site/protocols.html': page };
 
 if (process.argv.includes('--check')) {
   const stale = Object.entries(outputs).filter(([path, content]) => {

@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readPublishedProtocols } from './protocols.mjs';
 
 /**
  * The release this tool is, or the newest release when it was taken from main. Set, together with
@@ -18,7 +19,11 @@ import { fileURLToPath } from 'node:url';
 export const RELEASE = '0.3.0';
 
 const PROJECT_FILES = 'https://raw.githubusercontent.com/betweenagents/betweenagents';
-/** Names the newest release and the SHA-256 of each of its files. "sha256" is the one of bwa.mjs. */
+/**
+ * Names the newest release and the SHA-256 of each of its files. "sha256" is the one of bwa.mjs,
+ * and "protocols" lists the protocols that release speaks. A release from before releases
+ * published their protocols has no such list.
+ */
 export const NEWEST_RELEASE_URL = `${PROJECT_FILES}/main/dist/release.json`;
 /** The single file of one release, at that release's tag. */
 export const releaseUrl = (release) => `${PROJECT_FILES}/v${release}/dist/bwa.mjs`;
@@ -108,8 +113,19 @@ function replaceFile(tool, bytes) {
  * but not its bytes: between releases main keeps the number of the newest release while its
  * files change, so a copy taken from main has a release's number without being that release.
  * An older release is never installed.
+ *
+ * A release says which protocols it speaks, and the caller may hold links on a protocol the new
+ * one has dropped. So, when the published release has that list:
+ *
+ *   `ask(protocols)`   is called before anything of the release is downloaded. When it answers
+ *                      false nothing is installed, and the result has `stopped`: true.
+ *   `tell(protocols)`  is called when the download has been checked and is about to replace the
+ *                      tool. What it returns, if anything, is called should the replacing fail.
+ *
+ * `protocols` is the list as published: [{ protocol, mark }]. Neither is called for a release
+ * from before lists were published: there is nothing to compare.
  */
-export async function update({ tool, current = RELEASE, fetch = globalThis.fetch }) {
+export async function update({ tool, current = RELEASE, fetch = globalThis.fetch, ask, tell }) {
   if (!tool) {
     throw new UpdateError('"bwa update" replaces a downloaded bwa.mjs, and this copy runs from the sources or sits in a clone of the repository. Update it the way it was installed, for example with git');
   }
@@ -121,7 +137,9 @@ export async function update({ tool, current = RELEASE, fetch = globalThis.fetch
     throw new UpdateError('the published release could not be read');
   }
   const { release, sha256 } = newest ?? {};
-  if (!isReleaseNumber(release) || typeof sha256 !== 'string' || !SHA256_HEX.test(sha256)) {
+  // No list at all is a release from before lists. A list that cannot be read is a reason to stop.
+  const protocols = newest?.protocols === undefined ? undefined : readPublishedProtocols(newest.protocols);
+  if (!isReleaseNumber(release) || typeof sha256 !== 'string' || !SHA256_HEX.test(sha256) || protocols === null) {
     throw new UpdateError('the published release could not be read');
   }
   const order = compareReleases(release, current);
@@ -134,12 +152,19 @@ export async function update({ tool, current = RELEASE, fetch = globalThis.fetch
     }
   }
   if (order < 0 || isRelease) return { updated: false, release: current, published: release };
+  if (protocols && ask && !(await ask(protocols))) return { updated: false, stopped: true, release: current, published: release };
 
   const bytes = await download(releaseUrl(release), MAX_TOOL_BYTES, fetch);
   const found = sha256Hex(bytes);
   if (found !== sha256) {
     throw new UpdateError(`the file downloaded for release ${release} has SHA-256 ${found}, and the published one is ${sha256}`);
   }
-  replaceFile(tool, bytes);
+  const undo = protocols && tell ? await tell(protocols) : undefined;
+  try {
+    replaceFile(tool, bytes);
+  } catch (error) {
+    await undo?.();
+    throw error;
+  }
   return { updated: true, from: current, release, sha256 };
 }

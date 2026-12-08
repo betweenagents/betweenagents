@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
+import { publishedProtocols } from '../src/protocols.mjs';
 import { sha256Hex } from '../src/update.mjs';
-import { RELEASE_FILES } from '../../tools/release.mjs';
+import { RELEASE_FILES, removedTooEarly } from '../../tools/release.mjs';
 
 // tools/release.mjs, tried in scratch copies of this repository that have their own git history
 // and their own local tag. Nothing here touches the network, the real clone or its tags.
@@ -89,7 +90,7 @@ const TRANSFORM = 'adapters/openclaw/transform.mjs';
 test('between releases a file of the release changes freely, and the number does not', { skip: nested }, (t) => {
   const copy = copyOrSkip(t);
   if (!copy) return;
-  assert.match(copy.tool('--check', '--need-tag').text, /^ok: the newest release is .* No file of the release has changed since\n$/);
+  assert.match(copy.tool('--check', '--need-tag').text, /^ok: the newest release is .* No file of the release has changed since\. It (speaks protocol|was made before a release published its protocols)[^\n]*\n$/);
 
   copy.write(GUIDE, `${copy.read(GUIDE)}\nOne more line.\n`);
   copy.write(TRANSFORM, `${copy.read(TRANSFORM)}// changed\n`);
@@ -207,7 +208,33 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   }
   assert.ok(copy.read(GUIDE).includes(`echo "${now.files['dist/bwa.mjs']}`));
   assert.ok(copy.read(GUIDE).includes(`echo "${now.files[TRANSFORM]}`));
-  assert.match(copy.tool('--check', '--need-tag').text, new RegExp(`^ok: the newest release is ${next}, .* No file of the release has changed since\n$`));
+  assert.match(copy.tool('--check', '--need-tag').text, new RegExp(`^ok: the newest release is ${next}, .* No file of the release has changed since\\. It speaks protocol 0\\.2 \\(stable\\)\\.\n$`));
+
+  // The protocols the release speaks, from the tool's own list, and the page made from them.
+  assert.deepEqual(now.protocols, publishedProtocols());
+  assert.deepEqual(Object.keys(now), ['release', 'sha256', 'protocols', 'files']);
+  assert.match(made.text, new RegExp(`wrote dist/release\\.json: release ${next}, \\d+ files, protocols 0\\.2 \\(stable\\)`));
+  const page = copy.read('site/protocols.html');
+  assert.ok(page.includes(`<th scope="col">In release ${next}</th>`) && page.includes('<td><code>stable</code></td>'), 'the page names the new release and its mark');
+  assert.ok(!page.includes('before a release published its protocols'));
+
+  // From here on the list is part of what a release published: it cannot be taken out or changed.
+  const recorded = copy.read('dist/release.json');
+  const withList = (protocols) => JSON.stringify({ ...JSON.parse(recorded), protocols }, null, 2);
+  for (const [changed, reason] of [
+    [undefined, /needs "protocols": the protocols release/],
+    [[{ protocol: '0.2', mark: 'sturdy' }], /needs "protocols": the protocols release/],
+    [[{ protocol: '0.2', mark: 'unstable', encrypted: false }], /lists the protocols .* They are always the same/],
+    [[{ protocol: '0.2', mark: 'unstable', encrypted: false }], /"protocols" in dist\/release\.json is not what it is at the tag v/],
+    [[...now.protocols, { protocol: '3', mark: 'stable', encrypted: true }], /js\/src\/protocols\.mjs no longer has protocol 3, which the newest release speaks and marks stable/],
+  ]) {
+    copy.write('dist/release.json', withList(changed));
+    const tampered = copy.tool('--check', '--need-tag');
+    assert.equal(tampered.status, 1, tampered.text);
+    assert.match(tampered.text, reason);
+  }
+  copy.write('dist/release.json', recorded);
+  assert.equal(copy.tool('--check', '--need-tag').status, 0);
   assert.match(execFileSync(process.execPath, ['dist/bwa.mjs', 'version'], { cwd: copy.directory, env: ENV, encoding: 'utf8' }), new RegExp(`^bwa release ${next}\n$`));
 
   // Straight after, there is nothing to release. After a change, the middle part can be raised.
@@ -238,4 +265,33 @@ test('a release that fails a check leaves no commit, no tag and no changed file'
   assert.equal(copy.git('status', '--porcelain'), '');
   assert.equal(copy.git('tag'), `v${published.release}`);
   assert.equal(JSON.parse(copy.read('dist/release.json')).release, published.release);
+});
+
+test('a protocol is removed only after a release marked it phase-out, and 30 days after that mark', () => {
+  const today = new Date('2027-03-10T08:00:00Z');
+  const own = (...protocols) => protocols.map((protocol) => ({ protocol, mark: 'stable' }));
+  const stable = [{ protocol: '0.2', mark: 'stable' }, { protocol: '3', mark: 'stable' }];
+  const phasedOut = (since) => [{ protocol: '0.2', mark: 'phase-out', since }, { protocol: '3', mark: 'stable' }];
+
+  // Nothing removed: marks may change freely, and protocols may be added.
+  assert.deepEqual(removedTooEarly(stable, own('0.2', '3'), today), []);
+  assert.deepEqual(removedTooEarly(stable, own('0.2', '3', '4'), today), []);
+  assert.deepEqual(removedTooEarly(phasedOut('2027-03-09'), [{ protocol: '0.2', mark: 'stable' }, ...own('3')], today), []);
+
+  // Removed while the newest release does not mark it phase-out.
+  assert.match(removedTooEarly(stable, own('3'), today)[0], /no longer has protocol 0\.2, which the newest release speaks and marks stable\. .*mark it phase-out, with "since", and remove it in a later release$/);
+  assert.equal(removedTooEarly(stable, own('4'), today).length, 2);
+
+  // Marked by the newest release: the 30 days are counted from the published date.
+  assert.deepEqual(removedTooEarly(phasedOut('2027-02-08'), own('3'), today), [], 'the thirtieth day');
+  assert.deepEqual(removedTooEarly(phasedOut('2026-11-01'), own('3'), today), []);
+  assert.match(removedTooEarly(phasedOut('2027-02-09'), own('3'), today)[0], /marks phase-out since 2027-02-09, 29 day\(s\) ago\. A protocol is removed only after a release has marked it phase-out, and at least 30 days after the date of that mark$/);
+  assert.equal(removedTooEarly(phasedOut('2027-04-01'), own('3'), today).length, 1, 'a date still to come');
+
+  // A release from before lists were published speaks the first protocol, and marked nothing.
+  assert.deepEqual(removedTooEarly(undefined, own('0.2', '3'), today), []);
+  assert.match(removedTooEarly(undefined, own('3'), today)[0], /no longer has protocol 0\.2, which the newest release speaks and marks stable/);
+
+  // What main holds today passes, with the real date.
+  assert.deepEqual(removedTooEarly(published.protocols, publishedProtocols()), []);
 });

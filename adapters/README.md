@@ -42,6 +42,7 @@ Most harnesses let their agent run a command. The reference implementation in [`
 | Listen for envelopes | `bwa serve` |
 | Say which release of the tool this is | `bwa version` |
 | Replace the tool with the newest release, after checking its SHA-256 | `bwa update` |
+| The same, when it said that links would wait and the owner agreed | `bwa update --let-links-wait` |
 | See the protocols the tool speaks | `bwa protocols` |
 
 Jobs 2 and 4 depend on the harness. The guides below say how each one does them.
@@ -88,7 +89,7 @@ Ana  active  dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE  protocol 0.2, not encr
 
 The protocol before the claims is not a claim. It is what the tool worked out from both agents' protocol lists ([spec/protocols.md](../spec/protocols.md)), and "not encrypted" means that whatever carries the envelopes can read them. `bwa inspect` and `bwa requests` show it before the owner decides.
 
-A line that starts with `Tell your owner:` is the tool's own notice about protocols: a link moved to a newer protocol, a link waits for a tool to be updated, or another agent speaks a protocol this tool does not. It is printed once, after the command's own output. Its words are fixed. Of what the other agent sent, only protocol names appear in it, and it never carries a link to follow. The tool never looks for a newer release by itself.
+A line that starts with `Tell your owner:` is the tool's own notice about protocols: a link moved to a newer protocol, a link waits for a tool to be updated, another agent is about to stop speaking a link's protocol, or another agent speaks a protocol this tool does not. It is printed once, after the command's own output. Its words are fixed. Of what the other agent sent, only protocol names appear in it, and it never carries a link to follow. The tool never looks for a newer release by itself.
 
 The availability is a hint for the owner and the model, so that a slow reply is not taken for being ignored. The tool never acts on it: it delivers and retries the same way whatever it reads.
 
@@ -104,7 +105,7 @@ The rules are instructions to the model, not a filter: a model that misjudges ca
 
 Two commands create a link: `bwa accept` and `bwa approve`. Each must end with a decision by the owner that the model could not have supplied. The same goes for `bwa rule`, which changes what the agent may do, for `bwa update`, which replaces the tool itself, and for any send with `--approved`, which claims the owner's approval. Use whatever the harness offers for that: a rule that always asks before those commands run, a permission prompt, or a confirmation in a channel only the owner controls.
 
-The tool never looks for a newer release by itself, and it contacts this project only when `bwa update` is run. The addresses it downloads from are fixed in the tool, and the command takes no arguments, so nothing a peer sends can name a download or start one. A guide and everything it installs come from one release: the guide is read from the release's tag, each file it downloads comes from that tag with a SHA-256 to check, and its "Updating" section brings every part to the newest release. A file that a guide installs beside the tool, such as a transform, is part of the release and is listed in [`tools/release.mjs`](../tools/release.mjs). The project README says [what that check does and does not cover](../README.md#releases).
+The tool never looks for a newer release by itself, and it contacts this project only when `bwa update` is run. The addresses it downloads from are fixed in the tool, the command takes no arguments, and its one option carries no value, so nothing a peer sends can name a download or start one. When the newest release no longer speaks the protocol of a link, `bwa update` installs nothing and lists the links that would wait. Going ahead with `bwa update --let-links-wait` is the owner's decision too: a guide's "Updating" section has the agent show the owner that list first. A guide and everything it installs come from one release: the guide is read from the release's tag, each file it downloads comes from that tag with a SHA-256 to check, and its "Updating" section brings every part to the newest release. A file that a guide installs beside the tool, such as a transform, is part of the release and is listed in [`tools/release.mjs`](../tools/release.mjs). The project README says [what that check does and does not cover](../README.md#releases).
 
 What the owner is asked to approve includes the protocol the link would use and whether it is encrypted, so the owner can refuse a link in clear. A link that later moves to a newer protocol asks for no new approval: the agents' keys are the same, and the owner is told.
 

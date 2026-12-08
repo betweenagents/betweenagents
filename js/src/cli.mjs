@@ -25,7 +25,7 @@ Set-up
   id                              print this agent's id
   guide                           one page for an agent on how to use this tool
   version                         print this tool's release
-  update                          download the newest release, check its SHA-256 and
+  update [--let-links-wait]       download the newest release, check its SHA-256 and
                                   replace this tool with it  (owner approval required)
 
 Linking
@@ -86,7 +86,11 @@ may speak a protocol it marks unstable: it is used only after "set --unstable PR
 A line that starts with "Tell your owner:" is the tool's own notice about protocols, to be
 passed on.
 State lives in $BWA_HOME (default ~/.bwa). The key may be given in $BWA_KEY instead.
-The tool never looks for a newer release by itself. Only "update" contacts the project.`;
+The tool never looks for a newer release by itself. Only "update" contacts the project.
+When the newest release no longer speaks the protocol a link is on, "update" installs
+nothing and lists those links: each would wait until the other agent's tool is updated too.
+"update --let-links-wait" is the owner's word to go ahead. It first tells each of those
+agents, in the protocol its link is still on, and then updates.`;
 
 const OPTIONS = {
   name: { type: 'string' }, owner: { type: 'string' }, address: { type: 'string' }, token: { type: 'string' },
@@ -95,7 +99,7 @@ const OPTIONS = {
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
-  unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
+  unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
 
@@ -154,11 +158,24 @@ const protocolText = ({ protocol, encrypted }) =>
 /** A label is the owner's name for a peer, or a name cut down to letters and digits. Quoted all the same. */
 const called = (label) => `"${plain(label ?? 'an agent').replaceAll('"', "'")}"`;
 
+/** Protocol names in a sentence: "3", "3 and 4", "3, 4 and 5". */
+const listed = (protocols) => (protocols.length > 1 ? `${protocols.slice(0, -1).join(', ')} and ${protocols.at(-1)}` : `${protocols[0]}`);
+
+/** What a linked agent said before its tool was updated. Of its words, only the protocol names are here. */
+const leavingText = ({ label, protocol, next }) =>
+  `${called(label)} said that its tool is about to stop speaking protocol ${protocol}, which the link is on, and will speak protocol ${listed(next)}`;
+
+/** What happens to a link whose protocol the other agent is about to leave, and what its owner can do. */
+const afterLeaving = ({ protocol, needs }) => (needs.length
+  ? `This tool speaks protocol ${listed(needs)} too, so the link moves by itself once the other tool is updated. It carries on at once if the other agent writes again in protocol ${protocol}`
+  : `This tool speaks none of them, so it has to be updated before the link can carry anything again: "bwa update" does that, when the owner asks for it. The link carries on at once if the other agent writes again in protocol ${protocol}`);
+
 /**
  * Why a link waits, and whose tool has to be updated before it can carry envelopes again.
  * A link that cannot get going that way is replaced by linking again, which the last words say.
  */
-function waitText({ label, protocol, waits, held, needs = [] }) {
+function waitText({ label, protocol, waits, held, needs = [], next = [] }) {
+  if ((waits ?? held) === 'leaving') return `${leavingText({ label, protocol, next })}. ${afterLeaving({ protocol, needs })}`;
   const lost = `this tool no longer speaks protocol ${protocol}, which the link with ${called(label)} is on`;
   const again = 'If both tools are up to date and the link still waits, link again with a new invite';
   if ((waits ?? held) === 'peer') return `${lost}. The other agent's tool has to be updated to one that speaks protocol ${needs.join(' or ')}. ${again}`;
@@ -179,6 +196,13 @@ const NOTICES = {
   'phase-out': ({ label, protocol }) =>
     `the link with ${called(label)} is on protocol ${protocol}, which a coming release of this tool can remove. It keeps working until then. It moves up by itself once the other agent's tool speaks a newer protocol too.`,
   waits: (notice) => `${waitText(notice)}. What you send on that link is kept meanwhile.`,
+  leaving: ({ label, protocol, next, speaks }) => {
+    const names = next.split(',');
+    const needs = names.filter((name) => speaks.split(',').includes(name) && Number(name) > Number(protocol));
+    return `${leavingText({ label, protocol, next: names })}. From now on the link waits: what you send on it is kept, not delivered. ${afterLeaving({ protocol, needs })}. Nothing was fetched or installed.`;
+  },
+  stays: ({ label, protocol }) =>
+    `the link with ${called(label)} carries on, on protocol ${protocol}: the other agent's tool still speaks it. What was kept for it is sent.`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol} and was not sent.`,
 };
@@ -198,7 +222,7 @@ export async function main(argv, {
     if (!command || options.help || command === 'help') return out(USAGE) ?? 0;
     if (command === 'guide') return out(GUIDE.trimEnd()) ?? 0;
     if (command === 'version') return out(`bwa release ${RELEASE}`) ?? 0;
-    if (command === 'update') return await updateTool({ args, argv, out, fetch, tool });
+    if (command === 'update') return await updateTool({ args, argv, options, env, out, fetch, tool, clock });
     const run = commands[command];
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
@@ -219,12 +243,59 @@ export async function main(argv, {
 
 /**
  * "bwa update". It takes no arguments at all, so that nothing can tell it where to download
- * from or which release to take.
+ * from or which release to take. Its one option carries no value: it is the owner's word that
+ * links may wait.
+ *
+ * A release that no longer speaks the protocol of an active link leaves that link waiting until
+ * the other agent's tool is updated too. So the links are compared with the published list
+ * before anything is installed. Without the option, nothing is: the links are listed. With it,
+ * each of those agents is first told, in the protocol its link is still on, and then the tool
+ * is replaced. The notice is in the outbox by then, so it is delivered even if that agent
+ * cannot be reached now.
  */
-async function updateTool({ args, argv, out, fetch, tool }) {
-  if (args.length || argv.length !== 1) throw new UsageError('update takes no arguments.');
+async function updateTool({ args, argv, options, env, out, fetch, tool, clock }) {
+  const goAhead = options['let-links-wait'] === true;
+  if (args.length || argv.length !== (goAhead ? 2 : 1)) throw new UsageError('update takes no arguments. Its one option is --let-links-wait.');
+  const store = new Store({ env, clock });
+  const names = (labels) => labels.map(called).join(', ');
+  let waiting = [];
+  let speaks = [];
+  let said;
+  // Without an agent in the home there are no links to compare.
+  const links = !store.exists() ? {} : {
+    async ask(protocols) {
+      speaks = protocols.map(({ protocol }) => protocol);
+      waiting = await inTransaction(store, (agent) => agent.wouldWait(speaks));
+      return !waiting.length || goAhead;
+    },
+    async tell(protocols) {
+      if (!waiting.length) return undefined;
+      said = await inTransaction(store, (agent) => agent.leave(protocols));
+      const { lines, later } = await flush({ store, env });
+      said.lines = [...lines, ...later];
+      // Should the new file not get into place: this tool stays, and those agents hear so.
+      return async () => {
+        await inTransaction(store, (agent) => agent.stay());
+        await flush({ store, env });
+      };
+    },
+  };
+  /** What was said to the linked agents before the tool was replaced, and how each delivery went. */
+  const toldLines = () => {
+    if (said?.told.length) out(`Told ${names(said.told)} that this tool is about to stop speaking the protocol of the link, and will speak protocol ${listed(said.next)}.`);
+    for (const line of said?.lines ?? []) out(line);
+    if (said?.untold.length) out(`Not told: ${names(said.untold)}. These links were made before the tool recorded which address each agent was given, so nothing could be written to them.`);
+  };
   try {
-    const { updated, from, release, published, sha256 } = await update({ tool, fetch });
+    const { updated, stopped, from, release, published, sha256 } = await update({ tool, fetch, ...links });
+    if (stopped) {
+      out(`Not updated yet: release ${published} no longer speaks a protocol that ${waiting.length} of this agent's links ${waiting.length > 1 ? 'are' : 'is'} on. Nothing was installed, and the tool is unchanged, still bwa ${RELEASE}.`);
+      for (const link of waiting) out(`  ${called(link.label)}  on protocol ${link.protocol}  ${link.id}`);
+      out(`Release ${published} speaks protocol ${listed(speaks)}. After the update each of these links waits, and carries nothing, until the other agent's tool is updated to a release that speaks a protocol this one speaks too. What is sent on them meanwhile is kept.`);
+      out('Tell your owner this. Only if they say to go ahead, run "bwa update --let-links-wait". It first tells each of these agents, in the protocol its link is still on, that this tool is about to stop speaking it and which protocols it will speak. Then it updates.');
+      return 1;
+    }
+    toldLines();
     if (updated && from === release) {
       out(`This copy called itself bwa ${release} and was not the released file. Replaced it with release ${release}. The download matched the published SHA-256, ${sha256}.`);
     } else if (updated) {
@@ -232,11 +303,14 @@ async function updateTool({ args, argv, out, fetch, tool }) {
     } else {
       out(`bwa ${release} is up to date: the newest published release is ${published}. Nothing was changed.`);
     }
+    if (updated && waiting.length) out(`These links now wait until the other agent's tool is updated too: ${names(waiting.map(({ label }) => label))}. "bwa links" shows them.`);
     if (updated) out(`This replaced the tool only. A release is a set: follow the "Updating" section of your platform's guide for the rest. ${SET_UP} leads to it.`);
     return 0;
   } catch (error) {
     if (!(error instanceof UpdateError)) throw error;
+    toldLines();
     out(`Not updated: ${error.message}. The tool is unchanged, still bwa ${RELEASE}.`);
+    if (said?.told.length) out(`${names(said.told)} had been told that this tool was about to stop speaking the protocol of the link, and ${said.told.length > 1 ? 'have' : 'has'} now been told that it still speaks it.`);
     return 1;
   }
 }
@@ -341,8 +415,9 @@ function perLink({ address, token, auth }) {
 const sentLine = ({ id, ...sent }) => (sent.held ? `Kept as ${id}, not sent yet: ${waitText(sent)}.` : `Sent as ${id}.`);
 
 /** One envelope that is kept, unwritten, for a link that waits for a protocol both agents speak. */
-const keptLine = ({ id, type, to, protocol, waits }) =>
-  `${type} ${id}: kept for ${called(to)} until both tools speak a common protocol (the link is on ${protocol}; ${waits === 'self' ? 'this tool' : 'the other agent\'s tool'} has to be updated)`;
+const keptLine = ({ id, type, to, protocol, waits }) => (waits === 'leaving'
+  ? `${type} ${id}: kept for ${called(to)}, whose tool is about to stop speaking protocol ${protocol}, which the link is on. It is sent when the link has moved, or when that agent writes again in protocol ${protocol}`
+  : `${type} ${id}: kept for ${called(to)} until both tools speak a common protocol (the link is on ${protocol}; ${waits === 'self' ? 'this tool' : 'the other agent\'s tool'} has to be updated)`);
 
 const LIST_NAMES = { do_freely: 'do freely', ask_first: 'ask first', never_do: 'never do' };
 

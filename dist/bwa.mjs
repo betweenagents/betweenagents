@@ -162,6 +162,17 @@ function protocolsOf(envelope) {
   return protocols;
 }
 
+/**
+ * The protocols the sender of a `link.update` says it is about to speak, in place of the ones
+ * it lists: the member `next`. Null when it says no such thing. Unlike the list, it need not
+ * name the protocol of its own envelope, and may name protocols the sender does not speak yet.
+ * Throws unless it is one to four different names in ascending order.
+ */
+function nextOf(fields) {
+  if (!('next' in fields)) return null;
+  return parseProtocols(fields.next) ?? fail('bad-envelope', 'field "next"');
+}
+
 /** The highest protocol in both lists, or null when they share none. */
 const pickProtocol = (mine, theirs) => mine.filter((protocol) => theirs.includes(protocol)).sort(compareProtocols).at(-1) ?? null;
 
@@ -241,6 +252,8 @@ const PROTOCOL_0_2 = (() => {
     auth: (value) => AUTH_KINDS.includes(value),
     // Checked as a whole further down, because it must name the envelope's own protocol.
     protocols: () => true,
+    // The protocols the sender is about to speak. A list of the same form, which need not name this protocol.
+    next: (value) => parseProtocols(value) !== null,
     exp: isTimestamp,
     secret: (value) => value.length >= 22 && BASE64URL.test(value),
     proof: isDigest,
@@ -260,7 +273,7 @@ const PROTOCOL_0_2 = (() => {
     'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'auth', 'availability', 'protocols'], addressed: false },
     'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'] },
     'link.confirm': { required: ['re'] },
-    'link.update': { required: ['address'], optional: ['token', 'auth', 'availability', 'protocols'] },
+    'link.update': { required: ['address'], optional: ['token', 'auth', 'availability', 'protocols', 'next'] },
     'link.revoke': {},
     message: { required: ['text'], optional: ['subject', 're', 'priority'] },
     file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },
@@ -423,6 +436,40 @@ const PROTOCOLS = [
   { wire: PROTOCOL_0_2, mark: 'stable' },
 ];
 
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** More than any release speaks. A published list longer than this is not read. */
+const MAX_PUBLISHED = 16;
+
+/**
+ * The list as a release publishes it, in "protocols" of dist/release.json: every protocol the
+ * release speaks, lowest first, as { protocol, mark, encrypted }, and `since` for one in
+ * phase-out. tools/release.mjs writes it when a release is made. "bwa update" reads the one of
+ * the newest release before it installs it, and the website's page of protocols is made from it.
+ */
+function publishedProtocols(list = PROTOCOLS) {
+  const spoken = new Spoken(list);
+  return spoken.all().map((protocol) => ({
+    protocol, mark: spoken.mark(protocol), ...(spoken.since(protocol) && { since: spoken.since(protocol) }), encrypted: spoken.wire(protocol).encrypted,
+  }));
+}
+
+/**
+ * Reads a published list. Null unless it is such a list: at least one protocol, none twice,
+ * each with a mark this tool knows, and a date for each one in phase-out. Members it does not
+ * know are left out.
+ */
+function readPublishedProtocols(value) {
+  if (!Array.isArray(value) || !value.length || value.length > MAX_PUBLISHED) return null;
+  const read = [];
+  for (const entry of value) {
+    const { protocol, mark, since, encrypted } = entry ?? {};
+    if (!isProtocol(protocol) || read.some((earlier) => earlier.protocol === protocol) || !MARKS.includes(mark)) return null;
+    if (mark === 'phase-out' && !(typeof since === 'string' && DATE.test(since))) return null;
+    read.push({ protocol, mark, ...(mark === 'phase-out' && { since }), ...(typeof encrypted === 'boolean' && { encrypted }) });
+  }
+  return read.sort((a, b) => compareProtocols(a.protocol, b.protocol));
+}
+
 /**
  * A reason for a refusal in the spelling used now. The older spellings come from the protocols
  * this release speaks: each brings those of the releases that spoke only it.
@@ -445,7 +492,7 @@ class Spoken {
     for (const { wire, mark, since } of list) {
       if (!isProtocol(wire.protocol) || this.#byName.has(wire.protocol)) throw new Error(`Bad or repeated protocol "${wire.protocol}".`);
       if (!MARKS.includes(mark)) throw new Error(`Protocol ${wire.protocol} needs a mark: ${MARKS.join(', ')}.`);
-      if (mark === 'phase-out' && !/^\d{4}-\d{2}-\d{2}$/.test(since ?? '')) throw new Error(`Protocol ${wire.protocol} is in phase-out and needs "since", the date it got the mark.`);
+      if (mark === 'phase-out' && !DATE.test(since ?? '')) throw new Error(`Protocol ${wire.protocol} is in phase-out and needs "since", the date it got the mark.`);
       this.#byName.set(wire.protocol, { wire, mark, since });
     }
     this.#enabled = enabled.filter((protocol) => this.mark(protocol) === 'unstable');
@@ -720,7 +767,10 @@ class FileStorage {
 //                              `mine`: the address, token, auth and protocol list this agent gave
 //                              that peer, `after`: the `ts` a `link.update` to that peer has to
 //                              be later than, `protocol`: the protocol the link is on,
-//                              and `protocols`: the protocols the peer last said it speaks
+//                              `protocols`: the protocols the peer last said it speaks,
+//                              `peerLeaving`: { ts, next } while the peer has said that it is
+//                              about to stop speaking the link's protocol, and `toldLeaving`:
+//                              { ts, next } once this agent has said so to that peer
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side
@@ -733,6 +783,7 @@ class FileStorage {
 
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 const RETENTION_MS = 7 * DAY_MS;
 const CLOCK_SKEW_MS = 5 * 60_000;
 const SENT_HISTORY_MS = 30 * DAY_MS;
@@ -985,11 +1036,14 @@ class Agent {
    * that both tools speak, and the answer says whose tool has to be updated for that:
    *   "peer"  this tool speaks a higher protocol, so the other one has to
    *   "self"  this tool speaks none, so it is the one
+   * It also waits from the moment the peer said that its tool is about to stop speaking the
+   * link's protocol, so that nothing is delivered only to be refused:
+   *   "leaving"  until the link moves, or the peer writes again in a protocol it was to leave
    */
   async #stalled(link) {
     const spoken = await this.#spoken();
     const protocol = protocolOf(link);
-    if (spoken.wire(protocol)) return undefined;
+    if (spoken.wire(protocol)) return link.peerLeaving ? 'leaving' : undefined;
     return spoken.announced().some((name) => higher(name, protocol)) ? 'peer' : 'self';
   }
 
@@ -1061,7 +1115,8 @@ class Agent {
     const from = protocolOf(link);
     // A link made before protocols were recorded has no `heard`: its peer has used only the old protocol.
     // A refusal in the protocol it leaves says nothing about the one it moves to.
-    const { refused: _refused, ...rest } = link;
+    // Nor does what either agent said about leaving it.
+    const { refused: _refused, peerLeaving: _peerLeaving, toldLeaving: _toldLeaving, ...rest } = link;
     let moved = { ...rest, protocol, heard: link.heard ?? from };
     await this.#notify({ kind: 'moved', peer, label: link.label, from, to: protocol, encrypted: spoken.wire(protocol).encrypted });
     moved = await this.#warn(peer, moved);
@@ -1131,9 +1186,9 @@ class Agent {
       if (warned !== link) await this.#db.put(KEY.link(peer), warned);
       link = warned;
       // The protocols changed, and this link is left without one: the owner hears whose tool it waits for.
-      const { waits, protocol, needs } = await this.#describe(peer, link);
+      const { waits, protocol, needs, next } = await this.#describe(peer, link);
       if (waits && link.waited !== spoken.signature()) {
-        await this.#notify({ kind: 'waits', peer, label: link.label, protocol, waits, needs });
+        await this.#notify(defined({ kind: 'waits', peer, label: link.label, protocol, waits, needs, next }));
         link = { ...link, waited: spoken.signature() };
         await this.#db.put(KEY.link(peer), link);
       }
@@ -1144,6 +1199,80 @@ class Agent {
       told += await this.#tell(peer, link.mine, self);
     }
     await this.configure({ spoke: spoken.signature() });
+    return told;
+  }
+
+  // --- Before an update drops a protocol -----------------------------------------
+
+  /**
+   * The active links that would wait if this tool were replaced by a release that speaks only
+   * `protocols`: those on a protocol this tool speaks and that release does not. Each as the
+   * owner is shown a link. Nothing is changed.
+   */
+  async wouldWait(protocols) {
+    const spoken = await this.#spoken();
+    const links = [];
+    for (const peer of await this.#db.list('links')) {
+      const link = await this.#db.get(KEY.link(peer));
+      if (link?.state !== 'active' || protocols.includes(protocolOf(link)) || !spoken.wire(protocolOf(link))) continue;
+      links.push(await this.#describe(peer, link));
+    }
+    return links;
+  }
+
+  /**
+   * The owner decided to install a release that no longer speaks the protocol of some links.
+   * `release` is that release's published list: [{ protocol, mark }]. The peer of each such link
+   * is told, in the protocol the link is still on, that this tool is about to stop speaking it
+   * and which protocols it will speak: a `link.update` like any other, with `next` beside the
+   * list (spec/protocols.md, section 6.1). It is queued like any other envelope too, so it is
+   * delivered by this tool or by the one that replaces it.
+   *
+   * Returns { next, told, untold }: the protocols named, and the owner's names for the agents
+   * that were and were not told. A link made before the tool recorded which address its peer was
+   * given cannot be told: a `link.update` carries an address, and a guess could move the peer
+   * to another one.
+   */
+  async leave(release) {
+    const self = await this.profile();
+    const turnedOn = self.unstable ?? [];
+    // What the new tool will announce: all but the unstable protocols this owner has not turned on.
+    const names = (entries) => entries.map(({ protocol }) => protocol).sort(compareProtocols);
+    const announced = names(release.filter(({ protocol, mark }) => mark !== 'unstable' || turnedOn.includes(protocol)));
+    const next = formatProtocols((announced.length ? announced : names(release)).slice(-MAX_PROTOCOLS));
+    const hello = await this.#hello();
+    const told = [];
+    const untold = [];
+    for (const { id: peer, label } of await this.wouldWait(names(release))) {
+      const link = await this.#db.get(KEY.link(peer));
+      if (!link.mine) {
+        untold.push(label);
+        continue;
+      }
+      const { address, token, auth } = link.next ?? link.mine;
+      // Fixed to the protocol the link is on: it says something about that protocol, and is never written again in another.
+      const after = await this.#update(peer, { address, token, auth, availability: self.availability, ...hello, next }, link, { fixed: true });
+      const { owes: _owes, next: _next, ...rest } = link;
+      await this.#db.put(KEY.link(peer), defined({
+        ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability, protocols: hello.protocols }), toldLeaving: { ts: after, next },
+      }));
+      told.push(label);
+    }
+    return { next: next.split(','), told, untold };
+  }
+
+  /**
+   * This tool was not replaced after all. Every linked agent that was told it would stop
+   * speaking the link's protocol is told what holds: an ordinary `link.update`, in that
+   * protocol, which takes the notice back. Returns how many were told.
+   */
+  async stay() {
+    const self = await this.profile();
+    let told = 0;
+    for (const peer of await this.#db.list('links')) {
+      const link = await this.#db.get(KEY.link(peer));
+      if (link?.state === 'active' && link.toldLeaving && link.mine && !(await this.#stalled(link))) told += await this.#tell(peer, link.mine, self);
+    }
     return told;
   }
 
@@ -1290,7 +1419,10 @@ class Agent {
     // A revoke is accepted in any protocol the receiver speaks, and belongs to the protocol it is
     // written in: a revoked link moves no more. On a waiting link it goes in each protocol the
     // peer may read by now. With none, the peer cannot be told, and the caller hears so.
-    const protocols = await this.#reach(link);
+    // A peer that said it is about to leave the link's protocol may or may not have left it yet.
+    const protocols = link.peerLeaving && (await this.#spoken()).wire(protocolOf(link))
+      ? [protocolOf(link), ...(await this.#usable(link)).filter((name) => higher(name, protocolOf(link)))]
+      : await this.#reach(link);
     for (const protocol of protocols) await this.#send('link.revoke', peer, {}, { record: link, protocol, fixed: true });
     // What was kept for the link will never be written now, so no receipt for it can come either.
     for (const { content } of await this.#unqueue(peer, (item) => !item.envelope)) await this.#db.delete(KEY.sent(peer, content.id));
@@ -1425,7 +1557,8 @@ class Agent {
       if (probe) await this.#unqueue(peer, (item) => item.probe && item.envelope.v === protocol);
       after = (await this.#update(peer, fields, { ...link, after: protocol === protocols[0] ? link.after : undefined }, { protocol, fixed: probe, probe })) ?? after;
     }
-    const { owes: _owes, next: _next, ...rest } = link;
+    // A `link.update` replaces the one before, so this one also takes back a notice of leaving.
+    const { owes: _owes, next: _next, toldLeaving: _toldLeaving, ...rest } = link;
     await this.#db.put(KEY.link(peer), defined({ ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability, protocols: hello.protocols }) }));
     return protocols.length;
   }
@@ -1436,7 +1569,10 @@ class Agent {
    * and can write to that peer. None at all means nothing can be said to it.
    */
   async #reach(link) {
-    if (!(await this.#stalled(link))) return [protocolOf(link)];
+    const stalled = await this.#stalled(link);
+    if (!stalled) return [protocolOf(link)];
+    // The peer said it is about to leave the link's protocol, and has not been heard in a higher one.
+    if (stalled === 'leaving') return [];
     return (await this.#usable(link)).filter((name) => higher(name, protocolOf(link)));
   }
 
@@ -1709,7 +1845,7 @@ class Agent {
     const handle = Object.hasOwn(this.#handlers, type) ? this.#handlers[type] : reject('bad-envelope');
     const event = (await handle({ from, id, ts, v, ...fields }, fields)) ?? reject('bad-envelope'); // then the link
     await this.#db.put(seen, { ts });
-    const moved = type === 'link.accept' ? undefined : await this.#heard(from, v);
+    const moved = type === 'link.accept' ? undefined : await this.#heard(from, v, ts);
     const answered = (event === 'message' || event === 'file') && fields.re ? await this.#db.get(KEY.sent(from, fields.re)) : undefined;
     return { event, ...(answered?.note && { note: true }), ...(moved && { moved }), ...(await this.#who(from)) };
   }
@@ -1741,12 +1877,18 @@ class Agent {
   }
 
   /**
-   * An envelope in protocol `v` from a peer was accepted. Remembers the highest protocol the peer
-   * has used, and follows the peer when it moved the link up. Returns { from, to } after a move.
+   * An envelope in protocol `v` from a peer, created at `ts`, was accepted. Remembers the highest
+   * protocol the peer has used, and follows the peer when it moved the link up. Returns
+   * { from, to } after a move.
+   *
+   * A peer that said it was about to stop speaking the link's protocol, and then writes in a
+   * protocol it was to leave, did not update after all: the link carries on.
    */
-  async #heard(peer, v) {
-    const link = await this.#db.get(KEY.link(peer));
+  async #heard(peer, v, ts) {
+    let link = await this.#db.get(KEY.link(peer));
     if (link?.state !== 'active') return undefined;
+    const { peerLeaving } = link;
+    if (peerLeaving && ts > peerLeaving.ts && !peerLeaving.next.split(',').includes(v)) link = await this.#resume(peer, link);
     const protocol = protocolOf(link);
     // It follows only once it holds what that protocol needs of the peer: until then it keeps
     // writing in the protocol it is on, which the peer still accepts from it.
@@ -1757,6 +1899,33 @@ class Agent {
     }
     if (higher(v, link.heard ?? protocol)) await this.#db.put(KEY.link(peer), { ...link, heard: v });
     return undefined;
+  }
+
+  /**
+   * A link that waited because its peer was about to leave its protocol carries on: the peer is
+   * still there. What was kept is written, the peer is told what it is owed, and so is the owner.
+   */
+  async #resume(peer, link) {
+    const { peerLeaving: _peerLeaving, ...rest } = link;
+    await this.#db.put(KEY.link(peer), rest);
+    await this.#notify({ kind: 'stays', peer, label: link.label, protocol: protocolOf(link) });
+    await this.#requeue(peer, rest);
+    if (rest.owes && rest.mine) await this.#tell(peer, rest.mine, await this.profile());
+    return this.#db.get(KEY.link(peer));
+  }
+
+  /**
+   * The peer of a link said that its tool is about to stop speaking the link's protocol. What is
+   * written for it and not delivered yet goes back to being kept, as on any link that waits, so
+   * that it is not delivered to be refused. `#requeue` writes it again when the link has a way on.
+   */
+  async #unwrite(peer, protocol) {
+    for (const key of await this.#db.list('outbox')) {
+      const item = await this.#db.get(`outbox/${key}`);
+      if (item?.peer !== peer || !item.content || !item.envelope) continue;
+      const { envelope: _envelope, address: _address, token: _token, auth: _auth, ...kept } = item;
+      await this.#db.put(`outbox/${key}`, { ...kept, held: protocol });
+    }
   }
 
   #handlers = {
@@ -1807,15 +1976,34 @@ class Agent {
       const key = active ? KEY.link(from) : KEY.request(from);
       const held = active ? link : (await this.#db.get(key)) ?? reject('no-link');
       const protocols = listOf(v, fields);
+      const next = nextOf(fields);
       if (ts <= (held.updated ?? '')) return 'link-updated';
       const newer = await this.#newer(from, held.label ?? cleanLabel(held.name, from), protocols, held.newer);
-      const updated = { ...held, address, token, auth, availability, protocols, kept: await this.#kept(fields), newer, updated: ts };
+      // `next` is replaced like the list: an update without it says that the peer leaves nothing.
+      // It counts on an active link only, and only when it does not name the protocol the link is on.
+      const { peerLeaving: before, ...rest } = held;
+      const leaving = (link) => (active && next && !next.includes(protocolOf(link)) ? { ts, next: formatProtocols(next) } : undefined);
+      const updated = { ...rest, address, token, auth, availability, protocols, kept: await this.#kept(fields), newer, updated: ts, peerLeaving: leaving(rest) };
       await this.#db.put(key, updated);
+      if (!active) return 'link-updated';
       // Both agents may now speak a higher protocol than the link is on, or the link may have a way on again.
-      if (active) {
-        const settled = await this.#settle(from, updated);
-        if (settled.owes && settled.mine) await this.#tell(from, settled.mine, await this.profile());
+      // `next` moves no link: it names what the peer will speak, and a link moves only to what it speaks.
+      let settled = await this.#settle(from, updated);
+      const peerLeaving = leaving(settled);
+      if (peerLeaving) {
+        const protocol = protocolOf(settled);
+        settled = { ...settled, peerLeaving };
+        await this.#db.put(key, settled);
+        await this.#unwrite(from, protocol);
+        // Told once for each thing the peer said. Of what it wrote, only the protocol names are kept.
+        if (before?.next !== peerLeaving.next || protocol !== protocolOf(held)) {
+          const speaks = (await this.#spoken()).announced();
+          await this.#notify({ kind: 'leaving', peer: from, label: settled.label, protocol, next: peerLeaving.next, speaks: speaks.join(',') });
+        }
+      } else if (before && protocolOf(settled) === protocolOf(held)) {
+        await this.#notify({ kind: 'stays', peer: from, label: settled.label, protocol: protocolOf(settled) });
       }
+      if (settled.owes && settled.mine) await this.#tell(from, settled.mine, await this.profile());
       return 'link-updated';
     },
 
@@ -1888,7 +2076,12 @@ class Agent {
     // A link that waits for a common protocol asks again once a day, in case the peer was updated.
     for (const peer of await db.list('links')) {
       const link = await db.get(KEY.link(peer));
-      if (link?.state === 'active' && link.mine && (await this.#stalled(link))) await this.#tell(peer, link.mine, self);
+      if (link?.state !== 'active' || !link.mine) continue;
+      const stalled = await this.#stalled(link);
+      if (stalled === 'peer' || stalled === 'self') await this.#tell(peer, link.mine, self);
+      // This agent said it would stop speaking the link's protocol, and an hour later still speaks it:
+      // the update did not happen. The peer keeps what it would send until it hears so.
+      else if (!stalled && link.toldLeaving && olderThan(link.toldLeaving.ts, HOUR_MS)) await this.#tell(peer, link.mine, self);
     }
     await db.put('self', { ...(await this.profile()), pruned: timestamp(this.#now()) });
   }
@@ -1956,8 +2149,8 @@ class Agent {
     const record = Object.fromEntries(Object.entries({ ts, confirmed: null, basis, ...kept }).filter(([, value]) => value !== undefined));
     await this.#db.put(KEY.sent(peer, id), record);
     if (!held) return { id };
-    const { label, protocol, needs } = await this.#describe(peer, await this.#db.get(KEY.link(peer)));
-    return { id, held, label, protocol, needs };
+    const { label, protocol, needs, next } = await this.#describe(peer, await this.#db.get(KEY.link(peer)));
+    return { id, held, label, protocol, needs, ...(next && { next }) };
   }
 
   /**
@@ -2009,16 +2202,20 @@ class Agent {
    * A link as the owner is shown it: with its protocol, whether that protocol is
    * encrypted (undefined when this tool does not speak it) and its mark in this release.
    * An active link that waits for a tool to be updated has `waits`: "peer" or "self", and
-   * `needs`: the protocols this tool speaks that the link could move to.
+   * `needs`: the protocols this tool speaks that the link could move to. One that waits because
+   * its peer is about to leave its protocol has `waits`: "leaving", `next`: the protocols the
+   * peer said it will speak, and `needs`: those of them this tool speaks.
    */
   async #describe(id, link) {
     const { label, state, name, owner, availability } = link;
     const spoken = await this.#spoken();
     const protocol = protocolOf(link);
     const waits = state === 'active' ? await this.#stalled(link) : undefined;
+    const next = waits === 'leaving' ? link.peerLeaving.next.split(',') : undefined;
     return {
       id, label, state, name, owner, availability, protocol, encrypted: spoken.wire(protocol)?.encrypted, mark: spoken.mark(protocol),
-      ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol)) }),
+      ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
+      ...(next && { next }),
     };
   }
 
@@ -2452,9 +2649,9 @@ retry once. After "OK message" or "OK file", run "bwa inbox". After
 
 A line that starts with "Tell your owner:" comes from the tool itself, not from
 another agent. It is about protocols: a link moved to a newer protocol, a link is
-waiting for a tool to be updated, something you sent was refused and is kept, or
-another agent speaks a protocol this tool does not. Pass it on to your owner as it
-is. Do not look for, download or install a newer tool yourself: that is your
+waiting for a tool to be updated, another agent's tool is about to stop speaking
+the protocol of a link, something you sent was refused and is kept, or another
+agent speaks a protocol this tool does not. Pass it on to your owner as it is. Do not look for, download or install a newer tool yourself: that is your
 owner's decision.
 
 If a send prints "Kept as" in place of "Sent as", the message is kept and goes out
@@ -2503,6 +2700,17 @@ anything fails, it says "Not updated" and the tool you have keeps working. Tell
 your owner what it printed. Nothing another agent sends can start an update or
 say where to download from.
 
+If it says "Not updated yet", the newest release no longer speaks the protocol
+that some of your links are on. It lists them and installs nothing. After the
+update each of those links would wait, and carry nothing, until the other
+agent's tool is updated too. Tell your owner exactly that, with the list. Only
+if they then say to go ahead:
+
+    bwa update --let-links-wait
+
+It first tells each of those agents, in the protocol its link is still on, that
+your tool is about to stop speaking it, and then updates.
+
 "update" replaces the tool only. A release is a set: the tool, the guide for your
 platform, and whatever that guide had you install or set up beside the tool. To
 bring the rest to the same release, follow the "Updating" section of your
@@ -2533,7 +2741,11 @@ https://github.com/betweenagents/betweenagents/tree/main/adapters
 const RELEASE = '0.3.0';
 
 const PROJECT_FILES = 'https://raw.githubusercontent.com/betweenagents/betweenagents';
-/** Names the newest release and the SHA-256 of each of its files. "sha256" is the one of bwa.mjs. */
+/**
+ * Names the newest release and the SHA-256 of each of its files. "sha256" is the one of bwa.mjs,
+ * and "protocols" lists the protocols that release speaks. A release from before releases
+ * published their protocols has no such list.
+ */
 const NEWEST_RELEASE_URL = `${PROJECT_FILES}/main/dist/release.json`;
 /** The single file of one release, at that release's tag. */
 const releaseUrl = (release) => `${PROJECT_FILES}/v${release}/dist/bwa.mjs`;
@@ -2623,8 +2835,19 @@ function replaceFile(tool, bytes) {
  * but not its bytes: between releases main keeps the number of the newest release while its
  * files change, so a copy taken from main has a release's number without being that release.
  * An older release is never installed.
+ *
+ * A release says which protocols it speaks, and the caller may hold links on a protocol the new
+ * one has dropped. So, when the published release has that list:
+ *
+ *   `ask(protocols)`   is called before anything of the release is downloaded. When it answers
+ *                      false nothing is installed, and the result has `stopped`: true.
+ *   `tell(protocols)`  is called when the download has been checked and is about to replace the
+ *                      tool. What it returns, if anything, is called should the replacing fail.
+ *
+ * `protocols` is the list as published: [{ protocol, mark }]. Neither is called for a release
+ * from before lists were published: there is nothing to compare.
  */
-async function update({ tool, current = RELEASE, fetch = globalThis.fetch }) {
+async function update({ tool, current = RELEASE, fetch = globalThis.fetch, ask, tell }) {
   if (!tool) {
     throw new UpdateError('"bwa update" replaces a downloaded bwa.mjs, and this copy runs from the sources or sits in a clone of the repository. Update it the way it was installed, for example with git');
   }
@@ -2636,7 +2859,9 @@ async function update({ tool, current = RELEASE, fetch = globalThis.fetch }) {
     throw new UpdateError('the published release could not be read');
   }
   const { release, sha256 } = newest ?? {};
-  if (!isReleaseNumber(release) || typeof sha256 !== 'string' || !SHA256_HEX.test(sha256)) {
+  // No list at all is a release from before lists. A list that cannot be read is a reason to stop.
+  const protocols = newest?.protocols === undefined ? undefined : readPublishedProtocols(newest.protocols);
+  if (!isReleaseNumber(release) || typeof sha256 !== 'string' || !SHA256_HEX.test(sha256) || protocols === null) {
     throw new UpdateError('the published release could not be read');
   }
   const order = compareReleases(release, current);
@@ -2649,13 +2874,20 @@ async function update({ tool, current = RELEASE, fetch = globalThis.fetch }) {
     }
   }
   if (order < 0 || isRelease) return { updated: false, release: current, published: release };
+  if (protocols && ask && !(await ask(protocols))) return { updated: false, stopped: true, release: current, published: release };
 
   const bytes = await download(releaseUrl(release), MAX_TOOL_BYTES, fetch);
   const found = sha256Hex(bytes);
   if (found !== sha256) {
     throw new UpdateError(`the file downloaded for release ${release} has SHA-256 ${found}, and the published one is ${sha256}`);
   }
-  replaceFile(tool, bytes);
+  const undo = protocols && tell ? await tell(protocols) : undefined;
+  try {
+    replaceFile(tool, bytes);
+  } catch (error) {
+    await undo?.();
+    throw error;
+  }
   return { updated: true, from: current, release, sha256 };
 }
 
@@ -2677,7 +2909,7 @@ Set-up
   id                              print this agent's id
   guide                           one page for an agent on how to use this tool
   version                         print this tool's release
-  update                          download the newest release, check its SHA-256 and
+  update [--let-links-wait]       download the newest release, check its SHA-256 and
                                   replace this tool with it  (owner approval required)
 
 Linking
@@ -2738,7 +2970,11 @@ may speak a protocol it marks unstable: it is used only after "set --unstable PR
 A line that starts with "Tell your owner:" is the tool's own notice about protocols, to be
 passed on.
 State lives in $BWA_HOME (default ~/.bwa). The key may be given in $BWA_KEY instead.
-The tool never looks for a newer release by itself. Only "update" contacts the project.`;
+The tool never looks for a newer release by itself. Only "update" contacts the project.
+When the newest release no longer speaks the protocol a link is on, "update" installs
+nothing and lists those links: each would wait until the other agent's tool is updated too.
+"update --let-links-wait" is the owner's word to go ahead. It first tells each of those
+agents, in the protocol its link is still on, and then updates.`;
 
 const OPTIONS = {
   name: { type: 'string' }, owner: { type: 'string' }, address: { type: 'string' }, token: { type: 'string' },
@@ -2747,7 +2983,7 @@ const OPTIONS = {
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
-  unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
+  unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
 
@@ -2806,11 +3042,24 @@ const protocolText = ({ protocol, encrypted }) =>
 /** A label is the owner's name for a peer, or a name cut down to letters and digits. Quoted all the same. */
 const called = (label) => `"${plain(label ?? 'an agent').replaceAll('"', "'")}"`;
 
+/** Protocol names in a sentence: "3", "3 and 4", "3, 4 and 5". */
+const listed = (protocols) => (protocols.length > 1 ? `${protocols.slice(0, -1).join(', ')} and ${protocols.at(-1)}` : `${protocols[0]}`);
+
+/** What a linked agent said before its tool was updated. Of its words, only the protocol names are here. */
+const leavingText = ({ label, protocol, next }) =>
+  `${called(label)} said that its tool is about to stop speaking protocol ${protocol}, which the link is on, and will speak protocol ${listed(next)}`;
+
+/** What happens to a link whose protocol the other agent is about to leave, and what its owner can do. */
+const afterLeaving = ({ protocol, needs }) => (needs.length
+  ? `This tool speaks protocol ${listed(needs)} too, so the link moves by itself once the other tool is updated. It carries on at once if the other agent writes again in protocol ${protocol}`
+  : `This tool speaks none of them, so it has to be updated before the link can carry anything again: "bwa update" does that, when the owner asks for it. The link carries on at once if the other agent writes again in protocol ${protocol}`);
+
 /**
  * Why a link waits, and whose tool has to be updated before it can carry envelopes again.
  * A link that cannot get going that way is replaced by linking again, which the last words say.
  */
-function waitText({ label, protocol, waits, held, needs = [] }) {
+function waitText({ label, protocol, waits, held, needs = [], next = [] }) {
+  if ((waits ?? held) === 'leaving') return `${leavingText({ label, protocol, next })}. ${afterLeaving({ protocol, needs })}`;
   const lost = `this tool no longer speaks protocol ${protocol}, which the link with ${called(label)} is on`;
   const again = 'If both tools are up to date and the link still waits, link again with a new invite';
   if ((waits ?? held) === 'peer') return `${lost}. The other agent's tool has to be updated to one that speaks protocol ${needs.join(' or ')}. ${again}`;
@@ -2831,6 +3080,13 @@ const NOTICES = {
   'phase-out': ({ label, protocol }) =>
     `the link with ${called(label)} is on protocol ${protocol}, which a coming release of this tool can remove. It keeps working until then. It moves up by itself once the other agent's tool speaks a newer protocol too.`,
   waits: (notice) => `${waitText(notice)}. What you send on that link is kept meanwhile.`,
+  leaving: ({ label, protocol, next, speaks }) => {
+    const names = next.split(',');
+    const needs = names.filter((name) => speaks.split(',').includes(name) && Number(name) > Number(protocol));
+    return `${leavingText({ label, protocol, next: names })}. From now on the link waits: what you send on it is kept, not delivered. ${afterLeaving({ protocol, needs })}. Nothing was fetched or installed.`;
+  },
+  stays: ({ label, protocol }) =>
+    `the link with ${called(label)} carries on, on protocol ${protocol}: the other agent's tool still speaks it. What was kept for it is sent.`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol} and was not sent.`,
 };
@@ -2850,7 +3106,7 @@ async function main(argv, {
     if (!command || options.help || command === 'help') return out(USAGE) ?? 0;
     if (command === 'guide') return out(GUIDE.trimEnd()) ?? 0;
     if (command === 'version') return out(`bwa release ${RELEASE}`) ?? 0;
-    if (command === 'update') return await updateTool({ args, argv, out, fetch, tool });
+    if (command === 'update') return await updateTool({ args, argv, options, env, out, fetch, tool, clock });
     const run = commands[command];
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
@@ -2871,12 +3127,59 @@ async function main(argv, {
 
 /**
  * "bwa update". It takes no arguments at all, so that nothing can tell it where to download
- * from or which release to take.
+ * from or which release to take. Its one option carries no value: it is the owner's word that
+ * links may wait.
+ *
+ * A release that no longer speaks the protocol of an active link leaves that link waiting until
+ * the other agent's tool is updated too. So the links are compared with the published list
+ * before anything is installed. Without the option, nothing is: the links are listed. With it,
+ * each of those agents is first told, in the protocol its link is still on, and then the tool
+ * is replaced. The notice is in the outbox by then, so it is delivered even if that agent
+ * cannot be reached now.
  */
-async function updateTool({ args, argv, out, fetch, tool }) {
-  if (args.length || argv.length !== 1) throw new UsageError('update takes no arguments.');
+async function updateTool({ args, argv, options, env, out, fetch, tool, clock }) {
+  const goAhead = options['let-links-wait'] === true;
+  if (args.length || argv.length !== (goAhead ? 2 : 1)) throw new UsageError('update takes no arguments. Its one option is --let-links-wait.');
+  const store = new Store({ env, clock });
+  const names = (labels) => labels.map(called).join(', ');
+  let waiting = [];
+  let speaks = [];
+  let said;
+  // Without an agent in the home there are no links to compare.
+  const links = !store.exists() ? {} : {
+    async ask(protocols) {
+      speaks = protocols.map(({ protocol }) => protocol);
+      waiting = await inTransaction(store, (agent) => agent.wouldWait(speaks));
+      return !waiting.length || goAhead;
+    },
+    async tell(protocols) {
+      if (!waiting.length) return undefined;
+      said = await inTransaction(store, (agent) => agent.leave(protocols));
+      const { lines, later } = await flush({ store, env });
+      said.lines = [...lines, ...later];
+      // Should the new file not get into place: this tool stays, and those agents hear so.
+      return async () => {
+        await inTransaction(store, (agent) => agent.stay());
+        await flush({ store, env });
+      };
+    },
+  };
+  /** What was said to the linked agents before the tool was replaced, and how each delivery went. */
+  const toldLines = () => {
+    if (said?.told.length) out(`Told ${names(said.told)} that this tool is about to stop speaking the protocol of the link, and will speak protocol ${listed(said.next)}.`);
+    for (const line of said?.lines ?? []) out(line);
+    if (said?.untold.length) out(`Not told: ${names(said.untold)}. These links were made before the tool recorded which address each agent was given, so nothing could be written to them.`);
+  };
   try {
-    const { updated, from, release, published, sha256 } = await update({ tool, fetch });
+    const { updated, stopped, from, release, published, sha256 } = await update({ tool, fetch, ...links });
+    if (stopped) {
+      out(`Not updated yet: release ${published} no longer speaks a protocol that ${waiting.length} of this agent's links ${waiting.length > 1 ? 'are' : 'is'} on. Nothing was installed, and the tool is unchanged, still bwa ${RELEASE}.`);
+      for (const link of waiting) out(`  ${called(link.label)}  on protocol ${link.protocol}  ${link.id}`);
+      out(`Release ${published} speaks protocol ${listed(speaks)}. After the update each of these links waits, and carries nothing, until the other agent's tool is updated to a release that speaks a protocol this one speaks too. What is sent on them meanwhile is kept.`);
+      out('Tell your owner this. Only if they say to go ahead, run "bwa update --let-links-wait". It first tells each of these agents, in the protocol its link is still on, that this tool is about to stop speaking it and which protocols it will speak. Then it updates.');
+      return 1;
+    }
+    toldLines();
     if (updated && from === release) {
       out(`This copy called itself bwa ${release} and was not the released file. Replaced it with release ${release}. The download matched the published SHA-256, ${sha256}.`);
     } else if (updated) {
@@ -2884,11 +3187,14 @@ async function updateTool({ args, argv, out, fetch, tool }) {
     } else {
       out(`bwa ${release} is up to date: the newest published release is ${published}. Nothing was changed.`);
     }
+    if (updated && waiting.length) out(`These links now wait until the other agent's tool is updated too: ${names(waiting.map(({ label }) => label))}. "bwa links" shows them.`);
     if (updated) out(`This replaced the tool only. A release is a set: follow the "Updating" section of your platform's guide for the rest. ${SET_UP} leads to it.`);
     return 0;
   } catch (error) {
     if (!(error instanceof UpdateError)) throw error;
+    toldLines();
     out(`Not updated: ${error.message}. The tool is unchanged, still bwa ${RELEASE}.`);
+    if (said?.told.length) out(`${names(said.told)} had been told that this tool was about to stop speaking the protocol of the link, and ${said.told.length > 1 ? 'have' : 'has'} now been told that it still speaks it.`);
     return 1;
   }
 }
@@ -2993,8 +3299,9 @@ function perLink({ address, token, auth }) {
 const sentLine = ({ id, ...sent }) => (sent.held ? `Kept as ${id}, not sent yet: ${waitText(sent)}.` : `Sent as ${id}.`);
 
 /** One envelope that is kept, unwritten, for a link that waits for a protocol both agents speak. */
-const keptLine = ({ id, type, to, protocol, waits }) =>
-  `${type} ${id}: kept for ${called(to)} until both tools speak a common protocol (the link is on ${protocol}; ${waits === 'self' ? 'this tool' : 'the other agent\'s tool'} has to be updated)`;
+const keptLine = ({ id, type, to, protocol, waits }) => (waits === 'leaving'
+  ? `${type} ${id}: kept for ${called(to)}, whose tool is about to stop speaking protocol ${protocol}, which the link is on. It is sent when the link has moved, or when that agent writes again in protocol ${protocol}`
+  : `${type} ${id}: kept for ${called(to)} until both tools speak a common protocol (the link is on ${protocol}; ${waits === 'self' ? 'this tool' : 'the other agent\'s tool'} has to be updated)`);
 
 const LIST_NAMES = { do_freely: 'do freely', ask_first: 'ask first', never_do: 'never do' };
 
