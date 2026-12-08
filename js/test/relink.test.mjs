@@ -666,3 +666,60 @@ test('asking again explains a request that waits for this owner, whichever it is
   await carry('mike', { only: (type) => type === 'link.accept' });
   await assert.rejects(agents.ana.relink('Mike'), /has accepted a new invite of this agent, and it waits for the owner's approval\. See "bwa requests"\./);
 });
+
+test('raised to 3, what the asker wrote on the new link before the confirm moves nothing at the other side', async () => {
+  const { clock, agents, carry, settle, recordOf, noticesOf } = await world();
+  await agents.ana.accept((await agents.mike.invite()).string);
+  await carry('ana');
+  await agents.mike.approve('Ana');
+  await settle();
+  for (const name of ['mike', 'ana']) {
+    clock.now += MINUTE;
+    await agents[name].setUnstable('3', true);
+    await agents[name].announce();
+  }
+  await settle();
+  await noticesOf('ana');
+  await agents.mike.relink('Ana');
+  await carry('mike');
+  await agents.ana.approve('Mike');
+  // Mike writes before Ana's accept arrives. Made again, it goes out in 3 ahead of the confirm.
+  await agents.mike.send('Ana', { text: 'Before the confirm.', ...APPROVED });
+  await carry('ana');
+  const order = (await carry('mike')).map(([{ v }, type, answer]) => [v, type, answer]);
+  assert.deepEqual(order.slice(0, 2), [['3', 'message', 'message'], ['3', 'link.confirm', 'link-relinked']]);
+  assert.deepEqual(await noticesOf('ana'), ['relinked'], 'no move of the old link on the way');
+  assert.equal((await recordOf('ana', 'mike')).protocol, '3');
+});
+
+test('an address given for a link made again with an invite is not undone by an update that repeats the old one', async () => {
+  const { agents, carry, settle, recordOf } = await onThree();
+  await agents.ana.accept((await agents.mike.invite()).string, { address: 'https://ana.example/moved' });
+  // Before Mike's owner approves, Ana's owner states an availability: an update on the old link, with the old link's address.
+  await agents.ana.setAvailability('Weekdays');
+  await carry('ana');
+  await agents.mike.approve('Ana');
+  assert.equal((await recordOf('mike', 'ana')).address, 'https://ana.example/moved', 'the confirm goes where Ana asked');
+  assert.equal((await agents.mike.outbox()).find(({ type }) => type === 'link.confirm').address, 'https://ana.example/moved');
+  await settle();
+  assert.equal((await recordOf('mike', 'ana')).address, 'https://ana.example/moved');
+  assert.equal((await recordOf('ana', 'mike')).mine.address, 'https://ana.example/moved');
+});
+
+test('a request that can no longer come to something stands in the way neither of asking nor of being asked', async () => {
+  const { clock, agents, carry } = await onThree();
+  await agents.ana.setUnstable('3', false);
+  // Mike accepts a new invite of Ana's, and the confirm never comes. Its invite was valid for a day.
+  await agents.mike.accept((await agents.ana.invite()).string);
+  await carry('mike', { only: (type) => type === 'link.accept' });
+  await assert.rejects(agents.mike.relink('Ana'), /being made again already/);
+  clock.now += 2 * DAY;
+  assert.equal((await agents.mike.relink('Ana')).to, '0.2', 'Mike may ask');
+  const [{ key }] = await agents.mike.outbox();
+  await agents.mike.delivered(key);
+  // Ana's own request is not refused because of it either. Mike's request was not delivered, so nothing crosses.
+  await agents.ana.relink('Mike');
+  const answers = (await carry('ana', { only: (type) => type === 'link.relink' })).map(([, , answer]) => answer);
+  assert.ok(['relink-request', 'ignored'].includes(answers[0]), answers.join());
+  assert.notEqual(answers[0], 'no-link');
+});

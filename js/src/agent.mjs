@@ -815,13 +815,12 @@ export class Agent {
     const peer = await this.#activePeer(reference);
     const link = await this.#db.get(KEY.link(peer));
     let request = await this.#db.get(KEY.request(peer));
-    // The peer's request that ran out is over. One this agent answered and that ran out stays, for a
-    // confirm that may still be on its way, but stands in the way of nothing.
-    if (request?.role === 'relink' && timestamp(this.#now()) > request.exp) {
-      await this.#db.delete(KEY.request(peer));
+    // A request that ran out stands in the way of nothing. The peer's own is over; another stays, for an
+    // envelope that may still be on its way.
+    if (request && !(await this.#live(request))) {
+      if (request.role === 'relink') await this.#db.delete(KEY.request(peer));
       request = undefined;
     }
-    if (request?.role === 'acceptor' && request.relink && timestamp(this.#now()) > request.exp) request = undefined;
     if (request?.role === 'relink') throw new UsageError(`${link.label} has asked to make the link again already. See "bwa requests", and approve it only if the owner agrees.`);
     if (request?.role === 'inviter' && request.relink) throw new UsageError(`${link.label} has answered a request to make the link again, and it waits for the owner's approval. See "bwa requests".`);
     if (request?.role === 'inviter') throw new UsageError(`${link.label} has accepted a new invite of this agent, and it waits for the owner's approval. See "bwa requests".`);
@@ -1140,7 +1139,8 @@ export class Agent {
     }
     // A `link.update` replaces the one before, so this one also takes back a notice of leaving.
     const { owes: _owes, next: _next, toldLeaving: _toldLeaving, ...rest } = link;
-    await this.#db.put(KEY.link(peer), defined({ ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability }, hello) }));
+    // `addressed`: when the owner last gave this peer an address, token or auth, not only repeated them.
+    await this.#db.put(KEY.link(peer), defined({ ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability }, hello), ...(given.fresh && { addressed: after }) }));
     return protocols.length;
   }
 
@@ -1543,6 +1543,9 @@ export class Agent {
     if (link?.state !== 'active') return;
     const { peerLeaving, owes } = link;
     const spoken = await this.#spoken();
+    // Written on a new link this agent answered for: the confirm makes that link, not a move of this one.
+    const answered = await this.#db.get(KEY.request(peer));
+    if (answered?.role === 'acceptor' && answered.protocol === v) return;
     if (higher(v, protocolOf(link)) && current(link, ts) && spoken.announced().includes(v) && spoken.wire(v).ready(link.kept ?? {})) {
       // The peer writes in a higher protocol, which this agent announces and holds its key for: it
       // moved the link up, or its tool no longer speaks the old protocol. Its envelope is proof
@@ -1628,6 +1631,10 @@ export class Agent {
     if (!current(link, ts)) return undefined;
     // On a link made again, the peer may still write on the old one until the handshake reaches it.
     // Such an envelope is not its use of a protocol. One in the new link's protocol ends that time.
+    // This agent answered the peer's request to make the link again, or its new invite, in `v`: the peer
+    // writes on the new link already, and the confirm makes it. That is no move of the old one.
+    const answered = await this.#db.get(KEY.request(peer));
+    if (answered?.role === 'acceptor' && answered.protocol === v) return undefined;
     if (link.crossing) {
       if (this.#crossing(link, v, ts)) return undefined;
       // In the new link's protocol, or a week on: the old link is over.
@@ -1758,7 +1765,8 @@ export class Agent {
       // Open for 7 days at most, as long as an envelope may be on its way.
       if (Date.parse(exp) > Date.parse(ts) + RELINK_DAYS * DAY_MS) reject('bad-envelope');
       if (!current(link, ts) || timestamp(this.#now()) > exp) return 'ignored';
-      const request = await this.#db.get(KEY.request(from));
+      const held = await this.#db.get(KEY.request(from));
+      const request = held && (await this.#live(held)) ? held : undefined;
       if (request && ts <= (request.updated ?? '')) return 'ignored';
       // The two agents are linking again with an invite already.
       if (request && !request.relink) reject('no-link');
@@ -1814,7 +1822,9 @@ export class Agent {
       // is now, so both are kept there too.
       const request = active ? await this.#db.get(KEY.request(from)) : undefined;
       if (request) {
-        await this.#db.put(KEY.request(from), defined({ ...request, address, token, auth, availability, kept: { ...request.kept, ...heard } }));
+        // Only an address the peer changed: an update that repeats the old link's leaves the one given for the new link.
+        const moved = address !== held.address || token !== held.token || auth !== held.auth;
+        await this.#db.put(KEY.request(from), defined({ ...request, ...(moved && { address, token, auth }), availability, kept: { ...request.kept, ...heard } }));
       }
       const updated = { ...rest, address, token, auth, availability, protocols, kept, newer, updated: ts, peerLeaving: leaving(rest) };
       await this.#db.put(key, updated);
@@ -2032,9 +2042,9 @@ export class Agent {
   async #activate(peer, { name, owner, address, token, auth, availability, mine, updated, after, protocols, kept, newer, began, ...request }) {
     const since = timestamp(this.#now());
     const before = await this.#db.get(KEY.link(peer));
-    // In place of an active link, this agent may have told the peer a new address after the handshake
-    // it makes the new link with. The new link starts from the handshake, so the peer is told that again.
-    const toldLater = before?.state === 'active' && before.mine && before.after && after && before.after > after ? before.mine : undefined;
+    // In place of an active link, this agent's owner may have given the peer a new address after the
+    // handshake it makes the new link with. The new link starts from the handshake, so the peer is told that again.
+    const toldLater = before?.state === 'active' && before.mine && before.addressed && after && before.addressed > after ? before.mine : undefined;
     const label = before?.label ?? (await this.#freeLabel(name, peer));
     const protocol = protocolOf(request);
     // In place of an active link on another protocol, the peer's envelopes in the old link's protocol
@@ -2098,6 +2108,18 @@ export class Agent {
     const peer = await this.#findLink(reference);
     if ((await this.#db.get(KEY.link(peer))).state !== 'active') throw new UsageError('That link has been revoked.');
     return peer;
+  }
+
+  /**
+   * Whether a request can still come to something: one of the peer's, or one this agent answered,
+   * before its `exp`, and one that waits for this owner while its invite is valid. One that cannot
+   * is kept a while, for an envelope still on its way, but stands in the way of nothing.
+   */
+  async #live(request) {
+    const now = timestamp(this.#now());
+    if (request?.role !== 'inviter') return Boolean(request) && now <= (request.exp ?? '');
+    const invite = await this.#db.get(KEY.invite(request.invite));
+    return Boolean(invite) && now <= invite.exp;
   }
 
   /** The requests that wait for this agent's owner: link requests, and peers' requests to make a link again. */

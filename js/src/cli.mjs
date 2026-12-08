@@ -497,7 +497,9 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     else if (sealedOut) unopened.push(key);
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
     // A request to make a link again that the other side refused: its owner hears why that may be, and nothing more is done.
-    if (outcome.result === 'rejected' && !unspoken && type === 'link.relink') unrelinked.push({ peer: item.peer ?? item.envelope.to, id: item.envelope.id });
+    // Only the answers a tool gives for a type it does not know, or for a box it cannot open, mean that.
+    const unknown = ['bad-envelope', 'cannot-open'].includes(outcome.reason);
+    if (outcome.result === 'rejected' && unknown && type === 'link.relink') unrelinked.push({ peer: item.peer ?? item.envelope.to, id: item.envelope.id });
     // Kept after this attempt, whatever the reason: it rests before "serve" tries it again.
     if (unspoken || sealedOut || outcome.result === 'retry') tried.push({ key, sig: item.envelope.sig, after: outcome.after });
     const detail = {
