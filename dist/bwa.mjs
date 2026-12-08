@@ -1356,6 +1356,17 @@ function saidOf({ protocols: _protocols, ...more }) {
 /** Whether a peer that holds `mine` has been told everything `hello` says. A link from before lists was told the first protocol only. */
 const toldAll = (mine, hello) => (mine?.protocols ?? FIRST_PROTOCOL) === hello.protocols && mine?.said === saidOf(hello);
 
+/**
+ * Whether an envelope of a peer, created at `ts`, is as new as what a link or a request rests
+ * on: not earlier than the envelope that established it, `began`, nor than the last
+ * `link.update` applied from that peer. Timestamps count whole seconds, so the same second counts. Only such an envelope moves a link up or ends it. One
+ * from before, held back on its way, says nothing about the link as it is now.
+ */
+const current = (record, ts) => ts >= (record.began ?? '') && ts >= (record.updated ?? '');
+
+/** One short text for what is kept of a peer, such as its encryption key. */
+const keptOf = (record) => hashOf(JSON.stringify(Object.entries(record.kept ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))));
+
 /** The protocol a link or a request is on. One made before protocols were recorded is on the first. */
 const protocolOf = (record) => record?.protocol ?? FIRST_PROTOCOL;
 
@@ -1653,6 +1664,25 @@ class Agent {
     await this.#db.put(key, { ...held, refused: protocol });
   }
 
+  /**
+   * A delivery was refused with the answer that the other side could not open the envelope. It
+   * may hold a new key that this agent was not told yet, and tells it on such an envelope. So an
+   * envelope that can be written again is kept, and `#requeue` seals it again, with the same id,
+   * when a `link.update` brings another key. The owner is told once for each link. The answer is
+   * unsigned, and nothing else is done on it. Returns false for an envelope that is not kept.
+   */
+  async unopened(key) {
+    const item = await this.#db.get(`outbox/${key}`);
+    const link = item?.peer && (await this.#db.get(KEY.link(item.peer)));
+    if (!item?.content || link?.state !== 'active') return false;
+    await this.#db.put(`outbox/${key}`, { ...item, unopened: keptOf(link) });
+    if (!link.unopened) {
+      await this.#notify({ kind: 'unopened', peer: item.peer, label: link.label });
+      await this.#db.put(KEY.link(item.peer), { ...link, unopened: true });
+    }
+    return true;
+  }
+
   /** Something the owner is to be told. The command line prints it in fixed words of its own. */
   async #notify(notice) {
     await this.#db.put(`notices/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, notice);
@@ -1732,8 +1762,10 @@ class Agent {
     const wire = (await this.#spoken()).wire(protocol);
     for (const key of await this.#db.list('outbox')) {
       const item = await this.#db.get(`outbox/${key}`);
-      if (item?.peer !== peer || !item.content || item.envelope?.v === protocol) continue;
-      const { held: _held, ...kept } = item;
+      // Also what the peer answered it could not open, once another key of that peer is held.
+      const resealed = item?.unopened !== undefined && item.unopened !== keptOf(link);
+      if (item?.peer !== peer || !item.content || (item.envelope?.v === protocol && !resealed)) continue;
+      const { held: _held, unopened: _unopened, ...kept } = item;
       try {
         const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
         const { address, token, auth } = item.envelope ? item : link;
@@ -1934,7 +1966,8 @@ class Agent {
       if (other !== peer && (await this.#db.get(KEY.request(other)))?.invite === request.invite) await this.#db.delete(KEY.request(other));
     }
     await this.#db.put(KEY.invite(request.invite), { ...invite, used: true, requests: [] });
-    const link = await this.#activate(peer, { ...request, mine: request.mine ?? invite.mine });
+    // For the inviter the link rests on the accept, or on what the acceptor said after it.
+    const link = await this.#activate(peer, { ...request, mine: request.mine ?? invite.mine, began: request.updated });
     // In the protocol the peer accepted in. Only after it does the link look for a higher one.
     // A peer whose side of the link began before the tool kept the `ts` of the invite compares
     // an update with the moment the link became active, which is the second of this envelope.
@@ -2471,8 +2504,8 @@ class Agent {
     const link = await this.#db.get(KEY.link(peer));
     const record = link?.state === 'active' ? KEY.link(peer) : KEY.request(peer);
     const held = link?.state === 'active' ? link : await this.#db.get(record);
-    if (held?.refused === undefined) return;
-    const { refused: _refused, ...rest } = held;
+    if (held?.refused === undefined && held?.unopened === undefined) return;
+    const { refused: _refused, unopened: _unopened, ...rest } = held;
     await this.#db.put(record, rest);
   }
 
@@ -2547,7 +2580,7 @@ class Agent {
     if (link?.state !== 'active') return;
     const { peerLeaving, owes } = link;
     const spoken = await this.#spoken();
-    if (higher(v, protocolOf(link)) && spoken.announced().includes(v) && spoken.wire(v).ready(link.kept ?? {})) {
+    if (higher(v, protocolOf(link)) && current(link, ts) && spoken.announced().includes(v) && spoken.wire(v).ready(link.kept ?? {})) {
       // The peer writes in a higher protocol, which this agent announces and holds its key for: it
       // moved the link up, or its tool no longer speaks the old protocol. Its envelope is proof
       // that it speaks the new one, opened or not, and only there can it still be told a key.
@@ -2612,6 +2645,8 @@ class Agent {
     const protocol = protocolOf(link);
     // It follows only once it holds what that protocol needs of the peer: until then it keeps
     // writing in the protocol it is on, which the peer still accepts from it.
+    // An envelope from before the link was made, or from before the peer's last update, moves nothing.
+    if (!current(link, ts)) return undefined;
     if (higher(v, protocol) && (await this.#spoken()).wire(v).ready(link.kept ?? {})) {
       const moved = await this.#move(peer, { ...link, heard: v }, v);
       if (moved.mine) await this.#tell(peer, moved.mine, await this.profile());
@@ -2671,19 +2706,25 @@ class Agent {
       return 'link-request';
     },
 
-    'link.confirm': async ({ from, re }) => {
+    'link.confirm': async ({ from, re, ts }) => {
       const request = await this.#db.get(KEY.request(from));
       if (request?.role !== 'acceptor' || request.accept !== re) reject('no-link');
-      await this.#activate(from, request);
+      await this.#activate(from, { ...request, began: ts });
       await this.#catchUp(from);
       return 'link-active';
     },
 
-    'link.revoke': async ({ from }) => {
+    // A revoke ends what its sender knew when it wrote it. One that is older than the link or the
+    // request it meets, held back on its way while the two agents linked again, ends nothing: it is
+    // answered and not applied, like a `link.update` that is not newer than the last.
+    'link.revoke': async ({ from, ts }) => {
       const link = await this.#db.get(KEY.link(from));
-      if (!link && !(await this.#db.get(KEY.request(from)))) reject('no-link');
-      await this.#db.delete(KEY.request(from));
-      if (link) await this.#db.put(KEY.link(from), { ...link, state: 'revoked' });
+      const request = await this.#db.get(KEY.request(from));
+      if (!link && !request) reject('no-link');
+      const ends = [link, request].map((record) => Boolean(record) && current(record, ts));
+      if (!ends.includes(true)) return 'ignored';
+      if (ends[1]) await this.#db.delete(KEY.request(from));
+      if (ends[0]) await this.#db.put(KEY.link(from), { ...link, state: 'revoked' });
       return 'link-revoked';
     },
 
@@ -2924,14 +2965,14 @@ class Agent {
    * Makes a link active, on the protocol its `link.accept` was written in. Linking again with the
    * same agent keeps the owner's label and rules for it.
    */
-  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated, after, protocols, kept, newer, ...request }) {
+  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated, after, protocols, kept, newer, began, ...request }) {
     const since = timestamp(this.#now());
     const before = await this.#db.get(KEY.link(peer));
     const label = before?.label ?? (await this.#freeLabel(name, peer));
     const protocol = protocolOf(request);
     const link = await this.#warn(peer, defined({
       state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(),
-      protocol, heard: protocol, protocols, kept, newer,
+      protocol, heard: protocol, protocols, kept, newer, began,
     }));
     await this.#db.delete(KEY.request(peer));
     await this.#db.put(KEY.link(peer), link);
@@ -3950,6 +3991,8 @@ const NOTICES = {
   },
   stays: ({ label, protocol }) =>
     `the link with ${called(label)} carries on, on protocol ${protocol}: the other agent's tool still speaks it. What was kept for it is sent.`,
+  unopened: ({ label }) =>
+    `what you sent to ${called(label)} was refused with the answer that it could not be opened there. That agent may have a new encryption key that this tool was not told yet. What you sent is kept for 7 days, and sent again by itself when the key arrives.`,
   rekeyed: ({ label, protocol }) =>
     `${called(label)} has a new encryption key for protocol ${protocol}. A tool replaces that key by itself about every 30 days, and the new one is signed with the id you approved, so nothing has to be done. If it happens much more often, ask the other owner.`,
   dropped: ({ label, type, id, protocol }) =>
@@ -4138,6 +4181,7 @@ async function flush({ store, env, only, tell = true, within }) {
   const lines = [];
   const finished = [];
   const refused = [];
+  const unopened = [];
   for (const { key, basis, ...item } of queued) {
     // A sealed envelope does not show what it is. The agent that wrote it knows.
     // An envelope that was kept before it was written has its type with what it says.
@@ -4152,20 +4196,28 @@ async function flush({ store, env, only, tell = true, within }) {
     // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
     // reason is unsigned text from whoever answered at the address. See transports/http.md.
     const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
+    // And one more, for an envelope that can be written again: the other side may hold a new key,
+    // and tells it on this very envelope. It is kept, and sealed again when the key arrives.
+    const sealedOut = outcome.result === 'rejected' && outcome.reason === 'cannot-open' && Boolean(item.content);
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
+    else if (sealedOut) unopened.push(key);
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
     const detail = {
       // The reason of a rejection is unsigned text from whoever answered: it stays on this one line.
       ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
-      rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again` : `rejected by the other side (${plain(outcome.reason ?? '')})`,
+      rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again`
+        : sealedOut ? 'not delivered: the other side answered that it could not open it. Kept, and sealed again when that agent\'s new key arrives'
+          : `rejected by the other side (${plain(outcome.reason ?? '')})`,
     };
     lines.push(`${type} ${item.envelope.id}: ${detail[outcome.result]}`);
   }
-  if (!finished.length && !refused.length) return { lines, later: [] };
+  if (!finished.length && !refused.length && !unopened.length) return { lines, later: [] };
   const later = await inTransaction(store, async (agent) => {
     for (const { key, ok } of finished) await agent.delivered(key, { ok });
     for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
-    return refused.length && tell ? (await agent.notices()).map(noticeLine) : [];
+    // One that cannot be kept after all, because its link is over, is done with.
+    for (const key of unopened) if (!(await agent.unopened(key))) await agent.delivered(key);
+    return (refused.length || unopened.length) && tell ? (await agent.notices()).map(noticeLine) : [];
   });
   return { lines, later };
 }

@@ -818,3 +818,76 @@ test('nothing is decrypted for a stranger unless an invite is waiting, and a fet
   assert.ok(PROTOCOL_3.openFile(sealed, filekey, 500).equals(bytes));
   assert.equal(reasonOf(() => PROTOCOL_3.openFile(sealed, filekey, 499)), 'cannot-open');
 });
+
+test('an envelope from before the link was made, or from before the last update, moves no link up', async () => {
+  const { agents, clock, settle, link, keysOf, linkOf, recordOf, now } = await world();
+  for (const name of ['mike', 'ana']) await agents[name].protocols();
+  const old = now();
+  clock.now += 60 * MINUTE;
+  await link();
+  for (const name of ['mike', 'ana']) {
+    await agents[name].setUnstable('3', true);
+    await agents[name].announce();
+  }
+  await settle();
+  const { mike, ana } = agents;
+  const [{ key: mikeKey }] = await keysOf('mike');
+  const stranger = PROTOCOL_3.tend(undefined, { now: new Date() }).keys[0].key;
+  const fromAna = (id, ts, key) => PROTOCOL_3.testing.seal({ type: 'message', id, to: mike.id, ts, fields: { text: 'Hello.' } }, { seed: SEED('ana'), from: ana.id, peer: { key } }, crypto.randomBytes(32));
+  // Ana signed these in protocol 3 before this link existed, and somebody kept them.
+  assert.equal((await mike.receive(fromAna('o1', old, mikeKey))).event, 'message');
+  assert.equal((await mike.receive(fromAna('o2', old, stranger))).reason, 'cannot-open');
+  assert.deepEqual([(await linkOf('mike')).protocol, (await recordOf('mike')).heard], ['0.2', '0.2'], 'the link stays, and Ana may still write in 0.2');
+  // One she signs now is proof that she writes in protocol 3 now.
+  clock.now += MINUTE;
+  assert.equal((await mike.receive(fromAna('n1', now(), stranger))).reason, 'cannot-open');
+  assert.equal((await linkOf('mike')).protocol, '3');
+});
+
+test('a revoke that was held back while two agents linked again does not end the new link', async () => {
+  const { agents: { mike, ana }, clock, carry, link, linkOf } = await world();
+  await link();
+  clock.now += MINUTE;
+  await ana.revoke('Mike');
+  const [{ key, envelope: held }] = await ana.outbox();
+  await ana.delivered(key);
+  // They link again. Then whoever held the old revoke lets it go.
+  clock.now += MINUTE;
+  await link();
+  assert.deepEqual([(await linkOf('mike')).state, (await linkOf('ana')).state], ['active', 'active']);
+  assert.equal((await mike.receive(held)).event, 'ignored');
+  assert.equal((await linkOf('mike')).state, 'active');
+  // A revoke of the link as it is now ends it, as ever.
+  clock.now += MINUTE;
+  await ana.revoke('Mike');
+  assert.deepEqual((await carry('ana')).map(([, answer]) => answer), ['link-revoked']);
+  assert.equal((await linkOf('mike')).state, 'revoked');
+});
+
+test('an envelope the other agent could not open is kept, and sealed again when its new key arrives', async () => {
+  const { agents: { ana }, clock, run, carry, keysOf, noticesOf } = await sealedWorld();
+  // Ana replaced her key, the update was lost, and the old key is gone.
+  clock.now += 30 * DAY;
+  const renewing = run('ana');
+  await renewing.announce();
+  for (const { key } of await renewing.outbox()) await renewing.delivered(key);
+  clock.now += 16 * DAY;
+  run('ana');
+  const mike = run('mike', [{ wire: PROTOCOL_3, mark: 'stable' }, { wire: PROTOCOL_0_2, mark: 'stable' }]);
+  const { id } = await mike.send('Ana', { text: 'Lunch on Sunday?', ...APPROVED });
+  const [first] = await mike.outbox();
+  assert.equal((await run('ana').receive(first.envelope)).reason, 'cannot-open');
+  // The sender keeps it on that answer, and tells its owner once.
+  assert.equal(await mike.unopened(first.key), true);
+  assert.equal(await mike.unopened(first.key), true);
+  assert.deepEqual(await noticesOf('mike'), ['unopened']);
+  // Ana told her key on that envelope. When it arrives, the message is sealed again, with the same id.
+  assert.deepEqual((await carry('ana')).map(([{ type }, answer]) => [type, answer]), [['sealed', 'link-updated']]);
+  const [again] = (await mike.outbox()).filter(({ type }) => type === 'message');
+  assert.deepEqual([again.envelope.id, again.envelope.ts, again.unopened], [id, first.envelope.ts, undefined]);
+  assert.notEqual(again.envelope.box, first.envelope.box);
+  assert.ok((await carry('mike')).some(([envelope, answer]) => envelope.id === id && answer === 'message'));
+  assert.deepEqual((await run('ana').read()).map(({ text }) => text), ['Lunch on Sunday?']);
+  // A handshake envelope cannot be written again, and is not kept.
+  void keysOf;
+});

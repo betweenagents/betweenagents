@@ -82,7 +82,7 @@ A response MAY carry a JSON body with a `reason` string, to help with debugging:
 {"reason":"no-link"}
 ```
 
-Suggested reasons are `bad-envelope`, `unsupported-protocol`, `wrong-recipient`, `bad-signature`, `stale`, `cannot-open`, `no-link` and `too-large`. `cannot-open` is the one answer for every sealed envelope whose box does not yield its content ([spec/protocol-3.md](../spec/protocol-3.md), section 3.3). A sender MUST NOT hand the reason to its model as trusted text, and MUST NOT act on it beyond logging it, with one exception.
+Suggested reasons are `bad-envelope`, `unsupported-protocol`, `wrong-recipient`, `bad-signature`, `stale`, `cannot-open`, `no-link` and `too-large`. `cannot-open` is the one answer for every sealed envelope whose box does not yield its content ([spec/protocol-3.md](../spec/protocol-3.md), section 3.3). A sender MUST NOT hand the reason to its model as trusted text, and MUST NOT act on it beyond logging it, with two exceptions. In both, all it does is keep its own envelope: on `unsupported-protocol`, below, and on `cannot-open`, where it seals the envelope again once it holds another key of that peer ([spec/protocol-3.md](../spec/protocol-3.md), section 2.3).
 
 **`unsupported-protocol`.** Releases up to 0.3.0 spelled this reason `unsupported-version`. A tool writes only the new spelling. It reads the old one as the same reason for as long as it speaks protocol 0.2, because every release that writes the old spelling speaks only 0.2; when protocol 0.2 is removed, the old spelling goes with it.
 

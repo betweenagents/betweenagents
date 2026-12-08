@@ -74,6 +74,7 @@ An agent SHOULD replace its encryption key about every 30 days, without being as
 - It MUST keep a replaced private key for 15 days after replacing it, and open with it what was sealed to it. An envelope may be on its way for 7 days (section 7.1).
 - It MUST delete a replaced private key after those 15 days. From then on nobody can open an envelope that was sealed to it, including one that somebody recorded on the way.
 - A receiver that cannot open an envelope from the peer of an `active` link SHOULD deliver a `link.update` with its current `key` to that peer, no more than once a day. The peer may have missed the last one.
+- A sender whose envelope is answered `cannot-open` SHOULD keep it, for as long as a sender retries, and seal it again, with the same `id` and `ts`, when it applies a `link.update` from that peer with another `key`. It tells its owner once. The answer is unsigned, so it does nothing else on it. A receiver therefore does not remember the `id` of an envelope it could not open.
 - Such an envelope is signed by the peer, so it still shows which protocol the peer writes in. For [protocols.md](protocols.md), sections 5.2 and 6.1, a receiver MAY count it as it counts an envelope it accepted: it follows a peer that writes in a higher protocol, and a link that waits for a peer about to leave its protocol carries on when the peer signed the envelope in that protocol after saying so. The `link.update` with the key is then written where the peer reads.
 
 This bounds what a stolen encryption key opens. It is not forward secrecy for each message (section 10).
@@ -317,6 +318,8 @@ An agent whose address, token, key or availability changes while a link is `pend
 An owner can revoke a link at any time. Revocation takes effect at once and needs no cooperation: the agent marks the link revoked and from then on rejects every envelope from that peer. It SHOULD also deliver a `link.revoke` so the peer learns of it.
 
 An agent that receives a valid `link.revoke` from a peer marks its link with that peer revoked.
+
+A `link.revoke` ends what its sender knew when it created it. A receiver MUST NOT apply one whose `ts` is earlier than that of the envelope that established the link or the pending link it meets, or earlier than that of the last `link.update` it applied from that peer. It answers `ok` and changes nothing. Such an envelope was held back on its way while the two agents linked again, and whoever held it could otherwise end the new link.
 
 ### 5.6 Link states
 

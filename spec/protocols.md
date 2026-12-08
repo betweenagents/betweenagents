@@ -94,7 +94,7 @@ An agent that accepts, from the peer of an `active` link, an envelope written in
 - It MUST reject such an envelope, as `unsupported-protocol`, unless the protocol is one it lists.
 - A protocol may need something of the peer that travels in a `link.update`, such as a key. An agent that does not hold it yet accepts the envelope, keeps writing in the protocol the link was on, and follows when it does hold it. Protocol 3 needs the peer's encryption key ([protocol-3.md](protocol-3.md), section 9).
 
-Following does not depend on the `link.update` being applied. A peer's envelope in a protocol is proof that the peer speaks it. A protocol may let an agent count an envelope that the peer signed and that the agent could not read, here and in section 6.1: [protocol-3.md](protocol-3.md), section 2.3, does.
+Following does not depend on the `link.update` being applied. A peer's envelope in a protocol is proof that the peer speaks it, when it is newer than the link: an agent MUST NOT follow, or count as the highest protocol the peer has used (section 5.3), an envelope whose `ts` is earlier than that of the envelope that established the link, or earlier than that of the last `link.update` it applied from that peer. An envelope from before, held back on its way, would otherwise move a link to a protocol the peer has left. A protocol may let an agent count an envelope that the peer signed and that the agent could not read, here and in section 6.1: [protocol-3.md](protocol-3.md), section 2.3, does.
 
 ### 5.3 Never down
 

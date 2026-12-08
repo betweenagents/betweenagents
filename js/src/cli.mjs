@@ -227,6 +227,8 @@ const NOTICES = {
   },
   stays: ({ label, protocol }) =>
     `the link with ${called(label)} carries on, on protocol ${protocol}: the other agent's tool still speaks it. What was kept for it is sent.`,
+  unopened: ({ label }) =>
+    `what you sent to ${called(label)} was refused with the answer that it could not be opened there. That agent may have a new encryption key that this tool was not told yet. What you sent is kept for 7 days, and sent again by itself when the key arrives.`,
   rekeyed: ({ label, protocol }) =>
     `${called(label)} has a new encryption key for protocol ${protocol}. A tool replaces that key by itself about every 30 days, and the new one is signed with the id you approved, so nothing has to be done. If it happens much more often, ask the other owner.`,
   dropped: ({ label, type, id, protocol }) =>
@@ -415,6 +417,7 @@ async function flush({ store, env, only, tell = true, within }) {
   const lines = [];
   const finished = [];
   const refused = [];
+  const unopened = [];
   for (const { key, basis, ...item } of queued) {
     // A sealed envelope does not show what it is. The agent that wrote it knows.
     // An envelope that was kept before it was written has its type with what it says.
@@ -429,20 +432,28 @@ async function flush({ store, env, only, tell = true, within }) {
     // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
     // reason is unsigned text from whoever answered at the address. See transports/http.md.
     const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
+    // And one more, for an envelope that can be written again: the other side may hold a new key,
+    // and tells it on this very envelope. It is kept, and sealed again when the key arrives.
+    const sealedOut = outcome.result === 'rejected' && outcome.reason === 'cannot-open' && Boolean(item.content);
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
+    else if (sealedOut) unopened.push(key);
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
     const detail = {
       // The reason of a rejection is unsigned text from whoever answered: it stays on this one line.
       ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
-      rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again` : `rejected by the other side (${plain(outcome.reason ?? '')})`,
+      rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again`
+        : sealedOut ? 'not delivered: the other side answered that it could not open it. Kept, and sealed again when that agent\'s new key arrives'
+          : `rejected by the other side (${plain(outcome.reason ?? '')})`,
     };
     lines.push(`${type} ${item.envelope.id}: ${detail[outcome.result]}`);
   }
-  if (!finished.length && !refused.length) return { lines, later: [] };
+  if (!finished.length && !refused.length && !unopened.length) return { lines, later: [] };
   const later = await inTransaction(store, async (agent) => {
     for (const { key, ok } of finished) await agent.delivered(key, { ok });
     for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
-    return refused.length && tell ? (await agent.notices()).map(noticeLine) : [];
+    // One that cannot be kept after all, because its link is over, is done with.
+    for (const key of unopened) if (!(await agent.unopened(key))) await agent.delivered(key);
+    return (refused.length || unopened.length) && tell ? (await agent.notices()).map(noticeLine) : [];
   });
   return { lines, later };
 }
