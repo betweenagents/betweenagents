@@ -148,22 +148,25 @@ async function exchange(mike, ana, protocol) {
   assert.equal((await mike.run('sent')).text.includes('Lunch on Sunday'), false, 'the receipt came back');
 }
 
-test('an agent of release 0.5.0 that had turned protocol 3 on moves its link up once it runs this tool', async (t) => {
-  const mike = agent('v0.5.0');
-  if (!mike) return void t.skip('needs the tag v0.5.0: git fetch --tags');
-  const ana = agent('v0.5.0');
-  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', CLOSED);
-  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', CLOSED);
-  assert.deepEqual(await link(mike, ana), ['0.2', '0.2']);
-  for (const one of [mike, ana]) await one.run('set', '--unstable', '3');
-  await settle(mike, ana);
-  // Release 0.5.0 does not move a link to an unstable protocol by itself.
-  assert.deepEqual(await protocols(mike, ana), ['0.2', '0.2']);
+for (const first of [['protocols'], ['set', '--protocols', 'unstable']]) {
+  test(`an agent of release 0.5.0 that had turned protocol 3 on moves its link up once it runs this tool, first "${first.join(' ')}"`, async (t) => {
+    const mike = agent('v0.5.0');
+    if (!mike) return void t.skip('needs the tag v0.5.0: git fetch --tags');
+    const ana = agent('v0.5.0');
+    await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', CLOSED);
+    await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', CLOSED);
+    assert.deepEqual(await link(mike, ana), ['0.2', '0.2']);
+    for (const one of [mike, ana]) await one.run('set', '--unstable', '3');
+    await settle(mike, ana);
+    // Release 0.5.0 does not move a link to an unstable protocol by itself.
+    assert.deepEqual(await protocols(mike, ana), ['0.2', '0.2']);
 
-  // Mike's tool is replaced. Its record says protocol 3 is on, so its policy is "unstable", and its first command moves the link.
-  mike.update();
-  assert.match((await mike.run('protocols')).text, /^Protocol policy: unstable\./m);
-  await settle(mike, ana);
-  assert.deepEqual(await protocols(mike, ana), ['3', '3']);
-  await exchange(mike, ana, '3');
-});
+    // Mike's tool is replaced. Its record says protocol 3 is on, so its policy is "unstable", and its first command moves the link.
+    mike.update();
+    assert.equal((await mike.run(...first)).code, 0);
+    assert.match((await mike.run('protocols')).text, /^Protocol policy: unstable\./m);
+    await settle(mike, ana);
+    assert.deepEqual(await protocols(mike, ana), ['3', '3']);
+    await exchange(mike, ana, '3');
+  });
+}

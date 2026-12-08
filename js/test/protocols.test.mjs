@@ -579,6 +579,8 @@ test('an invite sent under the policy "unstable" keeps its list after going back
   await carry('ana');
   const [request] = await agents.mike.requests();
   assert.deepEqual([request.protocol, request.encrypted], ['3', true], 'the owner sees it before approving');
+  // Going back to "stable" again names the request too, as one that waits for approval.
+  assert.deepEqual((await agents.mike.setPolicy('stable')).map(({ label, state, protocol }) => [label, state, protocol]), [['Ana', 'pending', '3']]);
 });
 
 test('an agent under the policy "unstable" follows a peer that moves the link to it', async () => {

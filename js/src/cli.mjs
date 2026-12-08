@@ -656,8 +656,9 @@ const commands = {
       out('Protocol policy: stable. This agent lists only the protocols this release marks stable, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.');
       if (onUnstable.length) {
         out(`${onUnstable.length === 1 ? 'This link is' : 'These links are'} on a protocol this release marks unstable, and stay${onUnstable.length === 1 ? 's' : ''} on it: a link never moves down.`);
-        for (const link of onUnstable) out(`  ${called(link.label)}  on protocol ${link.protocol}  ${link.id}`);
+        for (const link of onUnstable) out(`  ${called(link.label)}  on protocol ${link.protocol}  ${link.id}${link.state === 'pending' ? '  waiting for your approval' : ''}`);
         out('Tell your owner. For each, the owner can keep it as it is, leave it with "bwa revoke AGENT", or make it again on a stable protocol with "bwa relink AGENT".');
+        if (onUnstable.some(({ state }) => state === 'pending')) out('A request that waits for approval is left with "bwa refuse AGENT".');
       }
     }
   },

@@ -389,7 +389,8 @@ export class Agent {
    * Going back to "stable" changes the list for new links. A link that is on an unstable protocol
    * stays on it, and that protocol stays in what is told on that link: a link never moves down.
    * Those links are returned, as the owner is shown a link, so that the owner can decide what to
-   * do with each: leave it, or make it again.
+   * do with each: leave it, or make it again. So are the requests waiting for the owner on an
+   * unstable protocol, from an invite sent before, with `state` "pending".
    */
   async setPolicy(policy) {
     if (!POLICIES.includes(policy)) throw new UsageError(`The protocol policy is ${POLICIES.map((name) => `"${name}"`).join(' or ')}.`);
@@ -399,7 +400,9 @@ export class Agent {
     } catch (error) {
       throw new UsageError(error.message);
     }
-    const { unstable: _unstable, ...self } = await this.profile();
+    // `spoke` goes too: `announce` then looks at every link once more. An agent that had turned
+    // protocols on one by one has the stamp it had, and its links have yet to move up.
+    const { unstable: _unstable, spoke: _spoke, ...self } = await this.profile();
     await this.#db.put('self', { ...self, policy });
     this.#spokenNow = undefined;
     if (policy !== 'stable') return [];
@@ -408,6 +411,9 @@ export class Agent {
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state === 'active' && spoken.mark(protocolOf(link)) === 'unstable') links.push(await this.#describe(peer, link));
+    }
+    for (const { id, name, protocol } of await this.requests()) {
+      if (spoken.mark(protocol) === 'unstable') links.push({ id, label: name, state: 'pending', protocol, mark: 'unstable' });
     }
     return links;
   }
