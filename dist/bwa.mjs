@@ -1060,7 +1060,9 @@ class Agent {
     const spoken = await this.#spoken();
     const from = protocolOf(link);
     // A link made before protocols were recorded has no `heard`: its peer has used only the old protocol.
-    let moved = { ...link, protocol, heard: link.heard ?? from };
+    // A refusal in the protocol it leaves says nothing about the one it moves to.
+    const { refused: _refused, ...rest } = link;
+    let moved = { ...rest, protocol, heard: link.heard ?? from };
     await this.#notify({ kind: 'moved', peer, label: link.label, from, to: protocol, encrypted: spoken.wire(protocol).encrypted });
     moved = await this.#warn(peer, moved);
     // The peer follows when it sees an envelope in the new protocol, so it is owed one: a `link.update`.
@@ -1290,11 +1292,8 @@ class Agent {
     // peer may read by now. With none, the peer cannot be told, and the caller hears so.
     const protocols = await this.#reach(link);
     for (const protocol of protocols) await this.#send('link.revoke', peer, {}, { record: link, protocol, fixed: true });
-    // What was kept for the link will never be written now.
-    for (const key of await this.#db.list('outbox')) {
-      const item = await this.#db.get(`outbox/${key}`);
-      if (item?.peer === peer && !item.envelope) await this.#db.delete(`outbox/${key}`);
-    }
+    // What was kept for the link will never be written now, so no receipt for it can come either.
+    for (const { content } of await this.#unqueue(peer, (item) => !item.envelope)) await this.#db.delete(KEY.sent(peer, content.id));
     link.state = 'revoked';
     await this.#db.put(KEY.link(peer), link);
     return { ...(await this.#describe(peer, link)), ...(!protocols.length && { untold: true }) };
@@ -1361,6 +1360,19 @@ class Agent {
   }
 
   /**
+   * The owner's names for the linked agents that are owed a `link.update` which could not be
+   * written: their link waits for a protocol both tools speak. They are told when it has one.
+   */
+  async owed() {
+    const labels = [];
+    for (const peer of await this.#db.list('links')) {
+      const link = await this.#db.get(KEY.link(peer));
+      if (link?.state === 'active' && link.next) labels.push(link.label);
+    }
+    return labels;
+  }
+
+  /**
    * What this agent gave out for single links, invites and requests, apart from its own key:
    * { keys, tokens }, the Standard Webhooks keys and the bearer tokens. A listener needs them to
    * let those peers in. A revoked link's is left out, which is how one peer is cut off. It reads
@@ -1407,7 +1419,11 @@ class Agent {
     }
     let { after } = link;
     for (const protocol of protocols) {
-      after = (await this.#update(peer, fields, { ...link, after: protocol === protocols[0] ? link.after : undefined }, { protocol, fixed: protocol !== protocolOf(link) })) ?? after;
+      const probe = protocol !== protocolOf(link);
+      // A probe says all that the earlier ones to that peer in that protocol said. Those may still
+      // be in the outbox, kept after a refusal: the new one takes their place.
+      if (probe) await this.#unqueue(peer, (item) => item.probe && item.envelope.v === protocol);
+      after = (await this.#update(peer, fields, { ...link, after: protocol === protocols[0] ? link.after : undefined }, { protocol, fixed: probe, probe })) ?? after;
     }
     const { owes: _owes, next: _next, ...rest } = link;
     await this.#db.put(KEY.link(peer), defined({ ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability, protocols: hello.protocols }) }));
@@ -1640,9 +1656,19 @@ class Agent {
     return items;
   }
 
-  /** Forgets an envelope that needs no more delivery attempts. */
-  async delivered(key) {
+  /** Forgets an envelope that needs no more delivery attempts. `ok` says that the peer accepted it. */
+  async delivered(key, { ok = false } = {}) {
+    const item = await this.#db.get(`outbox/${key}`);
     await this.#db.delete(`outbox/${key}`);
+    // The peer took one: whatever refusal the owner was told of is over, and a new one is news.
+    const peer = ok && (item?.peer ?? item?.envelope?.to);
+    if (!peer) return;
+    const link = await this.#db.get(KEY.link(peer));
+    const record = link?.state === 'active' ? KEY.link(peer) : KEY.request(peer);
+    const held = link?.state === 'active' ? link : await this.#db.get(record);
+    if (held?.refused === undefined) return;
+    const { refused: _refused, ...rest } = held;
+    await this.#db.put(record, rest);
   }
 
   // --- Receiving --------------------------------------------------------------
@@ -1879,6 +1905,18 @@ class Agent {
     return { name: self.name, owner: self.owner, address, token, auth, availability: self.availability ?? undefined };
   }
 
+  /** Takes out of the outbox what waits there for one peer and matches. Returns what it took. */
+  async #unqueue(peer, matches) {
+    const taken = [];
+    for (const key of await this.#db.list('outbox')) {
+      const item = await this.#db.get(`outbox/${key}`);
+      if (item?.peer !== peer || !matches(item)) continue;
+      await this.#db.delete(`outbox/${key}`);
+      taken.push(item);
+    }
+    return taken;
+  }
+
   /** Writes one envelope with a protocol's file. `content` is { type, to, fields }, and may bring its own id and ts. */
   #write(wire, content, peer) {
     const { type, to, fields, id = b64u(this.#random(12)), ts = timestamp(this.#now()) } = content;
@@ -1895,7 +1933,7 @@ class Agent {
    * held, unwritten, while the link waits for a protocol both agents speak. Then the result has
    * `held`: "peer" or "self", for whose tool has to be updated.
    */
-  async #send(type, peer, fields, { record, protocol, basis, fixed = false } = {}) {
+  async #send(type, peer, fields, { record, protocol, basis, fixed = false, probe = false } = {}) {
     record ??= await this.#db.get(KEY.link(peer));
     protocol ??= protocolOf(record);
     const wire = (await this.#spoken()).wire(protocol);
@@ -1910,7 +1948,7 @@ class Agent {
     if (!wire) return { id: content.id, ts: content.ts, unsent: true };
     const envelope = this.#write(wire, content, record.kept);
     const { address, token, auth } = record;
-    await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, ...(!fixed && { content }) }));
+    await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, ...(!fixed && { content }), ...(probe && { probe }) }));
     return { id: content.id, ts: content.ts, envelope };
   }
 
@@ -2897,7 +2935,7 @@ async function flush({ store, env }) {
     // reason is unsigned text from whoever answered at the address. See transports/http.md.
     const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
-    else if (outcome.result !== 'retry') finished.push(key);
+    else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
     const detail = {
       ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
       rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again` : `rejected by the other side (${outcome.reason})`,
@@ -2906,7 +2944,7 @@ async function flush({ store, env }) {
   }
   if (!finished.length && !refused.length) return { lines, later: [] };
   const later = await inTransaction(store, async (agent) => {
-    for (const key of finished) await agent.delivered(key);
+    for (const { key, ok } of finished) await agent.delivered(key, { ok });
     for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
     return refused.length ? (await agent.notices()).map(noticeLine) : [];
   });
@@ -3004,7 +3042,12 @@ const commands = {
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
     const moved = Boolean(address || token || noToken || auth);
     const stated = noAvailability || availability !== undefined;
-    const { told, untold = [] } = await withAgent(context, async (agent) => {
+    const { told, untold = [], later = [] } = await withAgent(context, async (agent) => {
+      // Whoever cannot be written to for now is named apart: told later is not the same as not told.
+      const result = await change(agent);
+      return stated || moved ? { ...result, later: await agent.owed() } : result;
+    });
+    async function change(agent) {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on' });
       // Linked agents learn of it from "announce", which runs after every command.
       if (unstable || noUnstable) await agent.setUnstable(unstable ?? noUnstable, Boolean(unstable));
@@ -3019,12 +3062,15 @@ const commands = {
         throw new UsageError('This agent\'s token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To go back to a bearer token, add --auth bearer.');
       }
       return { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
-    });
+    }
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
     if (untold.length) {
       out(`Not told: ${untold.map((label) => `"${plain(label)}"`).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
       out('They will learn it the next time you run "set --address", which sends every linked agent this agent\'s own address, or when you link again.');
+    }
+    if (later.length) {
+      out(`Not told yet: ${later.map((label) => `"${plain(label)}"`).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
     }
     if (unstable) out(`Protocol ${unstable} is unstable. It is now announced: new links may use it, and a linked agent may move a link to it.`);
     if (noUnstable) out(`Protocol ${noUnstable} is no longer announced. A link that is on it stays on it.`);

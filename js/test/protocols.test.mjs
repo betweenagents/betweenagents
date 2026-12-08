@@ -719,3 +719,72 @@ test('a type or a protocol that is the name of something every object has is not
   const envelope = sign({ v: 'constructor', type: 'message', id: 'v1', from: agents.ana.id, to: agents.mike.id, ts: timestamp(new Date(clock.now)), text: 'x' }, SEED('ana'));
   assert.deepEqual(await agents.mike.receive(envelope), { result: 'rejected', reason: 'unsupported-protocol' });
 });
+
+// --- Found in the second review ----------------------------------------------------
+
+test('a waiting link keeps one probe for each protocol, however long it waits', async () => {
+  const { release, link, clock } = await world({ mike: OLD, ana: OLD });
+  await link();
+  clock.now += MINUTE;
+  const mike = release('mike', OPEN3);
+  await mike.announce();
+  // Refused as unsupported-protocol each time, so the caller keeps them: nothing is taken out of the outbox.
+  for (let day = 0; day < 3; day += 1) {
+    clock.now += DAY + MINUTE;
+    await mike.prune();
+  }
+  const probes = await mike.outbox();
+  assert.deepEqual(probes.map(({ envelope }) => envelope.v), ['3'], 'the newest, which says all the older ones said');
+  assert.equal(probes[0].envelope.ts, timestamp(new Date(clock.now)));
+});
+
+test('the owner is told again when a refusal returns after the trouble had passed', async () => {
+  const { agents, link, storages, noticesOf } = await world({ mike: OLD_AND_OPEN3, ana: OLD });
+  await link();
+  const mike = agents.mike;
+  const peer = agents.ana.id;
+  await mike.notices();
+  await mike.refused(peer, '0.2');
+  await mike.refused(peer, '0.2');
+  assert.deepEqual(await noticesOf('mike'), ['refused'], 'once');
+
+  // An envelope to that peer is delivered: the trouble has passed.
+  await mike.send('Ana', { text: 'hello', ...APPROVED });
+  const [{ key }] = await mike.outbox();
+  await mike.delivered(key, { ok: true });
+  await mike.refused(peer, '0.2');
+  assert.deepEqual(await noticesOf('mike'), ['refused'], 'told again');
+
+  // The link moves: what was refused in the old protocol says nothing about the new one.
+  const record = `links/${peer}/link`;
+  assert.equal((await storages.mike.get(record)).refused, '0.2');
+  await storages.mike.put(record, { ...(await storages.mike.get(record)), protocols: ['0.2', '3'] });
+  await mike.announce();
+  const moved = await storages.mike.get(record);
+  assert.deepEqual([moved.protocol, moved.refused], ['3', undefined]);
+});
+
+test('revoking a waiting link forgets what was kept for it, in the outbox and among the sent', async () => {
+  const { release, link, clock } = await world({ mike: OLD, ana: OLD });
+  await link();
+  clock.now += MINUTE;
+  const mike = release('mike', OPEN3);
+  await mike.announce();
+  await mike.send('Ana', { text: 'never written', ...APPROVED });
+  assert.equal((await mike.unconfirmed()).length, 1);
+  await mike.revoke('Ana');
+  assert.equal((await mike.waiting()).length, 0);
+  assert.deepEqual(await mike.unconfirmed(), [], 'nothing waits for a receipt that cannot come');
+});
+
+test('an agent says which linked agents are owed an update that could not be written yet', async () => {
+  const { release, link, clock } = await world({ mike: OLD, ana: OLD });
+  await link();
+  clock.now += MINUTE;
+  const mike = release('mike', ONLY3); // keyed, and Ana's key was never exchanged: nothing can be written
+  assert.deepEqual(await mike.owed(), []);
+  assert.deepEqual(await mike.setAvailability('Weekdays'), { told: 0, untold: [] });
+  assert.deepEqual(await mike.owed(), ['Ana']);
+  assert.equal(await mike.update({ address: 'https://new.example/bwa' }), 0);
+  assert.deepEqual(await mike.owed(), ['Ana']);
+});

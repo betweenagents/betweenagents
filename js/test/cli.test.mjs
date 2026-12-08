@@ -517,6 +517,8 @@ test('a link on a protocol the tool does not speak is shown as waiting, and what
   assert.match(sent, /^Kept as \S+, not sent yet: this tool no longer speaks protocol 3, which the link with "Ana" is on, nor a higher one\. This tool has to be updated\./);
   assert.match((await mike.run('outbox')).text, /^message \S+: kept for "Ana" until both tools speak a common protocol \(the link is on 3; this tool has to be updated\)$/);
   assert.match((await mike.run('flush')).text, /^message \S+: kept for "Ana"/);
+  const set = (await mike.run('set', '--availability', 'Weekdays')).text.split('\n');
+  assert.deepEqual(set.slice(0, 2), ['Saved.', 'Not told yet: "Ana". The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".']);
   assert.equal(ana.received.filter((line) => /message/.test(line)).length, 0, 'nothing was delivered');
 });
 

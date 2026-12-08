@@ -283,7 +283,7 @@ async function flush({ store, env }) {
     // reason is unsigned text from whoever answered at the address. See transports/http.md.
     const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
-    else if (outcome.result !== 'retry') finished.push(key);
+    else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
     const detail = {
       ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
       rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again` : `rejected by the other side (${outcome.reason})`,
@@ -292,7 +292,7 @@ async function flush({ store, env }) {
   }
   if (!finished.length && !refused.length) return { lines, later: [] };
   const later = await inTransaction(store, async (agent) => {
-    for (const key of finished) await agent.delivered(key);
+    for (const { key, ok } of finished) await agent.delivered(key, { ok });
     for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
     return refused.length ? (await agent.notices()).map(noticeLine) : [];
   });
@@ -390,7 +390,12 @@ const commands = {
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
     const moved = Boolean(address || token || noToken || auth);
     const stated = noAvailability || availability !== undefined;
-    const { told, untold = [] } = await withAgent(context, async (agent) => {
+    const { told, untold = [], later = [] } = await withAgent(context, async (agent) => {
+      // Whoever cannot be written to for now is named apart: told later is not the same as not told.
+      const result = await change(agent);
+      return stated || moved ? { ...result, later: await agent.owed() } : result;
+    });
+    async function change(agent) {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on' });
       // Linked agents learn of it from "announce", which runs after every command.
       if (unstable || noUnstable) await agent.setUnstable(unstable ?? noUnstable, Boolean(unstable));
@@ -405,12 +410,15 @@ const commands = {
         throw new UsageError('This agent\'s token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To go back to a bearer token, add --auth bearer.');
       }
       return { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
-    });
+    }
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
     if (untold.length) {
       out(`Not told: ${untold.map((label) => `"${plain(label)}"`).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
       out('They will learn it the next time you run "set --address", which sends every linked agent this agent\'s own address, or when you link again.');
+    }
+    if (later.length) {
+      out(`Not told yet: ${later.map((label) => `"${plain(label)}"`).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
     }
     if (unstable) out(`Protocol ${unstable} is unstable. It is now announced: new links may use it, and a linked agent may move a link to it.`);
     if (noUnstable) out(`Protocol ${noUnstable} is no longer announced. A link that is on it stays on it.`);
