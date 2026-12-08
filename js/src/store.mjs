@@ -1,7 +1,7 @@
 // Where an agent keeps its key and records on disk. Everything lives under one folder, its home:
 //
 //   $BWA_HOME/key           the private key (or pass it in $BWA_KEY and keep no file)
-//   $BWA_HOME/self.json     this agent: name, owner, address, token, settings
+//   $BWA_HOME/self.json     this agent: name, owner, address, token, auth, availability, settings
 //   $BWA_HOME/rules.json    the owner's rules for every connection
 //   $BWA_HOME/links/<id>/   one folder per connection: link.json, and sent/ for unconfirmed sends
 //   $BWA_HOME/labels/  requests/  invites/  seen/  inbox/  outbox/

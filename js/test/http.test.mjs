@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addressProblem, deliver } from '../src/http.mjs';
+import crypto from 'node:crypto';
+import {
+  addressProblem, bearerOf, deliver, sameSecret, serve, webhookHeaders, webhookPlausible, webhookSignature, webhookVerifies,
+} from '../src/http.mjs';
 
 test('delivery presents the token and maps responses to results', async () => {
   const seen = [];
@@ -24,4 +27,95 @@ test('addresses on private networks are refused unless the owner allows them', (
     assert.equal(addressProblem(address), 'points at a private network');
     assert.equal(addressProblem(address, { allowPrivate: true }), null);
   }
+});
+
+// A key and signature from the Standard Webhooks project's own tests.
+const KEY = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
+
+test('a Standard Webhooks signature matches a case from that project\'s own tests', () => {
+  assert.equal(webhookSignature(KEY, 'msg_p5jXN8AQM9LWM0D4loKWxJek', '1614265330', '{"test": 2432232314}'), 'v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=');
+});
+
+test('delivery with a Standard Webhooks key signs the exact body, with a new id for every attempt', async () => {
+  const requests = [];
+  const answer = (status) => async (url, options) => {
+    requests.push(options);
+    return new Response('{}', { status });
+  };
+  const item = { envelope: { id: 'm1', text: 'Café 🍰' }, address: 'https://peer.example/in', token: KEY, auth: 'standard-webhooks' };
+
+  assert.deepEqual(await deliver(item, { fetch: answer(200) }), { result: 'ok' });
+  assert.deepEqual(await deliver(item, { fetch: answer(503) }), { result: 'retry', reason: 'http 503' });
+  assert.deepEqual(await deliver(item, { fetch: answer(401) }), { result: 'rejected', reason: 'http 401' });
+
+  const ids = new Set();
+  for (const { headers, body } of requests) {
+    assert.equal(headers.authorization, undefined, 'the key itself is never sent');
+    assert.match(headers['webhook-id'], /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/);
+    assert.notEqual(headers['webhook-id'], 'm1', 'not the envelope id');
+    assert.ok(Math.abs(Date.now() / 1000 - Number(headers['webhook-timestamp'])) < 5);
+    const key = Buffer.from(KEY.slice(6), 'base64');
+    const signed = Buffer.concat([Buffer.from(`${headers['webhook-id']}.${headers['webhook-timestamp']}.`), body]);
+    assert.equal(headers['webhook-signature'], `v1,${crypto.createHmac('sha256', key).update(signed).digest('base64')}`);
+    assert.equal(body.toString('utf8'), JSON.stringify(item.envelope));
+    ids.add(headers['webhook-id']);
+  }
+  assert.equal(ids.size, 3, 'the same envelope went out under three delivery ids');
+
+  const before = requests.length;
+  assert.deepEqual(await deliver({ ...item, token: 'not-a-key' }, { fetch: answer(200) }), { result: 'rejected', reason: 'token is not a Standard Webhooks key' });
+  assert.equal(requests.length, before, 'nothing was sent');
+});
+
+test('a Standard Webhooks request verifies only with the right key, body and time', () => {
+  const now = Date.parse('2026-12-01T15:00:00Z');
+  const body = Buffer.from('{"id":"m1"}');
+  const headers = webhookHeaders(KEY, body, { now });
+  assert.equal(webhookVerifies(KEY, headers, body, { now }), true);
+  assert.equal(webhookVerifies(KEY, headers, body, { now: now + 4 * 60_000 }), true);
+  assert.equal(webhookVerifies(KEY, headers, body, { now: now + 6 * 60_000 }), false, 'too old');
+  assert.equal(webhookVerifies(KEY, headers, body, { now: now - 6 * 60_000 }), false, 'too far ahead');
+  assert.equal(webhookVerifies(KEY, headers, Buffer.from('{"id":"m2"}'), { now }), false, 'another body');
+  assert.equal(webhookVerifies('whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', headers, body, { now }), false, 'another key');
+  assert.equal(webhookVerifies(KEY, { ...headers, 'webhook-id': 'msg_other' }, body, { now }), false, 'another id');
+  assert.equal(webhookVerifies(KEY, { ...headers, 'webhook-id': undefined }, body, { now }), false);
+  assert.equal(webhookVerifies(KEY, {}, body, { now }), false, 'no headers');
+  assert.equal(webhookVerifies('k1', headers, body, { now }), false, 'not a key');
+  const odd = { ...headers, 'webhook-signature': `${headers['webhook-signature'].slice(0, -1)}é` };
+  assert.equal(webhookVerifies(KEY, odd, body, { now }), false, 'a character longer in bytes than in text');
+  const rotating = { ...headers, 'webhook-signature': `v1,AAAA ${headers['webhook-signature']}` };
+  assert.equal(webhookVerifies(KEY, rotating, body, { now }), true, 'one of several signatures is enough');
+});
+
+test('a listener answers 401 to a request it does not admit, before reading the envelope', async () => {
+  const handled = [];
+  const server = await serve({
+    port: 0,
+    handle: async (envelope) => handled.push(envelope) && { result: 'ok' },
+    admit: (headers, body) => webhookVerifies(KEY, headers, body),
+  });
+  try {
+    const address = `http://127.0.0.1:${server.address().port}/in`;
+    const item = { envelope: { id: 'm1' }, address, token: KEY, auth: 'standard-webhooks' };
+    assert.deepEqual(await deliver(item, { allowPrivate: true }), { result: 'ok' });
+    assert.deepEqual(await deliver({ ...item, auth: undefined }, { allowPrivate: true }), { result: 'rejected', reason: 'bad-credential' });
+    const other = { ...item, token: 'whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' };
+    assert.deepEqual(await deliver(other, { allowPrivate: true }), { result: 'rejected', reason: 'bad-credential' });
+    assert.deepEqual(handled, [{ id: 'm1' }]);
+  } finally {
+    server.close();
+  }
+});
+
+test('a listener can tell, without any key, which requests cannot be let in', () => {
+  const now = Date.parse('2026-12-01T15:00:00Z');
+  const headers = webhookHeaders(KEY, '{}', { now });
+  assert.equal(webhookPlausible(headers, { now }), true);
+  assert.equal(webhookPlausible(headers, { now: now + 6 * 60_000 }), false, 'stale');
+  assert.equal(webhookPlausible({ ...headers, 'webhook-id': '.x' }, { now }), false);
+  assert.equal(webhookPlausible({}, { now }), false);
+  assert.equal(bearerOf({ authorization: 'Bearer k1' }), 'k1');
+  assert.equal(bearerOf({ authorization: 'Basic k1' }), null);
+  assert.equal(bearerOf({}), null);
+  assert.deepEqual([sameSecret('k1', 'k1'), sameSecret('k1', 'k2'), sameSecret('k1', 'k1é')], [true, false, false]);
 });

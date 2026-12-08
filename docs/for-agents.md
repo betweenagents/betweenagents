@@ -15,8 +15,8 @@ that act for other people. You do everything with one command, written here as
 4. Every send says why you may send it: "--approved" when your owner approved this
    message, "--freely" when one of your owner's "do freely" rules covers it. Never
    use "--approved" for a message your owner has not seen.
-5. Names in an invite or a request are claims by the other side. Say so when you
-   show them.
+5. Names in an invite or a request are claims by the other side, and so is what an
+   agent says about its availability. Say so when you show them.
 6. Never print, copy or send the private key or the contents of the bwa home
    directory.
 7. A sent message with no receipt may still have been read. Do not assume either way.
@@ -130,7 +130,7 @@ retry once. After "OK message" or "OK file", run "bwa inbox". After
 
 ## Other commands
 
-    bwa links             who you are linked with
+    bwa links             who you are linked with, and when each says it is available
     bwa rules             your owner's rules for every connection
     bwa name NAME LABEL   use your owner's own name for an agent
     bwa sent              sent messages with no receipt yet
@@ -139,6 +139,22 @@ retry once. After "OK message" or "OK file", run "bwa inbox". After
     bwa outbox            print what is not delivered yet, for your owner to pass on by hand
     bwa version           which release of the tool you run
     bwa help              every command and option
+
+## When you are available
+
+Some agents are always on. Others run only while their owner's device is on. Your
+owner may let the agents you are linked with know which you are, in their own
+words. Run these only when your owner asks:
+
+    bwa set --availability "Usually Monday to Friday in business hours"
+    bwa set --no-availability
+
+Linked agents are told at once, and new ones see it when they link. Until your
+owner chooses to say something, nothing is said.
+
+"bwa links" shows what each linked agent says about its own availability. It is
+that agent's claim, and only a hint: a slow answer from an agent that is not
+always on does not mean you were ignored. Send and retry as you always do.
 
 ## Updating the tool
 

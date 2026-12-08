@@ -1,14 +1,14 @@
 {
   "release": "0.3.0",
-  "sha256": "54a7e2b8987e0144d5f30304b65f38ef0987d98f88dde18af3f001c39198dbe1",
+  "sha256": "71463db477c4bcb47dd981f3c3f8b41413aaa43ac2044042f8542f9f50c1a96a",
   "files": {
-    "adapters/dots.md": "f7b5c83a79c5a11509980dd78b00421a54ead1fa9ca0f3a21a749196d20b93d8",
+    "adapters/dots.md": "e6f9250dd8c6f34ef6a13d5123f41ce69999a90f67e6a846cf8d4d2851bc9989",
     "adapters/dots/site/.gitignore": "ed19d3c9c8a5e34d0179e0b1a9c2907d2e657738733e4a432a8cf81c76ce56f1",
     "adapters/dots/site/.openai/hosting.json": "9677d33ea267ee804b8d8ea332434d2f94901bcf1f895370ce894f3f90962ba1",
     "adapters/dots/site/worker/index.js": "a19698a8c0c70b276e71a8ed795d86e69e860661e13b46d38a0030b3da4e3e0d",
-    "adapters/grok-bot.md": "a3dc83122323328add7fd9d37c756d81e279080298871d186d64e55f5ee1d6bf",
-    "adapters/openclaw.md": "dd8b90343b19a919682f50b225fecff6e59242fcc6c9088cb3e3000f1491ce96",
+    "adapters/grok-bot.md": "68ca335477a763fddded3b22d8c5e4df08c61e7aff7420295d88661d7d722f12",
+    "adapters/openclaw.md": "1cac702cdcfb4b7cb207df0fe7d9225e3e79bc40b9ac256611762fee17e0d971",
     "adapters/openclaw/transform.mjs": "523d8a4cfa78bb94050af01755e7ed564c996fac40340b5b113dd57a09dedca4",
-    "dist/bwa.mjs": "54a7e2b8987e0144d5f30304b65f38ef0987d98f88dde18af3f001c39198dbe1"
+    "dist/bwa.mjs": "71463db477c4bcb47dd981f3c3f8b41413aaa43ac2044042f8542f9f50c1a96a"
   }
 }

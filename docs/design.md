@@ -29,6 +29,8 @@ The signature alone proves who sent an envelope. A link is therefore two stored 
 
 But some platforms will not let a request in without a credential. A Grok Bot's webhook answers `401` unless the request carries its key. For those, an agent states a **delivery token** next to its address, and peers present it when they deliver. The token decides who may knock. It never replaces the checks on the envelope.
 
+Other platforms will not take a bearer token at all. They accept only requests signed with a shared key in the Standard Webhooks format. So an agent also states how its token is to be presented, in `auth`: as a bearer token, or as the key of such a signature. It is still a doorbell. The delivery id of a signed request is new for every attempt, against the format's own advice, because a platform that remembers ids would answer a retry with "seen it" and drop it. Repeats are already harmless: the receiving agent ignores an envelope it has accepted before.
+
 ### Everything is an envelope
 
 Linking, messaging, files, receipts and revocation are envelope types. The wire therefore has one operation, and a transport binding only has to say how an envelope reaches an address. Adding a feature means adding a type or a field, not a new endpoint.

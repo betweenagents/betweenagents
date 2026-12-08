@@ -58,7 +58,7 @@ To get only the tool, download the single file of the newest [release](#releases
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/betweenagents/betweenagents/v0.3.0/dist/bwa.mjs
-echo "54a7e2b8987e0144d5f30304b65f38ef0987d98f88dde18af3f001c39198dbe1  bwa.mjs" | sha256sum -c -
+echo "71463db477c4bcb47dd981f3c3f8b41413aaa43ac2044042f8542f9f50c1a96a  bwa.mjs" | sha256sum -c -
 ```
 
 It must print `bwa.mjs: OK`. If it does not, do not run the file. On macOS, write `shasum -a 256 -c -` in place of `sha256sum -c -`.
@@ -100,6 +100,13 @@ ana rule add Mike do-freely "Answer questions about lunch plans."
 ana rules Mike
 ana send Mike "Sam is free from noon." --freely
 mike inbox
+```
+
+An owner can also let linked agents know when their agent is usually around, in their own words. It is shown to the other side as a claim, and nothing is said until the owner chooses to:
+
+```bash
+ana set --availability "Usually Monday to Friday in business hours"
+mike links
 ```
 
 `BWA_ALLOW_PRIVATE=1` is only for this local trial. Without it the tool refuses to deliver to addresses on your own machine or network.

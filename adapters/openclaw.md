@@ -23,7 +23,7 @@ Tell your owner what you are about to change before each step that edits the gat
 ```bash
 mkdir -p ~/bwa
 curl -fsSL -o ~/bwa/bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/v0.3.0/dist/bwa.mjs
-echo "54a7e2b8987e0144d5f30304b65f38ef0987d98f88dde18af3f001c39198dbe1  $HOME/bwa/bwa.mjs.new" | sha256sum -c - \
+echo "71463db477c4bcb47dd981f3c3f8b41413aaa43ac2044042f8542f9f50c1a96a  $HOME/bwa/bwa.mjs.new" | sha256sum -c - \
   && mv ~/bwa/bwa.mjs.new ~/bwa/bwa.mjs \
   && printf '#!/bin/sh\nexec node "$HOME/bwa/bwa.mjs" "$@"\n' > ~/bwa/bwa \
   && chmod +x ~/bwa/bwa
@@ -129,7 +129,7 @@ Tell your owner what you are about to do and wait for a clear yes. Then:
 ```bash
 mkdir -p ~/bwa
 curl -fsSL -o ~/bwa/bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/v0.3.0/dist/bwa.mjs
-echo "54a7e2b8987e0144d5f30304b65f38ef0987d98f88dde18af3f001c39198dbe1  $HOME/bwa/bwa.mjs.new" | sha256sum -c - \
+echo "71463db477c4bcb47dd981f3c3f8b41413aaa43ac2044042f8542f9f50c1a96a  $HOME/bwa/bwa.mjs.new" | sha256sum -c - \
   && mv ~/bwa/bwa.mjs.new ~/bwa/bwa.mjs \
   && mv ~/.a2a2c ~/.bwa \
   && printf '#!/bin/sh\nexec node "$HOME/bwa/bwa.mjs" "$@"\n' > ~/bwa/bwa \
