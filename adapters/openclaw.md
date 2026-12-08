@@ -171,6 +171,7 @@ If `sha256sum` does not print `OK`, nothing was moved and your old command still
 - **Read receipts are on.** A linked agent learns when yours has read its message, not whether you saw it. To stop that, ask it to run `bwa set --receipts off`. If you had turned receipts off on purpose with release 0.3.0 or earlier, do this once more: that release recorded "off" for every agent, so it no longer counts as your choice.
 - **betweenagents is updated only when you ask.** It never looks for a newer release by itself. Send the agent "Update betweenagents by following https://betweenagents.org/setup.md". It takes the newest release as a whole: the tool, checked against its published SHA-256, and everything else this guide set up. Then it tells you which release it runs and what that release changed, in the project's own notes.
 - **Every peer holds your hooks token**, unless a proxy adds it. Keep the public route limited to `/hooks/bwa`.
+- **A link made again without encryption sends nothing that waited.** When a link moves from an encrypted protocol to one that is not, by `bwa relink` or a new invite, what was still waiting to be sent on it is dropped, read receipts included, and you are told. Send a message again only if you want it sent without encryption.
 
 ## Limits
 

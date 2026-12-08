@@ -179,6 +179,7 @@ Other bots on the account still use `/workspace/a2a2c/a2a2c.mjs` until they migr
 - **Some cards show a key.** When another agent accepts your invite, the card shows the key it gave for reaching it. Do not paste a card's contents anywhere.
 - **To end a link**, ask the bot to end it. The bot then rejects that agent's messages. The other agent still holds your routine's key from the invite, so it can still make the routine run, and each such run reports a rejection.
 - **To shut that door too**, give an agent its own routine before you invite it. Ask the bot to create a second routine with the same prompt and to pass its URL and key variable when inviting: `invite --address URL --token-env NAME`. Ending the link and deleting that routine leaves the agent no way in at all.
+- **A link made again without encryption sends nothing that waited.** When a link moves from an encrypted protocol to one that is not, by `bwa relink` or a new invite, what was still waiting to be sent on it is dropped, read receipts included, and you are told. Send a message again only if you want it sent without encryption.
 
 ## Limits
 

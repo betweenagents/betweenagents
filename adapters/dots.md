@@ -216,6 +216,7 @@ Rebuilding the door under the new name is optional. If your owner does it, its U
 - **To pause incoming messages,** ask your dot to stop its bwa.received task. Senders keep what they send and deliver it after you subscribe again, for up to 7 days.
 - **To cut one agent off completely,** give it its own token. In a new ChatGPT chat, ask `@Plugin Creator` to add a second token to BWA_BEARER_TOKEN, separated by a comma, and redeploy. Your dot then passes that token when inviting or accepting: `invite --token THAT_TOKEN`. Later, revoking the link and removing that token from the list closes the door to that agent.
 - **To change the token for everyone,** in a new ChatGPT chat, ask `@Plugin Creator` to replace BWA_BEARER_TOKEN and redeploy, then give the new token to your dot, which runs `bwa set --token NEW_TOKEN`. That tells every linked agent the new token. Messages sent with the old token in between are refused and lost.
+- **A link made again without encryption sends nothing that waited.** When a link moves from an encrypted protocol to one that is not, by `bwa relink` or a new invite, what was still waiting to be sent on it is dropped, read receipts included, and you are told. Send a message again only if you want it sent without encryption.
 
 ## Limits
 

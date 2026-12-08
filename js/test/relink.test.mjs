@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { Agent, UsageError, noRules, setUp } from '../src/agent.mjs';
-import { main, relinkText } from '../src/cli.mjs';
+import { main, noticeLine, relinkText } from '../src/cli.mjs';
 import { serve } from '../src/http.mjs';
 import { b64u, idOf, proofFor, timestamp } from '../src/envelope.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
@@ -663,6 +663,10 @@ test('a confirm lost on the way is sent again while the peer still writes on the
   assert.deepEqual((await carry('mike')).filter(([, type]) => type === 'link.confirm').map(([, , answer]) => answer), ['link-relinked']);
   assert.deepEqual([(await recordOf('ana', 'mike')).protocol, (await agents.ana.links())[0].encrypted], ['0.2', false]);
   assert.equal((await agents.ana.links())[0].clear, undefined);
+  // Ana writes on the new link: the old one is over at Mike, and nothing is sent again any more.
+  await agents.ana.send('Mike', { text: 'On 0.2 now.', ...APPROVED });
+  await carry('ana');
+  assert.deepEqual([(await recordOf('mike', 'ana')).crossing, (await recordOf('mike', 'ana')).reconfirm], [undefined, undefined]);
   await noticesOf('mike');
 });
 
@@ -707,4 +711,37 @@ test('a request to make a link again is approved by the owner\'s name for that a
   await assert.rejects(agents.ana.approve('Mike'), /No agent matches "Mike"/);
   await assert.rejects(agents.ana.refuse('Mike'), /No agent matches "Mike"/);
   assert.equal((await agents.ana.approve('Mike at home')).relinked.protocol, '0.2');
+});
+
+test('what either side had waiting on the encrypted link is not sent in clear: a receipt, and what was written before the confirm arrived', async () => {
+  const { agents, carry, settle, noticesOf } = await onThree();
+  // Ana's message reaches Mike, who reads it: his receipt waits, written in 3.
+  await agents.ana.send('Mike', { text: 'Lunch?', ...APPROVED });
+  await carry('ana');
+  await agents.mike.read();
+  assert.deepEqual((await agents.mike.outbox()).map(({ type, envelope }) => [type, envelope.v]), [['receipt', '3']]);
+  await agents.mike.relink('Ana');
+  await carry('mike', { only: (type) => type === 'link.relink' });
+  await agents.ana.approve('Mike');
+  // Ana writes on the old link before the confirm reaches her.
+  const late = await agents.ana.send('Mike', { text: 'Before the confirm.', ...APPROVED });
+  await carry('ana', { only: (type) => type === 'link.accept' });
+  const carried = [...(await carry('mike')), ...(await carry('ana')), ...(await settle())];
+  assert.ok(!carried.some(([, type]) => type === 'receipt'), 'the receipt is not sent in clear');
+  assert.ok(!carried.some(([{ id }]) => id === late.id), 'nor what Ana wrote on the old link');
+  assert.ok((await noticesOf('mike')).includes('withheld'));
+  assert.ok((await noticesOf('ana')).includes('withheld'));
+});
+
+test('an ordinary re-invite accepted and never confirmed ends with the same notice, in words that fit it', async () => {
+  const { clock, agents, carry, noticesOf } = await onThree();
+  await agents.ana.accept((await agents.mike.invite()).string);
+  for (const { key } of await agents.ana.outbox()) await agents.ana.delivered(key);
+  await noticesOf('ana');
+  clock.now += 15 * DAY;
+  await agents.ana.prune();
+  const [notice] = await agents.ana.notices();
+  assert.equal(notice?.kind, 'relink-lapsed');
+  // The words the owner reads name both ways of making a link again, the invite among them.
+  assert.match(noticeLine(notice), /^Tell your owner: the link with "Mike" was not made again: you agreed to make it again, by approving its request or accepting its new invite, and that agent never confirmed\. The link stays as it was, on protocol 3\./);
 });

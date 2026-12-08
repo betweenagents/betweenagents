@@ -1820,7 +1820,8 @@ export class Agent {
       }
       // In the new link's protocol, or a week on: the old link is over.
       if (v === protocol || Date.parse(ts) - Date.parse(link.since) > RETENTION_MS) {
-        const { crossing: _crossing, ...rest } = link;
+        // The confirm reached the peer, or never will: nothing is sent again either.
+        const { crossing: _crossing, reconfirm: _reconfirm, ...rest } = link;
         link = rest;
         await this.#db.put(KEY.link(peer), link);
       }
