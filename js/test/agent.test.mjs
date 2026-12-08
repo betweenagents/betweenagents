@@ -618,6 +618,9 @@ test('an envelope rests after each attempt that did not end it, for longer each 
   await link();
   await mike.send('Ana', { text: 'Lunch?', ...APPROVED });
   const [{ key }] = await mike.outbox();
+  // Never tried, it is first left to the command that queued it, which is delivering it now.
+  assert.deepEqual(await mike.due(), []);
+  clock.now += 20_000;
   assert.deepEqual(await mike.due(), [key], 'never tried: due');
   // After the first attempt one minute, then two, four, and so on up to an hour.
   for (const rest of [1, 2, 4, 8, 16, 32, 60, 60]) {
@@ -639,6 +642,7 @@ test('a rest is as long as the other side asked for, an attempt on another envel
   await link();
   await mike.send('Ana', { text: 'Lunch?', ...APPROVED });
   const [{ key, envelope }] = await mike.outbox();
+  clock.now += 20_000;
   // The envelope was written again while it was being delivered: the attempt was on another one.
   await mike.attempted(key, { sig: 'the signature of an earlier writing' });
   assert.deepEqual(await mike.due(), [key]);

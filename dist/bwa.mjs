@@ -1274,7 +1274,8 @@ class FileStorage {
 //   inbox/<arrival>            a message or file the agent has not read yet
 //   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
 //                              will say, waiting for a protocol both agents speak. `tries` and
-//                              `tried`: how many attempts did not end it, and when the last was.
+//                              `tried`: how many attempts did not end it since it was last
+//                              written, and when the last was.
 //                              `after`: how long the other side then asked to be left alone
 //   notices/<raised>           something the owner is to be told, in the tool's own fixed words
 //   own/<protocol>             what one protocol keeps for this agent itself, such as its encryption
@@ -1292,6 +1293,9 @@ const SENT_HISTORY_MS = 30 * DAY_MS;
 // minute after the first, twice as long after each further one, and never more than an hour.
 const RETRY_FIRST_MS = 60_000;
 const RETRY_MOST_MS = HOUR_MS;
+// How long an envelope that was never tried is left to the command that queued it, which is
+// delivering it now. Longer than one delivery may take.
+const FRESH_MS = 20_000;
 const MAX_REQUESTS_PER_INVITE = 3;
 const MAX_RULE_LENGTH = 300;
 const MAX_RULES_PER_LIST = 50;
@@ -1771,12 +1775,12 @@ class Agent {
       // Also what the peer answered it could not open, once another key of that peer is held.
       const resealed = item?.unopened !== undefined && item.unopened !== keptOf(link);
       if (item?.peer !== peer || !item.content || (item.envelope?.v === protocol && !resealed)) continue;
-      // Written anew, it is due at once: what kept it from being taken may be over.
-      const { held: _held, unopened: _unopened, tries: _tries, tried: _tried, after: _after, ...kept } = item;
+      // Written anew after an attempt, it is due at once: what kept it from being taken may be over.
+      const { held: _held, unopened: _unopened, tries, tried: _tried, after: _after, ...kept } = item;
       try {
         const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
         const { address, token, auth } = item.envelope ? item : link;
-        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth }));
+        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth, ...(tries !== undefined && { tries: 0 }) }));
         if (!item.envelope) this.#queued.add(key);
       } catch (error) {
         if (!(error instanceof EnvelopeError)) throw error;
@@ -2507,7 +2511,9 @@ class Agent {
 
   /**
    * The keys of the envelopes in the outbox that are due for an attempt, oldest first: those
-   * never tried, and those whose last attempt is long enough ago. The delays grow, as section 7.1
+   * never tried, once the command that queued them has had its time to deliver them, those
+   * written again since their last attempt, and those whose last attempt is long enough ago. The
+   * delays grow, as section 7.1
    * of the specification asks, and one is as long as the other side asked for when that is longer.
    * This is for a caller that looks at the outbox on a timer. A command that an owner or a model
    * runs tries everything, whatever this says.
@@ -2516,7 +2522,9 @@ class Agent {
     const now = this.#now().getTime();
     const restOf = ({ tries, after = 0 }) => Math.max(Math.min(RETRY_FIRST_MS * 2 ** Math.min(tries - 1, 30), RETRY_MOST_MS), after);
     // An attempt that the clock puts in the future says nothing: the clock was set back since.
-    const rests = (item) => item.tries > 0 && now >= item.tried && now - item.tried < restOf(item);
+    const within = (time, ms) => now >= time && now - time < ms;
+    const rests = (item) => (item.tries === undefined ? within(Date.parse((item.content ?? item.envelope).ts), FRESH_MS)
+      : item.tries > 0 && within(item.tried, restOf(item)));
     return (await this.outbox()).filter((item) => !rests(item)).map(({ key }) => key);
   }
 
@@ -4202,6 +4210,19 @@ const RECEIVE_DELIVERS_WITHIN_MS = 5_000;
  */
 const SERVE_LOOKS_EVERY_MS = 15_000;
 
+/**
+ * The files a running tool was loaded from: the single file `tool`, or, for a run from the
+ * sources or from a clone, every module beside this one.
+ */
+function loadedFiles(tool) {
+  if (tool) return [tool];
+  const beside = path.dirname(fileURLToPath(import.meta.url));
+  return fs.readdirSync(beside).filter((name) => name.endsWith('.mjs')).sort().map((name) => path.join(beside, name));
+}
+
+/** How long `serve`, told to stop, waits for connections that say nothing before it ends them. */
+const SERVE_STOPS_WITHIN_MS = 2_000;
+
 /** Reads a delivery token from an environment variable, so that it never appears in a command. */
 function tokenFromEnvironment(variable, env) {
   if (!variable) return undefined;
@@ -4307,7 +4328,7 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
     const result = await agent.receive(envelope);
     return { ...result, queued: agent.queued(), notices: tell ? (await agent.notices()).map(noticeLine) : [] };
   });
-  const deliverQueued = async ({ within } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within }) : { lines: [], later: [] });
+  const deliverQueued = async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within, halted }) : { lines: [], later: [] });
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
@@ -4672,6 +4693,7 @@ const commands = {
     const { options: { port = '8722', host, 'on-receive': onReceive }, env, out, store, signal, every = SERVE_LOOKS_EVERY_MS, tool } = context;
     // What is being delivered in the background, so that stopping can wait for it.
     const work = new Set();
+    let stopping = false;
     const background = (deliveries) => {
       const done = deliveries.then(({ lines }) => lines.forEach((text) => out(text)), (error) => out(`Error: ${error.message}`)).finally(() => work.delete(done));
       work.add(done);
@@ -4684,7 +4706,7 @@ const commands = {
       out(line);
       for (const key of queued) arriving.add(key);
       // Once the sender has its answer: it does not wait while this agent delivers.
-      background(new Promise((resolve) => { setImmediate(resolve); }).then(() => deliverQueued())).then(() => queued.forEach((key) => arriving.delete(key)));
+      background(new Promise((resolve) => { setImmediate(resolve); }).then(() => deliverQueued({ halted: () => stopping }))).then(() => queued.forEach((key) => arriving.delete(key)));
       if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') {
         const hookEnv = { ...env, BWA_EVENT: outcome.event, BWA_PEER: outcome.peer };
         // On its own from here on: a listener that is told to stop does not wait for it.
@@ -4714,20 +4736,21 @@ const commands = {
     // never because something arrived: two listeners do not hand the same envelopes back and forth.
     // What the owner is to be told stays with the agent for its next command.
     //
-    // A listener can outlive its own tool: "bwa update" replaces the file, and this process still
-    // runs the old release, with the old list of protocols. It then leaves all of that alone, since
-    // it would speak for a tool that is no longer the agent's, and says so once.
-    const stamp = () => {
-      const { ino, size, mtimeMs } = fs.statSync(tool, { throwIfNoEntry: false }) ?? {};
+    // A listener can outlive its own tool: "bwa update" replaces the file, or a clone is brought
+    // up to date, and this process still runs the old release, with the old list of protocols. It
+    // then leaves all of that alone, since it would speak for a tool that is no longer the
+    // agent's, and says so once.
+    const files = loadedFiles(tool);
+    const stamp = () => files.map((file) => {
+      const { ino, size, mtimeMs } = fs.statSync(file, { throwIfNoEntry: false }) ?? {};
       return `${ino} ${size} ${mtimeMs}`;
-    };
-    const started = tool && stamp();
+    }).join();
+    const started = stamp();
     let looking = false;
-    let stopping = false;
     let timer;
     const look = async () => {
       if (looking || stopping) return { lines: [] };
-      if (tool && stamp() !== started) {
+      if (stamp() !== started) {
         clearInterval(timer);
         return { lines: ['This tool was replaced while this listener runs, and the listener is still the old one. It retries nothing and does no housekeeping from here on. Stop it and start "bwa serve" again.'] };
       }
@@ -4737,7 +4760,8 @@ const commands = {
           await agent.renew();
           await agent.prune();
           await agent.announce();
-          return agent.due();
+          // And what this very look queued: no command is delivering that.
+          return [...new Set([...(await agent.due()), ...agent.queued()])];
         });
         const only = due.filter((key) => !arriving.has(key));
         return only.length ? await flush({ store, env, only, tell: false, halted: () => stopping }) : { lines: [] };
@@ -4755,6 +4779,8 @@ const commands = {
       clearInterval(timer);
       server.close();
       server.closeIdleConnections();
+      // A connection that sent nothing, or half a request, is not idle and would keep this waiting.
+      setTimeout(() => server.closeAllConnections(), SERVE_STOPS_WITHIN_MS).unref();
     };
     for (const name of ['SIGINT', 'SIGTERM']) process.once(name, stop);
     signal?.addEventListener('abort', stop, { once: true });

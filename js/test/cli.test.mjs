@@ -4,8 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import net from 'node:net';
 import { after, test } from 'node:test';
-import { main } from '../src/cli.mjs';
+import { loadedFiles, main } from '../src/cli.mjs';
 import { b64u, idOf, inviteString, proofFor, readInvite, sign } from '../src/envelope.mjs';
 import { serve, webhookHeaders } from '../src/http.mjs';
 import { BASELINE_RULES } from '../src/agent.mjs';
@@ -341,7 +342,7 @@ async function servingHere({ home }, extra = {}, more = {}) {
   const printed = [];
   const stopper = new AbortController();
   const ended = main(['serve', '--port', '0'], {
-    env: { BWA_HOME: home, BWA_ALLOW_PRIVATE: '1', ...extra }, out: (line) => printed.push(line),
+    env: { BWA_HOME: home, BWA_ALLOW_PRIVATE: '1', ...extra }, out: (line) => { printed.push(line); more.onLine?.(line, stopper); },
     clock: { now: () => new Date(Date.now() + clock.ahead) }, signal: stopper.signal, every: 10, ...more,
   });
   const stop = () => {
@@ -350,7 +351,8 @@ async function servingHere({ home }, extra = {}, more = {}) {
   };
   servers.push({ close: stop });
   for (let tries = 0; tries < 200 && !printed.length; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
-  return { clock, printed, stop };
+  const address = `http://127.0.0.1:${/:(\d+)$/.exec(printed[0])[1]}/in`;
+  return { clock, printed, stop, address, ended };
 }
 
 const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -462,6 +464,31 @@ test('a listener whose tool was replaced leaves the outbox and the housekeeping 
   assert.equal(await stop(), 0);
 });
 
+test('serve delivers nothing for an envelope that arrives as it is told to stop', async () => {
+  const mike = agent('mike-late');
+  const ana = agent('ana-late');
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', await mike.listen());
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/');
+  // Told to stop at the moment it has stored the envelope, before it delivers what that queued.
+  const onLine = (line, stopper) => { if (/^OK link-active/.test(line)) stopper.abort(); };
+  const { address, ended } = await servingHere(ana, {}, { onLine });
+  await ana.run('set', '--address', address);
+  await ana.run('accept', (await mike.run('invite')).text);
+  // Her availability changes while the link waits for Mike's owner: she owes Mike a link.update.
+  await ana.run('set', '--availability', 'Weekdays');
+  const before = mike.received.length;
+  assert.match((await mike.run('approve', 'Ana')).text, /link\.confirm \S+: delivered/);
+  assert.equal(await ended, 0);
+  assert.equal(mike.received.length, before, 'the update Ana owes Mike was not delivered');
+  assert.match((await ana.run('outbox')).text, /"type":"link\.update"/, 'it waits in the outbox');
+});
+
+test('a tool that runs from the sources is every module beside the command line, and a single file is itself', () => {
+  const names = loadedFiles(null).map((file) => path.basename(file));
+  for (const name of ['agent.mjs', 'cli.mjs', 'protocols.mjs']) assert.ok(names.includes(name), name);
+  assert.deepEqual(loadedFiles('/somewhere/bwa.mjs'), ['/somewhere/bwa.mjs']);
+});
+
 test('serve does not wait for a command that --on-receive started when it is told to stop', async () => {
   const mike = agent('mike-hook');
   const ana = agent('ana-hook');
@@ -486,10 +513,17 @@ test('serve stops cleanly when it is told to', async () => {
   const cli = new URL('../bin/bwa.mjs', import.meta.url).pathname;
   const child = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, BWA_HOME: ana.home }, stdio: ['ignore', 'pipe', 'inherit'] });
   servers.push({ close: () => child.kill('SIGKILL') });
-  await new Promise((resolve) => { child.stdout.once('data', resolve); });
+  const port = /:(\d+)\s*$/.exec(String(await new Promise((resolve) => { child.stdout.once('data', resolve); })))[1];
+  // Somebody holds a connection open and says nothing: that does not keep the listener.
+  const silent = net.connect(Number(port), '127.0.0.1');
+  await new Promise((resolve) => { silent.once('connect', resolve); });
+  silent.on('error', () => {});
   const ended = new Promise((resolve) => { child.on('exit', (code, signal) => resolve({ code, signal })); });
+  const started = Date.now();
   child.kill('SIGTERM');
   assert.deepEqual(await ended, { code: 0, signal: null });
+  assert.ok(Date.now() - started < 10_000, `took ${Date.now() - started} ms`);
+  silent.destroy();
 });
 
 test('an answer comes back with the question and the note, and reply finds the sender', async () => {

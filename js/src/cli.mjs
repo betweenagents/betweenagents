@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Agent, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, inviteMessage } from './agent.mjs';
 import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, shortId, unb64u } from './envelope.mjs';
@@ -389,6 +390,19 @@ const RECEIVE_DELIVERS_WITHIN_MS = 5_000;
  */
 const SERVE_LOOKS_EVERY_MS = 15_000;
 
+/**
+ * The files a running tool was loaded from: the single file `tool`, or, for a run from the
+ * sources or from a clone, every module beside this one.
+ */
+export function loadedFiles(tool) {
+  if (tool) return [tool];
+  const beside = path.dirname(fileURLToPath(import.meta.url));
+  return fs.readdirSync(beside).filter((name) => name.endsWith('.mjs')).sort().map((name) => path.join(beside, name));
+}
+
+/** How long `serve`, told to stop, waits for connections that say nothing before it ends them. */
+const SERVE_STOPS_WITHIN_MS = 2_000;
+
 /** Reads a delivery token from an environment variable, so that it never appears in a command. */
 function tokenFromEnvironment(variable, env) {
   if (!variable) return undefined;
@@ -494,7 +508,7 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
     const result = await agent.receive(envelope);
     return { ...result, queued: agent.queued(), notices: tell ? (await agent.notices()).map(noticeLine) : [] };
   });
-  const deliverQueued = async ({ within } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within }) : { lines: [], later: [] });
+  const deliverQueued = async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within, halted }) : { lines: [], later: [] });
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
@@ -859,6 +873,7 @@ const commands = {
     const { options: { port = '8722', host, 'on-receive': onReceive }, env, out, store, signal, every = SERVE_LOOKS_EVERY_MS, tool } = context;
     // What is being delivered in the background, so that stopping can wait for it.
     const work = new Set();
+    let stopping = false;
     const background = (deliveries) => {
       const done = deliveries.then(({ lines }) => lines.forEach((text) => out(text)), (error) => out(`Error: ${error.message}`)).finally(() => work.delete(done));
       work.add(done);
@@ -871,7 +886,7 @@ const commands = {
       out(line);
       for (const key of queued) arriving.add(key);
       // Once the sender has its answer: it does not wait while this agent delivers.
-      background(new Promise((resolve) => { setImmediate(resolve); }).then(() => deliverQueued())).then(() => queued.forEach((key) => arriving.delete(key)));
+      background(new Promise((resolve) => { setImmediate(resolve); }).then(() => deliverQueued({ halted: () => stopping }))).then(() => queued.forEach((key) => arriving.delete(key)));
       if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') {
         const hookEnv = { ...env, BWA_EVENT: outcome.event, BWA_PEER: outcome.peer };
         // On its own from here on: a listener that is told to stop does not wait for it.
@@ -901,20 +916,21 @@ const commands = {
     // never because something arrived: two listeners do not hand the same envelopes back and forth.
     // What the owner is to be told stays with the agent for its next command.
     //
-    // A listener can outlive its own tool: "bwa update" replaces the file, and this process still
-    // runs the old release, with the old list of protocols. It then leaves all of that alone, since
-    // it would speak for a tool that is no longer the agent's, and says so once.
-    const stamp = () => {
-      const { ino, size, mtimeMs } = fs.statSync(tool, { throwIfNoEntry: false }) ?? {};
+    // A listener can outlive its own tool: "bwa update" replaces the file, or a clone is brought
+    // up to date, and this process still runs the old release, with the old list of protocols. It
+    // then leaves all of that alone, since it would speak for a tool that is no longer the
+    // agent's, and says so once.
+    const files = loadedFiles(tool);
+    const stamp = () => files.map((file) => {
+      const { ino, size, mtimeMs } = fs.statSync(file, { throwIfNoEntry: false }) ?? {};
       return `${ino} ${size} ${mtimeMs}`;
-    };
-    const started = tool && stamp();
+    }).join();
+    const started = stamp();
     let looking = false;
-    let stopping = false;
     let timer;
     const look = async () => {
       if (looking || stopping) return { lines: [] };
-      if (tool && stamp() !== started) {
+      if (stamp() !== started) {
         clearInterval(timer);
         return { lines: ['This tool was replaced while this listener runs, and the listener is still the old one. It retries nothing and does no housekeeping from here on. Stop it and start "bwa serve" again.'] };
       }
@@ -924,7 +940,8 @@ const commands = {
           await agent.renew();
           await agent.prune();
           await agent.announce();
-          return agent.due();
+          // And what this very look queued: no command is delivering that.
+          return [...new Set([...(await agent.due()), ...agent.queued()])];
         });
         const only = due.filter((key) => !arriving.has(key));
         return only.length ? await flush({ store, env, only, tell: false, halted: () => stopping }) : { lines: [] };
@@ -942,6 +959,8 @@ const commands = {
       clearInterval(timer);
       server.close();
       server.closeIdleConnections();
+      // A connection that sent nothing, or half a request, is not idle and would keep this waiting.
+      setTimeout(() => server.closeAllConnections(), SERVE_STOPS_WITHIN_MS).unref();
     };
     for (const name of ['SIGINT', 'SIGTERM']) process.once(name, stop);
     signal?.addEventListener('abort', stop, { once: true });
