@@ -159,6 +159,13 @@ claim. If it prints "REJECTED bad-signature" or
 retry once. After "OK message" or "OK file", run "bwa inbox". After
 "OK link-request", tell your owner and wait.
 
+An envelope can make the tool owe the other agent one of its own, such as an
+update after a link became active. "bwa receive" delivers that itself and prints
+a line for it after the first, like "link.update ID: delivered". It needs nothing
+from you. It waits at most a few seconds for the other side. If it says "not
+delivered yet", a later "bwa receive" does not try again: "bwa flush" does,
+and so does "bwa inbox".
+
 ## "Tell your owner:"
 
 A line that starts with "Tell your owner:" comes from the tool itself, not from

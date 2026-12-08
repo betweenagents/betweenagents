@@ -224,6 +224,7 @@ export class Agent {
   #db;
   #list;
   #spokenNow;
+  #queued = new Set();
 
   /**
    * `storage` is anything with the interface of storage.mjs, usually a transaction. `wait(ms)`
@@ -498,6 +499,7 @@ export class Agent {
         const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
         const { address, token, auth } = item.envelope ? item : link;
         await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth }));
+        if (!item.envelope) this.#queued.add(key);
       } catch (error) {
         if (!(error instanceof EnvelopeError)) throw error;
         // What it says does not fit an envelope of the new protocol, so it can never be delivered:
@@ -1210,6 +1212,16 @@ export class Agent {
     return items;
   }
 
+  /**
+   * The keys of the envelopes that became ready for delivery since this agent was made: those it
+   * queued, and those it had held and has now written. One that was already written and only
+   * written again in another protocol is not among them. It reads no record: a caller that
+   * delivers only what one envelope queued need not read the whole outbox to find it.
+   */
+  queued() {
+    return [...this.#queued];
+  }
+
   /** Forgets an envelope that needs no more delivery attempts. `ok` says that the peer accepted it. */
   async delivered(key, { ok = false } = {}) {
     const item = await this.#db.get(`outbox/${key}`);
@@ -1645,6 +1657,7 @@ export class Agent {
     const { address, token, auth } = record;
     // `type` is what the envelope is, for this agent's own words about it: a sealed one does not show it.
     await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, type, ...(!fixed && { content }), ...(probe && { probe }) }));
+    this.#queued.add(key.slice('outbox/'.length));
     return { id: content.id, ts: content.ts, envelope };
   }
 

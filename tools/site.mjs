@@ -43,11 +43,13 @@ export function protocolsPage({ published, own, hasSpec }) {
   const specification = (protocol) => (hasSpec(protocol)
     ? `<a href="${REPOSITORY}/blob/main/spec/protocol-${protocol}.md">spec/protocol-${protocol}.md</a>`
     : 'no longer in the repository');
-  const rows = names.map((protocol) => `        <tr>
-          <th scope="row">${protocol}</th>
-          <td>${markCell(protocol)}</td>
-          <td>${encrypts(protocol)}</td>
-          <td>${specification(protocol)}</td>
+  // Each cell carries its column's heading: on a narrow screen a row is a card, and the style sheet prints the heading above the cell.
+  // The roles are written out because that style sheet changes how the table is displayed, and some browsers then stop presenting it as a table.
+  const rows = names.map((protocol) => `        <tr role="row">
+          <th scope="row" role="rowheader" data-label="Protocol">${protocol}</th>
+          <td role="cell" data-label="In release ${release}">${markCell(protocol)}</td>
+          <td role="cell" data-label="Encrypts">${encrypts(protocol)}</td>
+          <td role="cell" data-label="Specification">${specification(protocol)}</td>
         </tr>`).join('\n');
   const gone = own.length ? names.filter((protocol) => inRelease.has(protocol) && !inSources.has(protocol)) : [];
 
@@ -87,11 +89,11 @@ export function protocolsPage({ published, own, hasSpec }) {
     <p>A protocol is what travels between two agents. The tool is numbered separately, in releases, and a release speaks one or more protocols. Two agents use the highest protocol that both of their tools speak.</p>
     <p>The newest release of the tool is <strong>${release}</strong>.${listed ? '' : ` It was made before a release published its protocols. Like every release before it, it speaks protocol ${FIRST_PROTOCOL} and no other.`}</p>
     <div class="table">
-    <table>
-      <thead>
-        <tr><th scope="col">Protocol</th><th scope="col">In release ${release}</th><th scope="col">Encrypts</th><th scope="col">Specification</th></tr>
+    <table role="table">
+      <thead role="rowgroup">
+        <tr role="row"><th scope="col" role="columnheader">Protocol</th><th scope="col" role="columnheader">In release ${release}</th><th scope="col" role="columnheader">Encrypts</th><th scope="col" role="columnheader">Specification</th></tr>
       </thead>
-      <tbody>
+      <tbody role="rowgroup">
 ${rows}
       </tbody>
     </table>
