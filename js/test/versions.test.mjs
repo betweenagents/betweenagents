@@ -568,3 +568,143 @@ test('a version in phase-out is announced and used, and the owner is warned once
   assert.deepEqual([(await linkOf('mike')).version, (await linkOf('mike')).mark], ['3', 'stable']);
   assert.deepEqual(await noticesOf('mike'), ['moved']);
 });
+
+// --- Found in review ---------------------------------------------------------------
+
+/** Takes from a link record what this change added, as a link made by an earlier tool lacks it. */
+async function asMadeBefore(storage, peer) {
+  const key = `links/${peer}/link`;
+  const { version: _v, heard: _h, versions: _l, kept: _k, ...link } = await storage.get(key);
+  delete link.mine.versions;
+  await storage.put(key, link);
+}
+
+test('a link made before versions were recorded still accepts the old version after this agent moved', async () => {
+  const { agents, release, link, linkOf, storages, clock } = await world({ mike: OLD, ana: OLD });
+  await link();
+  await asMadeBefore(storages.mike, agents.ana.id);
+  await asMadeBefore(storages.ana, agents.mike.id);
+  clock.now += MINUTE;
+  const mike = release('mike', OLD_AND_OPEN3);
+  const ana = release('ana', OLD_AND_OPEN3);
+  await ana.announce();
+  await mike.announce(); // Mike has not heard from Ana yet
+  await ana.send('Mike', { text: 'written in 0.2, before Ana heard', ...APPROVED });
+  const [update, message] = (await ana.outbox()).map(({ envelope }) => envelope);
+  assert.deepEqual([update.v, message.v], ['0.2', '0.2']);
+  assert.equal((await mike.receive(update)).event, 'link-updated');
+  assert.equal((await linkOf('mike')).version, '3', 'Mike moved');
+  assert.deepEqual(await mike.receive(message), { result: 'ok', event: 'message', peer: ana.id, label: 'Ana' }, 'and what Ana wrote in 0.2 is not lost');
+});
+
+test('a link without a record of what its peer was given moves, and nothing its peer sends meanwhile is lost', async () => {
+  const { agents, release, link, linkOf, settle, storages, clock } = await world({ mike: OLD, ana: OLD });
+  await link();
+  await asMadeBefore(storages.mike, agents.ana.id);
+  const key = `links/${agents.ana.id}/link`;
+  const { mine: _mine, ...old } = await storages.mike.get(key);
+  await storages.mike.put(key, old); // as a link made before the tool recorded `mine`
+  clock.now += MINUTE;
+  const mike = release('mike', OLD_AND_OPEN3);
+  const ana = release('ana', OLD_AND_OPEN3);
+  await ana.announce();
+  await settle();
+  await mike.announce();
+  assert.equal((await linkOf('mike')).version, '3');
+  assert.equal((await mike.outbox()).length, 0, 'Mike cannot send a link.update: it does not know which address Ana holds');
+  await ana.send('Mike', { text: 'still in 0.2', ...APPROVED });
+  await settle();
+  assert.deepEqual((await mike.read()).map(({ text }) => text), ['still in 0.2']);
+  await mike.send('Ana', { text: 'in 3', ...APPROVED });
+  await settle();
+  assert.equal((await linkOf('ana')).version, '3', 'Ana follows the first envelope Mike sends');
+});
+
+test('an update that cannot be written to a waiting link is not counted as told, and is sent when the link moves', async () => {
+  // Keyed version 3, and the two never exchanged what it needs: Mike can write nothing to Ana.
+  const { agents, release, link, storages, clock } = await world({ mike: OLD, ana: OLD });
+  await link();
+  clock.now += MINUTE;
+  const mike = release('mike', ONLY3);
+  await mike.announce();
+  const key = `links/${agents.ana.id}/link`;
+  const before = (await storages.mike.get(key)).mine;
+  assert.equal(await mike.update({ address: 'https://new.example/bwa' }), 0, 'nobody was told');
+  assert.equal((await mike.outbox()).length, 0);
+  assert.deepEqual((await storages.mike.get(key)).mine, before, 'what Ana holds is unchanged');
+  assert.equal((await mike.profile()).address, 'https://new.example/bwa', 'the agent\'s own address did change');
+
+  // Ana's key arrives after all (here, put there by hand). The next time Mike can write, Ana gets the new address.
+  await storages.mike.put(key, { ...(await storages.mike.get(key)), kept: { key: `key-${agents.ana.id.slice(0, 8)}` } });
+  clock.now += DAY;
+  await mike.prune();
+  const [{ envelope }] = await mike.outbox();
+  assert.equal(envelope.v, '3');
+  assert.equal((await storages.mike.get(key)).mine.address, 'https://new.example/bwa');
+});
+
+test('revoking a waiting link tells the peer in a version it may read, and says so when it cannot', async () => {
+  const { release, link, carry, clock } = await world({ mike: OLD, ana: OLD, eve: OLD });
+  await link();
+  await link('mike', 'eve');
+  clock.now += MINUTE;
+  const mike = release('mike', OPEN3);
+  await mike.announce();
+  await carry('mike');
+  const ana = release('ana', OLD_AND_OPEN3); // updated since, and Mike has not heard
+  const revoked = await mike.revoke('Ana');
+  assert.equal(revoked.untold, undefined);
+  assert.deepEqual((await mike.outbox()).map(({ envelope }) => envelope.v), ['3']);
+  assert.deepEqual(await carry('mike'), ['link-revoked']);
+  assert.equal((await ana.links())[0].state, 'revoked');
+  assert.equal((await mike.waiting()).length, 0, 'nothing is left held for a link that is over');
+
+  // No version at all to write in: the link is revoked here all the same, and the result says the peer was not told.
+  const none = release('mike', [{ wire: boxed('5'), mark: 'stable' }]);
+  assert.equal((await none.revoke('Eve')).untold, true);
+  assert.equal((await none.links()).find(({ label }) => label === 'Eve').state, 'revoked');
+});
+
+test('on linking again, a confirm is opened with what the pending request kept, not the old link', async () => {
+  const seen = [];
+  const spy = { ...V3, open: (envelope, context) => { seen.push(context); return V3.open(envelope, context); } };
+  const SPY = [{ wire: V0_2, mark: 'stable' }, { wire: spy, mark: 'stable' }];
+  const { agents, link } = await world({ mike: BOTH, ana: SPY });
+  await link();
+  seen.length = 0;
+  await link();
+  const key = `key-${agents.mike.id.slice(0, 8)}`;
+  assert.deepEqual(seen.map(({ peer, pending }) => [peer?.key, pending?.key])[0], [key, key], 'both are handed over: the link\'s and the pending request\'s');
+});
+
+test('a fifth announced version is refused when the owner turns it on, and nothing is saved', async () => {
+  const FIVE = [...['0.2', '3', '4', '5'].map((name) => ({ wire: boxed(name, { keyed: false }), mark: 'stable' })), { wire: boxed('6', { keyed: false }), mark: 'unstable' }];
+  FIVE[0] = { wire: V0_2, mark: 'stable' };
+  const { agents, release } = await world({ mike: FIVE });
+  await assert.rejects(agents.mike.setUnstable('6', true), (error) => error instanceof UsageError && /at most 4/.test(error.message));
+  assert.deepEqual((await release('mike', FIVE).versions()).map(({ announced }) => announced), [true, true, true, true, false]);
+});
+
+test('updating a pending link whose version this tool no longer speaks sends nothing and records nothing', async () => {
+  const { agents, release, carry, storages, clock } = await world({ mike: OLD, ana: OLD });
+  await agents.ana.accept((await agents.mike.invite()).string);
+  await carry('ana');
+  clock.now += MINUTE;
+  const mike = release('mike', OPEN3);
+  const key = `requests/${agents.ana.id}`;
+  const { after } = await storages.mike.get(key);
+  assert.equal(await mike.update({ address: 'https://new.example/bwa' }), 0);
+  assert.equal((await storages.mike.get(key)).after, after, 'no update was created, so there is none to be later than');
+  assert.equal((await mike.outbox()).length, 0);
+});
+
+test('a type or a version that is the name of something every object has is not a type or a version', async () => {
+  const { agents, link, clock } = await world({ mike: OLD, ana: OLD });
+  await link();
+  for (const type of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+    const envelope = sign({ v: '0.2', type, id: `t-${type.length}`, from: agents.ana.id, to: agents.mike.id, ts: timestamp(new Date(clock.now)) }, SEED('ana'));
+    assert.deepEqual(await agents.mike.receive(envelope), { result: 'rejected', reason: 'bad-envelope' }, type);
+  }
+  const envelope = sign({ v: 'constructor', type: 'message', id: 'v1', from: agents.ana.id, to: agents.mike.id, ts: timestamp(new Date(clock.now)), text: 'x' }, SEED('ana'));
+  assert.deepEqual(await agents.mike.receive(envelope), { result: 'rejected', reason: 'unsupported-version' });
+});

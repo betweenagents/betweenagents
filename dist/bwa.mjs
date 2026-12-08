@@ -279,7 +279,8 @@ const V0_2 = (() => {
     if (typeof envelope.v !== 'string') fail('bad-envelope', 'field "v"');
     if (!invite && envelope.v !== VERSION) fail('unsupported-version', envelope.v);
 
-    const type = TYPES[envelope.type];
+    // Only a type of its own: "constructor" is in every object, and is not a type.
+    const type = Object.hasOwn(TYPES, envelope.type) ? TYPES[envelope.type] : undefined;
     if (!type || (invite && envelope.type !== 'link.invite')) fail('bad-envelope', `type "${envelope.type}"`);
 
     const need = (name, rule) => {
@@ -331,7 +332,9 @@ const V0_2 = (() => {
 
     /**
      * The type and fields of an envelope that passed `outer` and `verify`. A version that seals
-     * its envelopes opens them here, with what `context` gives it. This one has nothing to open.
+     * its envelopes opens them here, with what `context` gives it: { seed, from }, this agent's
+     * key and id; `peer`, what was kept of the sender for its active link; and `pending`, what was
+     * kept of it for a link that is still pending. This one has nothing to open.
      */
     open(envelope) {
       return { type: envelope.type, fields: fieldsOf(envelope) };
@@ -938,7 +941,14 @@ class Agent {
     if (!spoken.wire(version)) throw new UsageError(`This tool does not speak protocol version "${version}". It speaks: ${spoken.all().join(', ')}.`);
     if (spoken.mark(version) !== 'unstable') throw new UsageError(`Protocol version ${version} is not marked unstable in this release. There is nothing to turn on or off.`);
     const others = ((await this.profile()).unstable ?? []).filter((name) => name !== version);
-    await this.configure({ unstable: on ? [...others, version] : others });
+    const unstable = on ? [...others, version] : others;
+    // Checked before it is saved: a choice that no command could then run with could not be undone.
+    try {
+      new Spoken(this.#list, unstable);
+    } catch (error) {
+      throw new UsageError(`${error.message} Turn another unstable version off first.`);
+    }
+    await this.configure({ unstable });
     this.#spokenNow = undefined;
   }
 
@@ -1008,7 +1018,8 @@ class Agent {
   async #move(peer, link, version) {
     const spoken = await this.#spoken();
     const from = versionOf(link);
-    let moved = { ...link, version };
+    // A link made before versions were recorded has no `heard`: its peer has used only the old version.
+    let moved = { ...link, version, heard: link.heard ?? from };
     await this.#notify({ kind: 'moved', peer, label: link.label, from, to: version, encrypted: spoken.wire(version).encrypted });
     moved = await this.#warn(peer, moved);
     // The peer follows when it sees an envelope in the new version, so it is owed one: a `link.update`.
@@ -1233,11 +1244,19 @@ class Agent {
     const peer = await this.#findLink(reference);
     const link = await this.#db.get(KEY.link(peer));
     if (link.state === 'revoked') throw new UsageError('That link is already revoked.');
-    // Told first, while the link can still say where the peer is and in which version.
-    await this.#send('link.revoke', peer, {}, { record: link });
+    // A revoke is accepted in any version the receiver speaks, and belongs to the version it is
+    // written in: a revoked link moves no more. On a waiting link it goes in each version the
+    // peer may read by now. With none, the peer cannot be told, and the caller hears so.
+    const versions = await this.#reach(link);
+    for (const version of versions) await this.#send('link.revoke', peer, {}, { record: link, version, fixed: true });
+    // What was kept for the link will never be written now.
+    for (const key of await this.#db.list('outbox')) {
+      const item = await this.#db.get(`outbox/${key}`);
+      if (item?.peer === peer && !item.envelope) await this.#db.delete(`outbox/${key}`);
+    }
     link.state = 'revoked';
     await this.#db.put(KEY.link(peer), link);
-    return this.#describe(peer, link);
+    return { ...(await this.#describe(peer, link)), ...(!versions.length && { untold: true }) };
   }
 
   /**
@@ -1251,16 +1270,19 @@ class Agent {
     const auth = token ? cleanAuth(wanted, token) : undefined;
     const peers = reference ? [await this.#activePeer(reference)] : await this.#activePeers();
     const self = reference ? await this.profile() : await this.configure({ address, token: token ?? null, auth: auth ?? null });
-    for (const peer of peers) await this.#tell(peer, { address, token, auth }, self);
-    if (reference) return peers.length;
+    let told = 0;
+    for (const peer of peers) told += (await this.#tell(peer, { address, token, auth, fresh: true }, self)) ? 1 : 0;
+    if (reference) return told;
     const waiting = await this.#pendingPeers();
     const hello = await this.#hello();
     for (const [peer, request, mine] of waiting) {
       const after = await this.#update(peer, { address, token, auth, availability: self.availability, ...hello }, request, { fixed: true });
+      if (!after) continue;
+      told += 1;
       // What the peer was first told of the availability stays, so that activation can compare.
       await this.#db.put(KEY.request(peer), { ...request, after, mine: { ...mineOf({ address, token, auth, versions: hello.versions }), ...(mine?.availability && { availability: mine.availability }) } });
     }
-    return peers.length + waiting.length;
+    return told;
   }
 
   /**
@@ -1282,8 +1304,7 @@ class Agent {
         untold.push(label);
         continue;
       }
-      await this.#tell(peer, mine, self);
-      told += 1;
+      told += (await this.#tell(peer, mine, self)) ? 1 : 0;
     }
     for (const [peer, request, mine] of await this.#pendingPeers()) {
       if (!mine) {
@@ -1291,6 +1312,7 @@ class Agent {
         continue;
       }
       const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability, ...(await this.#hello()) }, request, { fixed: true });
+      if (!after) continue;
       await this.#db.put(KEY.request(peer), { ...request, after });
       told += 1;
     }
@@ -1326,21 +1348,39 @@ class Agent {
    * On a link that waits for a common version there is no version both are known to speak. The
    * update is then written once in each version higher than the link's that this tool uses by
    * itself and can write to that peer: a peer that has been updated can read one of them, and
-   * moves the link to it.
+   * moves the link to it. When there is no such version nothing is sent: the link remembers, as
+   * `next`, what the peer is owed, and the next update that can be written carries it.
    */
-  async #tell(peer, { address, token, auth }, self) {
+  async #tell(peer, given, self) {
+    // What an earlier update could not deliver comes first, unless this one brings an address of its own.
+    const { address, token, auth } = given.fresh ? given : (await this.#db.get(KEY.link(peer))).next ?? given;
     const hello = await this.#hello();
     const fields = { address, token, auth, availability: self.availability, ...hello };
     const link = await this.#db.get(KEY.link(peer));
     // One update in each of these. They say the same and carry one `ts`: the peer reads those it can.
-    const versions = (await this.#stalled(link)) ? (await this.#usable(link)).filter((name) => higher(name, versionOf(link))) : [undefined];
+    const versions = await this.#reach(link);
+    if (!versions.length) {
+      // Nothing can be written to this peer for now. It holds what it held, and is owed this.
+      await this.#db.put(KEY.link(peer), { ...link, owes: true, next: mineOf({ address, token, auth }) });
+      return 0;
+    }
     let { after } = link;
     for (const version of versions) {
-      after = await this.#update(peer, fields, { ...link, after: version === versions[0] ? link.after : undefined }, { version, fixed: version !== undefined });
+      after = (await this.#update(peer, fields, { ...link, after: version === versions[0] ? link.after : undefined }, { version, fixed: version !== versionOf(link) })) ?? after;
     }
-    const { owes: _owes, ...rest } = link;
+    const { owes: _owes, next: _next, ...rest } = link;
     await this.#db.put(KEY.link(peer), defined({ ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability, versions: hello.versions }) }));
     return versions.length;
+  }
+
+  /**
+   * The versions in which an envelope can be written to the peer of an active link right now:
+   * the link's own, or, while the link waits, each higher version that this tool uses by itself
+   * and can write to that peer. None at all means nothing can be said to it.
+   */
+  async #reach(link) {
+    if (!(await this.#stalled(link))) return [versionOf(link)];
+    return (await this.#usable(link)).filter((name) => higher(name, versionOf(link)));
   }
 
   /**
@@ -1349,8 +1389,10 @@ class Agent {
    * update whose `ts` is not later than the last one it applied, or than the envelope that told it
    * this agent's address (spec section 5.4). So when the last of those this agent created carries
    * the current second, it waits for the next second. A `ts` is always the true time: never set ahead.
+   * Returns nothing when no update could be created, because this tool no longer speaks the version.
    */
   async #update(peer, fields, held, options = {}) {
+    if (!(await this.#spoken()).wire(options.version ?? versionOf(held)) && options.fixed) return undefined;
     while (held.after && held.after === timestamp(this.#now())) await this.#wait(1000 - (this.#now().getTime() % 1000));
     return (await this.#send('link.update', peer, fields, { record: held, ...options })).ts;
   }
@@ -1592,10 +1634,13 @@ class Agent {
     const seen = KEY.seen(from, id, ts); // check 7
     if (await this.#db.get(seen)) return { event: 'duplicate', ...(await this.#who(from)) };
 
-    const held = await this.#holding(from);
-    const { type, fields } = wire.open(envelope, { seed: this.#seed, from: this.id, peer: held?.kept });
+    // An agent that links again has both for a while. Which one the envelope is for shows only once it is open.
+    const { type, fields } = wire.open(envelope, {
+      seed: this.#seed, from: this.id, peer: (await this.#holding(from))?.kept, pending: (await this.#db.get(KEY.request(from)))?.kept,
+    });
     await this.#gate(type, v, from); // check 8, first the version
-    const event = (await this.#handlers[type]?.({ from, id, ts, v, ...fields }, fields)) ?? reject('bad-envelope'); // then the link
+    const handle = Object.hasOwn(this.#handlers, type) ? this.#handlers[type] : reject('bad-envelope');
+    const event = (await handle({ from, id, ts, v, ...fields }, fields)) ?? reject('bad-envelope'); // then the link
     await this.#db.put(seen, { ts });
     const moved = type === 'link.accept' ? undefined : await this.#heard(from, v);
     const answered = (event === 'message' || event === 'file') && fields.re ? await this.#db.get(KEY.sent(from, fields.re)) : undefined;
@@ -1821,7 +1866,7 @@ class Agent {
       return { id: content.id, ts: content.ts, held };
     }
     // A request or an invite in a version this tool has since stopped speaking: nothing can be said.
-    if (!wire) return { id: content.id, ts: content.ts };
+    if (!wire) return { id: content.id, ts: content.ts, unsent: true };
     const envelope = this.#write(wire, content, record.kept);
     const { address, token, auth } = record;
     await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, ...(!fixed && { content }) }));
@@ -3007,6 +3052,7 @@ const commands = {
   async revoke(context) {
     const link = await withAgent(context, (agent) => agent.revoke(context.args[0]));
     context.out(`The link with "${plain(link.label)}" is revoked.`);
+    if (link.untold) context.out('The other agent could not be told: this tool speaks no protocol version it is known to read. On this side the link is over all the same.');
   },
 
   async rules(context) {

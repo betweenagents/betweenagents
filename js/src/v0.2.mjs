@@ -77,7 +77,8 @@ export const V0_2 = (() => {
     if (typeof envelope.v !== 'string') fail('bad-envelope', 'field "v"');
     if (!invite && envelope.v !== VERSION) fail('unsupported-version', envelope.v);
 
-    const type = TYPES[envelope.type];
+    // Only a type of its own: "constructor" is in every object, and is not a type.
+    const type = Object.hasOwn(TYPES, envelope.type) ? TYPES[envelope.type] : undefined;
     if (!type || (invite && envelope.type !== 'link.invite')) fail('bad-envelope', `type "${envelope.type}"`);
 
     const need = (name, rule) => {
@@ -129,7 +130,9 @@ export const V0_2 = (() => {
 
     /**
      * The type and fields of an envelope that passed `outer` and `verify`. A version that seals
-     * its envelopes opens them here, with what `context` gives it. This one has nothing to open.
+     * its envelopes opens them here, with what `context` gives it: { seed, from }, this agent's
+     * key and id; `peer`, what was kept of the sender for its active link; and `pending`, what was
+     * kept of it for a link that is still pending. This one has nothing to open.
      */
     open(envelope) {
       return { type: envelope.type, fields: fieldsOf(envelope) };

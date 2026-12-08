@@ -479,6 +479,7 @@ const commands = {
   async revoke(context) {
     const link = await withAgent(context, (agent) => agent.revoke(context.args[0]));
     context.out(`The link with "${plain(link.label)}" is revoked.`);
+    if (link.untold) context.out('The other agent could not be told: this tool speaks no protocol version it is known to read. On this side the link is over all the same.');
   },
 
   async rules(context) {
