@@ -318,6 +318,7 @@ test('an accept on another protocol than the one its owner was shown waits for t
   assert.deepEqual(await noticesOf('mike'), ['relink-asks']);
   assert.deepEqual((await agents.mike.requests()).map(({ protocol, relink }) => [protocol, relink.protocol]), [['0.2', '0.2']]);
   assert.deepEqual(await agents.mike.outbox(), [], 'no confirm');
+  await assert.rejects(agents.mike.relink('Ana'), /has answered a request to make the link again, and it waits for the owner's approval\. See "bwa requests"\./);
   // Refused: nothing is sent, and the link carries on.
   await agents.mike.refuse('Ana');
   assert.deepEqual(await agents.mike.outbox(), []);
@@ -477,9 +478,98 @@ test('an accept that arrives after the request ran out makes nothing again, and 
   const [{ key, envelope }] = await agents.ana.outbox();
   // Past the request's `exp`, which is 7 days after it was made, and still within the 7 days the accept may travel.
   clock.now += 7 * DAY - 30_000;
-  assert.deepEqual(await agents.mike.receive(envelope), { result: 'ok', event: 'link-request', peer: agents.ana.id, label: 'Ana' });
+  assert.deepEqual(await agents.mike.receive(envelope), { result: 'ok', event: 'ignored', peer: agents.ana.id, label: 'Ana' });
   await agents.ana.delivered(key);
   assert.deepEqual(await agents.mike.outbox(), [], 'no confirm');
+  assert.deepEqual(await agents.mike.requests(), [], 'and nothing for the owner to approve that could never be approved');
   assert.equal((await recordOf('mike', 'ana')).protocol, '3');
-  await assert.rejects(agents.mike.approve('Ana'), /expired/);
+});
+
+test('while the handshake crosses, the peer\'s envelopes on the old link are taken and change nothing, both ways', async () => {
+  // Down: Mike asked, the new link is on 0.2 at Mike as soon as Ana's accept arrives. Ana is still on 3 until the confirm.
+  const down = await onThree();
+  await down.agents.mike.relink('Ana');
+  await down.carry('mike');
+  await down.agents.ana.approve('Mike');
+  await down.carry('ana');
+  assert.equal((await down.recordOf('mike', 'ana')).protocol, '0.2');
+  await down.agents.ana.send('Mike', { text: 'Written on the old link.', ...APPROVED });
+  const [message] = (await down.agents.ana.outbox()).filter(({ type }) => type === 'message');
+  assert.equal(message.envelope.v, '3');
+  assert.equal((await down.agents.mike.receive(message.envelope)).event, 'message', 'not refused: it was written on the link that was there');
+  await down.agents.ana.delivered(message.key);
+  assert.equal((await down.recordOf('mike', 'ana')).heard, '0.2', 'and not counted as a use of protocol 3');
+  await down.settle();
+  await down.agents.ana.send('Mike', { text: 'Written on the new link.', ...APPROVED });
+  assert.deepEqual((await down.carry('ana')).map(([{ v }, , answer]) => [v, answer]), [['0.2', 'message']]);
+  assert.equal((await down.recordOf('mike', 'ana')).crossing, undefined, 'once the peer used the new link, the old one is over');
+  assert.deepEqual((await down.agents.mike.read()).map(({ text }) => text), ['Written on the old link.', 'Written on the new link.']);
+
+  // Up: a link on 0.2 made again on 3. Mike is on 3 at once, and takes what Ana still writes in 0.2.
+  const up = await world();
+  await up.agents.ana.accept((await up.agents.mike.invite()).string);
+  await up.carry('ana');
+  await up.agents.mike.approve('Ana');
+  await up.settle();
+  for (const name of ['mike', 'ana']) {
+    up.clock.now += MINUTE;
+    await up.agents[name].setUnstable('3', true);
+    await up.agents[name].announce();
+  }
+  await up.settle();
+  await up.agents.mike.relink('Ana');
+  await up.carry('mike');
+  await up.agents.ana.approve('Mike');
+  await up.carry('ana');
+  assert.equal((await up.recordOf('mike', 'ana')).protocol, '3');
+  await up.agents.ana.send('Mike', { text: 'Still in clear.', ...APPROVED });
+  const [clear] = (await up.agents.ana.outbox()).filter(({ type }) => type === 'message');
+  assert.equal(clear.envelope.v, '0.2');
+  assert.equal((await up.agents.mike.receive(clear.envelope)).event, 'message');
+});
+
+test('a request the other tool refused does not stand in the way of the peer\'s own, and is not shown as open', async () => {
+  const { agents, carry, noticesOf } = await onThree();
+  await agents.ana.setUnstable('3', false);
+  await agents.mike.relink('Ana');
+  // As after an answer of an old tool: the owner is told, once.
+  await agents.mike.relinkRefused(agents.ana.id);
+  await agents.mike.relinkRefused(agents.ana.id);
+  assert.deepEqual(await noticesOf('mike'), ['relink-refused']);
+  assert.equal((await agents.mike.links())[0].relinking, undefined);
+  for (const { key } of await agents.mike.outbox()) await agents.mike.delivered(key);
+  // Ana's tool is updated, and her owner asks. Whichever id sorts first, Mike keeps her request for his owner.
+  await agents.ana.relink('Mike');
+  assert.deepEqual((await carry('ana', { only: (type) => type === 'link.relink' })).map(([, , answer]) => answer), ['relink-request']);
+  assert.equal((await agents.mike.requests()).length, 1);
+});
+
+test('a request that would stay open longer than an envelope may travel is refused', async () => {
+  const { clock, agents } = await onThree();
+  const far = PROTOCOL_0_2.write({
+    type: 'link.relink', id: 'r-far', to: agents.ana.id, ts: timestamp(new Date(clock.now)),
+    fields: { exp: '2099-01-01T00:00:00Z', secret: b64u(crypto.randomBytes(16)), name: 'Mike', address: 'https://mike.example/bwa', protocols: '0.2' },
+  }, { seed: SEED('mike'), from: agents.mike.id });
+  assert.deepEqual(await agents.ana.receive(far), { result: 'rejected', reason: 'bad-envelope' });
+  assert.deepEqual(await agents.ana.requests(), []);
+});
+
+test('the platform guides forbid a run started by an envelope to make a link again', () => {
+  for (const file of ['adapters/dots.md', 'adapters/openclaw/transform.mjs']) {
+    assert.match(fs.readFileSync(path.join(repo, file), 'utf8'), /never run accept,\s+approve, refuse, rule, set,\s+init, invite, revoke, relink or update;/, file);
+  }
+});
+
+test('a link made again with an ordinary invite: what waited is written for it, and taken before the confirm', async () => {
+  const { agents, carry, recordOf } = await onThree();
+  const kept = await agents.mike.send('Ana', { text: 'Waiting in the outbox.', ...APPROVED });
+  // Mike's owner, who turned 3 off, invites Ana again. The new link is on 0.2.
+  await agents.ana.accept((await agents.mike.invite()).string);
+  await carry('ana', { only: (type) => type === 'link.accept' });
+  await agents.mike.approve('Ana');
+  const carried = await carry('mike');
+  const message = carried.find(([{ id }]) => id === kept.id);
+  assert.deepEqual([message[0].v, message[2]], ['0.2', 'message'], 'written again in 0.2, and taken although it came before the confirm');
+  assert.ok(carried.findIndex(([{ id }]) => id === kept.id) < carried.findIndex(([, type]) => type === 'link.confirm'));
+  for (const [name, peer] of [['mike', 'ana'], ['ana', 'mike']]) assert.equal((await recordOf(name, peer)).protocol, '0.2');
 });
