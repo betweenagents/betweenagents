@@ -1,5 +1,5 @@
 // Protocol 0.2 on the wire: what its envelopes look like, how they are signed, and which
-// types and fields they carry. See spec/v0.2.md, sections 3 and 4.
+// types and fields they carry. See spec/protocol-0.2.md, sections 3 and 4.
 //
 // This file is the whole of protocol 0.2. Links, storage, rules and the command line are shared by
 // every protocol and reach it only through the object below, which protocols.mjs lists. Removing
@@ -12,7 +12,7 @@ import {
   AUTH_KINDS, EnvelopeError, isAgentId, isTimestamp, isWebhookKey, sign, signingInput, verifySignature, protocolsOf,
 } from './envelope.mjs';
 
-export const V0_2 = (() => {
+export const PROTOCOL_0_2 = (() => {
   const PROTOCOL = '0.2';
 
   const fail = (reason, detail) => {
@@ -75,7 +75,7 @@ export const V0_2 = (() => {
   function checkStructure(envelope, { invite = false } = {}) {
     signingInput(envelope);
     if (typeof envelope.v !== 'string') fail('bad-envelope', 'field "v"');
-    if (!invite && envelope.v !== PROTOCOL) fail('unsupported-version', envelope.v);
+    if (!invite && envelope.v !== PROTOCOL) fail('unsupported-protocol', envelope.v);
 
     // Only a type of its own: "constructor" is in every object, and is not a type.
     const type = Object.hasOwn(TYPES, envelope.type) ? TYPES[envelope.type] : undefined;
@@ -112,6 +112,14 @@ export const V0_2 = (() => {
 
   return {
     protocol: PROTOCOL,
+
+    /**
+     * Reasons for a refusal as earlier releases spelled them, with the spelling used now. Every
+     * release that writes "unsupported-version" speaks only this protocol, so the old spelling
+     * is read for as long as this protocol is spoken, and goes when this file does. A tool
+     * writes only the new spelling.
+     */
+    reasons: { 'unsupported-version': 'unsupported-protocol' },
 
     /** Envelopes of this protocol are signed, not encrypted: whatever carries one can read it. */
     encrypted: false,

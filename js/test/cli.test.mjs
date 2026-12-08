@@ -542,10 +542,10 @@ test('an invite that needs a protocol this tool does not speak is refused in the
   const lines = [];
   const envelope = JSON.stringify({ ...invite, type: 'sealed', to: 'x' });
   assert.equal(await main(['receive'], { env: { BWA_HOME: ana.home }, out: (line) => lines.push(line), readInput: () => envelope }), 1);
-  assert.deepEqual(lines, ['REJECTED unsupported-version (written in protocol 3)']);
+  assert.deepEqual(lines, ['REJECTED unsupported-protocol (written in protocol 3)']);
   lines.length = 0;
   await main(['receive'], { env: { BWA_HOME: ana.home }, out: (line) => lines.push(line), readInput: () => JSON.stringify({ v: '<b>9</b>', type: 'x' }) });
-  assert.deepEqual(lines, ['REJECTED unsupported-version'], 'a protocol name that is not one is not repeated');
+  assert.deepEqual(lines, ['REJECTED unsupported-protocol'], 'a protocol name that is not one is not repeated');
 });
 
 test('a notice goes to whoever reads the output, and waits for the next command when a program does', async () => {
@@ -573,8 +573,10 @@ test('a notice goes to whoever reads the output, and waits for the next command 
 test('an envelope refused because the other side does not speak its protocol is kept, retried, and the owner is told once', async () => {
   const { mike, ana } = await linked('mike-u', 'ana-u');
   await mike.run('approve', 'Ana');
-  // Ana's address now answers as a tool that no longer speaks 0.2 would.
-  const deaf = await serve({ port: 0, handle: async () => ({ result: 'rejected', reason: 'unsupported-version' }) });
+  // Ana's address now answers as a tool that no longer speaks 0.2 would: first in the words of
+  // release 0.3.0, which every tool reads while it speaks protocol 0.2, then in today's.
+  let reason = 'unsupported-version';
+  const deaf = await serve({ port: 0, handle: async () => ({ result: 'rejected', reason }) });
   servers.push(deaf);
   const records = new Store({ home: mike.home }).storage;
   const key = `links/${(await records.list('links'))[0]}/link`;
@@ -584,6 +586,7 @@ test('an envelope refused because the other side does not speak its protocol is 
   assert.match(sent[0], /^message \S+: not delivered: the other side answered that it does not speak protocol 0\.2\. Kept, and tried again$/);
   assert.equal(sent[2], 'Tell your owner: what you sent to "Ana" was refused with the answer that the other side does not speak protocol 0.2. It is kept and tried again for 7 days. One of the two tools may need an update: "bwa update" updates this one, when the owner asks for it.');
   assert.match((await mike.run('outbox')).text, /"type":"message"/, 'still there');
+  reason = 'unsupported-protocol';
   const again = (await mike.run('flush')).text;
   assert.match(again, /Kept, and tried again$/);
   assert.doesNotMatch(again, /Tell your owner/, 'once for the link');

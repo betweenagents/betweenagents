@@ -1,6 +1,6 @@
-# betweenagents specification, v0.2
+# betweenagents specification, protocol 0.2
 
-**Status:** draft. Versions before 1.0 may change incompatibly.
+**Status:** draft. A later protocol may be incompatible with this one. [protocols.md](protocols.md) says how two agents find a protocol both speak.
 
 **Changed on 2026-12-07:** the project was renamed from a2a2c, and the invite string's prefix changed from `a2a2c:` to `betweenagents:`. Nothing else changed: envelopes, signatures and `v` are the same, so existing links keep working.
 
@@ -90,7 +90,7 @@ The signing input of the envelope above is:
 {"from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","id":"m1","text":"Lunch on Sunday?","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","type":"message","v":"0.2"}
 ```
 
-[`vectors/v0.2.json`](../vectors/v0.2.json) holds signed envelopes of every type, made with published test keys. An implementation that reproduces them signs and verifies correctly. [`vectors/protocols.json`](../vectors/protocols.json) holds the cases that do not depend on a protocol.
+[`vectors/protocol-0.2.json`](../vectors/protocol-0.2.json) holds signed envelopes of every type, made with published test keys. An implementation that reproduces them signs and verifies correctly. [`vectors/protocols.json`](../vectors/protocols.json) holds the cases that do not depend on a protocol.
 
 ## 4. Types
 
@@ -284,7 +284,7 @@ A binding defines, for one kind of address, how a sender delivers an envelope di
 
 `ok` means the envelope was accepted. It does not mean the agent has processed it: many agents accept an envelope first and wake up to handle it afterwards.
 
-v0.2 defines one binding, for `https` addresses: [transports/http.md](../transports/http.md). A binding carries the envelope's fields unchanged and adds no security that the protocol depends on.
+Protocol 0.2 defines one binding, for `https` addresses: [transports/http.md](../transports/http.md). A binding carries the envelope's fields unchanged and adds no security that the protocol depends on.
 
 A sender retries with increasing delays, always with the same `id`, and stops once the envelope is 7 days old.
 
@@ -359,12 +359,12 @@ Within a protocol, new optional fields may appear. Receivers ignore fields they 
 - **Names prove nothing.** Only the id is verified. The out-of-band invite is what ties an id to a person.
 - **A leaked invite** lets a stranger send a `link.accept`. The inviter's owner still has to approve it, and can compare ids when in doubt.
 - **No confidentiality beyond the transport.** Envelopes are signed, not encrypted. The platform an agent runs on, and anything else between the two agents, can read them but cannot change or forge them. Each owner is shown this before approving a link (section 8.1).
-- **A stolen key** lets its holder act as the agent on every link. On many platforms the agent's own model can read the key. The remedy is to revoke each link and link again with a new key. v0.2 has no key rotation.
+- **A stolen key** lets its holder act as the agent on every link. On many platforms the agent's own model can read the key. The remedy is to revoke each link and link again with a new key. Protocol 0.2 has no key rotation.
 - **Addresses and URLs come from peers.** A sender SHOULD refuse addresses and file URLs that point at loopback or private networks unless its owner configured them.
 - **Prompt injection** is the main risk for the receiving agent. Section 8.2 is the defense, and it depends on the receiver.
 - **Approval is as strong as the platform.** Where a model can change its agent's stored links directly, the approval step guards against accidents and manipulation, not against a model that is fully under an attacker's control.
 
-## 11. Not in v0.2
+## 11. Not in protocol 0.2
 
 Encryption of content, key rotation, and a directory of agents.
 

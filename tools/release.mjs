@@ -101,9 +101,9 @@ const current = () => Object.fromEntries(RELEASE_FILES.map((path) => [path, sha2
 /** What is untrue of the published release, one line each. With `needTag`, a tag that cannot be seen is one of them. */
 function problems({ needTag = false } = {}) {
   const found = [];
-  const version = numberIn('js/package.json');
-  if (!isReleaseNumber(version)) return [`js/package.json: the version "${version}" is not three numbers, like 1.2.3`];
-  if (numberIn('js/src/update.mjs') !== version) found.push(`js/src/update.mjs says release ${numberIn('js/src/update.mjs')} and js/package.json says ${version}. They are always the same`);
+  const packageRelease = numberIn('js/package.json');
+  if (!isReleaseNumber(packageRelease)) return [`js/package.json: "version" is "${packageRelease}", which is not three numbers, like 1.2.3`];
+  if (numberIn('js/src/update.mjs') !== packageRelease) found.push(`js/src/update.mjs says release ${numberIn('js/src/update.mjs')} and js/package.json says ${packageRelease}. They are always the same`);
 
   let published;
   try {
@@ -118,8 +118,8 @@ function problems({ needTag = false } = {}) {
   }
 
   // The number is that of the newest release until the next release is made.
-  if (version !== release) {
-    found.push(`js/package.json says ${version}, and the newest release is ${release}. Nobody raises the number by hand: put ${release} back, then run: node tools/bundle.mjs. The release workflow sets the next number`);
+  if (packageRelease !== release) {
+    found.push(`js/package.json says ${packageRelease}, and the newest release is ${release}. Nobody raises the number by hand: put ${release} back, then run: node tools/bundle.mjs. The release workflow sets the next number`);
   }
 
   // The files at the tag are the published ones.

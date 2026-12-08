@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * The release this tool is, or the newest release when it was taken from main. Set, together with
- * the version in js/package.json, by tools/release.mjs when a release is made, and by nothing else.
+ * the "version" key in js/package.json, by tools/release.mjs when a release is made, and by nothing else.
  */
 export const RELEASE = '0.3.0';
 

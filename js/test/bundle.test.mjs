@@ -24,6 +24,6 @@ test('the single file works on its own, away from the repository', () => {
   const invite = run('mike', 'invite', '--purpose', 'Family plans');
   assert.match(run('ana', 'inspect', invite), /calls itself "Mike", owner "Alex", purpose "Family plans"/);
   assert.match(run('ana', 'guide'), /^# betweenagents for agents/);
-  assert.match(run('ana', 'version'), /^bwa \d+\.\d+\.\d+\n$/);
+  assert.match(run('ana', 'version'), /^bwa release \d+\.\d+\.\d+\n$/);
   fs.rmSync(directory, { recursive: true });
 });

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Checks the test vectors against the reference implementation in js/src:
 //
-//   vectors/v0.2.json       envelopes of protocol 0.2, against js/src/v0.2.mjs
+//   vectors/protocol-0.2.json       envelopes of protocol 0.2, against js/src/protocol-0.2.mjs
 //   vectors/protocols.json   what every protocol shares, against js/src/envelope.mjs
 //
 // With --write, regenerates the files first. Node 20+, no dependencies.
@@ -14,18 +14,18 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import {
   b64u, unb64u, digest, idOf, inviteString, parseProtocols, pickProtocol, proofFor, readInvite, sign, signingInput, protocolsOf,
 } from '../js/src/envelope.mjs';
-import { V0_2 } from '../js/src/v0.2.mjs';
+import { PROTOCOL_0_2 } from '../js/src/protocol-0.2.mjs';
 import { webhookSignature } from '../js/src/http.mjs';
 
-const PROTOCOL = V0_2.protocol;
+const PROTOCOL = PROTOCOL_0_2.protocol;
 
 /** Structure and signature together, as protocol 0.2 checks them. */
 const verify = (envelope) => {
-  V0_2.outer(envelope);
-  V0_2.verify(envelope);
+  PROTOCOL_0_2.outer(envelope);
+  PROTOCOL_0_2.verify(envelope);
 };
 
-const FILE = new URL(`../vectors/v${PROTOCOL}.json`, import.meta.url);
+const FILE = new URL(`../vectors/protocol-${PROTOCOL}.json`, import.meta.url);
 const SHARED = new URL('../vectors/protocols.json', import.meta.url);
 
 // Test keys only. The seeds are public, so never use these keys for anything real.
@@ -101,7 +101,7 @@ function generate() {
       ...base('link.update', 'u3', 'ana', 'mike', '2026-12-10T10:00:00Z'), address: 'https://hooks.example/run/7f3a',
       token: 'test-token-not-a-secret', auth: 'bearer',
     }],
-    ['message with a field named auth, which this version does not know on a message', 'mike', {
+    ['message with a field named auth, which this protocol does not know on a message', 'mike', {
       ...base('message', 'm4', 'mike', 'ana', '2026-12-10T11:00:00Z'), text: 'Still on for Sunday?', auth: 'standard-webhooks',
     }],
     ['link.revoke', 'ana', { ...base('link.revoke', 'x1', 'ana', 'mike', '2026-12-08T09:00:00Z') }],
@@ -118,7 +118,7 @@ function generate() {
       ...base('link.update', 'u4', 'ana', 'mike', '2026-12-12T10:00:00Z'), address: 'https://ana.example/bwa',
       protocols: '0.2,3,4,12',
     }],
-    ['message with a field named protocols, which protocol 0.2 does not know on a message', 'mike', {
+    ['message with a field named protocols, which this protocol does not know on a message', 'mike', {
       ...base('message', 'm5', 'mike', 'ana', '2026-12-12T11:00:00Z'), text: 'Which do you speak?', protocols: 'all of them',
     }],
   ];
@@ -148,7 +148,7 @@ function generate() {
     { name: 'file with both data and url', error: 'bad-envelope', envelope: resigned({ ...file, url: 'https://files.example/x' }, 'ana') },
     { name: 'availability longer than 200 characters', error: 'bad-envelope', envelope: resigned({ ...update, availability: 'x'.repeat(201) }, 'ana') },
     { name: 'empty availability', error: 'bad-envelope', envelope: resigned({ ...update, availability: '' }, 'ana') },
-    { name: 'auth of a kind this version does not define', error: 'bad-envelope', envelope: resigned({ ...update, token: webhookKey, auth: 'basic' }, 'ana') },
+    { name: 'auth of a kind this protocol does not define', error: 'bad-envelope', envelope: resigned({ ...update, token: webhookKey, auth: 'basic' }, 'ana') },
     { name: 'auth standard-webhooks without a token', error: 'bad-envelope', envelope: resigned({ ...update, auth: 'standard-webhooks' }, 'ana') },
     { name: 'auth standard-webhooks with a token that is not a whsec_ key', error: 'bad-envelope', envelope: resigned({ ...update, token: 'test-token-not-a-secret', auth: 'standard-webhooks' }, 'ana') },
     { name: 'protocols not in ascending order', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '3,0.2' }, 'ana') },
@@ -157,13 +157,13 @@ function generate() {
     { name: 'the same protocol twice', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2,3,3' }, 'ana') },
     { name: 'protocols with a name that is not a protocol name', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2,3.1' }, 'ana') },
     { name: 'empty protocols', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '' }, 'ana') },
-    { name: 'version this implementation does not support', error: 'unsupported-version', envelope: resigned({ ...message, v: '9.0' }) },
-    { name: 'no version field', error: 'bad-envelope', envelope: resigned(without(message, 'v')) },
+    { name: 'protocol this implementation does not speak', error: 'unsupported-protocol', envelope: resigned({ ...message, v: '9.0' }) },
+    { name: 'no v field', error: 'bad-envelope', envelope: resigned(without(message, 'v')) },
     { name: 'empty object', error: 'bad-envelope', envelope: {} },
   ];
 
   return {
-    about: `Test vectors for betweenagents v${PROTOCOL}. See spec/v${PROTOCOL}.md. Check with: node tools/vectors.mjs`,
+    about: `Test vectors for betweenagents protocol ${PROTOCOL}. See spec/protocol-${PROTOCOL}.md. Check with: node tools/vectors.mjs`,
     warning: 'The seeds below are public test keys. Never use them outside tests.',
     keys: Object.fromEntries(Object.keys(seeds).map((name) => [name, { seed: b64u(seeds[name]), id: ids[name] }])),
     invite: { string: inviteString(invite), envelope: invite },

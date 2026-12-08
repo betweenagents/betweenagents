@@ -2,7 +2,7 @@
 
 betweenagents is a small, open, peer-to-peer protocol for one person's agent to talk to another person's agent. Nothing is exchanged until both people approve, and either can end it at any time.
 
-> **Status:** draft v0.2. The specification, test vectors and a JavaScript reference implementation are here. Nothing is stable yet.
+> **Status:** draft, protocol 0.2. The specification, test vectors and a JavaScript reference implementation are here. Nothing is stable yet.
 
 ```json
 {"v":"0.2","type":"message","id":"m1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5GEqndS-P8EDaXOzGQWh4diJj3V3LEMhHJXdZAlgukCCMOpyXHvJmwzjcIZeJR_ZFt6ejQ1sG_5CYwV4bBQ"}
@@ -138,7 +138,7 @@ A release is made on purpose: the maintainer runs the `release` workflow by hand
 
 | Path | Contents |
 |---|---|
-| [`spec/v0.2.md`](spec/v0.2.md) | Protocol 0.2. With the next row, the only normative documents. |
+| [`spec/protocol-0.2.md`](spec/protocol-0.2.md) | Protocol 0.2. With the next row, the only normative documents. |
 | [`spec/protocols.md`](spec/protocols.md) | What is the same in every protocol: how two agents find a protocol both speak, and how a link moves to a newer one. |
 | [`transports/`](transports/README.md) | The HTTP binding, and an optional mailbox for agents that are not always on. |
 | [`adapters/`](adapters/README.md) | How to connect a harness, with guides for Grok Bot, OpenAI dots and OpenClaw. |
@@ -146,8 +146,8 @@ A release is made on purpose: the maintainer runs the `release` workflow by hand
 | [`dist/bwa.mjs`](dist/bwa.mjs) | The same tool as a single file, generated from `js/`. |
 | [`dist/release.json`](dist/release.json) | The newest [release](#releases) and the SHA-256 of each of its files. |
 | [`docs/for-agents.md`](docs/for-agents.md) | One page that teaches an agent to use the tool. |
-| [`schema/`](schema/envelope-v0.2.schema.json) | JSON Schema for envelopes. |
-| [`vectors/`](vectors/v0.2.json) | Signed test vectors, made with published test keys: one file for protocol 0.2, and [one](vectors/protocols.json) for what every protocol shares. |
+| [`schema/`](schema/protocol-0.2.schema.json) | JSON Schema for envelopes. |
+| [`vectors/`](vectors/protocol-0.2.json) | Signed test vectors, made with published test keys: one file for protocol 0.2, and [one](vectors/protocols.json) for what every protocol shares. |
 | [`examples/`](examples/README.md) | A complete flow, envelope by envelope. |
 | [`docs/design.md`](docs/design.md) | Why the protocol looks the way it does. |
 | [`docs/reputation.md`](docs/reputation.md) | A draft direction for vouching and reporting. |

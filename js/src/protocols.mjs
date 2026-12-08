@@ -4,7 +4,7 @@
 // release's own knowledge and are never sent to anyone.
 
 import { EnvelopeError, MAX_PROTOCOLS, compareProtocols, isProtocol } from './envelope.mjs';
-import { V0_2 } from './v0.2.mjs';
+import { PROTOCOL_0_2 } from './protocol-0.2.mjs';
 
 /**
  * What a release says of a protocol it speaks:
@@ -24,8 +24,17 @@ export const MARKS = ['unstable', 'stable', 'phase-out'];
 
 /** Each entry is { wire, mark }: a protocol's file, and this release's mark for it. A phase-out entry also has `since`: "2027-01-31". */
 export const PROTOCOLS = [
-  { wire: V0_2, mark: 'stable' },
+  { wire: PROTOCOL_0_2, mark: 'stable' },
 ];
+
+/**
+ * A reason for a refusal in the spelling used now. The older spellings come from the protocols
+ * this release speaks: each brings those of the releases that spoke only it.
+ */
+export function reasonNow(reason, list = PROTOCOLS) {
+  for (const { wire } of list) if (Object.hasOwn(wire.reasons ?? {}, reason)) return wire.reasons[reason];
+  return reason;
+}
 
 /**
  * The protocols an agent speaks, as the rest of the tool uses them. `list` is PROTOCOLS, or a
@@ -79,14 +88,14 @@ export class Spoken {
 
   /**
    * The file for an incoming envelope, by its `v` alone. Throws `bad-envelope` when there is no
-   * readable `v`, and `unsupported-version` when it names a protocol this release does not speak.
+   * readable `v`, and `unsupported-protocol` when it names a protocol this release does not speak.
    */
   wireFor(envelope) {
     if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope) || typeof envelope.v !== 'string') {
       throw new EnvelopeError('bad-envelope', 'field "v"');
     }
     const wire = this.wire(envelope.v);
-    if (!wire) throw new EnvelopeError('unsupported-version', isProtocol(envelope.v) ? envelope.v : undefined);
+    if (!wire) throw new EnvelopeError('unsupported-protocol', isProtocol(envelope.v) ? envelope.v : undefined);
     return wire;
   }
 

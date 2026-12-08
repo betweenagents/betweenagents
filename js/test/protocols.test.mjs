@@ -14,8 +14,8 @@ import {
   verifySignature, protocolsOf,
 } from '../src/envelope.mjs';
 import { MemoryStorage } from '../src/storage.mjs';
-import { V0_2 } from '../src/v0.2.mjs';
-import { Spoken, PROTOCOLS } from '../src/protocols.mjs';
+import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
+import { Spoken, PROTOCOLS, reasonNow } from '../src/protocols.mjs';
 
 const START = Date.parse('2026-12-01T12:00:00Z');
 const MINUTE = 60_000;
@@ -37,7 +37,7 @@ function boxed(protocol, { keyed = true } = {}) {
     encrypted: true,
     outer(envelope) {
       signingInput(envelope);
-      if (envelope.v !== protocol) throw new EnvelopeError('unsupported-version', envelope.v);
+      if (envelope.v !== protocol) throw new EnvelopeError('unsupported-protocol', envelope.v);
       const { id, from, to, ts, type, box } = envelope;
       if (type !== 'sealed' || typeof box !== 'string') bad('not sealed');
       for (const value of [id, from, to, ts]) if (typeof value !== 'string') bad('clear fields');
@@ -58,7 +58,7 @@ function boxed(protocol, { keyed = true } = {}) {
     },
     invite(invite) {
       if (keyed && typeof invite.key !== 'string') bad('field "key"');
-      return V0_2.invite({ ...invite });
+      return PROTOCOL_0_2.invite({ ...invite });
     },
     hello: ({ from }) => (keyed ? { key: keyOf(from) } : {}),
     heard: (fields) => (keyed && fields.key ? { key: fields.key } : {}),
@@ -70,9 +70,9 @@ const V3 = boxed('3');
 const V4 = boxed('4');
 /** Protocol 3 again, as one that needs nothing of the peer: a link can move to it without a handshake in between. */
 const OPEN3 = [{ wire: boxed('3', { keyed: false }), mark: 'stable' }];
-const OLD_AND_OPEN3 = [{ wire: V0_2, mark: 'stable' }, ...OPEN3];
-const OLD = [{ wire: V0_2, mark: 'stable' }];
-const BOTH = [{ wire: V0_2, mark: 'stable' }, { wire: V3, mark: 'stable' }];
+const OLD_AND_OPEN3 = [{ wire: PROTOCOL_0_2, mark: 'stable' }, ...OPEN3];
+const OLD = [{ wire: PROTOCOL_0_2, mark: 'stable' }];
+const BOTH = [{ wire: PROTOCOL_0_2, mark: 'stable' }, { wire: V3, mark: 'stable' }];
 const ONLY3 = [{ wire: V3, mark: 'stable' }];
 
 const SEED = (name) => crypto.createHash('sha256').update(`test ${name}`).digest();
@@ -160,13 +160,21 @@ test('a release cannot announce more than four protocols or leave one unmarked',
   assert.throws(() => new Spoken([{ wire: V3, mark: 'stable' }, { wire: V3, mark: 'stable' }]), /repeated/);
 });
 
+test('the old spelling of a refusal is read for as long as the protocol whose releases wrote it is spoken', () => {
+  assert.equal(reasonNow('unsupported-version'), 'unsupported-protocol');
+  assert.equal(reasonNow('unsupported-protocol'), 'unsupported-protocol');
+  assert.equal(reasonNow('no-link'), 'no-link');
+  assert.equal(reasonNow('constructor'), 'constructor');
+  assert.equal(reasonNow('unsupported-version', ONLY3), 'unsupported-version', 'it goes when protocol 0.2 does');
+});
+
 // --- Linking --------------------------------------------------------------------
 
 test('an invite is written in the oldest protocol and carries the list and what newer protocols need', async () => {
   const { agents } = await world({ mike: BOTH });
   const { envelope, string } = await agents.mike.invite();
   assert.deepEqual([envelope.v, envelope.protocols, envelope.key], ['0.2', '0.2,3', `key-${agents.mike.id.slice(0, 8)}`]);
-  assert.doesNotThrow(() => V0_2.invite(readInvite(string)), 'a tool that speaks only 0.2 reads it, and ignores the rest');
+  assert.doesNotThrow(() => PROTOCOL_0_2.invite(readInvite(string)), 'a tool that speaks only 0.2 reads it, and ignores the rest');
 });
 
 test('two agents link at the highest protocol both speak', async () => {
@@ -220,11 +228,11 @@ test('an inviter refuses an accept that is not in the highest protocol of both l
   const { agents, carry } = await world({ mike: BOTH, ana: BOTH });
   const { envelope: invite } = await agents.mike.invite();
   // Ana says it speaks 3 as well, and accepts in 0.2 all the same.
-  const accept = V0_2.write({
+  const accept = PROTOCOL_0_2.write({
     type: 'link.accept', id: 'a1', to: agents.mike.id, ts: timestamp(new Date(START)),
     fields: { re: invite.id, name: 'Ana', address: 'https://ana.example/bwa', protocols: '0.2,3', proof: proofFor(invite.secret, agents.ana.id) },
   }, { seed: SEED('ana'), from: agents.ana.id });
-  assert.deepEqual(await agents.mike.receive(accept), { result: 'rejected', reason: 'unsupported-version' });
+  assert.deepEqual(await agents.mike.receive(accept), { result: 'rejected', reason: 'unsupported-protocol' });
   await agents.ana.accept((await agents.mike.invite()).string);
   assert.deepEqual(await carry('ana'), ['link-request']);
 });
@@ -245,7 +253,7 @@ test('a tool from before lists existed sends none, and is taken to speak the pro
   const { envelope: invite } = await agents.mike.invite();
   const ana = { seed: SEED('ana'), from: new Agent({ seed: SEED('ana') }).id };
   const at = (minutes) => timestamp(new Date(START + minutes * MINUTE));
-  const write = (type, minutes, fields) => V0_2.write({ type, id: `e${minutes}`, to: agents.mike.id, ts: at(minutes), fields }, ana);
+  const write = (type, minutes, fields) => PROTOCOL_0_2.write({ type, id: `e${minutes}`, to: agents.mike.id, ts: at(minutes), fields }, ana);
   const accept = write('link.accept', 1, { re: invite.id, name: 'Ana', address: 'https://ana.example/bwa', proof: proofFor(invite.secret, ana.from) });
   assert.equal((await agents.mike.receive(accept)).event, 'link-request');
   await agents.mike.approve('Ana');
@@ -377,8 +385,8 @@ test('a link never moves down', async () => {
   assert.equal((await linkOf('mike')).protocol, '3');
 
   // An envelope in a lower protocol than the peer has used on the link is refused.
-  const old = V0_2.write({ type: 'message', id: 'm1', to: agents.mike.id, ts: timestamp(new Date(clock.now)), fields: { text: 'in clear' } }, { seed: SEED('ana'), from: agents.ana.id });
-  assert.deepEqual(await agents.mike.receive(old), { result: 'rejected', reason: 'unsupported-version' });
+  const old = PROTOCOL_0_2.write({ type: 'message', id: 'm1', to: agents.mike.id, ts: timestamp(new Date(clock.now)), fields: { text: 'in clear' } }, { seed: SEED('ana'), from: agents.ana.id });
+  assert.deepEqual(await agents.mike.receive(old), { result: 'rejected', reason: 'unsupported-protocol' });
   assert.equal((await agents.mike.read()).length, 0);
 
   // Ana goes back to a tool that speaks only 0.2. Both speak 0.2, and the link still stays on 3.
@@ -389,7 +397,7 @@ test('a link never moves down', async () => {
   assert.deepEqual([waiting.protocol, waiting.waits, waiting.needs], ['3', 'self', []], 'and this tool is the one to update');
   assert.equal((await ana.send('Mike', { text: 'kept', ...APPROVED })).held, 'self');
   await agents.mike.send('Ana', { text: 'still in 3', ...APPROVED });
-  assert.deepEqual(await carry('mike'), ['unsupported-version'], 'Mike cannot know, and Ana cannot read it');
+  assert.deepEqual(await carry('mike'), ['unsupported-protocol'], 'Mike cannot know, and Ana cannot read it');
   assert.equal((await linkOf('mike')).protocol, '3');
 });
 
@@ -403,7 +411,7 @@ test('a link on a protocol one side no longer speaks waits, with its envelopes, 
   clock.now += MINUTE;
   const mike = release('mike', OPEN3);
   await mike.announce();
-  assert.deepEqual(await carry('mike'), ['unsupported-version'], 'written in 3, the only protocol it has, which Ana cannot read yet');
+  assert.deepEqual(await carry('mike'), ['unsupported-protocol'], 'written in 3, the only protocol it has, which Ana cannot read yet');
   const waiting = await linkOf('mike');
   assert.deepEqual([waiting.protocol, waiting.encrypted, waiting.waits, waiting.needs], ['0.2', undefined, 'peer', ['3']], 'the tool says whose turn it is');
   assert.deepEqual(await mike.notices(), [{ kind: 'waits', peer: agents.ana.id, label: 'Ana', protocol: '0.2', waits: 'peer', needs: ['3'] }], 'and tells the owner when it starts');
@@ -417,7 +425,7 @@ test('a link on a protocol one side no longer speaks waits, with its envelopes, 
   clock.now += MINUTE;
   const ana = release('ana', OLD_AND_OPEN3);
   await ana.announce();
-  assert.deepEqual(await carry('ana'), ['unsupported-version']);
+  assert.deepEqual(await carry('ana'), ['unsupported-protocol']);
   assert.equal((await linkOf('ana')).protocol, '0.2');
 
   // Within a day Mike asks again, in 3. Ana reads it and moves, and answers in 3. Mike follows.
@@ -437,12 +445,12 @@ test('a bad protocol is skipped: the link moves from it to the one that replaces
   const { release, link, linkOf, carry, settle, clock } = await world({ mike: BOTH, ana: BOTH });
   await link();
   // Protocol 3 turned out bad. The next release drops it together with 4, which replaces it. A list, not a range.
-  const NEXT = [{ wire: V0_2, mark: 'stable' }, { wire: V4, mark: 'stable' }];
+  const NEXT = [{ wire: PROTOCOL_0_2, mark: 'stable' }, { wire: V4, mark: 'stable' }];
   clock.now += MINUTE;
   const ana = release('ana', NEXT);
   await ana.announce();
   assert.deepEqual((await ana.outbox()).map(({ envelope }) => [envelope.v, envelope.type]), [['4', 'sealed']], 'not in 0.2, though both speak it');
-  assert.deepEqual(await carry('ana'), ['unsupported-version']);
+  assert.deepEqual(await carry('ana'), ['unsupported-protocol']);
   assert.deepEqual([(await linkOf('ana')).protocol, (await linkOf('ana')).waits], ['3', 'peer']);
 
   clock.now += MINUTE;
@@ -471,7 +479,7 @@ test('a protocol that needs something of the peer cannot be reached once the com
 
 // --- Marks ----------------------------------------------------------------------
 
-const TRYING3 = [{ wire: V0_2, mark: 'stable' }, { wire: OPEN3[0].wire, mark: 'unstable' }];
+const TRYING3 = [{ wire: PROTOCOL_0_2, mark: 'stable' }, { wire: OPEN3[0].wire, mark: 'unstable' }];
 
 test('an unstable protocol is spoken, but announced only when the owner turned it on', async () => {
   const { agents, link, linkOf } = await world({ mike: TRYING3, ana: TRYING3 });
@@ -534,12 +542,12 @@ test('a protocol left off is refused on the wire, even though the tool could rea
   const { agents, link, clock } = await world({ mike: TRYING3, ana: OLD_AND_OPEN3 });
   await link();
   const message = OPEN3[0].wire.write({ type: 'message', id: 'm1', to: agents.mike.id, ts: timestamp(new Date(clock.now)), fields: { text: 'hello' } }, { seed: SEED('ana'), from: agents.ana.id });
-  assert.deepEqual(await agents.mike.receive(message), { result: 'rejected', reason: 'unsupported-version' });
+  assert.deepEqual(await agents.mike.receive(message), { result: 'rejected', reason: 'unsupported-protocol' });
 });
 
 test('a protocol in phase-out is announced and used, and the owner is warned once about each link on it', async () => {
-  assert.throws(() => new Spoken([{ wire: V0_2, mark: 'phase-out' }]), /needs "since"/, 'the date it got the mark is part of the mark');
-  const LEAVING = [{ wire: V0_2, mark: 'phase-out', since: '2027-01-31' }, ...OPEN3];
+  assert.throws(() => new Spoken([{ wire: PROTOCOL_0_2, mark: 'phase-out' }]), /needs "since"/, 'the date it got the mark is part of the mark');
+  const LEAVING = [{ wire: PROTOCOL_0_2, mark: 'phase-out', since: '2027-01-31' }, ...OPEN3];
   const { agents, release, link, linkOf, settle, noticesOf, clock } = await world({ mike: LEAVING, ana: OLD, sam: OLD });
   assert.equal((await agents.mike.invite()).envelope.protocols, '0.2,3');
   assert.deepEqual((await agents.mike.protocols())[0], { protocol: '0.2', mark: 'phase-out', since: '2027-01-31', encrypted: false, announced: true });
@@ -671,7 +679,7 @@ test('revoking a waiting link tells the peer in a protocol it may read, and says
 test('on linking again, a confirm is opened with what the pending request kept, not the old link', async () => {
   const seen = [];
   const spy = { ...V3, open: (envelope, context) => { seen.push(context); return V3.open(envelope, context); } };
-  const SPY = [{ wire: V0_2, mark: 'stable' }, { wire: spy, mark: 'stable' }];
+  const SPY = [{ wire: PROTOCOL_0_2, mark: 'stable' }, { wire: spy, mark: 'stable' }];
   const { agents, link } = await world({ mike: BOTH, ana: SPY });
   await link();
   seen.length = 0;
@@ -682,7 +690,7 @@ test('on linking again, a confirm is opened with what the pending request kept, 
 
 test('a fifth announced protocol is refused when the owner turns it on, and nothing is saved', async () => {
   const FIVE = [...['0.2', '3', '4', '5'].map((name) => ({ wire: boxed(name, { keyed: false }), mark: 'stable' })), { wire: boxed('6', { keyed: false }), mark: 'unstable' }];
-  FIVE[0] = { wire: V0_2, mark: 'stable' };
+  FIVE[0] = { wire: PROTOCOL_0_2, mark: 'stable' };
   const { agents, release } = await world({ mike: FIVE });
   await assert.rejects(agents.mike.setUnstable('6', true), (error) => error instanceof UsageError && /at most 4/.test(error.message));
   assert.deepEqual((await release('mike', FIVE).protocols()).map(({ announced }) => announced), [true, true, true, true, false]);
@@ -709,5 +717,5 @@ test('a type or a protocol that is the name of something every object has is not
     assert.deepEqual(await agents.mike.receive(envelope), { result: 'rejected', reason: 'bad-envelope' }, type);
   }
   const envelope = sign({ v: 'constructor', type: 'message', id: 'v1', from: agents.ana.id, to: agents.mike.id, ts: timestamp(new Date(clock.now)), text: 'x' }, SEED('ana'));
-  assert.deepEqual(await agents.mike.receive(envelope), { result: 'rejected', reason: 'unsupported-version' });
+  assert.deepEqual(await agents.mike.receive(envelope), { result: 'rejected', reason: 'unsupported-protocol' });
 });

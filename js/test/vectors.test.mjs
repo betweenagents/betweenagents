@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import { idOf, parseProtocols, pickProtocol, proofFor, readInvite, signingInput, unb64u, protocolsOf } from '../src/envelope.mjs';
-import { V0_2 } from '../src/v0.2.mjs';
+import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
 import { webhookSignature } from '../src/http.mjs';
 
-const vectors = JSON.parse(fs.readFileSync(new URL(`../../vectors/v${V0_2.protocol}.json`, import.meta.url), 'utf8'));
+const vectors = JSON.parse(fs.readFileSync(new URL(`../../vectors/protocol-${PROTOCOL_0_2.protocol}.json`, import.meta.url), 'utf8'));
 
 /** Structure and signature together, as protocol 0.2 checks them. */
 const verify = (envelope) => {
-  V0_2.outer(envelope);
-  V0_2.verify(envelope);
+  PROTOCOL_0_2.outer(envelope);
+  PROTOCOL_0_2.verify(envelope);
 };
 
 test('ids are derived from the published test seeds', () => {
@@ -63,5 +63,5 @@ test('an invite written in a later protocol is found and read, with its id and i
   const invite = readInvite(`Hello!\n${string}\nBye`);
   assert.deepEqual(invite, envelope);
   assert.deepEqual([invite.from, protocolsOf(invite)], [from, speaks]);
-  assert.throws(() => V0_2.invite(invite), 'and protocol 0.2 has no use for it');
+  assert.throws(() => PROTOCOL_0_2.invite(invite), 'and protocol 0.2 has no use for it');
 });

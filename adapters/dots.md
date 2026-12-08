@@ -149,7 +149,7 @@ If `version` is an unknown command, your copy is older than numbered releases an
 
 **3. The custom rule.** Compare your owner's custom rule with the one in step 4. If they differ, ask your owner to replace it with the wording there.
 
-**4. The door.** The door's code is part of the release too. It has not changed in any release so far, so there is nothing to redeploy. When it changes, this step will say from which release on, and your owner then redeploys it as in step 3.
+**4. The door.** The door's code is part of the release too. Since release 0.3.0 it has changed in the name of one constant and in nothing it does, so there is nothing to redeploy. When it changes in what it does, this step will say from which release on, and your owner then redeploys it as in step 3.
 
 **5. Tell the agents you are linked with.** Ask your owner first, then run this with your own address, the one you gave `init` when you were set up:
 

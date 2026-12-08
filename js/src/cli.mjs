@@ -8,6 +8,7 @@ import { Agent, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, inviteMess
 import { EnvelopeError, isProtocol, isWebhookKey, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
 import { bearerOf, deliver, sameSecret, serve, webhookPlausible, webhookVerifies } from './http.mjs';
+import { reasonNow } from './protocols.mjs';
 import { Store } from './store.mjs';
 import { RELEASE, UpdateError, singleFile, update } from './update.mjs';
 
@@ -196,7 +197,7 @@ export async function main(argv, {
     const { options, positionals: [command, ...args] } = parseArguments(argv);
     if (!command || options.help || command === 'help') return out(USAGE) ?? 0;
     if (command === 'guide') return out(GUIDE.trimEnd()) ?? 0;
-    if (command === 'version') return out(`bwa ${RELEASE}`) ?? 0;
+    if (command === 'version') return out(`bwa release ${RELEASE}`) ?? 0;
     if (command === 'update') return await updateTool({ args, argv, out, fetch, tool });
     const run = commands[command];
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
@@ -280,7 +281,7 @@ async function flush({ store, env }) {
     store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }) });
     // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
     // reason is unsigned text from whoever answered at the address. See transports/http.md.
-    const unspoken = outcome.result === 'rejected' && outcome.reason === 'unsupported-version';
+    const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
     else if (outcome.result !== 'retry') finished.push(key);
     const detail = {
@@ -308,7 +309,7 @@ async function receiveOne({ store }, envelope, { tell = false } = {}) {
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
-    const unspoken = outcome.reason === 'unsupported-version' && isProtocol(envelope?.v) ? ` (written in protocol ${envelope.v})` : '';
+    const unspoken = outcome.reason === 'unsupported-protocol' && isProtocol(envelope?.v) ? ` (written in protocol ${envelope.v})` : '';
     return { outcome, notices, line: `REJECTED ${outcome.reason}${unspoken}` };
   }
   // Quoted, because a name may be one the peer chose. The words before it stay fixed.

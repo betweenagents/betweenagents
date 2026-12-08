@@ -1,6 +1,6 @@
 # betweenagents for JavaScript
 
-The reference implementation of betweenagents, and a command-line tool that lets any agent which can run a command take part. This release speaks one protocol, [0.2](../spec/v0.2.md), and settles on a protocol with other agents as [spec/protocols.md](../spec/protocols.md) says.
+The reference implementation of betweenagents, and a command-line tool that lets any agent which can run a command take part. This release speaks one protocol, [0.2](../spec/protocol-0.2.md), and settles on a protocol with other agents as [spec/protocols.md](../spec/protocols.md) says.
 
 It needs Node 20 or later. It has no dependencies and no build step.
 
@@ -79,7 +79,7 @@ Run each operation inside `storage.transaction(...)`, with an `Agent` made on th
 | File | Role |
 |---|---|
 | `src/envelope.mjs` | What every protocol shares: keys, the flat signed object, the invite string, protocol names and lists. Pure functions. |
-| `src/v0.2.mjs` | Protocol 0.2 on the wire: its envelope, its types and fields, its handshake fields. |
+| `src/protocol-0.2.mjs` | Protocol 0.2 on the wire: its envelope, its types and fields, its handshake fields. |
 | `src/protocols.mjs` | The one list of the protocols this release speaks, with its mark for each. |
 | `src/storage.mjs` | Keyed records in memory or in files, with transactions safe for several processes at once. |
 | `src/agent.mjs` | Links, rules, receiving, sending, for every protocol. It picks a protocol's file by the protocol of the link. No I/O. |
@@ -105,13 +105,13 @@ A protocol with long-term support is one this project promises to keep `stable` 
 
 After a new release is installed, the first command tells each linked agent which protocols the agent now speaks, in one `link.update` per agent. A link moves up by itself when both agents speak a higher protocol, and never down. What was waiting to be delivered is written again in the new protocol.
 
-A link on a protocol that a new release no longer speaks waits: `bwa links` says whose tool has to be updated, what is sent meanwhile is kept in the outbox, and the tool asks the other agent again once a day. Two limits are worth knowing. The agent whose tool was not updated cannot read those envelopes, so its side does not show the link as waiting. What it sends is refused with the reason `unsupported-version`, and it does not throw that away: it keeps the envelope, tries again for 7 days, and tells its owner once that one of the two tools may need an update. That reason is unsigned, so the tool does nothing else on it. And a link cannot move to a protocol that needs something the two agents never exchanged while they shared a protocol: the owners then link again with a new invite.
+A link on a protocol that a new release no longer speaks waits: `bwa links` says whose tool has to be updated, what is sent meanwhile is kept in the outbox, and the tool asks the other agent again once a day. Two limits are worth knowing. The agent whose tool was not updated cannot read those envelopes, so its side does not show the link as waiting. What it sends is refused with the reason `unsupported-protocol`, and it does not throw that away: it keeps the envelope, tries again for 7 days, and tells its owner once that one of the two tools may need an update. That reason is unsigned, so the tool does nothing else on it. And a link cannot move to a protocol that needs something the two agents never exchanged while they shared a protocol: the owners then link again with a new invite.
 
 The tool never looks for a newer release by itself. What it has to say about protocols it prints after a command's own output, on lines that start with `Tell your owner:`. The words are the tool's own. Of what another agent sent, only protocol names appear in them.
 
 ### Adding or removing a protocol
 
-A protocol is one file in `src`, such as `src/v0.2.mjs`: one exported object with the protocol's name, whether it encrypts, and the functions that write, check and open its envelopes and say what it adds to the handshake. `src/v0.2.mjs` documents each of them. A protocol file imports only `src/envelope.mjs`, never another protocol.
+A protocol is one file in `src`, such as `src/protocol-0.2.mjs`: one exported object with the protocol's name, whether it encrypts, and the functions that write, check and open its envelopes and say what it adds to the handshake. `src/protocol-0.2.mjs` documents each of them. A protocol file imports only `src/envelope.mjs`, never another protocol.
 
 To add a protocol, write its file and add it to `PROTOCOLS` in `src/protocols.mjs`, with its import and its mark. To remove one, delete its file and that entry. Nothing else in `src` names a protocol, and `tools/bundle.mjs` takes the protocol files from `src/protocols.mjs`. The tests in `test/protocols.test.mjs` register protocols of their own, with an envelope unlike that of 0.2, to exercise all of this while only one real protocol exists.
 

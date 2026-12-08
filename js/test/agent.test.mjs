@@ -162,7 +162,7 @@ test('an envelope for someone else, or with a changed field, is rejected', async
   const [envelope] = await queued(mike);
   assert.equal((await mike.receive(envelope)).reason, 'wrong-recipient');
   assert.equal((await ana.receive({ ...envelope, text: 'Lunch on Monday?' })).reason, 'bad-signature');
-  assert.equal((await ana.receive({ ...envelope, v: '9.0' })).reason, 'unsupported-version');
+  assert.equal((await ana.receive({ ...envelope, v: '9.0' })).reason, 'unsupported-protocol');
 });
 
 test('a re-ordered envelope with an unknown field still verifies', async () => {

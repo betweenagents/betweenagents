@@ -189,7 +189,7 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   // The number everywhere, and the SHA-256 of every file of the release.
   assert.equal(JSON.parse(copy.read('js/package.json')).version, next);
   assert.match(copy.read('js/src/update.mjs'), new RegExp(`RELEASE = '${next}'`));
-  assert.match(copy.read('dist/bwa.mjs'), new RegExp(`^#!/usr/bin/env node\n// betweenagents ${next}:`));
+  assert.match(copy.read('dist/bwa.mjs'), new RegExp(`^#!/usr/bin/env node\n// betweenagents release ${next}:`));
   const now = JSON.parse(copy.read('dist/release.json'));
   assert.equal(now.release, next);
   assert.deepEqual(Object.keys(now.files), Object.keys(published.files));
@@ -205,7 +205,7 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   assert.ok(copy.read(GUIDE).includes(`echo "${now.files['dist/bwa.mjs']}`));
   assert.ok(copy.read(GUIDE).includes(`echo "${now.files[TRANSFORM]}`));
   assert.match(copy.tool('--check', '--need-tag').text, new RegExp(`^ok: the newest release is ${next}, .* No file of the release has changed since\n$`));
-  assert.match(execFileSync(process.execPath, ['dist/bwa.mjs', 'version'], { cwd: copy.directory, env: ENV, encoding: 'utf8' }), new RegExp(`^bwa ${next}\n$`));
+  assert.match(execFileSync(process.execPath, ['dist/bwa.mjs', 'version'], { cwd: copy.directory, env: ENV, encoding: 'utf8' }), new RegExp(`^bwa release ${next}\n$`));
 
   // Straight after, there is nothing to release. After a change, the middle part can be raised.
   assert.match(copy.tool('--release').text, /Nothing to release/);

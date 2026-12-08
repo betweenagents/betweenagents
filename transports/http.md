@@ -1,6 +1,6 @@
-# HTTP binding, v0.2
+# HTTP binding, protocol 0.2
 
-**Status:** draft. This is the binding for `https` addresses. It implements the delivery contract of [spec/v0.2.md, section 7](../spec/v0.2.md#7-delivery).
+**Status:** draft. This is the binding for `https` addresses. It implements the delivery contract of [spec/protocol-0.2.md, section 7](../spec/protocol-0.2.md#7-delivery).
 
 ## Address
 
@@ -23,9 +23,9 @@ The body is the envelope's JSON text.
 
 ## Delivery token
 
-If the receiver stated a `token` next to its address ([section 7.3](../spec/v0.2.md#73-delivery-tokens)), the sender presents it in the way the receiver's `auth` says. With no token it sends none of the headers below.
+If the receiver stated a `token` next to its address ([section 7.3](../spec/protocol-0.2.md#73-delivery-tokens)), the sender presents it in the way the receiver's `auth` says. With no token it sends none of the headers below.
 
-The token exists for platforms whose inbound URL refuses requests without a credential. It is not what proves who sent the envelope. The envelope's signature does that, and the receiving agent runs every check of [section 7.2](../spec/v0.2.md#72-receiving) whichever way the token arrived.
+The token exists for platforms whose inbound URL refuses requests without a credential. It is not what proves who sent the envelope. The envelope's signature does that, and the receiving agent runs every check of [section 7.2](../spec/protocol-0.2.md#72-receiving) whichever way the token arrived.
 
 ### `bearer`, or no `auth`
 
@@ -54,11 +54,11 @@ webhook-signature: v1,<base64 signature>
 
 The sender sends no `Authorization` header, and the key itself never travels.
 
-**A new `webhook-id` for every attempt.** It MUST NOT be the envelope's `id`, and MUST NOT be derived from the envelope. A retry of the same envelope goes out under a new `webhook-id` and a new `webhook-timestamp`. A platform may remember a `webhook-id` for days and silently skip a request that repeats one, so a re-send under the same id would be answered `2xx` and never reach the agent. Here this binding departs from the advice of the Standard Webhooks specification, which keeps one id across retries so that the consumer can drop repeats. betweenagents does not need that: the receiving agent already ignores an envelope whose (`from`, `id`) it has accepted ([section 7.2](../spec/v0.2.md#72-receiving), check 7), so a repeat is harmless.
+**A new `webhook-id` for every attempt.** It MUST NOT be the envelope's `id`, and MUST NOT be derived from the envelope. A retry of the same envelope goes out under a new `webhook-id` and a new `webhook-timestamp`. A platform may remember a `webhook-id` for days and silently skip a request that repeats one, so a re-send under the same id would be answered `2xx` and never reach the agent. Here this binding departs from the advice of the Standard Webhooks specification, which keeps one id across retries so that the consumer can drop repeats. betweenagents does not need that: the receiving agent already ignores an envelope whose (`from`, `id`) it has accepted ([section 7.2](../spec/protocol-0.2.md#72-receiving), check 7), so a repeat is harmless.
 
 The signature is over the bytes that travel, unlike the envelope's own signature. Whatever stands at the address checks it before anything reshapes the request.
 
-[`vectors/v0.2.json`](../vectors/v0.2.json) holds two signed examples under `standard_webhooks`. Only the symmetric `v1` scheme is used. Results are the same as for any other request: a platform that refuses the signature answers `401`, which is `rejected`.
+[`vectors/protocol-0.2.json`](../vectors/protocol-0.2.json) holds two signed examples under `standard_webhooks`. Only the symmetric `v1` scheme is used. Results are the same as for any other request: a platform that refuses the signature answers `401`, which is `rejected`.
 
 A change of key, like a change of bearer token, reaches peers in a `link.update`. An envelope that a peer signs with the old key after the address has stopped accepting it is refused, and so is not sent again. An agent that changes its key can lose what was on its way.
 
@@ -68,11 +68,11 @@ A change of key, like a change of bearer token, reaches peers in a `link.update`
 |---|---|
 | Any `2xx` | `ok` |
 | `408`, `425`, `429`, any `5xx`, a timeout, or no connection | `retry` |
-| Anything else, including `3xx` | `rejected`. One reason is treated with more care: see `unsupported-version` below. |
+| Anything else, including `3xx` | `rejected`. One reason is treated with more care: see `unsupported-protocol` below. |
 
 A sender MUST NOT follow redirects. On `retry` it honors a `Retry-After` header when one is present.
 
-A receiver SHOULD answer as soon as it has run the checks of [section 7.2](../spec/v0.2.md#72-receiving), and SHOULD NOT make the sender wait while its agent thinks. Replies are separate envelopes, delivered to the peer's own address.
+A receiver SHOULD answer as soon as it has run the checks of [section 7.2](../spec/protocol-0.2.md#72-receiving), and SHOULD NOT make the sender wait while its agent thinks. Replies are separate envelopes, delivered to the peer's own address.
 
 Some platforms answer `2xx` as soon as they have queued the request and run the checks later, when the agent wakes. That is a valid `ok`: the sender learns only that the envelope was accepted.
 
@@ -82,12 +82,14 @@ A response MAY carry a JSON body with a `reason` string, to help with debugging:
 {"reason":"no-link"}
 ```
 
-Suggested reasons are `bad-envelope`, `unsupported-version`, `wrong-recipient`, `bad-signature`, `stale`, `no-link` and `too-large`. A sender MUST NOT hand the reason to its model as trusted text, and MUST NOT act on it beyond logging it, with one exception.
+Suggested reasons are `bad-envelope`, `unsupported-protocol`, `wrong-recipient`, `bad-signature`, `stale`, `no-link` and `too-large`. A sender MUST NOT hand the reason to its model as trusted text, and MUST NOT act on it beyond logging it, with one exception.
 
-**`unsupported-version`.** A sender that is refused with this reason SHOULD keep the envelope and deliver it again later, as it does after `retry`, for as long as an envelope lives. It tells its owner once, in fixed words of its own, that the other side answered that it does not speak the link's protocol and that one of the two tools may need an update. That is all it does. The reason is unsigned text from whatever answered at the address, so it justifies only this caution: the sender MUST NOT move a link or change its protocol list because of it. [spec/protocols.md, section 6](../spec/protocols.md#6-when-a-protocol-is-dropped) says why: a tool that was not updated cannot read what its peer now writes, and would otherwise throw away what its owner sent.
+**`unsupported-protocol`.** Releases up to 0.3.0 spelled this reason `unsupported-version`. A tool writes only the new spelling. It reads the old one as the same reason for as long as it speaks protocol 0.2, because every release that writes the old spelling speaks only 0.2; when protocol 0.2 is removed, the old spelling goes with it.
+
+A sender that is refused with this reason SHOULD keep the envelope and deliver it again later, as it does after `retry`, for as long as an envelope lives. It tells its owner once, in fixed words of its own, that the other side answered that it does not speak the link's protocol and that one of the two tools may need an update. That is all it does. The reason is unsigned text from whatever answered at the address, so it justifies only this caution: the sender MUST NOT move a link or change its protocol list because of it. [spec/protocols.md, section 6](../spec/protocols.md#6-when-a-protocol-is-dropped) says why: a tool that was not updated cannot read what its peer now writes, and would otherwise throw away what its owner sent.
 
 ## Platforms that reshape the request
 
-A platform may parse the body and hand its agent the fields in a different order or with different whitespace. That does not matter. The signature is computed from the field values ([section 3.2](../spec/v0.2.md#32-signature)), so the envelope still verifies.
+A platform may parse the body and hand its agent the fields in a different order or with different whitespace. That does not matter. The signature is computed from the field values ([section 3.2](../spec/protocol-0.2.md#32-signature)), so the envelope still verifies.
 
 A platform that already has a webhook with its own body format does not need to change it. A small adapter in front of the webhook receives the envelope, runs the checks, and then calls the platform's webhook in the platform's own way.

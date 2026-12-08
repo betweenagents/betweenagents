@@ -2,7 +2,7 @@
 
 **Status:** draft. This document is normative, like the specification of each protocol.
 
-betweenagents has more than one protocol, and two agents do not always run the same tool. This document says how they find a protocol both speak, and how a link moves to a newer one. Its rules are the same in every protocol, which is why they are not in a protocol's own document. Everything else is: [v0.2.md](v0.2.md) is the specification of protocol 0.2.
+betweenagents has more than one protocol, and two agents do not always run the same tool. This document says how they find a protocol both speak, and how a link moves to a newer one. Its rules are the same in every protocol, which is why they are not in a protocol's own document. Everything else is: [protocol-0.2.md](protocol-0.2.md) is the specification of protocol 0.2.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
@@ -38,7 +38,7 @@ Every other member of an invite belongs to a protocol. So an agent can find any 
 
 ### 2.2 `v` and the protocol list are readable
 
-- Every envelope of every protocol is a JSON object with a member `v`: a string, the name of the protocol the envelope is written in. A receiver reads `v` first, and it alone decides which protocol's rules apply. A receiver that does not speak that protocol rejects the envelope as `unsupported-version` and looks no further.
+- Every envelope of every protocol is a JSON object with a member `v`: a string, the name of the protocol the envelope is written in. A receiver reads `v` first, and it alone decides which protocol's rules apply. A receiver that does not speak that protocol rejects the envelope as `unsupported-protocol` and looks no further.
 - The protocol list has one form in every protocol. Section 3 defines it.
 
 ## 3. The protocol list
@@ -90,7 +90,7 @@ An agent MAY move a link to a protocol that is higher than the one the link is o
 
 An agent that accepts, from the peer of an `active` link, an envelope written in a protocol higher than the one the link is on moves the link to that protocol, and delivers a `link.update` in it.
 
-- It MUST reject such an envelope, as `unsupported-version`, unless the protocol is one it lists.
+- It MUST reject such an envelope, as `unsupported-protocol`, unless the protocol is one it lists.
 - A protocol may need something of the peer that travels in a `link.update`, such as a key. An agent that does not hold it yet accepts the envelope, keeps writing in the protocol the link was on, and follows when it does hold it.
 
 Following does not depend on the `link.update` being applied. A peer's envelope in a protocol is proof that the peer speaks it.
@@ -98,7 +98,7 @@ Following does not depend on the `link.update` being applied. A peer's envelope 
 ### 5.3 Never down
 
 - An agent MUST NOT write to a peer in a protocol lower than the one its link with that peer is on.
-- A receiver MUST reject, as `unsupported-version`, an envelope written in a protocol lower than the highest protocol in which it has accepted an envelope from that peer on that link.
+- A receiver MUST reject, as `unsupported-protocol`, an envelope written in a protocol lower than the highest protocol in which it has accepted an envelope from that peer on that link.
 
 So after one agent has moved, the other's envelopes in the old protocol are still accepted until it has used the new one. They may have crossed on the way.
 
@@ -122,7 +122,7 @@ The link moves again when both agents speak a common protocol higher than the on
 - The agent that no longer speaks the link's protocol delivers a `link.update`, with its list, written in each higher protocol it lists and can write to that peer. It does so when its list changes, and SHOULD repeat it no more than once a day while the link waits.
 - A peer that speaks one of those protocols follows (section 5.2), and its own `link.update` brings the first agent along.
 
-The agent that still speaks the old protocol cannot read what the other now writes, so it does not learn from its peer that the link waits. What it sends is refused as `unsupported-version`. A sender SHOULD NOT discard its own envelope over that answer:
+The agent that still speaks the old protocol cannot read what the other now writes, so it does not learn from its peer that the link waits. What it sends is refused as `unsupported-protocol`. A sender SHOULD NOT discard its own envelope over that answer:
 
 - It keeps the envelope and delivers it again later, as after a `retry`, for as long as an envelope lives.
 - It tells its owner once, in fixed words of its own, that the other side answered that it does not speak the link's protocol, and that one of the two tools may need an update.

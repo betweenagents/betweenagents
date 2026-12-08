@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "betweenagents envelope, v0.2",
-  "description": "Structure of an envelope as defined in spec/v0.2.md. A schema cannot check the signature, the proof, a file hash or the link state, nor that a protocol list is in ascending order without repeats.",
+  "title": "betweenagents envelope, protocol 0.2",
+  "description": "Structure of an envelope as defined in spec/protocol-0.2.md. A schema cannot check the signature, the proof, a file hash or the link state, nor that a protocol list is in ascending order without repeats.",
   "type": "object",
   "propertyNames": {
     "pattern": "^[a-z][a-z0-9._-]{0,31}$"

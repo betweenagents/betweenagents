@@ -1,7 +1,7 @@
 // What every protocol shares: encodings, identity, the flat signed object that an invite
 // is in every protocol, protocol names and lists, and the invite string. See spec/protocols.md.
 // The rules of one protocol (its types, its fields, its envelope shape) live in that protocol's
-// own file, such as v0.2.mjs, and protocols.mjs lists the protocols this release speaks.
+// own file, such as protocol-0.2.mjs, and protocols.mjs lists the protocols this release speaks.
 // Everything here is a pure function. Nothing reads a file, a clock or the network.
 
 import crypto from 'node:crypto';
@@ -56,7 +56,7 @@ export const isAgentId = (value) =>
 
 // --- Delivery tokens --------------------------------------------------------
 
-/** The ways a delivery token can be presented. Absent means the first. See spec/v0.2.md, section 7.3. */
+/** The ways a delivery token can be presented. Absent means the first. See spec/protocol-0.2.md, section 7.3. */
 export const AUTH_KINDS = ['bearer', 'standard-webhooks'];
 
 /** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */

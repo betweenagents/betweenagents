@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// betweenagents 0.3.0: the whole command-line tool in one file. Needs Node 20 or later, nothing else.
+// betweenagents release 0.3.0: the whole command-line tool in one file. Needs Node 20 or later, nothing else.
 // Generated from js/src by tools/bundle.mjs. Edit the sources, not this file.
 // https://github.com/betweenagents/betweenagents
 
@@ -19,7 +19,7 @@ import { parseArgs } from 'node:util';
 // What every protocol shares: encodings, identity, the flat signed object that an invite
 // is in every protocol, protocol names and lists, and the invite string. See spec/protocols.md.
 // The rules of one protocol (its types, its fields, its envelope shape) live in that protocol's
-// own file, such as v0.2.mjs, and protocols.mjs lists the protocols this release speaks.
+// own file, such as protocol-0.2.mjs, and protocols.mjs lists the protocols this release speaks.
 // Everything here is a pure function. Nothing reads a file, a clock or the network.
 
 
@@ -73,7 +73,7 @@ const isAgentId = (value) =>
 
 // --- Delivery tokens --------------------------------------------------------
 
-/** The ways a delivery token can be presented. Absent means the first. See spec/v0.2.md, section 7.3. */
+/** The ways a delivery token can be presented. Absent means the first. See spec/protocol-0.2.md, section 7.3. */
 const AUTH_KINDS = ['bearer', 'standard-webhooks'];
 
 /** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */
@@ -201,10 +201,10 @@ const sameProof = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buff
 /** The base64url SHA-256 of some bytes, as used by the `hash` field of a file. */
 const digest = (bytes) => b64u(crypto.createHash('sha256').update(bytes).digest());
 
-// --- v0.2 ------------------------------------------------------------------
+// --- protocol-0.2 ----------------------------------------------------------
 
 // Protocol 0.2 on the wire: what its envelopes look like, how they are signed, and which
-// types and fields they carry. See spec/v0.2.md, sections 3 and 4.
+// types and fields they carry. See spec/protocol-0.2.md, sections 3 and 4.
 //
 // This file is the whole of protocol 0.2. Links, storage, rules and the command line are shared by
 // every protocol and reach it only through the object below, which protocols.mjs lists. Removing
@@ -214,7 +214,7 @@ const digest = (bytes) => b64u(crypto.createHash('sha256').update(bytes).digest(
 // same thing. A protocol file imports only what every protocol shares, never another protocol.
 
 
-const V0_2 = (() => {
+const PROTOCOL_0_2 = (() => {
   const PROTOCOL = '0.2';
 
   const fail = (reason, detail) => {
@@ -277,7 +277,7 @@ const V0_2 = (() => {
   function checkStructure(envelope, { invite = false } = {}) {
     signingInput(envelope);
     if (typeof envelope.v !== 'string') fail('bad-envelope', 'field "v"');
-    if (!invite && envelope.v !== PROTOCOL) fail('unsupported-version', envelope.v);
+    if (!invite && envelope.v !== PROTOCOL) fail('unsupported-protocol', envelope.v);
 
     // Only a type of its own: "constructor" is in every object, and is not a type.
     const type = Object.hasOwn(TYPES, envelope.type) ? TYPES[envelope.type] : undefined;
@@ -314,6 +314,14 @@ const V0_2 = (() => {
 
   return {
     protocol: PROTOCOL,
+
+    /**
+     * Reasons for a refusal as earlier releases spelled them, with the spelling used now. Every
+     * release that writes "unsupported-version" speaks only this protocol, so the old spelling
+     * is read for as long as this protocol is spoken, and goes when this file does. A tool
+     * writes only the new spelling.
+     */
+    reasons: { 'unsupported-version': 'unsupported-protocol' },
 
     /** Envelopes of this protocol are signed, not encrypted: whatever carries one can read it. */
     encrypted: false,
@@ -412,8 +420,17 @@ const MARKS = ['unstable', 'stable', 'phase-out'];
 
 /** Each entry is { wire, mark }: a protocol's file, and this release's mark for it. A phase-out entry also has `since`: "2027-01-31". */
 const PROTOCOLS = [
-  { wire: V0_2, mark: 'stable' },
+  { wire: PROTOCOL_0_2, mark: 'stable' },
 ];
+
+/**
+ * A reason for a refusal in the spelling used now. The older spellings come from the protocols
+ * this release speaks: each brings those of the releases that spoke only it.
+ */
+function reasonNow(reason, list = PROTOCOLS) {
+  for (const { wire } of list) if (Object.hasOwn(wire.reasons ?? {}, reason)) return wire.reasons[reason];
+  return reason;
+}
 
 /**
  * The protocols an agent speaks, as the rest of the tool uses them. `list` is PROTOCOLS, or a
@@ -467,14 +484,14 @@ class Spoken {
 
   /**
    * The file for an incoming envelope, by its `v` alone. Throws `bad-envelope` when there is no
-   * readable `v`, and `unsupported-version` when it names a protocol this release does not speak.
+   * readable `v`, and `unsupported-protocol` when it names a protocol this release does not speak.
    */
   wireFor(envelope) {
     if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope) || typeof envelope.v !== 'string') {
       throw new EnvelopeError('bad-envelope', 'field "v"');
     }
     const wire = this.wire(envelope.v);
-    if (!wire) throw new EnvelopeError('unsupported-version', isProtocol(envelope.v) ? envelope.v : undefined);
+    if (!wire) throw new EnvelopeError('unsupported-protocol', isProtocol(envelope.v) ? envelope.v : undefined);
     return wire;
   }
 
@@ -684,11 +701,11 @@ class FileStorage {
 
 // --- agent -----------------------------------------------------------------
 
-// The protocol engine: linking, receiving and sending. See spec/v0.2.md, sections 5 to 8, and
+// The protocol engine: linking, receiving and sending. See spec/protocol-0.2.md, sections 5 to 8, and
 // spec/protocols.md for how two agents settle on a protocol.
 //
 // Nothing here knows what an envelope looks like. Each protocol has a file of its own
-// (v0.2.mjs), listed in protocols.mjs, and the engine picks the file by the protocol of the link.
+// (protocol-0.2.mjs), listed in protocols.mjs, and the engine picks the file by the protocol of the link.
 //
 // An Agent owns a key and works on records through a small asynchronous storage interface
 // (see storage.mjs). It performs no I/O of its own. Envelopes it wants delivered are written
@@ -1689,12 +1706,12 @@ class Agent {
     const link = await this.#db.get(KEY.link(peer));
     if (type === 'link.confirm' || link?.state !== 'active') {
       const request = await this.#db.get(KEY.request(peer));
-      if (request && v !== protocolOf(request)) reject('unsupported-version');
+      if (request && v !== protocolOf(request)) reject('unsupported-protocol');
       return;
     }
     const protocol = protocolOf(link);
-    if (higher(link.heard ?? protocol, v)) reject('unsupported-version');
-    if (higher(v, protocol) && !(await this.#spoken()).announced().includes(v)) reject('unsupported-version');
+    if (higher(link.heard ?? protocol, v)) reject('unsupported-protocol');
+    if (higher(v, protocol) && !(await this.#spoken()).announced().includes(v)) reject('unsupported-protocol');
   }
 
   /**
@@ -1723,7 +1740,7 @@ class Agent {
       if (!sameProof(proof, proofFor(invite.secret, from))) reject('no-link');
       // The acceptor writes in the highest protocol of both lists. An invite from before lists was in the first protocol.
       const protocols = listOf(v, fields);
-      if (pickProtocol(invite.protocols ?? [FIRST_PROTOCOL], protocols) !== v) reject('unsupported-version');
+      if (pickProtocol(invite.protocols ?? [FIRST_PROTOCOL], protocols) !== v) reject('unsupported-protocol');
       const others = [];
       for (const peer of invite.requests) {
         if (peer !== from && (await this.#db.get(KEY.request(peer)))?.invite === re) others.push(peer);
@@ -2031,7 +2048,7 @@ class Store {
     return path.join(this.home, ...parts);
   }
 
-  /** True when the home holds an agent, in this layout or in the single state.json of earlier versions. */
+  /** True when the home holds an agent, in this layout or in the single state.json of earlier releases. */
   exists() {
     return fs.existsSync(this.#path('self.json')) || fs.existsSync(this.#path('state.json'));
   }
@@ -2067,7 +2084,7 @@ class Store {
   }
 
   /**
-   * Converts a home written by an earlier version, once, while the home is locked. The records
+   * Converts a home written by an earlier release, once, while the home is locked. The records
    * go straight to disk, self.json last, and only then is the old file renamed to state.json.old.
    * A conversion that stops half way is therefore simply done again.
    */
@@ -2473,7 +2490,7 @@ https://github.com/betweenagents/betweenagents/tree/main/adapters
 
 /**
  * The release this tool is, or the newest release when it was taken from main. Set, together with
- * the version in js/package.json, by tools/release.mjs when a release is made, and by nothing else.
+ * the "version" key in js/package.json, by tools/release.mjs when a release is made, and by nothing else.
  */
 const RELEASE = '0.3.0';
 
@@ -2794,7 +2811,7 @@ async function main(argv, {
     const { options, positionals: [command, ...args] } = parseArguments(argv);
     if (!command || options.help || command === 'help') return out(USAGE) ?? 0;
     if (command === 'guide') return out(GUIDE.trimEnd()) ?? 0;
-    if (command === 'version') return out(`bwa ${RELEASE}`) ?? 0;
+    if (command === 'version') return out(`bwa release ${RELEASE}`) ?? 0;
     if (command === 'update') return await updateTool({ args, argv, out, fetch, tool });
     const run = commands[command];
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
@@ -2878,7 +2895,7 @@ async function flush({ store, env }) {
     store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }) });
     // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
     // reason is unsigned text from whoever answered at the address. See transports/http.md.
-    const unspoken = outcome.result === 'rejected' && outcome.reason === 'unsupported-version';
+    const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
     else if (outcome.result !== 'retry') finished.push(key);
     const detail = {
@@ -2906,7 +2923,7 @@ async function receiveOne({ store }, envelope, { tell = false } = {}) {
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
-    const unspoken = outcome.reason === 'unsupported-version' && isProtocol(envelope?.v) ? ` (written in protocol ${envelope.v})` : '';
+    const unspoken = outcome.reason === 'unsupported-protocol' && isProtocol(envelope?.v) ? ` (written in protocol ${envelope.v})` : '';
     return { outcome, notices, line: `REJECTED ${outcome.reason}${unspoken}` };
   }
   // Quoted, because a name may be one the peer chose. The words before it stay fixed.

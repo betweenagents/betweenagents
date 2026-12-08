@@ -1,5 +1,5 @@
 {
-  "about": "Test vectors for betweenagents v0.2. See spec/v0.2.md. Check with: node tools/vectors.mjs",
+  "about": "Test vectors for betweenagents protocol 0.2. See spec/protocol-0.2.md. Check with: node tools/vectors.mjs",
   "warning": "The seeds below are public test keys. Never use them outside tests.",
   "keys": {
     "mike": {
@@ -308,7 +308,7 @@
       }
     },
     {
-      "name": "message with a field named auth, which this version does not know on a message",
+      "name": "message with a field named auth, which this protocol does not know on a message",
       "signing_input": "{\"auth\":\"standard-webhooks\",\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"m4\",\"text\":\"Still on for Sunday?\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2026-12-10T11:00:00Z\",\"type\":\"message\",\"v\":\"0.2\"}",
       "envelope": {
         "v": "0.2",
@@ -388,7 +388,7 @@
       }
     },
     {
-      "name": "message with a field named protocols, which protocol 0.2 does not know on a message",
+      "name": "message with a field named protocols, which this protocol does not know on a message",
       "signing_input": "{\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"m5\",\"protocols\":\"all of them\",\"text\":\"Which do you speak?\",\"to\":\"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE\",\"ts\":\"2026-12-12T11:00:00Z\",\"type\":\"message\",\"v\":\"0.2\"}",
       "envelope": {
         "v": "0.2",
@@ -586,7 +586,7 @@
       }
     },
     {
-      "name": "auth of a kind this version does not define",
+      "name": "auth of a kind this protocol does not define",
       "error": "bad-envelope",
       "envelope": {
         "v": "0.2",
@@ -723,8 +723,8 @@
       }
     },
     {
-      "name": "version this implementation does not support",
-      "error": "unsupported-version",
+      "name": "protocol this implementation does not speak",
+      "error": "unsupported-protocol",
       "envelope": {
         "v": "9.0",
         "type": "message",
@@ -737,7 +737,7 @@
       }
     },
     {
-      "name": "no version field",
+      "name": "no v field",
       "error": "bad-envelope",
       "envelope": {
         "type": "message",

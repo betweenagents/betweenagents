@@ -1,8 +1,8 @@
-// The protocol engine: linking, receiving and sending. See spec/v0.2.md, sections 5 to 8, and
+// The protocol engine: linking, receiving and sending. See spec/protocol-0.2.md, sections 5 to 8, and
 // spec/protocols.md for how two agents settle on a protocol.
 //
 // Nothing here knows what an envelope looks like. Each protocol has a file of its own
-// (v0.2.mjs), listed in protocols.mjs, and the engine picks the file by the protocol of the link.
+// (protocol-0.2.mjs), listed in protocols.mjs, and the engine picks the file by the protocol of the link.
 //
 // An Agent owns a key and works on records through a small asynchronous storage interface
 // (see storage.mjs). It performs no I/O of its own. Envelopes it wants delivered are written
@@ -1009,12 +1009,12 @@ export class Agent {
     const link = await this.#db.get(KEY.link(peer));
     if (type === 'link.confirm' || link?.state !== 'active') {
       const request = await this.#db.get(KEY.request(peer));
-      if (request && v !== protocolOf(request)) reject('unsupported-version');
+      if (request && v !== protocolOf(request)) reject('unsupported-protocol');
       return;
     }
     const protocol = protocolOf(link);
-    if (higher(link.heard ?? protocol, v)) reject('unsupported-version');
-    if (higher(v, protocol) && !(await this.#spoken()).announced().includes(v)) reject('unsupported-version');
+    if (higher(link.heard ?? protocol, v)) reject('unsupported-protocol');
+    if (higher(v, protocol) && !(await this.#spoken()).announced().includes(v)) reject('unsupported-protocol');
   }
 
   /**
@@ -1043,7 +1043,7 @@ export class Agent {
       if (!sameProof(proof, proofFor(invite.secret, from))) reject('no-link');
       // The acceptor writes in the highest protocol of both lists. An invite from before lists was in the first protocol.
       const protocols = listOf(v, fields);
-      if (pickProtocol(invite.protocols ?? [FIRST_PROTOCOL], protocols) !== v) reject('unsupported-version');
+      if (pickProtocol(invite.protocols ?? [FIRST_PROTOCOL], protocols) !== v) reject('unsupported-protocol');
       const others = [];
       for (const peer of invite.requests) {
         if (peer !== from && (await this.#db.get(KEY.request(peer)))?.invite === re) others.push(peer);
