@@ -800,3 +800,21 @@ test('what no protocol can carry is refused also on a link that waits for the ot
   assert.equal((await ana.outbox()).length, 1);
   void clock; void carry;
 });
+
+test('nothing is decrypted for a stranger unless an invite is waiting, and a fetched file of another length is not decrypted', async () => {
+  const { agents: { mike, ana }, keysOf, now } = await sealedWorld();
+  const [{ key: anaKey }] = await keysOf('ana');
+  const other = PROTOCOL_3.tend(undefined, { now: new Date() }).keys[0].key;
+  const fromEve = (id, key) => PROTOCOL_3.write({ type: 'message', id, to: ana.id, ts: now(), fields: { text: 'Hello.' } }, { seed: SEED('eve'), from: idOf(SEED('eve')), peer: { key } });
+  // One answer, whether or not the box was sealed to a key Ana holds: it says nothing about her keys.
+  assert.deepEqual([(await ana.receive(fromEve('e1', anaKey))).reason, (await ana.receive(fromEve('e2', other))).reason], ['no-link', 'no-link']);
+  // While an invite of hers is unused, a stranger's box is opened: a link.accept comes from one.
+  await ana.invite();
+  assert.deepEqual([(await ana.receive(fromEve('e3', anaKey))).reason, (await ana.receive(fromEve('e4', other))).reason], ['no-link', 'cannot-open']);
+  void mike;
+
+  const bytes = crypto.randomBytes(500);
+  const { filekey, sealed } = PROTOCOL_3.sealFile(bytes);
+  assert.ok(PROTOCOL_3.openFile(sealed, filekey, 500).equals(bytes));
+  assert.equal(reasonOf(() => PROTOCOL_3.openFile(sealed, filekey, 499)), 'cannot-open');
+});

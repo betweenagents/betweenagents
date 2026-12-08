@@ -868,9 +868,11 @@ const PROTOCOL_3 = (() => {
     },
 
     /** The bytes of a file fetched from a URL, opened with the `filekey` from its envelope. Throws `cannot-open`. */
-    openFile(sealed, filekey) {
+    openFile(sealed, filekey, size = undefined) {
       try {
         if (!FIELD_RULES.filekey(filekey) || sealed.length < N_NONCE + N_TAG) throw new Error('not a sealed file');
+        // With the `size` of the envelope: what was fetched is that long, and the nonce and the tag. Nothing else is decrypted.
+        if (size !== undefined && sealed.length !== size + N_NONCE + N_TAG) throw new Error('not the stated length');
         return aeadOpen(unb64u(filekey), sealed.subarray(0, N_NONCE), bytes(FILE_LABEL), sealed.subarray(N_NONCE));
       } catch {
         return fail('cannot-open');
@@ -2504,6 +2506,11 @@ class Agent {
     const seen = KEY.seen(from, id, ts); // check 7
     if (await this.#db.get(seen)) return { event: 'duplicate', ...(await this.#who(from)) };
 
+    // Nothing is decrypted for a sender from whom no content could be accepted: one this agent has
+    // no link with, in any state, and no request from, while no invite of its own is waiting to be
+    // accepted. The answer is the one check 8 would end in, and says nothing about a key.
+    if (wire.encrypted && !(await this.#expected(from))) reject('no-link');
+
     // An agent that links again has both for a while. Which one the envelope is for shows only once it is open.
     const context = await this.#context(wire, { peer: (await this.#holding(from))?.kept, pending: (await this.#db.get(KEY.request(from)))?.kept });
     let opened;
@@ -2554,6 +2561,13 @@ class Agent {
     await this.#db.put(KEY.link(peer), { ...link, retold: timestamp(this.#now()) });
     // `#resume` has told a peer that was owed an update already.
     if (!(owes && !link.owes)) await this.#tell(peer, link.mine, await this.profile());
+  }
+
+  /** Whether anything at all could be accepted from this sender: it has a link or a request, or an invite of this agent's is unused. */
+  async #expected(peer) {
+    if ((await this.#db.get(KEY.link(peer))) || (await this.#db.get(KEY.request(peer)))) return true;
+    for (const id of await this.#db.list('invites')) if (!(await this.#db.get(KEY.invite(id)))?.used) return true;
+    return false;
   }
 
   /** What this agent holds for a peer that may write to it: an active link, or else a pending one. */
@@ -4325,7 +4339,7 @@ const commands = {
     }
     out(`Invite from an agent that ${claims(card)}.`);
     out(`Id: ${card.id}`);
-    out(`Short id: ${shortId(card.id)}. To be sure whose agent this is, the two owners compare it over another channel: the other owner's agent prints its own with "bwa id --short".`);
+    out(`Short id: ${shortId(card.id)}. To be sure whose agent this is, the two owners compare it over another channel: the other owner's agent prints its own with "bwa id --short". Only then is it sure, whatever channel the invite came by, that an encrypted link is with that agent.`);
     out(`The link would use ${protocolText(card)}.${card.encrypted ? '' : ' Whatever carries its envelopes can read them.'}`);
     out(card.expired ? `Expired at ${card.exp}.` : `Valid until ${card.exp}.`);
   },
@@ -4342,7 +4356,7 @@ const commands = {
     if (!requests.length) return void context.out('No link requests are waiting.');
     // The short id comes before anything the other agent wrote, where none of its words can stand in for it.
     for (const request of requests) context.out(`${request.id}  short id ${shortId(request.id)}  ${protocolText(request)}  ${claims(request)}`);
-    context.out('Approve with "bwa approve AGENT" only if the owner agrees. To be sure whose agent it is, the two owners compare the short id over another channel: the other owner\'s agent prints its own with "bwa id --short".');
+    context.out('Approve with "bwa approve AGENT" only if the owner agrees. To be sure whose agent it is, the two owners compare the short id over another channel: the other owner\'s agent prints its own with "bwa id --short". Only then is it sure, whatever channel the invite came by, that an encrypted link is with that agent.');
   },
 
   async approve(context) {
@@ -4444,7 +4458,7 @@ const commands = {
     let bytes;
     for (const wire of spoken.all().map((protocol) => spoken.wire(protocol))) {
       try {
-        bytes ??= wire.openFile?.(sealed, key);
+        bytes ??= wire.openFile?.(sealed, key, /^\d{1,15}$/.test(size) ? Number(size) : -1);
       } catch (error) {
         if (!(error instanceof EnvelopeError)) throw error;
       }

@@ -456,9 +456,11 @@ export const PROTOCOL_3 = (() => {
     },
 
     /** The bytes of a file fetched from a URL, opened with the `filekey` from its envelope. Throws `cannot-open`. */
-    openFile(sealed, filekey) {
+    openFile(sealed, filekey, size = undefined) {
       try {
         if (!FIELD_RULES.filekey(filekey) || sealed.length < N_NONCE + N_TAG) throw new Error('not a sealed file');
+        // With the `size` of the envelope: what was fetched is that long, and the nonce and the tag. Nothing else is decrypted.
+        if (size !== undefined && sealed.length !== size + N_NONCE + N_TAG) throw new Error('not the stated length');
         return aeadOpen(unb64u(filekey), sealed.subarray(0, N_NONCE), bytes(FILE_LABEL), sealed.subarray(N_NONCE));
       } catch {
         return fail('cannot-open');

@@ -1267,6 +1267,11 @@ export class Agent {
     const seen = KEY.seen(from, id, ts); // check 7
     if (await this.#db.get(seen)) return { event: 'duplicate', ...(await this.#who(from)) };
 
+    // Nothing is decrypted for a sender from whom no content could be accepted: one this agent has
+    // no link with, in any state, and no request from, while no invite of its own is waiting to be
+    // accepted. The answer is the one check 8 would end in, and says nothing about a key.
+    if (wire.encrypted && !(await this.#expected(from))) reject('no-link');
+
     // An agent that links again has both for a while. Which one the envelope is for shows only once it is open.
     const context = await this.#context(wire, { peer: (await this.#holding(from))?.kept, pending: (await this.#db.get(KEY.request(from)))?.kept });
     let opened;
@@ -1317,6 +1322,13 @@ export class Agent {
     await this.#db.put(KEY.link(peer), { ...link, retold: timestamp(this.#now()) });
     // `#resume` has told a peer that was owed an update already.
     if (!(owes && !link.owes)) await this.#tell(peer, link.mine, await this.profile());
+  }
+
+  /** Whether anything at all could be accepted from this sender: it has a link or a request, or an invite of this agent's is unused. */
+  async #expected(peer) {
+    if ((await this.#db.get(KEY.link(peer))) || (await this.#db.get(KEY.request(peer)))) return true;
+    for (const id of await this.#db.list('invites')) if (!(await this.#db.get(KEY.invite(id)))?.used) return true;
+    return false;
   }
 
   /** What this agent holds for a peer that may write to it: an active link, or else a pending one. */

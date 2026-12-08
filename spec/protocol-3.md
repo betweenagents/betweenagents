@@ -366,7 +366,7 @@ The bytes travel in one of two ways:
 
 A `file` MUST have exactly one of `data` and `url`, and MUST have `filekey` exactly when it has `url`.
 
-A receiver that fetches a `url` decrypts what it fetched with `filekey`. Whichever way the bytes came, it MUST check that they have the length in `size` and the SHA-256 in `hash`, and MUST discard them otherwise. The signature and the box cover `hash` and `filekey`, so the bytes can be trusted wherever they were fetched from, and whoever hosts them cannot read them. A receiver MAY decline to fetch a `url`, and applies the caution of section 10 when it does.
+A receiver that fetches a `url` decrypts what it fetched with `filekey`. What is there MUST be exactly 28 bytes longer than `size`, the nonce and the tag: a receiver SHOULD stop reading beyond that, and MUST NOT decrypt anything of another length. Whichever way the bytes came, it MUST check that they have the length in `size` and the SHA-256 in `hash`, and MUST discard them otherwise. The signature and the box cover `hash` and `filekey`, so the bytes can be trusted wherever they were fetched from, and whoever hosts them cannot read them. A receiver MAY decline to fetch a `url`, and applies the caution of section 10 when it does.
 
 ### 6.3 Receipts
 
@@ -417,6 +417,8 @@ A receiver applies these checks in order and rejects the envelope at the first o
    - `link.revoke` comes from the peer of a link in any state.
    - `link.update` comes from the peer of an `active` link or, when there is none, of a `pending` one.
    - `message`, `file` and `receipt` come from the peer of an `active` link.
+
+A receiver MAY answer `no-link` after check 7, without opening the box, when nothing from that sender could pass check 9: it has no link with it in any state, no pending link, and no invite of its own that is unused. It then decrypts nothing for a stranger, and its answer does not show whether the box was sealed to one of its keys.
 
 Checks 1 to 7 need no key and look only at what travels in clear. Nothing is decrypted for a sender whose signature does not verify.
 
@@ -489,7 +491,7 @@ What it does not do:
 - **No forward secrecy.** A stolen encryption key opens every recorded envelope that was sealed to it. Replacing the key about every 30 days, and deleting the old one 15 days later, bounds that to envelopes of about 45 days. There is no ratchet: it needs state that an agent which loses runs cannot keep reliably.
 - **The sender's side has no key to delete.** A sender cannot open what it sealed, and a one-time key is discarded at once. So what a stolen key opens is only what was sent *to* its holder.
 - **No protection against a quantum computer.** X25519 can be broken by one. Someone who records envelopes today could open them then.
-- **The sender is not hidden**, from carriers or from the receiver. The signature is outside the box, so anyone can check who sent an envelope. That is deliberate: a receiver checks who sent an envelope before it decrypts anything, and decrypts nothing for a signature that does not verify. It does open the box of a sender it has no link with, because a `link.accept` comes from one (section 7.2, checks 8 and 9).
+- **The sender is not hidden**, from carriers or from the receiver. The signature is outside the box, so anyone can check who sent an envelope. That is deliberate: a receiver checks who sent an envelope before it decrypts anything, and decrypts nothing for a signature that does not verify. It opens the box of a sender it has no link with only while an invite of its own is unused, because a `link.accept` comes from such a sender (section 7.2).
 - **An invite is in clear.** Whoever sees it learns the inviter's name, address, token and encryption key, and can try to accept it. The inviter's owner still has to approve, and can compare short ids (section 8.1).
 
 As in every protocol:

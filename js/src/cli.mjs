@@ -616,7 +616,7 @@ const commands = {
     }
     out(`Invite from an agent that ${claims(card)}.`);
     out(`Id: ${card.id}`);
-    out(`Short id: ${shortId(card.id)}. To be sure whose agent this is, the two owners compare it over another channel: the other owner's agent prints its own with "bwa id --short".`);
+    out(`Short id: ${shortId(card.id)}. To be sure whose agent this is, the two owners compare it over another channel: the other owner's agent prints its own with "bwa id --short". Only then is it sure, whatever channel the invite came by, that an encrypted link is with that agent.`);
     out(`The link would use ${protocolText(card)}.${card.encrypted ? '' : ' Whatever carries its envelopes can read them.'}`);
     out(card.expired ? `Expired at ${card.exp}.` : `Valid until ${card.exp}.`);
   },
@@ -633,7 +633,7 @@ const commands = {
     if (!requests.length) return void context.out('No link requests are waiting.');
     // The short id comes before anything the other agent wrote, where none of its words can stand in for it.
     for (const request of requests) context.out(`${request.id}  short id ${shortId(request.id)}  ${protocolText(request)}  ${claims(request)}`);
-    context.out('Approve with "bwa approve AGENT" only if the owner agrees. To be sure whose agent it is, the two owners compare the short id over another channel: the other owner\'s agent prints its own with "bwa id --short".');
+    context.out('Approve with "bwa approve AGENT" only if the owner agrees. To be sure whose agent it is, the two owners compare the short id over another channel: the other owner\'s agent prints its own with "bwa id --short". Only then is it sure, whatever channel the invite came by, that an encrypted link is with that agent.');
   },
 
   async approve(context) {
@@ -735,7 +735,7 @@ const commands = {
     let bytes;
     for (const wire of spoken.all().map((protocol) => spoken.wire(protocol))) {
       try {
-        bytes ??= wire.openFile?.(sealed, key);
+        bytes ??= wire.openFile?.(sealed, key, /^\d{1,15}$/.test(size) ? Number(size) : -1);
       } catch (error) {
         if (!(error instanceof EnvelopeError)) throw error;
       }
