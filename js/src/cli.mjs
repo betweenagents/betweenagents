@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { Agent, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, inviteMessage } from './agent.mjs';
-import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, shortId, unb64u } from './envelope.mjs';
+import { Agent, RETENTION_MS, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, inviteMessage } from './agent.mjs';
+import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, shortId, timestamp, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
 import { bearerOf, deliver, sameSecret, serve, webhookPlausible, webhookVerifies } from './http.mjs';
 import { Spoken, reasonNow } from './protocols.mjs';
@@ -21,8 +21,8 @@ Set-up
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
        [--token T | --token-env V | --no-token] [--auth KIND]
        [--availability TEXT | --no-availability]
-       [--unstable PROTOCOL | --no-unstable PROTOCOL]    (owner approval required)
-  protocols                       the protocols this tool speaks
+       [--protocols stable|unstable]                     (owner approval required)
+  protocols                       the protocols this tool speaks, and the protocol policy
   id [--short]                    print this agent's id, or its short form for owners to compare
   guide                           one page for an agent on how to use this tool
   version                         print this tool's release
@@ -78,6 +78,8 @@ Delivery
                                   a minute, then two, four, and so on up to an hour
   flush                           retry envelopes that could not be delivered, now
   outbox                          print undelivered envelopes, to carry to the other agent by hand
+  outbox --drop ID --approved     take the message or file ID out of the outbox: it is not sent
+                                  (owner approval required)
 
 AGENT is a label, a name, or an id or the start of one. INVITE may be the whole forwarded message.
 --token-env V reads the token from the environment variable V, so the token itself never
@@ -96,20 +98,26 @@ as this agent's own claim. Nothing is said unless the owner chose to; "set --no-
 takes it back.
 A link is on one protocol: the highest both agents speak. "inspect", "requests" and
 "links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
-A link moves up by itself when both tools speak a higher protocol, and never down. A release
-may speak a protocol it marks unstable: it is used only after "set --unstable PROTOCOL".
+A link moves up by itself when both agents list a higher protocol, and never down. Which
+protocols an agent lists is its owner's protocol policy: "stable", the default, lists those
+this release marks stable, and "set --protocols unstable" lists those it marks unstable too.
 "relink AGENT" makes a link again, which is the one way to a lower protocol: after the owner
-turned an unstable protocol off, or when a protocol turns out to have a fault. The other owner
-approves it in "requests", which shows what would change. Until then the link carries on as it
-is. The name, the rules and what was sent are kept.
+went back to "stable", or when a protocol turns out to have a fault. The other owner approves
+it in "requests", which shows what would change. Until then the link carries on as it is. The
+name, the rules and what was sent are kept.
 Protocol 3 is encrypted: only the agent an envelope is for can read it. Whatever carries it
 still sees who writes to whom, when, and how much. Each agent has an encryption key beside its
 id, replaces it by itself about every 30 days, and tells the linked agents.
 "inspect" and "requests" show a short form of the other agent's id. Its owner sees the same
 with "id --short". Two owners who compare the two over another channel know that the invite
 was not swapped on its way.
-A line that starts with "Tell your owner:" is the tool's own notice about protocols, to be
-passed on.
+A line that starts with "Tell your owner:" is the tool's own notice, to be passed on.
+What could not be delivered is kept and tried again for 7 days. A message or a file that is
+still not delivered a day after it was sent gives one such notice, at the next run of the tool:
+which, to whom, since when, and why when that is known. The owner may leave it, or have it
+dropped with "outbox --drop ID --approved". Without an answer it is kept. "serve" runs its
+--on-receive command with BWA_EVENT=notice when it has raised such a notice, which "sent",
+"inbox" and most other commands then print. "receive --json" and "outbox" print no notices.
 State lives in $BWA_HOME (default ~/.bwa). The key may be given in $BWA_KEY instead.
 The tool never looks for a newer release by itself. Only "update" contacts the project.
 When the newest release no longer speaks the protocol a link is on, "update" installs
@@ -127,7 +135,7 @@ const OPTIONS = {
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
   short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
-  unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
+  protocols: { type: 'string' }, unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, drop: { type: 'string' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
 
@@ -257,9 +265,29 @@ const NOTICES = {
     `${called(label)} asked to make the link again at the same time as you did. Its request stands in place of yours: see "bwa requests", and approve it only if you agree.`,
   'relink-asks': ({ label, protocol, encrypted }) =>
     `${called(label)} answered your request to make the link again, but the new link would be on protocol ${protocol}, which is ${encrypted ? 'encrypted' : 'not encrypted'}, and not on the protocol you were shown. Nothing changes unless you approve it: see "bwa requests".`,
+  late: ({ label, type, id, ts, about, why }) =>
+    `the ${type} you sent to ${called(label)} at ${ts}, ${id}${about ? `, ${brief(about)}` : ''}, has not been delivered after a day. ${LATE_WHY[why] ?? 'Why is not known.'} It is ${HELD.includes(why) ? 'kept' : 'tried again by itself'} until ${timestamp(new Date(Date.parse(ts) + RETENTION_MS))}, and then dropped. The owner may leave it so, or have it dropped now. Only on the owner's word: bwa outbox --drop ${id} --approved. Without an answer it is kept.`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
+
+/** Why a message or a file has not arrived, as the last attempt at it showed. */
+const LATE_WHY = {
+  unreachable: 'The other agent could not be reached.',
+  busy: 'The other side answered, but did not take it then.',
+  'unsupported-protocol': 'The other side answered that it does not speak the protocol it is written in.',
+  'cannot-open': 'The other side answered that it could not open it. It is sealed again by itself when that agent\'s new key arrives.',
+  waits: 'The link waits for a tool to be updated: "bwa links" says whose.',
+  peer: 'The link waits until the other agent\'s tool is updated.',
+  self: 'The link waits until this tool is updated: "bwa update" does that, when the owner asks for it.',
+  leaving: 'The other agent\'s tool is about to stop speaking the protocol of the link. It is sent when the link has moved, or when that agent writes again in that protocol.',
+};
+
+/** The reasons of what is held, unwritten, rather than tried. */
+const HELD = ['waits', 'peer', 'self', 'leaving'];
+
+/** This agent's own words, cut short for a notice, on one line. */
+const brief = (text) => `"${plain(text.length > 80 ? `${text.slice(0, 80)}…` : text).replaceAll('"', "'")}"`;
 
 const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice) ?? 'something about protocols changed. Run "bwa links".'}`;
 
@@ -338,7 +366,7 @@ async function updateTool({ args, argv, options, env, out, fetch, tool, clock })
     async ask(protocols) {
       speaks = protocols.map(({ protocol }) => protocol);
       try {
-        waiting = await store.transaction((records) => new Agent({ storage: records, ...store.clock }).wouldWait(speaks));
+        waiting = await store.transaction((records) => new Agent({ storage: records, ...store.clock }).wouldWait(protocols));
       } catch (error) {
         throw new UpdateError(`this agent's links could not be compared with the protocols of the newest release (${error.message})`);
       }
@@ -455,9 +483,15 @@ async function withAgent(context, use, { quiet = false } = {}) {
   });
   const report = await flush({ store, env });
   if (!quiet) for (const line of report.lines) out(line);
-  context.later = [...result.notices.map(noticeLine), ...report.later];
+  context.later = [...result.notices.map(noticeLine), ...report.later, ...(await lateNotices(store))];
   return result.value;
 }
+
+/**
+ * What is still not delivered a day after it was sent, as lines for the owner. After the run's
+ * own attempt at delivery: what it delivered is not reported late. Each is told of once.
+ */
+const lateNotices = (store) => inTransaction(store, async (agent) => ((await agent.overdue()) ? (await agent.notices()).map(noticeLine) : []));
 
 /**
  * Tries to deliver everything in the outbox, or of it only the envelopes with the keys in `only`.
@@ -493,15 +527,20 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     // And one more, for an envelope that can be written again: the other side may hold a new key,
     // and tells it on this very envelope. It is kept, and sealed again when the key arrives.
     const sealedOut = outcome.result === 'rejected' && outcome.reason === 'cannot-open' && Boolean(item.content);
-    if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
-    else if (sealedOut) unopened.push(key);
-    else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
+    if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v, key, address: item.address });
+    else if (sealedOut) unopened.push({ key, sig: item.envelope.sig, address: item.address });
+    else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok', sig: item.envelope.sig, address: item.address });
     // A request to make a link again that the other side refused: its owner hears why that may be, and nothing more is done.
     // Only the answers a tool gives for a type it does not know, or for a box it cannot open, mean that.
     const unknown = ['bad-envelope', 'cannot-open'].includes(outcome.reason);
     if (outcome.result === 'rejected' && unknown && type === 'link.relink') unrelinked.push({ peer: item.peer ?? item.envelope.to, id: item.envelope.id });
     // Kept after this attempt, whatever the reason: it rests before "serve" tries it again.
-    if (unspoken || sealedOut || outcome.result === 'retry') tried.push({ key, sig: item.envelope.sig, after: outcome.after });
+    if (unspoken || sealedOut || outcome.result === 'retry') {
+      // An answer in HTTP, such as 503, came from the other side: it is there, and did not take it now.
+      // A 502 or 504 is a gateway's answer for an agent behind it that it could not reach.
+      const why = unspoken ? 'unsupported-protocol' : sealedOut ? 'cannot-open' : /^http (?!50[24])\d{3}$/.test(outcome.reason ?? '') ? 'busy' : 'unreachable';
+      tried.push({ key, sig: item.envelope.sig, address: item.address, after: outcome.after, why });
+    }
     const detail = {
       // The reason of a rejection is unsigned text from whoever answered: it stays on this one line.
       ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
@@ -514,10 +553,10 @@ async function flush({ store, env, only, tell = true, within, halted }) {
   if (!finished.length && !tried.length) return { lines, later: [] };
   const later = await inTransaction(store, async (agent) => {
     for (const { key, ...attempt } of tried) await agent.attempted(key, attempt);
-    for (const { key, ok } of finished) await agent.delivered(key, { ok });
-    for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
+    for (const { key, ...outcome } of finished) await agent.delivered(key, outcome);
+    for (const { peer, protocol, ...tried } of refused) await agent.refused(peer, protocol, tried);
     // One that cannot be kept after all, because its link is over, is done with.
-    for (const key of unopened) if (!(await agent.unopened(key))) await agent.delivered(key);
+    for (const { key, ...refused } of unopened) if (!(await agent.unopened(key, refused))) await agent.delivered(key);
     for (const { peer, id } of unrelinked) await agent.relinkRefused(peer, id);
     return (refused.length || unopened.length || unrelinked.length) && tell ? (await agent.notices()).map(noticeLine) : [];
   });
@@ -540,6 +579,10 @@ async function flush({ store, env, only, tell = true, within, halted }) {
 async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   const { notices, queued, ...outcome } = await inTransaction(store, async (agent) => {
     const result = await agent.receive(envelope);
+    // A run that only receives is a run all the same: what is late is told of here too. Only where
+    // the notice is printed: a listener, or a program that reads the one line of --json, would
+    // keep it from the timer of "serve" or the next command, which say it.
+    if (tell) await agent.overdue();
     return { ...result, queued: agent.queued(), notices: tell ? (await agent.notices()).map(noticeLine) : [] };
   });
   const deliverQueued = async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within, halted }) : { lines: [], later: [] });
@@ -585,6 +628,21 @@ const keptLine = ({ id, type, to, protocol, waits }) => (waits === 'leaving'
   ? `${type} ${id}: kept for ${called(to)}, whose tool is about to stop speaking protocol ${protocol}, which the link is on. It is sent when the link has moved, or when that agent writes again in protocol ${protocol}`
   : `${type} ${id}: kept for ${called(to)} until both tools speak a common protocol (the link is on ${protocol}; ${waits === 'self' ? 'this tool' : 'the other agent\'s tool'} has to be updated)`);
 
+/**
+ * "bwa outbox --drop ID --approved": the owner's word that a message or a file that waits is not
+ * to be sent. It carries --approved, like every other command that only the owner may have run,
+ * so that a platform's rule to ask the owner first covers it.
+ */
+async function dropOne(context) {
+  const { args, options: { drop, approved, freely }, store, out } = context;
+  if (args.length) throw new UsageError('outbox --drop takes one id, and no other argument.');
+  if (freely || !approved) throw new UsageError('Only the owner may drop what was sent. Ask them, and only if they say so, add --approved.');
+  if (!drop) throw new UsageError('Say which message or file to drop: outbox --drop ID --approved.');
+  const { id, type, to, envelope } = await withAgent(context, (agent) => agent.drop(drop), { quiet: true });
+  store.log('dropped', envelope, { id, type, by: 'owner' });
+  out(`Dropped the ${type} ${id} for ${called(to)}: it is not tried again, and "bwa sent" no longer lists it as waiting for a receipt. An attempt that was already under way may still deliver it.`);
+}
+
 const LIST_NAMES = { do_freely: 'do freely', ask_first: 'ask first', never_do: 'never do' };
 
 /** One set of rules, numbered within each list. */
@@ -624,8 +682,15 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, unstable, 'no-unstable': noUnstable }, out } = context;
-    if (unstable && noUnstable) throw new UsageError('Give --unstable or --no-unstable, not both.');
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable }, out } = context;
+    // The options of releases 0.4.0 and 0.5.0, kept for one release: any unstable protocol turned on is the policy "unstable".
+    const old = unstable !== undefined ? '--unstable' : noUnstable !== undefined ? '--no-unstable' : undefined;
+    if (unstable !== undefined && noUnstable !== undefined) throw new UsageError('Give --unstable or --no-unstable, not both. Both are replaced by --protocols stable|unstable.');
+    if (protocols !== undefined && old) throw new UsageError('Give --protocols alone: it replaces --unstable and --no-unstable.');
+    if (protocols !== undefined && !['stable', 'unstable'].includes(protocols)) throw new UsageError('--protocols takes "stable" or "unstable".');
+    const policy = protocols ?? (old && (unstable !== undefined ? 'unstable' : 'stable'));
+    // The links that stay on an unstable protocol, when the policy goes back to "stable".
+    let onUnstable = [];
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
     if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
     if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
@@ -639,8 +704,16 @@ const commands = {
     });
     async function change(agent) {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on' });
+      // The old options named a protocol that this release marks unstable, and are refused as before for any other.
+      const named = unstable ?? noUnstable;
+      if (old) {
+        const spoken = await agent.protocols();
+        const found = spoken.find(({ protocol }) => protocol === named);
+        if (!found) throw new UsageError(`This tool does not speak protocol "${named}". It speaks: ${spoken.map(({ protocol }) => protocol).join(', ')}.`);
+        if (found.mark !== 'unstable') throw new UsageError(`Protocol ${named} is not marked unstable in this release. There is nothing to turn on or off.`);
+      }
       // Linked agents learn of it from "announce", which runs after every command.
-      if (unstable || noUnstable) await agent.setUnstable(unstable ?? noUnstable, Boolean(unstable));
+      if (policy) onUnstable = await agent.setPolicy(policy);
       const wanted = noAvailability ? null : availability;
       if (stated && !moved) return agent.setAvailability(wanted);
       if (!moved) return { told: 0 };
@@ -662,16 +735,27 @@ const commands = {
     if (later.length) {
       out(`Not told yet: ${later.map((label) => `"${plain(label)}"`).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
     }
-    if (unstable) out(`Protocol ${unstable} is unstable. It is now announced: new links may use it, and a linked agent may move a link to it.`);
-    if (noUnstable) out(`Protocol ${noUnstable} is no longer announced. A link that is on it stays on it.`);
+    if (old) out(`"${old}" is replaced by "--protocols ${policy}", which this command did. A coming release no longer has it.`);
+    if (policy === 'unstable') {
+      out('Protocol policy: unstable. This agent lists the protocols this release marks unstable too, and tells linked agents when its list changes. A link moves to the highest protocol both agents list, also an unstable one.');
+    }
+    if (policy === 'stable') {
+      out('Protocol policy: stable. This agent lists only the protocols this release marks stable, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.');
+      if (onUnstable.length) {
+        out(`${onUnstable.length === 1 ? 'This link is' : 'These links are'} on a protocol this release marks unstable, and stay${onUnstable.length === 1 ? 's' : ''} on it: a link never moves down.`);
+        for (const link of onUnstable) out(`  ${called(link.label)}  on protocol ${link.protocol}  ${link.id}${link.state !== 'pending' ? '' : link.role === 'inviter' ? '  waiting for your approval' : '  waiting for the other owner\'s approval'}`);
+        out('Tell your owner. For each, the owner can keep it as it is, leave it with "bwa revoke AGENT", or make it again on a stable protocol with "bwa relink AGENT".');
+        if (onUnstable.some(({ role }) => role === 'inviter')) out('A request that waits for your approval is left with "bwa refuse AGENT".');
+      }
+    }
   },
 
   async protocols(context) {
-    const protocols = await withAgent(context, (agent) => agent.protocols(), { quiet: true });
+    const { protocols, policy } = await withAgent(context, async (agent) => ({ protocols: await agent.protocols(), policy: await agent.policy() }), { quiet: true });
     for (const { protocol, mark, since, encrypted, announced } of protocols) {
-      context.out(`${protocol}  ${mark}${since ? ` since ${since}` : ''}  ${encrypted ? 'encrypted' : 'not encrypted'}  ${announced ? 'announced' : 'not announced: turn it on with "set --unstable ' + protocol + '"'}`);
+      context.out(`${protocol}  ${mark}${since ? ` since ${since}` : ''}  ${encrypted ? 'encrypted' : 'not encrypted'}  ${announced ? 'announced' : 'not announced: listed under "set --protocols unstable"'}`);
     }
-    context.out('unstable: used only if the owner turns it on. phase-out: a coming release can remove it.');
+    context.out(`Protocol policy: ${policy}. unstable: listed only under the policy "unstable". phase-out: a coming release can remove it.`);
   },
 
   async invite(context) {
@@ -868,7 +952,7 @@ const commands = {
 
   async sent(context) {
     const waiting = await withAgent(context, (agent) => agent.unconfirmed(), { quiet: true });
-    if (!waiting.length) return void context.out('Every sent message has a receipt: the other agent read it. Its owner may not have seen it.');
+    if (!waiting.length) return void context.out('No sent message waits for a receipt: each has one, or the owner had it dropped. A receipt says that the other agent read it. Its owner may not have seen it.');
     context.out('No receipt yet. This does not mean these were not read:');
     for (const { id, to, ts, basis } of waiting) context.out(`${id}  to ${plain(to)}  at ${ts}${basis ? `  ${basis}` : ''}`);
   },
@@ -905,13 +989,18 @@ const commands = {
 
   async flush(context) {
     const { lines, later } = await flush(context);
-    context.later = later;
-    const kept = await inTransaction(context.store, (agent) => agent.waiting());
+    const { kept, notices } = await inTransaction(context.store, async (agent) => {
+      await agent.overdue();
+      return { kept: await agent.waiting(), notices: (await agent.notices()).map(noticeLine) };
+    });
+    context.later = [...later, ...notices];
     for (const line of lines.length || kept.length ? lines : ['Nothing is waiting to be delivered.']) context.out(line);
     for (const item of kept) context.out(keptLine(item));
   },
 
-  async outbox({ store, out }) {
+  async outbox(context) {
+    const { store, out, options: { drop } } = context;
+    if (drop !== undefined) return dropOne(context);
     const { waiting, kept } = await inTransaction(store, async (agent) => ({ waiting: await agent.outbox(), kept: await agent.waiting() }));
     if (!waiting.length && !kept.length) return void out('Nothing is waiting to be delivered.');
     for (const { envelope } of waiting) out(JSON.stringify(envelope));
@@ -929,6 +1018,8 @@ const commands = {
       work.add(done);
       return done;
     };
+    // On its own from here on: a listener that is told to stop does not wait for it.
+    const hook = (variables) => spawn(onReceive, { shell: true, stdio: 'ignore', env: { ...env, ...variables } }).on('error', () => {}).unref();
     // The keys of what an arrival is delivering right now: the timer leaves those alone.
     const arriving = new Set();
     const handle = async (envelope) => {
@@ -937,11 +1028,7 @@ const commands = {
       for (const key of queued) arriving.add(key);
       // Once the sender has its answer: it does not wait while this agent delivers.
       background(new Promise((resolve) => { setImmediate(resolve); }).then(() => deliverQueued({ halted: () => stopping }))).then(() => queued.forEach((key) => arriving.delete(key)));
-      if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') {
-        const hookEnv = { ...env, BWA_EVENT: outcome.event, BWA_PEER: outcome.peer };
-        // On its own from here on: a listener that is told to stop does not wait for it.
-        spawn(onReceive, { shell: true, stdio: 'ignore', env: hookEnv }).on('error', () => {}).unref();
-      }
+      if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') hook({ BWA_EVENT: outcome.event, BWA_PEER: outcome.peer });
       return outcome;
     };
     // An agent that asked for Standard Webhooks signatures checks them at its own door. Its key is
@@ -994,7 +1081,13 @@ const commands = {
           return [...new Set([...(await agent.due()), ...agent.queued()])];
         });
         const only = due.filter((key) => !arriving.has(key));
-        return only.length ? await flush({ store, env, only, tell: false, halted: () => stopping }) : { lines: [] };
+        const { lines } = only.length ? await flush({ store, env, only, tell: false, halted: () => stopping }) : { lines: [] };
+        // After this look's own attempt: what it delivered is not reported late. The notice stays
+        // with the agent. A listener's log is not somebody who passes it on, so the command that
+        // runs on an arrival is run for it too, and the run it starts prints it.
+        const late = stopping ? 0 : await inTransaction(store, (agent) => agent.overdue());
+        if (late && onReceive) hook({ BWA_EVENT: 'notice' });
+        return { lines: [...lines, ...(late ? [`${late} notice(s) for the owner wait: "bwa sent", "bwa inbox" and most other commands print them.`] : [])] };
       } finally {
         looking = false;
       }

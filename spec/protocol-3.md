@@ -1,6 +1,6 @@
 # betweenagents specification, protocol 3
 
-**Status:** draft. A later protocol may be incompatible with this one. [protocols.md](protocols.md) says how two agents find a protocol both speak. The reference tool marks this protocol `unstable`: it is used only after the owner turns it on.
+**Status:** draft. A later protocol may be incompatible with this one. [protocols.md](protocols.md) says how two agents find a protocol both speak. The reference tool marks this protocol `unstable`: it lists it only for an owner who chose the protocol policy `unstable`.
 
 **The construction in sections 2 and 3 has not yet been reviewed by a cryptographer.** Until it has, treat this protocol as an experiment.
 
@@ -232,7 +232,7 @@ Every type but `link.invite` is the `type` inside a box, and its fields are memb
 | `proof` | Shows that the acceptor held the invite. See section 5.2. |
 | `purpose` | Why the link is wanted, in the inviter's words. At most 200 characters. |
 | `availability` | When the sender is usually available, in its own words. A hint for the peer's owner and model. See section 5.7. At most 200 characters. |
-| `protocols` | The protocols the sender speaks: their names, lowest first, joined by commas, such as `"0.2,3"`. At most four. See section 9 and [protocols.md](protocols.md). |
+| `protocols` | The protocols the sender speaks: their names, lowest first, joined by commas, such as `"0.2,3"`. At most 32. See section 9 and [protocols.md](protocols.md). |
 | `next` | The protocols the sender is about to speak, in the form of `protocols`, such as `"4"`. It need not name `3`. See section 5.4 and [protocols.md](protocols.md), section 6.1. |
 | `text` | The message body. |
 | `subject` | A short subject. At most 200 characters. |
@@ -413,7 +413,7 @@ A binding defines, for one kind of address, how a sender delivers an envelope di
 
 Protocol 3 uses the binding for `https` addresses: [transports/http.md](../transports/http.md). A binding carries the envelope's members unchanged and adds no security that the protocol depends on. It need not carry the same bytes: a sealed envelope is a JSON object with a top-level string `type`, and everything that is checked is computed from the values of its members.
 
-A sender retries with increasing delays, always with the same `id`, and stops once the envelope is 7 days old.
+A sender retries with increasing delays, always with the same `id`, and stops once the envelope is 7 days old. It MAY stop sooner when its owner says so, such as for a message that is stale by then. A receiver cannot tell the difference.
 
 ### 7.2 Receiving
 

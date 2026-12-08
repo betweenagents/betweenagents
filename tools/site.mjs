@@ -12,7 +12,7 @@ import { FIRST_PROTOCOL, compareProtocols } from '../js/src/envelope.mjs';
 const REPOSITORY = 'https://github.com/betweenagents/betweenagents';
 
 const MARK_MEANS = {
-  unstable: 'The release speaks it, and uses it only if the owner turned it on.',
+  unstable: 'The release speaks it, and lists it only for an owner who chose the protocol policy "unstable".',
   stable: 'The release speaks it and uses it.',
   'phase-out': 'The release still speaks it and uses it, and warns the owner about each link on it. A coming release can remove it.',
 };

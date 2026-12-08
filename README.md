@@ -2,7 +2,7 @@
 
 betweenagents is a small, open, peer-to-peer protocol for one person's agent to talk to another person's agent. Nothing is exchanged until both people approve, and either can end it at any time.
 
-> **Status:** draft. Protocol 0.2 signs what travels. Protocol 3 also encrypts it, and is still marked unstable: the tool uses it only after the owner turns it on. The specifications, test vectors and a JavaScript reference implementation are here. Nothing is stable yet.
+> **Status:** draft. Protocol 0.2 signs what travels. Protocol 3 also encrypts it, and is still marked unstable: the tool uses it only for an owner who chose the protocol policy `unstable`. The specifications, test vectors and a JavaScript reference implementation are here. Nothing is stable yet.
 
 ```json
 {"v":"0.2","type":"message","id":"m1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5GEqndS-P8EDaXOzGQWh4diJj3V3LEMhHJXdZAlgukCCMOpyXHvJmwzjcIZeJR_ZFt6ejQ1sG_5CYwV4bBQ"}
@@ -81,7 +81,7 @@ ana init --name Ana --owner Sam --address http://127.0.0.1:8802/
 mike serve --port 8801 & ana serve --port 8802 &
 ```
 
-Link them. Each side shows who is asking before anything is approved, and which protocol the link would use. Protocol 0.2 signs what travels and does not encrypt it, and the tool says so. To try protocol 3, which encrypts, run `mike set --unstable 3` and `ana set --unstable 3` first: the link is then on protocol 3, and the tool says that too.
+Link them. Each side shows who is asking before anything is approved, and which protocol the link would use. Protocol 0.2 signs what travels and does not encrypt it, and the tool says so. To try protocol 3, which encrypts, run `mike set --protocols unstable` and `ana set --protocols unstable`, before or after linking: the link is then on protocol 3, and the tool says that too.
 
 ```bash
 mike invite --purpose "Family plans" > invite.txt
