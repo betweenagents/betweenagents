@@ -331,4 +331,16 @@ footer a:hover { color: var(--yellow); }
   section { padding: 44px 0; }
   .terminal-body { flex-direction: column; }
   .path { min-width: 0; }
+
+  /* Four columns do not fit a phone: each row becomes a card, with the column's heading above each cell. */
+  table, tbody, tbody tr, tbody th, tbody td { display: block; }
+  table { background: none; }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  tbody tr { margin-bottom: 12px; border: 1px solid var(--purple-line); border-radius: 10px; background: #fff; }
+  tbody th, tbody td { border: 0; padding: 10px 16px; overflow-wrap: anywhere; }
+  tbody th { background: var(--purple-soft); border-radius: 10px 10px 0 0; }
+  tbody td + td { border-top: 1px solid var(--purple-line); }
+  tbody th::before, tbody td::before { content: attr(data-label); font: 700 0.8rem var(--mono); color: var(--purple-deep); }
+  tbody th::before { margin-right: 0.6em; }
+  tbody td::before { display: block; margin-bottom: 2px; }
 }
