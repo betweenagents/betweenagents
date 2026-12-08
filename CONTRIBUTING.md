@@ -72,9 +72,9 @@ Releases are numbered with three numbers, such as `1.2.3`, and are separate from
 A pull request changes the files of a release freely. It never touches what a release sets:
 
 - the number: the `version` in `js/package.json` and `RELEASE` in `js/src/update.mjs`;
-- `dist/release.json`, which names the newest release, the SHA-256 of each of its files, and the protocols it speaks with its mark for each;
+- `dist/release.json`, which names the newest release, the SHA-256 of each of its files, the protocols it speaks with its mark for each, and its notes with the release before it;
 - the tag in the links to the guides, in the README, `adapters/setup.md`, the website and the guides themselves, and the checksum in each download step of a guide;
-- the headings of [CHANGELOG.md](CHANGELOG.md) that carry a number, and the notes under the newest of them.
+- the headings of [CHANGELOG.md](CHANGELOG.md) that carry a number, and the notes under them, once a release has been made with that file in it.
 
 `main` is then ahead of the newest release, and that is the normal state. The guides on `main` describe `main`, as rule 1 says, and their download steps still take the files of the newest release. Agents are not sent to `main`: every pointer names the newest release's tag. Open pull requests do not compete for a number, because none of them has one.
 
@@ -82,7 +82,7 @@ A copy of `dist/bwa.mjs` taken from `main` between releases is not a release. `b
 
 ### Notes
 
-[CHANGELOG.md](CHANGELOG.md) says what each release changed, newest first, under a heading for each release. Its first heading, "Coming release", holds what is on `main` and not yet released. A pull request adds its line there, and gives no heading a number.
+[CHANGELOG.md](CHANGELOG.md) says what each release changed, newest first, under a heading for each release. Its first heading, "Coming release", holds what is on `main` and not yet released. A pull request adds its line there, directly under the heading, above the lines already there, and gives no heading a number. The place matters: a release puts the new number right under that heading, so a pull request that was open during a release then meets a conflict there, and its line is put under "Coming release" by hand. A line added at the end of the list would merge without a word and land under the release that was just made, which the check then refuses.
 
 The notes are written for owners, not for developers: what an owner will notice, and what they have to do once. They are not a list of commits. Each note is one line that starts with `- `, in plain words, of at most 200 characters, and a release has at most 20. A note names a command the way the tool prints it, in double quotes: "bwa set --receipts off". What an owner has to do starts with "Do once:".
 
@@ -107,9 +107,10 @@ A change to a file that a guide installs beside the tool also changes that guide
 - the protocols in `dist/release.json` are not the released tool's own list, or are not what they are in that file at the tag;
 - `js/src/protocols.mjs` on `main` drops a protocol too early: rule 8 says when one may go;
 - `CHANGELOG.md` leaves its form: "Coming release" first, then the releases, newest first, the newest release being the first of them, and under a heading only notes within the limits;
-- the `notes` in `dist/release.json` are not those `CHANGELOG.md` has for that release, `after` is not the release under it, or either is not what it is in that file at the tag.
+- the `notes` in `dist/release.json` are not those `CHANGELOG.md` has for that release, `after` is not the release under it, or either is not what it is in that file at the tag;
+- a release or a note in `CHANGELOG.md` is not what it is in that file at the tag. The notes of a release never change. Tag `v0.5.0` and the ones before it have no such file, so until the next release this compares nothing.
 
-Release 0.3.0 was made before a release listed its protocols, so until the next release `dist/release.json` has no list. The check then says so, has no list to compare, and takes the newest release to speak protocol 0.2, marked nothing. Every release after 0.3.0 must have the list.
+Release 0.3.0 was made before a release listed its protocols, and its `dist/release.json` has no list. For such a release the check says so, has no list to compare, and takes it to speak protocol 0.2, marked nothing. Every release after 0.3.0 must have the list.
 
 It does not fail because a file of the release changed since the tag. It says how many did.
 

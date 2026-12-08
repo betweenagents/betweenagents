@@ -275,7 +275,12 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   copy.write('dist/release.json', JSON.stringify(now, null, 2) + '\n');
   // The file may not say something else than what was published either, or number a release by hand.
   for (const [text, reason] of [
-    [logged.replace(notes[1], 'Something else.'), /"notes" in dist\/release\.json are not the notes that CHANGELOG\.md has under/],
+    [logged.replace(notes[1], 'Something else.'), /"notes" in dist\/release\.json are not the notes that CHANGELOG\.md has under .*: restore the one that was changed/],
+    // A pull request that was open during the release, merged with its line at the end of the list.
+    [logged.replace(`- ${notes[1]}\n`, `- ${notes[1]}\n- Merged after the release.\n`), /CHANGELOG\.md has 1 more\. A line added after release .* was made belongs under "## Coming release": move it there/],
+    // No release's notes change once a release was made with them, and no heading goes.
+    [logged.replace(`\n## ${published.release}\n`, '\n'), /CHANGELOG\.md does not say of the releases what it says at the tag v.*The notes of a release never change/],
+    [logged.replace(/(\n## 0\.3\.0\n\n- )/, '$1Reworded. '), /CHANGELOG\.md does not say of the releases what it says at the tag v/],
     [logged.replace('## Coming release', `## ${first}.${middle}.${last + 2}`), /the first heading is "## Coming release"/],
     [logged.replace('## Coming release\n', `## Coming release\n\n## ${first}.${middle}.${last + 2}\n\n- By hand.\n`), /the first release under "## Coming release" is .*, and the newest release is/],
   ]) {
@@ -284,6 +289,10 @@ test('a release sets the number, the checksums and the pointers, commits and tag
     assert.equal(changed.status, 1, changed.text);
     assert.match(changed.text, reason);
   }
+  copy.write('CHANGELOG.md', logged);
+  // What waits for the coming release is free.
+  copy.note('A line for the release after this one.');
+  assert.equal(copy.tool('--check', '--need-tag').status, 0);
   copy.write('CHANGELOG.md', logged);
 
   // From here on the list is part of what a release published: it cannot be taken out or changed.
@@ -459,4 +468,10 @@ test('the check holds a pull request to the form of CHANGELOG.md', { skip: neste
   const check = copy.tool('--check', '--need-tag');
   assert.equal(check.status, 0, check.text);
   assert.match(check.text, /CHANGELOG\.md has 1 note\(s\) for the coming release\.\n$/);
+});
+
+test('a checkout keeps the line ends of CHANGELOG.md, which is read line by line', () => {
+  const said = spawnSync('git', ['check-attr', 'eol', '--', 'CHANGELOG.md', 'adapters/openclaw.md'], { cwd: repo, encoding: 'utf8' });
+  if (said.status !== 0) return; // not a clone
+  assert.equal(said.stdout, 'CHANGELOG.md: eol: lf\nadapters/openclaw.md: eol: lf\n');
 });

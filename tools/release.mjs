@@ -187,6 +187,19 @@ function problems({ needTag = false } = {}) {
     if (then === null || JSON.stringify(thenNotes) !== JSON.stringify([published.notes, published.after])) {
       found.push(`"notes" or "after" in ${PUBLISHED} is not what it is at the tag v${release}. A release's notes never change, and only a release writes ${PUBLISHED}: restore it`);
     }
+    // What the file said of each release when this one was made, it says still. A tag from
+    // before the file has nothing to compare.
+    const numbered = (text) => JSON.stringify(readChangelog(text).sections.filter((section) => section.release !== null));
+    const loggedThen = git(['show', `refs/tags/v${release}:${NOTES}`])?.toString('utf8');
+    let loggedNow = null;
+    try {
+      loggedNow = read(NOTES);
+    } catch {
+      // Missing: said above.
+    }
+    if (loggedThen != null && loggedNow !== null && numbered(loggedThen) !== numbered(loggedNow)) {
+      found.push(`${NOTES} does not say of the releases what it says at the tag v${release}. The notes of a release never change, and only a release gives a heading its number: restore them, and put what is new under "## ${COMING}"`);
+    }
     for (const path of Object.keys(files)) {
       if (tagged[path] !== files[path]) {
         found.push(`${path} at the tag v${release} is not the file ${PUBLISHED} gives for it. A released file never changes, and only a release writes ${PUBLISHED}: restore it`);
@@ -297,7 +310,11 @@ function notesProblems(published) {
   }
   const untrue = [];
   if (JSON.stringify(notes) !== JSON.stringify(newest.notes)) {
-    untrue.push(`"notes" in ${PUBLISHED} are not the notes that ${NOTES} has under "## ${release}". They are always the same, and the notes of a release do not change: restore the one that was changed`);
+    // A pull request that was open during the release, and merged its line where the list ended.
+    const added = notes.every((note) => newest.notes.includes(note)) && newest.notes.length > notes.length;
+    untrue.push(`"notes" in ${PUBLISHED} are not the notes that ${NOTES} has under "## ${release}". They are always the same, and the notes of a release do not change: ${added
+      ? `${NOTES} has ${newest.notes.length - notes.length} more. A line added after release ${release} was made belongs under "## ${COMING}": move it there`
+      : 'restore the one that was changed'}`);
   }
   if (after !== (before?.release ?? after)) {
     untrue.push(`"after" in ${PUBLISHED} is ${after}, and the release under "## ${release}" in ${NOTES} is ${before.release}. They are always the same: restore the one that was changed`);
