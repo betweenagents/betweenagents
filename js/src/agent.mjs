@@ -41,9 +41,9 @@
 import crypto from 'node:crypto';
 import {
   AUTH_KINDS, FIRST_PROTOCOL, MAX_PROTOCOLS, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
-  isAgentId, isWebhookKey, nextOf, pickProtocol, proofFor, readInvite, sameProof, timestamp, protocolsOf,
+  isAgentId, isWebhookKey, nextOf, parseProtocols, pickProtocol, proofFor, readInvite, sameProof, timestamp, protocolsOf,
 } from './envelope.mjs';
-import { Spoken, PROTOCOLS } from './protocols.mjs';
+import { POLICIES, PROTOCOLS, Spoken, listedUnder, policyOf } from './protocols.mjs';
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -115,6 +115,13 @@ const mineOf = ({ address, token, auth, availability }, hello) => ({
   address, ...(token && { token }), ...(token && auth && { auth }), ...(availability && { availability }),
   ...(hello && { protocols: hello.protocols }), ...(hello && saidOf(hello) && { said: saidOf(hello) }),
 });
+
+/**
+ * Every protocol this agent has listed to the peer of a link, on that link: in the list it last
+ * told, `mine`, and in those it told before, `offered`. An offer made is kept: the peer may have
+ * acted on a list it was given before the owner changed the policy. See spec/protocols.md, section 5.2.
+ */
+const offeredOf = (link) => [...new Set([...(link.offered ?? []), ...(parseProtocols(link.mine?.protocols ?? FIRST_PROTOCOL) ?? [])])].sort(compareProtocols);
 
 /**
  * One short text for what a handshake said beyond the protocol list, such as an encryption key,
@@ -290,7 +297,7 @@ export class Agent {
   // --- protocols ------------------------------------------------------
 
   /**
-   * The protocols this agent speaks, with the unstable ones its owner turned on. The first call
+   * The protocols this agent speaks, under its owner's policy. The first call
    * also lets each protocol look after what it keeps for this agent itself, such as an
    * encryption key: one it announces, or one it has kept something for already, because a link
    * may still be on it. A key is made and an old one deleted here, in any run. A key is
@@ -298,7 +305,7 @@ export class Agent {
    */
   async #spoken() {
     if (this.#spokenNow) return this.#spokenNow;
-    const spoken = new Spoken(this.#list, (await this.profile()).unstable ?? []);
+    const spoken = new Spoken(this.#list, policyOf(await this.profile(), this.#list));
     await this.#tend(spoken, false);
     this.#spokenNow = spoken;
     return spoken;
@@ -336,7 +343,8 @@ export class Agent {
   /**
    * What this agent adds to its `link.invite`, `link.accept` and `link.update`: its list, and
    * what each protocol asks for. `protocol` is the one the envelope is written in. A list always
-   * names it, also when it is an unstable one the owner turned off again while a link is on it.
+   * names it, also when the owner's policy no longer gives it, after going back to "stable"
+   * while the link is on an unstable protocol.
    */
   async #hello(protocol) {
     const spoken = await this.#spoken();
@@ -375,24 +383,49 @@ export class Agent {
     }));
   }
 
+  /** The owner's protocol policy: "stable" or "unstable". */
+  async policy() {
+    return (await this.#spoken()).policy();
+  }
+
   /**
-   * The owner turns an unstable protocol on or off. While it is on, the agent announces it, so
-   * a new link may use it and a peer may move a link to it. Linked agents are told by `announce`.
+   * The owner sets the protocol policy. Under "unstable" the agent announces the protocols this
+   * release marks unstable too. Linked agents are told by `announce`, and a link moves to the
+   * highest protocol both agents announce, whatever its mark.
+   *
+   * Going back to "stable" changes the list for new links. A link that is on an unstable protocol
+   * stays on it, and that protocol stays in what is told on that link: a link never moves down.
+   * Those links are returned, as the owner is shown a link, so that the owner can decide what to
+   * do with each: leave it, or make it again. So are the links still pending on an unstable
+   * protocol, from an invite sent or accepted before, with `state` "pending" and `role`: "inviter"
+   * when one waits for this owner's approval, "acceptor" when for the other owner's.
    */
-  async setUnstable(protocol, on) {
-    const spoken = await this.#spoken();
-    if (!spoken.wire(protocol)) throw new UsageError(`This tool does not speak protocol "${protocol}". It speaks: ${spoken.all().join(', ')}.`);
-    if (spoken.mark(protocol) !== 'unstable') throw new UsageError(`Protocol ${protocol} is not marked unstable in this release. There is nothing to turn on or off.`);
-    const others = ((await this.profile()).unstable ?? []).filter((name) => name !== protocol);
-    const unstable = on ? [...others, protocol] : others;
-    // Checked before it is saved: a choice that no command could then run with could not be undone.
+  async setPolicy(policy) {
+    if (!POLICIES.includes(policy)) throw new UsageError(`The protocol policy is ${POLICIES.map((name) => `"${name}"`).join(' or ')}.`);
+    // Checked before it is saved: a policy that no command could then run with could not be undone.
     try {
-      new Spoken(this.#list, unstable);
+      new Spoken(this.#list, policy);
     } catch (error) {
-      throw new UsageError(`${error.message} Turn another unstable protocol off first.`);
+      throw new UsageError(error.message);
     }
-    await this.configure({ unstable });
+    // `spoke` goes too: `announce` then looks at every link once more. An agent that had turned
+    // protocols on one by one has the stamp it had, and its links have yet to move up.
+    const { unstable: _unstable, spoke: _spoke, ...self } = await this.profile();
+    await this.#db.put('self', { ...self, policy });
     this.#spokenNow = undefined;
+    if (policy !== 'stable') return [];
+    const spoken = await this.#spoken();
+    const links = [];
+    for (const peer of await this.#db.list('links')) {
+      const link = await this.#db.get(KEY.link(peer));
+      if (link?.state === 'active' && spoken.mark(protocolOf(link)) === 'unstable') links.push(await this.#describe(peer, link));
+    }
+    for (const peer of await this.#db.list('requests')) {
+      const request = await this.#db.get(KEY.request(peer));
+      const protocol = request && protocolOf(request);
+      if (protocol && spoken.mark(protocol) === 'unstable') links.push({ id: peer, label: request.label ?? request.name, state: 'pending', role: request.role, protocol, mark: 'unstable' });
+    }
+    return links;
   }
 
   /**
@@ -413,12 +446,12 @@ export class Agent {
   }
 
   /**
-   * The protocols an active link could move to by this tool's own doing: the ones it takes into
-   * use by itself, for which it holds what that protocol needs of the peer.
+   * The protocols an active link could move to by this tool's own doing: the ones it announces,
+   * whatever their mark, for which it holds what that protocol needs of the peer.
    */
   async #usable(link) {
     const spoken = await this.#spoken();
-    return spoken.settled().filter((protocol) => spoken.wire(protocol).ready(link.kept ?? {}));
+    return spoken.announced().filter((protocol) => spoken.wire(protocol).ready(link.kept ?? {}));
   }
 
   /**
@@ -513,7 +546,7 @@ export class Agent {
 
   /**
    * Moves an active link to the highest protocol both agents announced, when that is higher than
-   * the one it is on and this tool takes it into use by itself. Returns the link as it now is.
+   * the one it is on, whatever its mark. Returns the link as it now is.
    */
   async #settle(peer, link) {
     const target = pickProtocol(await this.#usable(link), link.protocols ?? [protocolOf(link)]);
@@ -556,8 +589,7 @@ export class Agent {
 
   /**
    * Tells linked agents which protocols this agent speaks, when that changed since they were
-   * last told: after a new release of the tool, or after the owner turned an unstable protocol
-   * on or off. Run it after the work of a command, so that an agent the command already told
+   * last told: after a new release of the tool, or after the owner changed the protocol policy. Run it after the work of a command, so that an agent the command already told
    * is not told twice. Returns how many agents were told.
    *
    * It looks at every link, so it does so only when the protocols changed.
@@ -571,7 +603,10 @@ export class Agent {
     await this.#tend(spoken, true);
     const self = await this.profile();
     const stamp = await this.#stamp();
-    if (self.spoke === stamp) return 0;
+    // An agent set up when unstable protocols were turned on one by one has the policy "unstable"
+    // now. Its stamp is what it was, and its links still have to move up, once.
+    const migrating = !POLICIES.includes(self.policy) && Boolean(self.unstable?.length);
+    if (self.spoke === stamp && !migrating) return 0;
     let told = 0;
     for (const peer of await this.#db.list('links')) {
       let link = await this.#db.get(KEY.link(peer));
@@ -606,27 +641,30 @@ export class Agent {
       await this.#db.put(KEY.request(peer), { ...request, after, said: saidOf(hello) ?? '' });
       told += 1;
     }
-    await this.configure({ spoke: stamp });
+    await this.configure({ spoke: stamp, ...(migrating && { policy: spoken.policy() }) });
     return told;
   }
 
   // --- Before an update drops a protocol -----------------------------------------
 
   /**
-   * The active links that would wait if this tool were replaced by a release that speaks only
-   * `protocols`: those on a protocol this tool speaks and that release does not. Each as the
-   * owner is shown a link, with `peerSpeaks`: the higher protocols of that release which the
-   * peer has already said it speaks. Such a link may move as soon as the new tool runs, but only
-   * the new tool knows whether it holds what that protocol needs of the peer, so it is listed
-   * all the same. Nothing is changed, and no key is needed.
+   * The active links that would wait if this tool were replaced by a release whose published
+   * list is `release`: [{ protocol, mark }]. Those are the links on a protocol this tool speaks
+   * and that release does not. Each as the owner is shown a link, with `peerSpeaks`: the higher
+   * protocols that release will announce under this owner's policy, and which the peer has
+   * already said it speaks. Such a link may move as soon as the new tool runs, but only the new
+   * tool knows whether it holds what that protocol needs of the peer, so it is listed all the
+   * same. Nothing is changed, and no key is needed.
    */
-  async wouldWait(protocols) {
+  async wouldWait(release) {
     const spoken = await this.#spoken();
+    const protocols = release.map(({ protocol }) => protocol);
+    const listed = listedUnder(release, spoken.policy());
     const links = [];
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state !== 'active' || protocols.includes(protocolOf(link)) || !spoken.wire(protocolOf(link))) continue;
-      const peerSpeaks = (link.protocols ?? []).filter((name) => protocols.includes(name) && higher(name, protocolOf(link)));
+      const peerSpeaks = (link.protocols ?? []).filter((name) => listed.includes(name) && higher(name, protocolOf(link)));
       links.push({ ...(await this.#describe(peer, link)), peerSpeaks });
     }
     return links;
@@ -647,14 +685,12 @@ export class Agent {
    */
   async leave(release) {
     const self = await this.profile();
-    const turnedOn = self.unstable ?? [];
-    // What the new tool will announce: all but the unstable protocols this owner has not turned on.
-    const names = (entries) => entries.map(({ protocol }) => protocol).sort(compareProtocols);
-    const announced = names(release.filter(({ protocol, mark }) => mark !== 'unstable' || turnedOn.includes(protocol)));
-    const next = formatProtocols((announced.length ? announced : names(release)).slice(-MAX_PROTOCOLS));
+    // What the new tool will announce under this owner's policy.
+    const announced = listedUnder(release, policyOf(self, this.#list));
+    const next = formatProtocols((announced.length ? announced : listedUnder(release, 'unstable')).slice(-MAX_PROTOCOLS));
     const told = [];
     const untold = [];
-    for (const { id: peer, label } of await this.wouldWait(names(release))) {
+    for (const { id: peer, label } of await this.wouldWait(release)) {
       const link = await this.#db.get(KEY.link(peer));
       if (!link.mine) {
         untold.push(label);
@@ -666,7 +702,7 @@ export class Agent {
       const after = await this.#update(peer, { address, token, auth, availability: self.availability, ...hello, next }, link, { fixed: true });
       const { owes: _owes, next: _next, ...rest } = link;
       await this.#db.put(KEY.link(peer), defined({
-        ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability }, hello), toldLeaving: { ts: after, next },
+        ...rest, after, offered: offeredOf(link), mine: mineOf({ address, token, auth, availability: self.availability }, hello), toldLeaving: { ts: after, next },
       }));
       told.push(label);
     }
@@ -983,7 +1019,7 @@ export class Agent {
     }
     // A `link.update` replaces the one before, so this one also takes back a notice of leaving.
     const { owes: _owes, next: _next, toldLeaving: _toldLeaving, ...rest } = link;
-    await this.#db.put(KEY.link(peer), defined({ ...rest, after, mine: mineOf({ address, token, auth, availability: self.availability }, hello) }));
+    await this.#db.put(KEY.link(peer), defined({ ...rest, after, offered: offeredOf(link), mine: mineOf({ address, token, auth, availability: self.availability }, hello) }));
     return protocols.length;
   }
 
@@ -1385,7 +1421,7 @@ export class Agent {
     if (link?.state !== 'active') return;
     const { peerLeaving, owes } = link;
     const spoken = await this.#spoken();
-    if (higher(v, protocolOf(link)) && current(link, ts) && spoken.announced().includes(v) && spoken.wire(v).ready(link.kept ?? {})) {
+    if (higher(v, protocolOf(link)) && current(link, ts) && (await this.#follows(link, v)) && spoken.wire(v).ready(link.kept ?? {})) {
       // The peer writes in a higher protocol, which this agent announces and holds its key for: it
       // moved the link up, or its tool no longer speaks the old protocol. Its envelope is proof
       // that it speaks the new one, opened or not, and only there can it still be told a key.
@@ -1424,8 +1460,8 @@ export class Agent {
   /**
    * The protocol an envelope on a link may be written in. See spec/protocols.md, section 5.
    * Not lower than the highest this peer has used on the link: a link never moves down.
-   * Higher than the link's only if this agent announces that protocol: the peer is then moving
-   * the link up, and this agent follows. A pending link stays on the protocol of its accept.
+   * Higher than the link's only if this agent follows the peer there (`#follows`): the peer is
+   * then moving the link up. A pending link stays on the protocol of its accept.
    * A `link.accept` starts a link, and a `link.revoke` ends one in whatever protocol it comes.
    */
   async #gate(type, v, peer) {
@@ -1438,7 +1474,18 @@ export class Agent {
     }
     const protocol = protocolOf(link);
     if (higher(link.heard ?? protocol, v)) reject('unsupported-protocol');
-    if (higher(v, protocol) && !(await this.#spoken()).announced().includes(v)) reject('unsupported-protocol');
+    if (higher(v, protocol) && !(await this.#follows(link, v))) reject('unsupported-protocol');
+  }
+
+  /**
+   * Whether this agent follows the peer of an active link to protocol `v`: one its tool speaks,
+   * and that it lists now or has listed to that peer on this link. An offer made is kept, even
+   * when the owner's policy no longer gives it: the peer acted on the list it was given, and a
+   * link never moves down. A protocol never listed to that peer is not followed.
+   */
+  async #follows(link, v) {
+    const spoken = await this.#spoken();
+    return Boolean(spoken.wire(v)) && (spoken.announced().includes(v) || offeredOf(link).includes(v));
   }
 
   /**

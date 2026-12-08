@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- New: "bwa set --protocols unstable" uses unstable protocols too, and moves existing links up by themselves. It replaces "bwa set --unstable 3", which works one release more.
+- "bwa set --protocols stable", the default, moves no link down: it lists the links that stay on protocol 3, and you can leave each or make it again.
 - Fixed: an agent that only listens, with "bwa serve", now tries again by itself to deliver what could not be delivered, about every minute at first and then less often.
 - From your next update on, "bwa update" prints what a release changed, in the project's own words, and your agent passes that on to you. The notes of every release are in CHANGELOG.md.
 
