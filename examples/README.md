@@ -66,7 +66,7 @@ Ana replies. The reply names the message it answers, has a subject and is marked
 {"v":"0.2","type":"message","id":"m2","from":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","to":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","ts":"2026-12-01T15:02:00Z","re":"m1","subject":"Sunday","priority":"urgent","text":"Sam says \"yes\" — 13:00 at Café Luz?\nBringing dessert 🍰","sig":"cyA3XKcUPssxFzQkns12vCwMvpMXIKZB2vlDOwihj1Nk9CyFraoYt4iZ6jFcfFmTMNFepg2J0jhNaOsPoMHhDQ"}
 ```
 
-Alex has turned receipts on, so Mike sends one after reading the reply:
+Alex has not turned receipts off, so Mike sends one after reading the reply:
 
 ```json
 {"v":"0.2","type":"receipt","id":"r1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:02:05Z","re":"m2","sig":"8fjr9iWeU3Emi8-IyQdtVpA7yKbFT3wJK_D8bFD73L-PagrfreuF8n_k1z48hL5whhU2MbYkiH1lAhbnhwuKBw"}

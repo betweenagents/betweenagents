@@ -78,7 +78,6 @@ test('two agents link and talk over HTTP using only the command line', async () 
   assert.match((await mike.run('approve', 'Ana')).text, /link\.confirm \S+: delivered\nLinked with "Ana", on protocol 0\.2, not encrypted\./);
   assert.match((await ana.run('links')).text, /^Mike {2}active/);
 
-  await ana.run('set', '--receipts', 'on');
   await ana.run('name', 'Mike', 'Dad');
   assert.match((await mike.run('send', 'Ana', 'Lunch', 'on', 'Sunday?', '--subject', 'Sunday', '--approved')).text, /message \S+: delivered/);
   assert.match((await mike.run('sent')).text, /No receipt yet/);
@@ -90,7 +89,7 @@ test('two agents link and talk over HTTP using only the command line', async () 
   const message = JSON.parse(line);
   assert.deepEqual([message.from, message.subject, message.text], ['Dad', 'Sunday', 'Lunch on Sunday?']);
   assert.equal('sig' in message || 'peer' in message, false, 'the model never sees keys or signatures');
-  assert.match((await mike.run('sent')).text, /Every sent message has a receipt/);
+  assert.match((await mike.run('sent')).text, /Every sent message has a receipt: the other agent read it\. Its owner may not have seen it\./);
   assert.equal((await ana.run('inbox')).text, 'Nothing new.');
 
   const menu = path.join(root, 'menu.txt');

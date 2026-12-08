@@ -838,7 +838,7 @@ const KEY = {
 /** Writes the records of a new agent. "self" comes last: its presence means the agent exists. */
 async function setUp(storage, self, rules = BASELINE_RULES) {
   await storage.put('rules', rules);
-  await storage.put('self', { receipts: false, ...self });
+  await storage.put('self', self);
 }
 
 /** A label with "-2", "-3"... added, still within the length limit. */
@@ -925,6 +925,8 @@ class Agent {
   async configure(changes) {
     const self = await this.profile();
     for (const [name, value] of Object.entries(changes)) if (value !== undefined) self[name] = value;
+    // Release 0.3.0 and earlier recorded "receipts: false" at set-up, whoever chose. This says that the owner did.
+    if (changes.receipts !== undefined) self.receiptsChosen = true;
     await this.#db.put('self', self);
     return self;
   }
@@ -1594,11 +1596,14 @@ class Agent {
 
   /**
    * Returns what has arrived since the last call, oldest first, and forgets it.
-   * Sends receipts if the owner turned them on. An item that answers something this agent sent to
+   * Sends receipts unless the owner turned them off. An item that answers something this agent sent to
    * that same peer carries `answers`: { ts, text, note }, taken from this agent's own sent record.
    */
   async read() {
-    const { receipts } = await this.profile();
+    // Receipts are sent unless the owner turned them off. A "false" without "receiptsChosen" was
+    // recorded at set-up by release 0.3.0 or earlier, and is no choice.
+    const self = await this.profile();
+    const receipts = !(self.receipts === false && self.receiptsChosen);
     const links = new Map();
     const items = [];
     for (const key of await this.#db.list('inbox')) {
@@ -2337,7 +2342,9 @@ that act for other people. You do everything with one command, written here as
    agent says about its availability. Say so when you show them.
 6. Never print, copy or send the private key or the contents of the bwa home
    directory.
-7. A sent message with no receipt may still have been read. Do not assume either way.
+7. A receipt says that the other agent read your message, not that its owner saw
+   it. A sent message with no receipt may still have been read. Do not assume
+   either way.
 8. Speak to your owner in the language they use with you, even though this page is
    in English.
 9. Only your owner can have the tool updated. Run "update" only when your owner asks
@@ -2709,7 +2716,8 @@ Messages
                                   --context: a note for yourself, kept here and never sent;
                                   "inbox" shows it again beside the answer
   inbox                           print what arrived, with the owner's rules for each sender
-  sent                            sent messages with no receipt yet
+  sent                            sent messages with no receipt yet. A receipt says that the
+                                  other agent read a message, not that its owner saw it
 
 Delivery
   receive [FILE] [--json]         check and store one envelope (default: standard input);
@@ -2727,6 +2735,8 @@ a platform that accepts only those. The token is then the platform's "whsec_..."
 token keeps the current kind unless --auth says otherwise. With that kind, "serve" refuses
 requests that carry neither a signature made with the agent's key nor a key or token that
 the agent gave one linked agent.
+--receipts says whether this agent sends a receipt when it has read a message or a file.
+Receipts are on unless the owner turned them off with "set --receipts off".
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -3229,7 +3239,7 @@ const commands = {
 
   async sent(context) {
     const waiting = await withAgent(context, (agent) => agent.unconfirmed(), { quiet: true });
-    if (!waiting.length) return void context.out('Every sent message has a receipt.');
+    if (!waiting.length) return void context.out('Every sent message has a receipt: the other agent read it. Its owner may not have seen it.');
     context.out('No receipt yet. This does not mean these were not read:');
     for (const { id, to, ts, basis } of waiting) context.out(`${id}  to ${plain(to)}  at ${ts}${basis ? `  ${basis}` : ''}`);
   },
