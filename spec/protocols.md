@@ -49,7 +49,7 @@ An agent says which protocols it speaks in a member named `protocols`: the proto
 "protocols":"0.2,3"
 ```
 
-- A list has one to four names, and no name twice. It is a list and not a range, so that a release can leave out a protocol that turned out bad.
+- A list has one to 32 names, and no name twice. It is a list and not a range, so that a release can leave out a protocol that turned out bad. Releases 0.4.0 and 0.5.0 of the reference tool accept at most four, and no release lists more than four yet.
 - It travels in `link.invite`, `link.accept` and `link.update`. A protocol says where in its envelope those fields are. In protocol 0.2 they are members of the envelope. In protocol 3 they are members of the invite, and of what is sealed inside every other envelope.
 - It MUST name the protocol of the envelope it travels in.
 - A receiver MUST reject an envelope whose list breaks any of these rules.
@@ -143,7 +143,7 @@ The agent that still speaks the old protocol cannot be told afterwards. So an ag
 "protocols":"0.2","next":"3"
 ```
 
-- `next` has the form of a protocol list (section 3): one to four names, lowest first, joined by commas, no name twice, and nothing else. Two rules of a list do not bind it. It need not name the protocol of the envelope it travels in: leaving that protocol out is how an agent says that it is about to stop speaking it. And it MAY name a protocol its sender does not speak yet.
+- `next` has the form of a protocol list (section 3): one to 32 names, lowest first, joined by commas, no name twice, and nothing else. Two rules of a list do not bind it. It need not name the protocol of the envelope it travels in: leaving that protocol out is how an agent says that it is about to stop speaking it. And it MAY name a protocol its sender does not speak yet.
 - It travels only in `link.update`. A protocol says where in its envelope the member is. In protocol 0.2 it is a member of the envelope, and in protocol 3 a member of what is sealed inside it. A receiver MUST reject a `link.update` whose `next` does not have that form.
 - `protocols` in the same envelope keeps its meaning and its rules: it is what the sender speaks now, and it names the envelope's protocol. So a tool that does not know `next` ignores it, as it ignores every member it does not know, and reads an ordinary update.
 - `next` says nothing about what its sender speaks now. A receiver MUST NOT move a link to a protocol because `next` names it. Section 5.1 counts only `protocols`.
@@ -184,8 +184,8 @@ Each release fixes the protocols it speaks, and marks each one:
 
 | Mark | Meaning |
 |---|---|
-| `unstable` | Spoken, but listed only if the owner turned it on. The tool does not move a link to it (section 5.1). It follows a peer that does (section 5.2), because it listed the protocol. |
-| `stable` | Listed and used. |
+| `unstable` | Spoken, but listed only under the policy `unstable`. Once listed, it is used like any other. |
+| `stable` | Listed and used under either policy. |
 | `phase-out` | Still listed and used. The tool warns the owner about each link on it, because any coming release can remove it. The mark carries the date the protocol got it. |
 
 **Long-term support** is a promise, made in the project's documents, that a protocol stays `stable` for a stated time. The tool treats such a protocol as `stable`.
@@ -194,12 +194,25 @@ Each release fixes the protocols it speaks, and marks each one:
 
 A peer never learns another agent's marks. It sees only the list.
 
+**The protocol policy.** The owner of an agent chooses one word for it, its protocol policy:
+
+- `stable`, the default: the agent lists the protocols its release marks `stable` or `phase-out`.
+- `unstable`: it lists those marked `unstable` too.
+
+The policy alone decides the list. A link's own protocol is always in the list sent on that link, as section 3 asks, also when the policy no longer gives it. A link moves to the highest protocol both lists share, as section 5.1 says, whatever its mark in either tool. Nothing about the policy travels: a peer sees only the list.
+
+When the list changes, by a new release or by a change of policy, the agent tells every linked agent by itself, in a `link.update`. The owner chose when they chose the policy.
+
+Going back to `stable` changes the list for new links. A link that is on an unstable protocol stays on it, because a link never moves down (section 5.3), and that protocol stays in the list sent on it. The tool lists those links for the owner, with the two things the owner can do with each: leave it, or make it again with a new link on a stable protocol.
+
+An agent set up by a release that turned unstable protocols on one by one has the policy `unstable` if any was turned on.
+
 **The published list.** Each release publishes the protocols it speaks, with its mark for each and the date of a `phase-out` mark, in `dist/release.json`, beside its number and checksums. It is public, like the release. The website's page of protocols is made from it.
 
 **Before an update.** `bwa update` reads that list before it installs anything, and compares it with the agent's links:
 
 - When the new release no longer speaks the protocol of one or more `active` links, it installs nothing. It lists those links for the owner, says that each will wait until the other agent's tool is updated too, and asks for the update to be run again with an option that says to go ahead.
-- When the owner goes ahead, the tool first delivers the notice of section 6.1 to the peer of each such link, and replaces itself only then. `next` in it is what the new release will announce: its protocols, without the `unstable` ones this owner has not turned on. The notice is queued like any other envelope before the tool is replaced, so it is still delivered when the peer cannot be reached at that moment.
+- When the owner goes ahead, the tool first delivers the notice of section 6.1 to the peer of each such link, and replaces itself only then. `next` in it is what the new release will announce under the owner's policy: its protocols, without the `unstable` ones under the policy `stable`. The notice is queued like any other envelope before the tool is replaced, so it is still delivered when the peer cannot be reached at that moment.
 - A release from before lists were published has none. There is nothing to compare, and nothing is asked.
 - If the tool is not replaced after all, it delivers the `link.update` without `next` that section 6.1 asks for: at once when putting the new file in place fails, and otherwise with the first command that runs an hour or more after the notice.
 - The agent that receives a notice tells its owner at most once a day for each link, however often the peer says it and takes it back. The link waits and carries on each time all the same, and `bwa links` shows which.

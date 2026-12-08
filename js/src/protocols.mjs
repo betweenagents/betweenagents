@@ -10,9 +10,8 @@ import { PROTOCOL_3 } from './protocol-3.mjs';
 /**
  * What a release says of a protocol it speaks:
  *
- *   unstable    spoken, but announced only if the owner turned it on. This tool never moves a
- *               link to it by itself.
- *   stable      announced and used.
+ *   unstable    spoken, but announced only under the owner's policy "unstable".
+ *   stable      announced and used under either policy.
  *   phase-out   still announced and used. The owner is warned about each link on it, because
  *               any coming release can remove it. Its entry carries `since`, the date it got
  *               the mark. This project removes a protocol only after it has been in phase-out
@@ -23,10 +22,31 @@ import { PROTOCOL_3 } from './protocol-3.mjs';
  */
 export const MARKS = ['unstable', 'stable', 'phase-out'];
 
+/**
+ * An agent's protocol policy, the owner's one word on protocols:
+ *
+ *   stable     the agent announces the protocols this release marks stable or phase-out
+ *   unstable   it announces those marked unstable too
+ *
+ * The policy alone decides the list. A link moves to the highest protocol both agents announce,
+ * whatever its mark. See spec/protocols.md, section 8.
+ */
+export const POLICIES = ['stable', 'unstable'];
+
+/**
+ * The policy of an agent, from its own record. An agent set up before there was a policy turned
+ * unstable protocols on one by one, in `unstable`: any of them turned on is the policy "unstable".
+ */
+export const policyOf = (self) => (POLICIES.includes(self?.policy) ? self.policy : self?.unstable?.length ? 'unstable' : 'stable');
+
+/** The protocols of a published list, [{ protocol, mark }], that a tool announces under `policy`: lowest first. */
+export const listedUnder = (release, policy) =>
+  release.filter(({ mark }) => mark !== 'unstable' || policy === 'unstable').map(({ protocol }) => protocol).sort(compareProtocols);
+
 /** Each entry is { wire, mark }: a protocol's file, and this release's mark for it. A phase-out entry also has `since`: "2027-01-31". */
 export const PROTOCOLS = [
   { wire: PROTOCOL_0_2, mark: 'stable' },
-  // Sealed envelopes. Not used until the owner turns it on with "bwa set --unstable 3".
+  // Sealed envelopes. Announced only under the policy "unstable": "bwa set --protocols unstable".
   { wire: PROTOCOL_3, mark: 'unstable' },
 ];
 
@@ -80,21 +100,21 @@ export function reasonNow(reason, list = PROTOCOLS) {
 
 /**
  * The protocols an agent speaks, as the rest of the tool uses them. `list` is PROTOCOLS, or a
- * list of the same shape that a test supplies. `enabled` names the unstable protocols the owner
- * turned on.
+ * list of the same shape that a test supplies. `policy` is the owner's: "stable" or "unstable".
  */
 export class Spoken {
   #byName = new Map();
-  #enabled;
+  #policy;
 
-  constructor(list = PROTOCOLS, enabled = []) {
+  constructor(list = PROTOCOLS, policy = 'stable') {
+    if (!POLICIES.includes(policy)) throw new Error(`A protocol policy is ${POLICIES.join(' or ')}.`);
     for (const { wire, mark, since } of list) {
       if (!isProtocol(wire.protocol) || this.#byName.has(wire.protocol)) throw new Error(`Bad or repeated protocol "${wire.protocol}".`);
       if (!MARKS.includes(mark)) throw new Error(`Protocol ${wire.protocol} needs a mark: ${MARKS.join(', ')}.`);
       if (mark === 'phase-out' && !DATE.test(since ?? '')) throw new Error(`Protocol ${wire.protocol} is in phase-out and needs "since", the date it got the mark.`);
       this.#byName.set(wire.protocol, { wire, mark, since });
     }
-    this.#enabled = enabled.filter((protocol) => this.mark(protocol) === 'unstable');
+    this.#policy = policy;
     if (this.announced().length > MAX_PROTOCOLS) throw new Error(`A release announces at most ${MAX_PROTOCOLS} protocols.`);
   }
 
@@ -118,14 +138,17 @@ export class Spoken {
     return this.#byName.get(protocol)?.since;
   }
 
-  /** The protocols this agent tells others it speaks: all but the unstable ones its owner left off. */
-  announced() {
-    return this.all().filter((protocol) => this.mark(protocol) !== 'unstable' || this.#enabled.includes(protocol));
+  /** The owner's policy: "stable" or "unstable". */
+  policy() {
+    return this.#policy;
   }
 
-  /** The announced protocols this tool takes into use by itself: all of those but the unstable ones. */
-  settled() {
-    return this.announced().filter((protocol) => this.mark(protocol) !== 'unstable');
+  /**
+   * The protocols this agent tells others it speaks, as its policy gives them: all but the
+   * unstable ones, or under the policy "unstable" all of them. A link may move to any of these.
+   */
+  announced() {
+    return this.all().filter((protocol) => this.mark(protocol) !== 'unstable' || this.#policy === 'unstable');
   }
 
   /**
@@ -141,8 +164,12 @@ export class Spoken {
     return wire;
   }
 
-  /** One short text that changes whenever the protocols, their marks or the owner's choices do. */
+  /**
+   * One short text that changes whenever the protocols, their marks or the owner's policy do.
+   * An unstable protocol that is announced carries "+", as it did when the owner turned
+   * protocols on one by one: an agent set up then is not told anything anew for the change.
+   */
   signature() {
-    return this.all().map((protocol) => `${protocol}:${this.mark(protocol)}${this.#enabled.includes(protocol) ? '+' : ''}`).join(',');
+    return this.all().map((protocol) => `${protocol}:${this.mark(protocol)}${this.mark(protocol) === 'unstable' && this.#policy === 'unstable' ? '+' : ''}`).join(',');
   }
 }

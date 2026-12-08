@@ -237,34 +237,29 @@ test('two agents link on 0.2, turn protocol 3 on, move the link, and talk sealed
     assert.deepEqual([(await linkOf(name)).protocol, (await linkOf(name)).encrypted, (await keysOf(name)).length], ['0.2', false, 0], name);
   }
 
-  // 2. Both owners turn protocol 3 on. Each agent makes its key and tells the other, in a `link.update` of protocol 0.2.
+  // 2. Both owners set the policy "unstable". Each agent makes its key and tells the other, in a `link.update` of protocol 0.2.
   clock.now += MINUTE;
   for (const name of ['mike', 'ana']) {
-    await agents[name].setUnstable('3', true);
+    await agents[name].setPolicy('unstable');
     assert.equal(await agents[name].announce(), 1, 'the linked agent is told');
   }
-  const updates = await settle();
-  assert.deepEqual(updates.map(([{ v, type, protocols }, answer]) => [v, type, protocols, answer]), [['0.2', 'link.update', '0.2,3', 'link-updated'], ['0.2', 'link.update', '0.2,3', 'link-updated']]);
+  const told = await carry('mike');
+  assert.deepEqual(told.map(([{ v, type, protocols }, answer]) => [v, type, protocols, answer]), [['0.2', 'link.update', '0.2,3', 'link-updated']]);
+  assert.equal(told[0][0].key, (await keysOf('mike'))[0].key, 'the key travelled signed, beside the list');
+
+  // 3. Both list protocol 3, and Ana holds Mike's key. Its mark is unstable, and the link moves to it all the same:
+  // spec/protocols.md, section 5.1. What Ana had queued is written again in protocol 3, and Mike follows.
+  const moving = await settle();
+  assert.ok(moving.length >= 1 && moving.every(([{ v, type }, answer]) => v === '3' && type === 'sealed' && answer === 'link-updated'), 'each tells the other in protocol 3');
   for (const name of ['mike', 'ana']) {
     const [mine] = await keysOf(name);
-    const peer = name === 'mike' ? 'ana' : 'mike';
-    assert.equal((await recordOf(peer)).kept.key, mine.key, `${peer} holds the key of ${name}`);
-    assert.equal(updates.find(([{ from }]) => from === agents[name].id)[0].key, mine.key, 'it travelled signed, beside the list');
-    // By the rule for an unstable protocol, no tool moves a link to it by itself: spec/protocols.md, section 8.
-    assert.equal((await linkOf(name)).protocol, '0.2', 'both announce 3 and hold each other\'s key, and the link stays');
+    assert.equal((await recordOf(name === 'mike' ? 'ana' : 'mike')).kept.key, mine.key, `the other agent holds the key of ${name}`);
   }
-  assert.deepEqual([await noticesOf('mike'), await noticesOf('ana')], [[], []], 'learning a key for the first time is not a change of key');
-
-  // 3. Ana's tool becomes one that marks protocol 3 stable. It moves the link, and Mike, who announced 3, follows.
-  clock.now += MINUTE;
-  const ana = run('ana', SETTLED);
-  assert.equal(await ana.announce(), 1);
-  const moving = await settle();
-  assert.ok(moving.length >= 2 && moving.every(([{ v, type }, answer]) => v === '3' && type === 'sealed' && answer === 'link-updated'), 'each tells the other in protocol 3');
   for (const name of ['mike', 'ana']) assert.deepEqual([(await linkOf(name)).protocol, (await linkOf(name)).encrypted], ['3', true], name);
   const [moved] = (await agents.mike.notices()).filter(({ kind }) => kind === 'moved');
   assert.deepEqual([moved.from, moved.to, moved.encrypted], ['0.2', '3', true], 'the owner is told, and that it is encrypted');
   await noticesOf('ana');
+  const ana = agents.ana;
 
   // 4. A message and a file cross sealed. What travels shows who, to whom, when, and nothing of what.
   const mike = agents.mike;
@@ -339,7 +334,7 @@ test('two agents link on 0.2, turn protocol 3 on, move the link, and talk sealed
 
 test('a new link between two agents that both turned protocol 3 on is sealed from the accept on', async () => {
   const { agents, link, linkOf, keysOf, carry } = await world();
-  for (const name of ['mike', 'ana']) await agents[name].setUnstable('3', true);
+  for (const name of ['mike', 'ana']) await agents[name].setPolicy('unstable');
   const { envelope: invite, string } = await agents.mike.invite();
   assert.deepEqual([invite.v, invite.protocols, invite.key], ['0.2', '0.2,3', (await keysOf('mike'))[0].key], 'the invite is in 0.2, in clear, and carries the key');
   const card = await agents.ana.inspect(string);
@@ -351,7 +346,7 @@ test('a new link between two agents that both turned protocol 3 on is sealed fro
   for (const name of ['mike', 'ana']) assert.deepEqual([(await linkOf(name)).protocol, (await linkOf(name)).encrypted], ['3', true], name);
 
   // Turned off again, the link stays on protocol 3, and the agent still tells its peer a new key in it.
-  await agents.ana.setUnstable('3', false);
+  await agents.ana.setPolicy('stable');
   assert.equal((await agents.ana.invite()).envelope.protocols, '0.2', 'not announced to anyone new');
   await agents.ana.setAvailability('Weekdays');
   assert.deepEqual((await carry('ana')).map(([{ v, type }, answer]) => [v, type, answer]), [['3', 'sealed', 'link-updated']], 'a list names the protocol of its own envelope');
@@ -359,20 +354,19 @@ test('a new link between two agents that both turned protocol 3 on is sealed fro
   assert.deepEqual((await carry('ana')).map(([{ v }, answer]) => [v, answer]), [['3', 'message']]);
 });
 
-test('a peer that turns protocol 3 off again says nothing of its key, and the key it gave is kept', async () => {
+test('a peer that goes back to the policy "stable" says nothing of its key, and the key it gave is kept', async () => {
   const { clock, agents, link, settle, linkOf, recordOf, keysOf, noticesOf } = await world();
   await link();
   clock.now += MINUTE;
-  for (const name of ['mike', 'ana']) {
-    await agents[name].setUnstable('3', true);
-    await agents[name].announce();
-  }
+  // Only Mike lists protocol 3, so the link stays on 0.2, and Ana keeps the key it was told.
+  await agents.mike.setPolicy('unstable');
+  await agents.mike.announce();
   await settle();
   const [{ key }] = await keysOf('mike');
   assert.equal((await recordOf('ana')).kept.key, key);
 
   clock.now += MINUTE;
-  await agents.mike.setUnstable('3', false);
+  await agents.mike.setPolicy('stable');
   assert.equal(await agents.mike.announce(), 1);
   const [[update, answer]] = await settle();
   assert.deepEqual([update.v, update.protocols, update.key, answer], ['0.2', '0.2', undefined, 'link-updated']);
@@ -380,7 +374,7 @@ test('a peer that turns protocol 3 off again says nothing of its key, and the ke
   assert.equal((await linkOf('ana')).protocol, '0.2');
 
   clock.now += MINUTE;
-  await agents.mike.setUnstable('3', true);
+  await agents.mike.setPolicy('unstable');
   await agents.mike.announce();
   await settle();
   assert.deepEqual([(await recordOf('ana')).kept.key, (await keysOf('mike')).length], [key, 1], 'turned on again, it is the same key');
@@ -389,7 +383,7 @@ test('a peer that turns protocol 3 off again says nothing of its key, and the ke
 
 test('a file by url on an encrypted link is sealed first, and its key travels inside the box', async () => {
   const { agents, link, carry } = await world();
-  for (const name of ['mike', 'ana']) await agents[name].setUnstable('3', true);
+  for (const name of ['mike', 'ana']) await agents[name].setPolicy('unstable');
   await link();
   const bytes = crypto.randomBytes(100_000);
   const url = 'https://files.example/9c1e/report.pdf.sealed';
@@ -443,9 +437,11 @@ async function onCommandLine(name) {
 test('the command line shows the short id and that protocol 3 is encrypted, and carries a file by url', async () => {
   const mike = await onCommandLine('mike');
   const ana = await onCommandLine('ana');
+  assert.match((await mike.run('set', '--protocols', 'unstable')).text, /^Saved\.\nProtocol policy: unstable\. This agent now lists the protocols this release marks unstable too/);
+  // The option of releases 0.4.0 and 0.5.0 still does it, for one release, and says what replaces it.
+  assert.match((await ana.run('set', '--unstable', '3')).text, /^Saved\.\n"--unstable" is replaced by "--protocols unstable", which this command did\. A coming release no longer has it\.\nProtocol policy: unstable\./);
   for (const agent of [mike, ana]) {
-    assert.match((await agent.run('set', '--unstable', '3')).text, /^Saved\.\nProtocol 3 is unstable\. It is now announced/);
-    assert.match((await agent.run('protocols')).text, /^3 {2}unstable {2}encrypted {2}announced$/m);
+    assert.match((await agent.run('protocols')).text, /^3 {2}unstable {2}encrypted {2}announced\nProtocol policy: unstable\./m);
   }
   const mikeId = (await mike.run('id')).text;
   const short = (await mike.run('id', '--short')).text;
@@ -487,6 +483,19 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash)).text, /^Error: open-file needs a path, and --key, --hash and --size/);
   assert.match((await ana.run('open-file', fetched, '--key', b64u(crypto.randomBytes(32)), '--hash', item.hash, '--size', item.size, '--out', path.join(root, 'other'))).text, /^Error: That file does not open with that key/);
   assert.equal(fs.existsSync(path.join(root, 'other')), false);
+
+  // Back to the policy "stable": new links use a stable protocol, the link stays on 3, and the owner hears what can be done with it.
+  const back = (await mike.run('set', '--protocols', 'stable')).text.split('\n');
+  assert.deepEqual(back.slice(0, 3), [
+    'Saved.',
+    'Protocol policy: stable. This agent lists only the protocols this release marks stable, and linked agents are told. New links use those.',
+    'This link is on a protocol this release marks unstable, and stays on it: a link never moves down.',
+  ]);
+  assert.match(back[3], new RegExp(`^ {2}"Ana" {2}on protocol 3 {2}${(await ana.run('id')).text}$`));
+  assert.equal(back[4], 'Tell your owner. For each, the owner can keep it as it is, leave it with "bwa revoke AGENT", or make it again on a stable protocol with "bwa relink AGENT".');
+  assert.match((await mike.run('links')).text, /^Ana {2}active {2}\S{43} {2}protocol 3, encrypted/);
+  const [, written] = (await mike.run('invite')).text.match(/betweenagents:([A-Za-z0-9_-]+)/);
+  assert.equal(JSON.parse(Buffer.from(written, 'base64url')).protocols, '0.2', 'a new invite lists 0.2 only');
 });
 
 // --- Found in review ------------------------------------------------------------------
@@ -599,11 +608,11 @@ test('a key replaced while a link is pending is told to the other agent, also wh
   await fresh.run('mike').approve('Ana');
   assert.deepEqual((await fresh.settle()).map(([, answer]) => answer).slice(0, 1), ['link-active']);
 
-  // With a link on 0.2: both turned protocol 3 on, and link again to have an encrypted link.
+  // With a link that moved to protocol 3 once both set the policy "unstable", and a new invite on top.
   const again = await world();
   await again.link();
   for (const name of ['mike', 'ana']) {
-    await again.agents[name].setUnstable('3', true);
+    await again.agents[name].setPolicy('unstable');
     await again.agents[name].announce();
   }
   await again.settle();
@@ -612,11 +621,11 @@ test('a key replaced while a link is pending is told to the other agent, also wh
   assert.deepEqual((await again.carry('ana')).map(([{ v }, answer]) => [v, answer]), [['3', 'link-request']]);
   again.clock.now += 10 * DAY;
   assert.equal(await again.run('ana').announce(), 1);
-  // The update travels on the active link, in 0.2. What Mike keeps for the pending one follows.
-  assert.deepEqual((await again.carry('ana')).map(([{ v, type }, answer]) => [v, type, answer]), [['0.2', 'link.update', 'link-updated']]);
+  // The update travels on the active link, sealed. What Mike keeps for the pending one follows.
+  assert.deepEqual((await again.carry('ana')).map(([{ v, type }, answer]) => [v, type, answer]), [['3', 'sealed', 'link-updated']]);
   const [, { key: replaced }] = await again.keysOf('ana');
   assert.equal((await again.storages.mike.get(`requests/${again.agents.ana.id}`)).kept.key, replaced);
-  assert.deepEqual(await again.noticesOf('mike'), [], 'no word to the owner about a key that the link in clear does not use');
+  assert.deepEqual(await again.noticesOf('mike'), ['moved', 'rekeyed'], 'the link moved, and the key it uses was replaced');
   await again.run('mike').approve('Ana');
   const answers = (await again.settle()).map(([, answer]) => answer);
   assert.equal(answers[0], 'link-active');
@@ -627,7 +636,7 @@ test('a key replaced while a link is pending is told to the other agent, also wh
 test('an invite is valid for no longer than a replaced key is kept', async () => {
   const { agents: { mike, ana } } = await world();
   assert.equal((await mike.invite({ days: 60 })).envelope.protocols, '0.2', 'an agent that announces only 0.2 is not held to it');
-  await ana.setUnstable('3', true);
+  await ana.setPolicy('unstable');
   await assert.rejects(ana.invite({ days: 16 }), /An invite can be valid for at most 15 days while this agent announces an encrypted protocol/);
   assert.equal((await ana.invite({ days: 15 })).envelope.protocols, '0.2,3');
 });
@@ -685,7 +694,8 @@ test('a file sealed twice keeps its key, so a copy that is already at a url stil
 test('a message that fits protocol 0.2 and not protocol 3 is refused with words, or dropped with a notice when its link moves', async () => {
   const { agents, clock, run, carry } = await world();
   await (async () => { await agents.ana.accept((await agents.mike.invite()).string); await carry('ana'); await agents.mike.approve('Ana'); await carry('mike'); })();
-  for (const name of ['mike', 'ana']) await agents[name].setUnstable('3', true);
+  // Only Ana lists protocol 3, so the link stays on 0.2, and Mike holds Ana's key.
+  await agents.ana.setPolicy('unstable');
   await agents.ana.announce();
   await carry('ana');
   // 50,000 characters fit an envelope of 0.2. It waits in the outbox when the link moves to protocol 3.
@@ -744,7 +754,7 @@ test('an agent that writes in a higher protocol to a key that is gone is followe
   const { agents, clock, run, carry, settle, link, keysOf, recordOf, linkOf, now } = await world();
   await link();
   for (const name of ['mike', 'ana']) {
-    await agents[name].setUnstable('3', true);
+    await agents[name].setPolicy('unstable');
     await agents[name].announce();
   }
   await settle();
@@ -778,10 +788,9 @@ test('an agent that writes in a higher protocol to a key that is gone is followe
 test('what no protocol can carry is refused also on a link that waits for the other tool, and a pending agent is told a key once', async () => {
   const { agents, clock, run, settle, link, carry } = await world();
   await link();
-  for (const name of ['mike', 'ana']) {
-    await agents[name].setUnstable('3', true);
-    await agents[name].announce();
-  }
+  // Only Ana lists protocol 3, so the link stays on 0.2, and Mike holds Ana's key.
+  await agents.ana.setPolicy('unstable');
+  await agents.ana.announce();
   await settle();
   // Mike's tool is replaced by one that speaks protocol 3 only: the link, on 0.2, waits for Ana's tool.
   const mike = run('mike', [{ wire: PROTOCOL_3, mark: 'stable' }]);
@@ -831,12 +840,15 @@ test('an envelope from before the link was made, or from before the last update,
   const old = now();
   clock.now += 60 * MINUTE;
   await link();
-  for (const name of ['mike', 'ana']) {
-    await agents[name].setUnstable('3', true);
+  // Mike lists protocol 3 and holds Ana's key, and the link stays on 0.2: Ana listed 3 once, and no longer does.
+  for (const [name, policy] of [['ana', 'unstable'], ['ana', 'stable'], ['mike', 'unstable']]) {
+    clock.now += MINUTE;
+    await agents[name].setPolicy(policy);
     await agents[name].announce();
+    await settle();
   }
-  await settle();
   const { mike, ana } = agents;
+  assert.ok((await recordOf('mike')).kept.key);
   const [{ key: mikeKey }] = await keysOf('mike');
   const stranger = PROTOCOL_3.tend(undefined, { now: new Date() }).keys[0].key;
   const fromAna = (id, ts, key) => PROTOCOL_3.testing.seal({ type: 'message', id, to: mike.id, ts, fields: { text: 'Hello.' } }, { seed: SEED('ana'), from: ana.id, peer: { key } }, crypto.randomBytes(32));

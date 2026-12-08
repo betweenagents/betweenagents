@@ -21,8 +21,8 @@ Set-up
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
        [--token T | --token-env V | --no-token] [--auth KIND]
        [--availability TEXT | --no-availability]
-       [--unstable PROTOCOL | --no-unstable PROTOCOL]    (owner approval required)
-  protocols                       the protocols this tool speaks
+       [--protocols stable|unstable]                     (owner approval required)
+  protocols                       the protocols this tool speaks, and the protocol policy
   id [--short]                    print this agent's id, or its short form for owners to compare
   guide                           one page for an agent on how to use this tool
   version                         print this tool's release
@@ -94,8 +94,9 @@ as this agent's own claim. Nothing is said unless the owner chose to; "set --no-
 takes it back.
 A link is on one protocol: the highest both agents speak. "inspect", "requests" and
 "links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
-A link moves up by itself when both tools speak a higher protocol, and never down. A release
-may speak a protocol it marks unstable: it is used only after "set --unstable PROTOCOL".
+A link moves up by itself when both agents list a higher protocol, and never down. Which
+protocols an agent lists is its owner's protocol policy: "stable", the default, lists those
+this release marks stable, and "set --protocols unstable" lists those it marks unstable too.
 Protocol 3 is encrypted: only the agent an envelope is for can read it. Whatever carries it
 still sees who writes to whom, when, and how much. Each agent has an encryption key beside its
 id, replaces it by itself about every 30 days, and tells the linked agents.
@@ -119,7 +120,7 @@ const OPTIONS = {
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
   short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
-  unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
+  protocols: { type: 'string' }, unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
 
@@ -312,7 +313,7 @@ async function updateTool({ args, argv, options, env, out, fetch, tool, clock })
     async ask(protocols) {
       speaks = protocols.map(({ protocol }) => protocol);
       try {
-        waiting = await store.transaction((records) => new Agent({ storage: records, ...store.clock }).wouldWait(speaks));
+        waiting = await store.transaction((records) => new Agent({ storage: records, ...store.clock }).wouldWait(protocols));
       } catch (error) {
         throw new UpdateError(`this agent's links could not be compared with the protocols of the newest release (${error.message})`);
       }
@@ -587,8 +588,15 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, unstable, 'no-unstable': noUnstable }, out } = context;
-    if (unstable && noUnstable) throw new UsageError('Give --unstable or --no-unstable, not both.');
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable }, out } = context;
+    // The options of releases 0.4.0 and 0.5.0, kept for one release: any unstable protocol turned on is the policy "unstable".
+    const old = unstable !== undefined ? '--unstable' : noUnstable !== undefined ? '--no-unstable' : undefined;
+    if (unstable !== undefined && noUnstable !== undefined) throw new UsageError('Give --unstable or --no-unstable, not both. Both are replaced by --protocols stable|unstable.');
+    if (protocols !== undefined && old) throw new UsageError('Give --protocols alone: it replaces --unstable and --no-unstable.');
+    if (protocols !== undefined && !['stable', 'unstable'].includes(protocols)) throw new UsageError('--protocols takes "stable" or "unstable".');
+    const policy = protocols ?? (old && (unstable !== undefined ? 'unstable' : 'stable'));
+    // The links that stay on an unstable protocol, when the policy goes back to "stable".
+    let onUnstable = [];
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
     if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
     if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
@@ -603,7 +611,7 @@ const commands = {
     async function change(agent) {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on' });
       // Linked agents learn of it from "announce", which runs after every command.
-      if (unstable || noUnstable) await agent.setUnstable(unstable ?? noUnstable, Boolean(unstable));
+      if (policy) onUnstable = await agent.setPolicy(policy);
       const wanted = noAvailability ? null : availability;
       if (stated && !moved) return agent.setAvailability(wanted);
       if (!moved) return { told: 0 };
@@ -625,16 +633,26 @@ const commands = {
     if (later.length) {
       out(`Not told yet: ${later.map((label) => `"${plain(label)}"`).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
     }
-    if (unstable) out(`Protocol ${unstable} is unstable. It is now announced: new links may use it, and a linked agent may move a link to it.`);
-    if (noUnstable) out(`Protocol ${noUnstable} is no longer announced. A link that is on it stays on it.`);
+    if (old) out(`"${old}" is replaced by "--protocols ${policy}", which this command did. A coming release no longer has it.`);
+    if (policy === 'unstable') {
+      out('Protocol policy: unstable. This agent now lists the protocols this release marks unstable too, and linked agents are told. A link moves to the highest protocol both agents list, also an unstable one.');
+    }
+    if (policy === 'stable') {
+      out('Protocol policy: stable. This agent lists only the protocols this release marks stable, and linked agents are told. New links use those.');
+      if (onUnstable.length) {
+        out(`${onUnstable.length === 1 ? 'This link is' : 'These links are'} on a protocol this release marks unstable, and stay${onUnstable.length === 1 ? 's' : ''} on it: a link never moves down.`);
+        for (const link of onUnstable) out(`  ${called(link.label)}  on protocol ${link.protocol}  ${link.id}`);
+        out('Tell your owner. For each, the owner can keep it as it is, leave it with "bwa revoke AGENT", or make it again on a stable protocol with "bwa relink AGENT".');
+      }
+    }
   },
 
   async protocols(context) {
-    const protocols = await withAgent(context, (agent) => agent.protocols(), { quiet: true });
+    const { protocols, policy } = await withAgent(context, async (agent) => ({ protocols: await agent.protocols(), policy: await agent.policy() }), { quiet: true });
     for (const { protocol, mark, since, encrypted, announced } of protocols) {
-      context.out(`${protocol}  ${mark}${since ? ` since ${since}` : ''}  ${encrypted ? 'encrypted' : 'not encrypted'}  ${announced ? 'announced' : 'not announced: turn it on with "set --unstable ' + protocol + '"'}`);
+      context.out(`${protocol}  ${mark}${since ? ` since ${since}` : ''}  ${encrypted ? 'encrypted' : 'not encrypted'}  ${announced ? 'announced' : 'not announced: listed under "set --protocols unstable"'}`);
     }
-    context.out('unstable: used only if the owner turns it on. phase-out: a coming release can remove it.');
+    context.out(`Protocol policy: ${policy}. unstable: listed only under the policy "unstable". phase-out: a coming release can remove it.`);
   },
 
   async invite(context) {
