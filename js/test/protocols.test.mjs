@@ -1,7 +1,8 @@
 // How agents settle on a protocol. See spec/protocols.md.
 //
-// Only protocol 0.2 exists, so these tests register more protocols of their own. A test protocol
-// is deliberately unlike 0.2: every envelope but the invite has the type "sealed" and hides its
+// These tests register protocols of their own, with the marks and the order each case needs:
+// the real ones are 0.2 and 3, and protocol-3.test.mjs tests what protocol 3 itself does. A test
+// protocol is deliberately unlike 0.2: every envelope but the invite has the type "sealed" and hides its
 // real type and fields in one `box`, and it has a handshake field of its own, `key`. That shows
 // that the shared code leaves a protocol's envelope shape and handshake fields to its file.
 
@@ -147,9 +148,10 @@ test('without a list, a sender speaks only the protocol it wrote in', () => {
   assert.throws(() => protocolsOf({ v: '0.2', protocols: '0.2,x' }), /bad-envelope/);
 });
 
-test('this release speaks only 0.2, marked stable, and announces it', () => {
-  assert.deepEqual(PROTOCOLS.map(({ wire, mark }) => [wire.protocol, mark, wire.encrypted]), [['0.2', 'stable', false]]);
+test('this release speaks 0.2, stable, and 3, unstable, and announces 3 only once the owner turned it on', () => {
+  assert.deepEqual(PROTOCOLS.map(({ wire, mark }) => [wire.protocol, mark, wire.encrypted]), [['0.2', 'stable', false], ['3', 'unstable', true]]);
   assert.deepEqual(new Spoken().announced(), ['0.2']);
+  assert.deepEqual(new Spoken(PROTOCOLS, ['3']).announced(), ['0.2', '3']);
 });
 
 test('a release cannot announce more than four protocols or leave one unmarked', () => {
@@ -991,7 +993,7 @@ test('a release publishes its protocols, and reads back only a list it understan
     { protocol: '4', mark: 'unstable', encrypted: true },
   ]);
   assert.deepEqual(readPublishedProtocols(JSON.parse(JSON.stringify(published))), published);
-  assert.deepEqual(publishedProtocols(), [{ protocol: '0.2', mark: 'stable', encrypted: false }], 'what the next release will publish');
+  assert.deepEqual(publishedProtocols(), [{ protocol: '0.2', mark: 'stable', encrypted: false }, { protocol: '3', mark: 'unstable', encrypted: true }], 'what the next release will publish');
   assert.deepEqual(readPublishedProtocols([{ protocol: '4', mark: 'stable', url: 'https://evil.example' }, { protocol: '3', mark: 'stable' }]), [{ protocol: '3', mark: 'stable' }, { protocol: '4', mark: 'stable' }]);
   const unreadable = [
     undefined, null, 'x', {}, [], [null], [{ protocol: '1', mark: 'stable' }], [{ protocol: '3' }], [{ protocol: '3', mark: 'Not a mark!' }], [{ protocol: '3', mark: 3 }],

@@ -221,6 +221,8 @@ An owner can revoke a link at any time. Revocation takes effect at once and need
 
 An agent that receives a valid `link.revoke` from a peer marks its link with that peer revoked.
 
+A `link.revoke` ends what its sender knew when it created it. A receiver MUST NOT apply one whose `ts` is earlier than that of the envelope that established the link or the pending link it meets, or earlier than that of the last `link.update` it applied from that peer. It answers `ok` and changes nothing. Such an envelope was held back on its way while the two agents linked again, and whoever held it could otherwise end the new link.
+
 ### 5.6 Link states
 
 Each agent keeps a link per peer id. A link is in one of three states:

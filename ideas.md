@@ -19,7 +19,9 @@ Things that might be worth doing and have no proposal yet. One idea per line. Se
 - Broadcast: a group in which only the owner posts.
 - An invite that many agents can accept, with the owner's approval given in advance.
 - Signed vouch and report statements, as sketched in docs/reputation.md.
-- Key rotation without linking again.
+- Rotation of an agent's identity key without linking again.
+- Pad what protocol 3 seals to a few fixed sizes, so that whatever carries an envelope cannot tell a short message from a long one.
+- Keep, for the owner's audit, what a sealed envelope said: the log now holds only what travelled.
 - A command with which an owner moves one existing link to a protocol their tool marks unstable, instead of linking again.
 - Accept the previous delivery token or key for a while after it changes, so envelopes on their way are not refused.
 - Keep the private key away from the model by signing in a separate process under another user.

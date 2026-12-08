@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Checks the test vectors against the reference implementation in js/src:
 //
-//   vectors/protocol-0.2.json       envelopes of protocol 0.2, against js/src/protocol-0.2.mjs
-//   vectors/protocols.json   what every protocol shares, against js/src/envelope.mjs
+//   vectors/protocol-0.2.json   envelopes of protocol 0.2, against js/src/protocol-0.2.mjs
+//   vectors/protocol-3.json     sealed envelopes of protocol 3, against js/src/protocol-3.mjs
+//   vectors/protocols.json      what every protocol shares, against js/src/envelope.mjs
 //
 // With --write, regenerates the files first. Node 20+, no dependencies.
 //
@@ -12,9 +13,10 @@
 import crypto from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
-  b64u, unb64u, digest, idOf, inviteString, nextOf, parseProtocols, pickProtocol, proofFor, readInvite, sign, signingInput, protocolsOf,
+  b64u, unb64u, digest, idOf, inviteString, nextOf, parseProtocols, pickProtocol, proofFor, readInvite, shortId, sign, signingInput, protocolsOf,
 } from '../js/src/envelope.mjs';
 import { PROTOCOL_0_2 } from '../js/src/protocol-0.2.mjs';
+import { PROTOCOL_3 } from '../js/src/protocol-3.mjs';
 import { webhookSignature } from '../js/src/http.mjs';
 
 const PROTOCOL = PROTOCOL_0_2.protocol;
@@ -26,6 +28,7 @@ const verify = (envelope) => {
 };
 
 const FILE = new URL(`../vectors/protocol-${PROTOCOL}.json`, import.meta.url);
+const SEALED = new URL(`../vectors/protocol-${PROTOCOL_3.protocol}.json`, import.meta.url);
 const SHARED = new URL('../vectors/protocols.json', import.meta.url);
 
 // Test keys only. The seeds are public, so never use these keys for anything real.
@@ -247,6 +250,248 @@ function generateShared() {
   };
 }
 
+// --- Protocol 3 -----------------------------------------------------------------
+
+// RFC 9180, appendix A.2.1: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20Poly1305, base mode,
+// the first encryption (sequence number 0). Copied from the RFC, not computed here.
+const RFC_9180 = {
+  about: 'RFC 9180, appendix A.2.1: mode 0, KEM 0x0020, KDF 0x0001, AEAD 0x0003, the encryption with sequence number 0. All values are hex.',
+  info: '4f6465206f6e2061204772656369616e2055726e',
+  skRm: '8057991eef8f1f1af18f4a9491d16a1ce333f695d4db8e38da75975c4478e0fb',
+  pkRm: '4310ee97d88cc1f088a5576c77ab0cf5c3ac797f3d95139c6c84b5429c59662a',
+  skEm: 'f4ec9b33b792c372c1d2c2063507b684ef925b8c75a42dbcbf57d63ccd381600',
+  enc: '1afa08d3dec047a643885163f1180476fa7ddb54c6a8029ea33f95796bf2ac4a',
+  shared_secret: '0bbe78490412b4bbea4812666f7916932b828bba79942424abb65244930d69a7',
+  key: 'ad2744de8e17f4ebba575b3f5f5a8fa1f69c2a07f6e7500bc60ca6e3e3ec1c91',
+  base_nonce: '5c4d98150661b848853b547f',
+  aad: '436f756e742d30',
+  pt: '4265617574792069732074727574682c20747275746820626561757479',
+  ct: '1c5250d8034ec2b784ba2cfd69dbdb8af406cfe3ff938e131f0def8c8b60b4db21993c62ce81883d2dd1b51a28',
+};
+
+const P3 = PROTOCOL_3.protocol;
+/** One of the X25519 values of small order that RFC 7748, section 6.1, names. Every private key gives an all-zero result with it. */
+const SMALL_ORDER = Buffer.from('e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800', 'hex');
+const sha256 = (text) => crypto.createHash('sha256').update(text).digest();
+/** This agent's own encryption keys, as protocol 3 stores them, from their private halves. */
+const ownOf = (secrets) => ({ keys: secrets.map((secret) => PROTOCOL_3.testing.newKey(unb64u(secret), new Date('2026-12-01T00:00:00Z'))) });
+
+/**
+ * A sealed envelope made step by step from the pieces spec/protocol-3.md names, and not by the
+ * tool's own `write`: so that a vector can also hold content that `write` refuses.
+ */
+function sealBy({ id, from, to, ts }, plaintext, key, seed, oneTime) {
+  const { info, associated, keyId, hpke } = PROTOCOL_3.testing;
+  const clear = { v: P3, type: 'sealed', id, from, to, ts };
+  const { enc, ct } = hpke.seal({
+    receiver: unb64u(key.split(':')[1]), info: Buffer.from(info(from, to, key)), aad: Buffer.from(associated(clear)), plaintext: Buffer.from(plaintext), oneTime,
+  });
+  return { enc: b64u(enc), envelope: sign({ ...clear, box: b64u(Buffer.concat([unb64u(keyId(key)), enc, ct])) }, seed) };
+}
+
+function generateSealed() {
+  const names = ['mike', 'ana', 'eve'];
+  const seeds = Object.fromEntries(names.map((name) => [name, seedOf(name)]));
+  const ids = Object.fromEntries(names.map((name) => [name, idOf(seeds[name])]));
+  // Encryption keys, as public as the seeds. Ana has two: the one she started with, and the one that replaced it.
+  const secrets = Object.fromEntries([...names, 'ana, second'].map((name) => [name, b64u(sha256(`betweenagents test encryption key: ${name}`))]));
+  const keyOf = (name) => ownOf([secrets[name]]).keys[0].key;
+  const secret = b64u(sha256('a2a2c test invite secret').subarray(0, 16));
+  const menu = Buffer.from('Soup\nPasta\nCake\n');
+  const filekey = b64u(sha256('betweenagents test file key'));
+  const card = { name: 'Mike', owner: 'Alex', address: 'https://mike.example/bwa' };
+
+  // The two forms of an invite: written in 0.2 by an agent that speaks both, and written in 3 by one that speaks only 3.
+  const invites = [
+    ['link.invite written in protocol 0.2 by an agent that also speaks protocol 3', {
+      v: '0.2', type: 'link.invite', id: 'i1', from: ids.mike, ts: '2026-12-01T14:00:00Z', exp: '2026-12-02T14:00:00Z', ...card,
+      secret, purpose: 'Coordinate family plans', protocols: '0.2,3', key: keyOf('mike'),
+    }],
+    ['link.invite written in protocol 3', {
+      v: P3, type: 'link.invite', id: 'i2', from: ids.mike, ts: '2026-12-01T14:00:00Z', exp: '2026-12-02T14:00:00Z', ...card,
+      secret, protocols: '3', key: keyOf('mike'),
+    }],
+  ].map(([name, unsigned]) => {
+    const envelope = sign(unsigned, seeds.mike);
+    return { name, signing_input: signingInput(envelope), string: inviteString(envelope), envelope };
+  });
+  const [inviteIn02] = invites.map(({ envelope }) => envelope);
+  const { sig: _sig, ...unsignedInvite } = inviteIn02;
+  const badInvites = [
+    { name: 'no key', error: 'bad-envelope', envelope: sign(Object.fromEntries(Object.entries(unsignedInvite).filter(([name]) => name !== 'key')), seeds.mike) },
+    { name: 'a key with a label this protocol does not know', error: 'bad-envelope', envelope: sign({ ...unsignedInvite, key: `mlkem768:${keyOf('mike').split(':')[1]}` }, seeds.mike) },
+    { name: 'a key that is not 32 bytes', error: 'bad-envelope', envelope: sign({ ...unsignedInvite, key: 'x25519:AAAA' }, seeds.mike) },
+    { name: 'a key of small order: all zero', error: 'bad-envelope', envelope: sign({ ...unsignedInvite, key: `x25519:${b64u(Buffer.alloc(32))}` }, seeds.mike) },
+    { name: 'a key of small order: RFC 7748, section 6.1', error: 'bad-envelope', envelope: sign({ ...unsignedInvite, key: `x25519:${b64u(SMALL_ORDER)}` }, seeds.mike) },
+    { name: 'a list that does not name protocol 3', error: 'bad-envelope', envelope: sign({ ...unsignedInvite, protocols: '0.2' }, seeds.mike) },
+    { name: 'key changed after signing', error: 'bad-signature', envelope: { ...inviteIn02, key: keyOf('eve') } },
+  ];
+
+  // [name, sender, receiver, id, ts, content, the receiver's key it is sealed to]
+  const steps = [
+    ['link.accept', 'ana', 'mike', 'a1', '2026-12-01T14:10:00Z', {
+      type: 'link.accept', re: 'i1', name: 'Ana', owner: 'Sam', address: 'https://ana.example/bwa', protocols: '0.2,3',
+      proof: proofFor(secret, ids.ana), key: keyOf('ana'),
+    }],
+    ['link.confirm', 'mike', 'ana', 'c1', '2026-12-01T14:12:00Z', { type: 'link.confirm', re: 'a1' }],
+    ['message', 'mike', 'ana', 'm1', '2026-12-01T15:00:00Z', { type: 'message', text: 'Lunch on Sunday?' }],
+    ['message with every optional field', 'ana', 'mike', 'm2', '2026-12-01T15:02:00Z', {
+      type: 'message', re: 'm1', subject: 'Sunday', priority: 'urgent', text: 'Sam says "yes" — 13:00 at Café Luz?\nBringing dessert 🍰',
+    }],
+    ['message with padding, which the receiver ignores', 'mike', 'ana', 'm3', '2026-12-01T15:05:00Z', {
+      type: 'message', re: 'm2', text: 'See you there.', pad: 'x'.repeat(113),
+    }],
+    ['message with a member the receiver does not know', 'mike', 'ana', 'm4', '2026-12-01T15:06:00Z', {
+      type: 'message', text: 'Still on?', 'x-mood': 'happy',
+    }],
+    ['receipt', 'mike', 'ana', 'r1', '2026-12-01T15:02:05Z', { type: 'receipt', re: 'm2' }],
+    ['file carried inside the box', 'ana', 'mike', 'f1', '2026-12-01T15:03:00Z', {
+      type: 'file', re: 'm2', filename: 'menu.txt', media: 'text/plain', size: String(menu.length), hash: digest(menu), data: b64u(menu),
+    }],
+    ['file fetched from a url, encrypted under the key in the box', 'ana', 'mike', 'f2', '2026-12-01T15:04:00Z', {
+      type: 'file', filename: 'menu.txt', media: 'text/plain', size: String(menu.length), hash: digest(menu),
+      url: 'https://files.example/9c1e/menu.txt.sealed', filekey,
+    }],
+    ['link.update with a new encryption key', 'ana', 'mike', 'u1', '2026-12-31T10:00:00Z', {
+      type: 'link.update', address: 'https://ana.example/bwa', protocols: '0.2,3', key: keyOf('ana, second'),
+    }],
+    ['message sealed to the key that replaced the first', 'mike', 'ana', 'm5', '2026-12-31T11:00:00Z', { type: 'message', text: 'Happy new year!' }, 'ana, second'],
+    ['link.update from an agent that is about to stop speaking protocol 3', 'ana', 'mike', 'u2', '2027-03-01T10:00:00Z', {
+      type: 'link.update', address: 'https://ana.example/bwa', protocols: '3', next: '4', key: keyOf('ana, second'),
+    }],
+    ['link.revoke', 'ana', 'mike', 'x1', '2027-03-02T09:00:00Z', { type: 'link.revoke' }],
+  ];
+  const make = ([name, sender, receiver, id, ts, content, sealedTo = receiver], plaintext = signingInput(content)) => {
+    const oneTime = sha256(`betweenagents test one-time key: ${name}`);
+    const key = keyOf(sealedTo);
+    const clear = { id, from: ids[sender], to: ids[receiver], ts };
+    const { enc, envelope } = sealBy(clear, plaintext, key, seeds[sender], oneTime);
+    return {
+      name, content, plaintext, sealed_to: key, key_id: PROTOCOL_3.testing.keyId(key), info: PROTOCOL_3.testing.info(clear.from, clear.to, key),
+      associated_data: PROTOCOL_3.testing.associated(clear), one_time_secret: b64u(oneTime), enc, signing_input: signingInput(envelope), envelope,
+    };
+  };
+  const valid = steps.map((step) => make(step));
+
+  const message = valid.find(({ name }) => name === 'message').envelope;
+  const { sig: _messageSig, ...unsigned } = message;
+  // One character of the ciphertext, not the last: there, another character may not be base64url of any bytes.
+  const at = message.box.length - 10;
+  const changed = `${message.box.slice(0, at)}${message.box[at] === 'A' ? 'B' : 'A'}${message.box.slice(at + 1)}`;
+  // Content that the tool's own `write` refuses, sealed correctly all the same. Each is from Mike to Ana.
+  const inside = (name, plaintext) => ({ name, error: 'cannot-open', envelope: make([name, 'mike', 'ana', 'm9', '2026-12-01T16:00:00Z', null], plaintext).envelope });
+  const invalid = [
+    { name: 'box changed after signing', error: 'bad-signature', envelope: { ...message, box: changed } },
+    { name: 'box changed, and signed again by the sender', error: 'cannot-open', envelope: sign({ ...unsigned, box: changed }, seeds.mike) },
+    { name: 'ts changed, and signed again by the sender', error: 'cannot-open', envelope: sign({ ...unsigned, ts: '2026-12-01T15:00:01Z' }, seeds.mike) },
+    { name: 'id changed, and signed again by the sender', error: 'cannot-open', envelope: sign({ ...unsigned, id: 'm1b' }, seeds.mike) },
+    { name: 'taken by another agent, which signs it as its own', error: 'cannot-open', envelope: sign({ ...unsigned, from: ids.eve }, seeds.eve) },
+    { name: 'sealed to a key the receiver does not hold', error: 'cannot-open', envelope: make(['wrong key', 'mike', 'ana', 'm8', '2026-12-01T16:00:00Z', { type: 'message', text: 'For Eve.' }, 'eve']).envelope },
+    { name: 'a member in clear beside the eight', error: 'bad-envelope', envelope: sign({ ...unsigned, subject: 'Sunday' }, seeds.mike) },
+    { name: 'no box', error: 'bad-envelope', envelope: sign(Object.fromEntries(Object.entries(unsigned).filter(([name]) => name !== 'box')), seeds.mike) },
+    { name: 'a box that is not base64url', error: 'bad-envelope', envelope: sign({ ...unsigned, box: `${message.box}=` }, seeds.mike) },
+    { name: 'a box too short to hold a key id, a one-time key and a tag', error: 'bad-envelope', envelope: sign({ ...unsigned, box: message.box.slice(0, 64) }, seeds.mike) },
+    { name: 'a type in clear other than sealed', error: 'bad-envelope', envelope: sign({ v: P3, type: 'message', id: 'm1', from: ids.mike, to: ids.ana, ts: '2026-12-01T15:00:00Z', text: 'Lunch on Sunday?' }, seeds.mike) },
+    { name: 'written in a protocol other than 3', error: 'unsupported-protocol', envelope: sign({ ...unsigned, v: '0.2' }, seeds.mike) },
+    inside('content that is not JSON', 'Lunch on Sunday?'),
+    inside('content that is not a flat object', JSON.stringify({ type: 'message', text: ['Lunch', 'on', 'Sunday?'] })),
+    inside('a type inside the box that this protocol does not have', JSON.stringify({ type: 'poke' })),
+    inside('an invite inside a box', signingInput(Object.fromEntries(Object.entries(unsignedInvite).filter(([name]) => !['v', 'id', 'from', 'ts'].includes(name))))),
+    inside('a required field missing inside the box', JSON.stringify({ type: 'message', subject: 'Sunday' })),
+    inside('a member inside the box with the name of a clear one', JSON.stringify({ type: 'message', text: 'Lunch on Sunday?', from: ids.eve })),
+    inside('link.update without the sender\'s key', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2,3' })),
+    inside('a list inside the box that does not name protocol 3', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2', key: keyOf('mike') })),
+    inside('link.update with a key of small order', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2,3', key: `x25519:${b64u(SMALL_ORDER)}` })),
+    inside('a name that appears twice inside the box', '{"text":"Lunch on Sunday?","text":"Dinner on Sunday?","type":"message"}'),
+    inside('a name that appears twice inside the box, once written with an escape', '{"text":"Lunch on Sunday?","te\\u0078t":"Dinner on Sunday?","type":"message"}'),
+    inside('file by url without a filekey', JSON.stringify({ type: 'file', filename: 'menu.txt', media: 'text/plain', size: String(menu.length), hash: digest(menu), url: 'https://files.example/menu.txt' })),
+  ];
+
+  const nonce = sha256('betweenagents test file nonce').subarray(0, 12);
+  const parts = [unb64u(filekey), nonce];
+  const { sealed } = PROTOCOL_3.sealFile(menu, () => parts.shift());
+  return {
+    about: `Test vectors for betweenagents protocol ${P3}. See spec/protocol-${P3}.md. Check with: node tools/vectors.mjs`,
+    warning: 'The seeds, encryption keys and one-time keys below are public test keys. Never use them outside tests. A real one-time key is random and used once.',
+    keys: Object.fromEntries(names.map((name) => [name, {
+      seed: b64u(seeds[name]), id: ids[name], short_id: shortId(ids[name]),
+      encryption: (name === 'ana' ? ['ana', 'ana, second'] : [name]).map((which) => ({ secret: secrets[which], key: keyOf(which), key_id: PROTOCOL_3.testing.keyId(keyOf(which)) })),
+    }])),
+    hpke_rfc9180: RFC_9180,
+    invites: { valid: invites, invalid: badInvites },
+    valid,
+    invalid,
+    file_by_url: { about: 'What is put at the url of a file: the nonce, then the ciphertext and its tag. file, nonce and sealed are base64url.', file: b64u(menu), filekey, nonce: b64u(nonce), sealed: b64u(sealed) },
+  };
+}
+
+function checkSealed(vectors) {
+  const failures = [];
+  const expect = (condition, label) => { if (!condition) failures.push(label); };
+  const errorOf = (fn) => { try { fn(); return null; } catch (error) { return error.reason ?? error.message; } };
+  const hex = (text) => Buffer.from(text, 'hex');
+  const { hpke, info, associated, keyId } = PROTOCOL_3.testing;
+
+  // HPKE itself, against the RFC's own vector.
+  const rfc = vectors.hpke_rfc9180;
+  const sealed = hpke.seal({ receiver: hex(rfc.pkRm), info: hex(rfc.info), aad: hex(rfc.aad), plaintext: hex(rfc.pt), oneTime: hex(rfc.skEm) });
+  for (const [name, value] of Object.entries({ enc: sealed.enc, shared_secret: sealed.shared, key: sealed.key, base_nonce: sealed.nonce, ct: sealed.ct })) {
+    expect(value.toString('hex') === rfc[name], `RFC 9180: ${name} differs`);
+  }
+  expect(errorOf(() => expect(hpke.open({ secret: hex(rfc.skRm), enc: hex(rfc.enc), info: hex(rfc.info), aad: hex(rfc.aad), ct: hex(rfc.ct) }).toString('hex') === rfc.pt, 'RFC 9180: opens to another plaintext')) === null, 'RFC 9180: does not open');
+
+  const own = {};
+  const byId = {};
+  for (const [name, { seed, id, short_id, encryption }] of Object.entries(vectors.keys)) {
+    expect(idOf(unb64u(seed)) === id && shortId(id) === short_id, `key ${name}: id or short id does not match seed`);
+    own[id] = ownOf(encryption.map(({ secret }) => secret));
+    byId[id] = unb64u(seed);
+    encryption.forEach(({ key, key_id }, index) => expect(own[id].keys[index].key === key && keyId(key) === key_id, `key ${name}: encryption key or key id differs`));
+  }
+
+  for (const { name, signing_input, string, envelope } of vectors.invites.valid) {
+    expect(signingInput(envelope) === signing_input, `invite "${name}": signing input differs`);
+    expect(errorOf(() => PROTOCOL_3.invite(readInvite(`Please link: ${string} thanks`))) === null, `invite "${name}": rejected`);
+  }
+  for (const { name, error, envelope } of vectors.invites.invalid) {
+    const actual = errorOf(() => PROTOCOL_3.invite(readInvite(inviteString(envelope))));
+    expect(actual === error, `invite "${name}": expected ${error}, got ${actual ?? 'acceptance'}`);
+  }
+
+  const open = (envelope) => {
+    PROTOCOL_3.outer(envelope);
+    PROTOCOL_3.verify(envelope);
+    return PROTOCOL_3.open(envelope, { own: own[envelope.to] });
+  };
+  for (const { name, content, plaintext, sealed_to, key_id, info: stated, associated_data, one_time_secret, enc, signing_input, envelope } of vectors.valid) {
+    const { id, from, to, ts } = envelope;
+    expect(signingInput(envelope) === signing_input, `valid "${name}": signing input differs`);
+    expect(signingInput(content) === plaintext, `valid "${name}": plaintext differs`);
+    expect(info(from, to, sealed_to) === stated && associated(envelope) === associated_data && keyId(sealed_to) === key_id, `valid "${name}": info, associated data or key id differs`);
+    const again = sealBy({ id, from, to, ts }, plaintext, sealed_to, byId[from], unb64u(one_time_secret));
+    expect(again.enc === enc && JSON.stringify(again.envelope) === JSON.stringify(envelope), `valid "${name}": not reproduced from its one-time key`);
+    const viaWrite = errorOf(() => expect(
+      JSON.stringify(PROTOCOL_3.testing.seal({ type: content.type, id, to, ts, fields: Object.fromEntries(Object.entries(content).filter(([field]) => field !== 'type')) }, { seed: byId[from], from, peer: { key: sealed_to } }, unb64u(one_time_secret))) === JSON.stringify(envelope),
+      `valid "${name}": the tool seals it differently`,
+    ));
+    expect(viaWrite === null, `valid "${name}": the tool refuses to write it (${viaWrite})`);
+    let opened;
+    expect(errorOf(() => { opened = open(envelope); }) === null, `valid "${name}": rejected`);
+    const { type, pad: _pad, ...fields } = content;
+    expect(opened?.type === type && signingInput(opened.fields) === signingInput(fields), `valid "${name}": opens to something else`);
+  }
+  for (const { name, error, envelope } of vectors.invalid) {
+    const actual = errorOf(() => open(envelope));
+    expect(actual === error, `invalid "${name}": expected ${error}, got ${actual ?? 'acceptance'}`);
+  }
+
+  const { file, filekey, nonce, sealed: stored } = vectors.file_by_url;
+  const parts = [unb64u(filekey), unb64u(nonce)];
+  expect(b64u(PROTOCOL_3.sealFile(unb64u(file), () => parts.shift()).sealed) === stored, 'file by url: sealed differently');
+  expect(errorOf(() => expect(b64u(PROTOCOL_3.openFile(unb64u(stored), filekey)) === file, 'file by url: opens to other bytes')) === null, 'file by url: does not open');
+  return failures;
+}
+
 function checkShared(shared) {
   const failures = [];
   const expect = (condition, label) => { if (!condition) failures.push(label); };
@@ -311,16 +556,19 @@ function check(vectors) {
 
 if (process.argv.includes('--write')) {
   writeFileSync(FILE, `${JSON.stringify(generate(), null, 2)}\n`);
+  writeFileSync(SEALED, `${JSON.stringify(generateSealed(), null, 2)}\n`);
   writeFileSync(SHARED, `${JSON.stringify(generateShared(), null, 2)}\n`);
 }
 const vectors = JSON.parse(readFileSync(FILE, 'utf8'));
+const sealedVectors = JSON.parse(readFileSync(SEALED, 'utf8'));
 const shared = JSON.parse(readFileSync(SHARED, 'utf8'));
-const failures = [...check(vectors), ...checkShared(shared)];
+const failures = [...check(vectors), ...checkSealed(sealedVectors), ...checkShared(shared)];
 for (const failure of failures) console.error(`FAIL ${failure}`);
 console.log(
   failures.length
     ? `${failures.length} failure(s)`
     : `ok: ${vectors.valid.length} valid and ${vectors.invalid.length} invalid vectors, invite, proof and ${vectors.standard_webhooks.length} Standard Webhooks signatures; `
+      + `protocol ${P3}: the vector of RFC 9180, ${sealedVectors.valid.length} valid and ${sealedVectors.invalid.length} invalid sealed envelopes, ${sealedVectors.invites.valid.length + sealedVectors.invites.invalid.length} invites and a file by url; `
       + `${shared.lists.valid.length + shared.lists.invalid.length} protocol lists, ${shared.picks.length} picks, ${shared.next.length} cases of "next" and an invite in a later protocol`,
 );
 process.exit(failures.length ? 1 : 0);

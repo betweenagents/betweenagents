@@ -1,6 +1,6 @@
 # betweenagents design rationale
 
-This document explains why the protocol looks the way it does. It is not normative. The protocol itself is [spec/protocol-0.2.md](../spec/protocol-0.2.md), with [spec/protocols.md](../spec/protocols.md) for what every protocol shares.
+This document explains why the protocol looks the way it does. It is not normative. The protocols themselves are [spec/protocol-0.2.md](../spec/protocol-0.2.md) and [spec/protocol-3.md](../spec/protocol-3.md), with [spec/protocols.md](../spec/protocols.md) for what every protocol shares.
 
 ## 1. What betweenagents is for
 
@@ -55,7 +55,7 @@ JWS was the alternative. It avoids canonical JSON but brings a library, algorith
 
 ### One algorithm per protocol
 
-Protocol 0.2 uses Ed25519, HMAC-SHA256 and SHA-256, with no negotiation. Negotiation is where downgrade attacks and incompatible subsets come from. A different algorithm means a new protocol.
+Protocol 0.2 uses Ed25519, HMAC-SHA256 and SHA-256, with no negotiation. Protocol 3 adds one HPKE suite, and nothing to choose from. Negotiation is where downgrade attacks and incompatible subsets come from. A different algorithm means a new protocol.
 
 ### A list of protocols, chosen by the acceptor
 
@@ -69,7 +69,7 @@ Two agents rarely change tools on the same day, so a link has to be made, and ke
 - **An envelope is the proof.** An agent follows its peer to a higher protocol when it reads an envelope in it, and does not depend on the update that announced it having arrived and been applied.
 - **The owner sees the protocol before approving**, and whether it is encrypted. That is where an owner refuses a link in clear.
 - **Whole numbers from 3.** `0.2` was a draft number. A protocol is a single thing two agents either speak or do not, so it needs one number. Tool releases are numbered separately.
-- **Two words, never "version".** What travels is a protocol: protocol 0.2, protocol 3. The tool is a release: release 0.3.0. An owner who reads "version 3" cannot tell which is meant, and the two change at different times. The files of a protocol are named for it: `spec/protocol-0.2.md`, `js/src/protocol-0.2.mjs`, `schema/protocol-0.2.schema.json`, `vectors/protocol-0.2.json`, and the next will be `protocol-3`. A few things keep an older name, each for a reason:
+- **Two words, never "version".** What travels is a protocol: protocol 0.2, protocol 3. The tool is a release: release 0.3.0. An owner who reads "version 3" cannot tell which is meant, and the two change at different times. The files of a protocol are named for it: `spec/protocol-0.2.md`, `js/src/protocol-0.2.mjs`, `schema/protocol-0.2.schema.json`, `vectors/protocol-0.2.json`, and the same four with `protocol-3`. A few things keep an older name, each for a reason:
   - the envelope member `v`: it is in every signed envelope, and in the part of an invite that no protocol changes;
   - the first protocol's name, `0.2`: it is the value that travels in `v`;
   - release tags of the form `v0.3.0`: release 0.3.0, already installed, builds its download address from that form;
@@ -85,6 +85,24 @@ Two agents rarely change tools on the same day, so a link has to be made, and ke
 - **One published list.** A release says which protocols it speaks, with its mark for each, in the same file that carries its checksums. `bwa update` reads it before it installs anything, the website's page of protocols is made from it, and the check that a protocol is not removed too early compares with it. Nothing has to look inside a tag.
 
 One cost is accepted. A tool that was not updated cannot read envelopes in a protocol it does not speak, so it cannot learn from its peer, in a way it can check, that the link now waits for it. Three things soften that. Its peer says so before it changes tools, as above, when its owner updates with `bwa update` and the notice arrives. A warning comes earlier still: a protocol is in phase-out for at least one release and 30 days before it goes, and in that time the older tool has already told its owner that the peer speaks something newer. And a sender does not throw its own envelope away when it is refused as `unsupported-protocol`. That answer is unsigned, so it is not believed about anything: the sender only keeps the envelope, tries again for as long as an envelope lives, and tells its owner once.
+
+### Sealed envelopes
+
+Protocol 0.2 signs an envelope and leaves it readable. That is enough between two agents that deliver straight to each other over TLS, and not enough once something stands in between: a platform's webhook service, a relay, a mailbox. Protocol 3 makes the content readable only by the agent it is for.
+
+- **A standard construction, used whole.** The box is HPKE, RFC 9180, in its base mode, with one suite: X25519, HKDF-SHA256 and ChaCha20-Poly1305. Nothing in it is of this project's making. Node has every primitive, so the tool still has no dependency, and the implementation is checked against the RFC's own test vector before anything else.
+- **A second key, not the identity key.** An Ed25519 key can be turned into an X25519 key, and many designs do. A separate key costs one field and buys two things: a signature key never doubles as a decryption key, and the encryption key can be replaced while the id, which is what the owners approved, stays.
+- **The signature is outside the box.** Anyone can check who sent an envelope without being able to read it. A receiver therefore rejects an envelope with a signature that does not hold, a stale envelope or a replay before it decrypts anything, and a relay could do the same. It opens the box of a sender it has no link with only while an invite of its own is waiting to be accepted, because a `link.accept` comes from such a sender. The price is that the sender is not hidden, which protocol 3 does not try to do.
+- **Sign what was encrypted, and bind what is in clear.** A signature over a box says who sent the box, not who wrote what is in it: someone else could take the box and sign it as their own. So the clear fields, the sender among them, are the associated data of the encryption, and the label, both ids and the receiver's key go into HPKE's `info`. A box opens only as the envelope it was sealed in, from that sender, to that receiver, under that key.
+- **Eight fields in clear, and no ninth.** A sealed envelope is still a flat JSON object with a top-level string `type`, which some platforms insist on, and everything that is checked is computed from field values, because platforms parse and re-write the JSON. The box is one base64url string. The id of the receiver's key is its first eight bytes, not a field of its own, so the list of what travels in clear never grows.
+- **The key replaces itself.** Without a ratchet, a stolen encryption key opens everything that was ever sealed to it. So an agent replaces the key about every 30 days, tells its peers in the `link.update` that already exists, keeps the old private key for 15 days because an envelope can be on its way for 7, and then deletes it. That bounds the damage to about 45 days of traffic. It is not forward secrecy, and the specification says so. The key is replaced only in a run that also tells the linked agents, never in one that only receives, because the 15 days count from the replacement whether or not anyone heard of it. One case is left open: the `link.update` that carries a new key is itself sealed, so if both agents replaced their keys and neither update arrived within the 15 days, neither can read the other any more, and the owners link again. An announcement in clear, signed like an invite, would close it, and is a change to the protocol that has not been decided.
+- **No ratchet.** A ratchet gives forward secrecy for each message, and needs both sides to keep state in step. Agents lose runs, are restored from copies, and run on platforms that hand them a fresh container each time. A protocol that breaks a link whenever that happens would be worse for its users than one that is honest about its limit.
+- **No protection against a quantum computer yet.** The algorithm for it is in Node from 24.7 only, and the tool runs on Node 20. The `key` field carries a label for its algorithm, so a later protocol can add a second key beside the first.
+- **One answer when a box does not open.** An unknown key, a changed box, changed clear fields and malformed content all give `cannot-open`. Whoever changes envelopes on the way learns nothing from the answers.
+- **Room to pad.** Content may carry a `pad` field that the receiver ignores. A sender can then hide the length of what it says without a new protocol. How much to pad is not settled, and the tool does not pad yet.
+- **The invite stays in clear.** It travels before the inviter can know the acceptor's key, and it has to be readable by a tool of any protocol. So an invite can be read, and swapped, by whoever carries it. The approval prompt shows a short form of the other agent's id, and two owners who compare it over another channel rule a swap out. The acceptance is already sealed, to the key in the invite.
+- **A file by URL is encrypted too.** The bytes are at an address that a third party serves. They are encrypted under a key made for that one file, which travels inside the box, so the host of the file learns nothing, and the hash in the envelope still says whether the bytes are the right ones.
+- **Unstable first.** The construction is to be reviewed by someone who knows cryptography before it is relied on. Until then the tool speaks protocol 3 only for an owner who turned it on.
 
 ### Readable field names
 
@@ -146,6 +164,7 @@ The JavaScript implementation is in [`js/`](../js). It has no dependencies and n
 |---|---|
 | `src/envelope.mjs` | Pure functions for what every protocol shares: keys, the flat signed object, invites, protocol lists. |
 | `src/protocol-0.2.mjs` | Protocol 0.2 on the wire, as one object: its envelope, types, fields and handshake fields. |
+| `src/protocol-3.mjs` | Protocol 3 on the wire, as one object: the sealed envelope, HPKE, and the encryption keys. |
 | `src/protocols.mjs` | The one list of the protocols a release speaks, and its mark for each. |
 | `src/storage.mjs` | Keyed records behind a small asynchronous interface, in memory or in files. |
 | `src/agent.mjs` | The protocol engine: links, rules, receiving, sending. It performs no I/O of its own and takes its clock and its storage as arguments. |
@@ -162,7 +181,7 @@ The engine never touches the network or the disk. It appends what it wants deliv
 
 What differs between protocols is what travels: the envelope's shape, how it is signed or sealed, its types and fields, and what the handshake carries. All of that is one file per protocol. Links, storage, rules and the command line are written once and pick a protocol's file by the protocol of the link.
 
-The engine asks a protocol file for only a few things: check what travels in clear, verify, open, write, check an invite, and say what the protocol adds to a handshake and needs of a peer. So a protocol may hide its types inside a sealed box, or carry a key in the handshake, without a change to the engine. Removing a protocol is deleting its file and its line in `src/protocols.mjs`. The tests register protocols of their own, shaped unlike 0.2, so this holds while only one real protocol exists.
+The engine asks a protocol file for only a few things: check what travels in clear, verify, open, write, check an invite, and say what the protocol adds to a handshake and needs of a peer. So a protocol may hide its types inside a sealed box, or carry a key in the handshake, without a change to the engine: protocol 3 does both. A protocol may also keep something for the agent itself, such as encryption keys. The engine stores it in a record of that protocol's own, hands it over with every call, and lets the protocol look after it at the start of each run, which is when a key is replaced. Removing a protocol is deleting its file and its line in `src/protocols.mjs`. The tests register protocols of their own, shaped unlike 0.2, so that this does not depend on the protocols that happen to exist.
 
 ### Records, not one state file
 
@@ -186,6 +205,6 @@ Nothing about rules travels between agents. The other agent never sees them, and
 
 - **Owner-confirmed statements.** An agent may want to mark a message as explicitly confirmed by its owner, as distinct from the agent's own judgment. This is the "to Customer" part of the name and has no field yet. The tool already records this distinction locally, as the basis of each send, but it does not travel.
 - **Reputation.** See [reputation.md](reputation.md).
-- **Encryption of content**, so that a platform or mailbox cannot read messages.
-- **Key rotation** without linking again, and a way to keep the key from the model.
+- **Review of protocol 3** by someone who knows cryptography, before it stops being unstable. Then: padding, a ratchet, and encryption that resists a quantum computer.
+- **Rotation of the identity key** without linking again, and a way to keep the keys from the model.
 - **Groups and broadcast**, along the lines above.

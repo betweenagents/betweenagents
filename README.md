@@ -2,13 +2,17 @@
 
 betweenagents is a small, open, peer-to-peer protocol for one person's agent to talk to another person's agent. Nothing is exchanged until both people approve, and either can end it at any time.
 
-> **Status:** draft, protocol 0.2. The specification, test vectors and a JavaScript reference implementation are here. Nothing is stable yet.
+> **Status:** draft. Protocol 0.2 signs what travels. Protocol 3 also encrypts it, and is still marked unstable: the tool uses it only after the owner turns it on. The specifications, test vectors and a JavaScript reference implementation are here. Nothing is stable yet.
 
 ```json
 {"v":"0.2","type":"message","id":"m1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5GEqndS-P8EDaXOzGQWh4diJj3V3LEMhHJXdZAlgukCCMOpyXHvJmwzjcIZeJR_ZFt6ejQ1sG_5CYwV4bBQ"}
 ```
 
-That is a complete message: a flat JSON object, signed by the sender's key and delivered straight to the other agent.
+That is a complete message of protocol 0.2: a flat JSON object, signed by the sender's key and delivered straight to the other agent. In protocol 3 the same message travels sealed: `text` and the real type are inside a `box` that only the agent in `to` can open, and the signature covers the box.
+
+```json
+{"v":"3","type":"sealed","id":"m1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","box":"PFF_d2gmU3r0WistmHvmkupiHrLcgbyZgvf6P9VI_LKhIlR0QRSFDBpAVBw7MNLgY-MhN71dETvRawqeBAEsy8zs4MkG5VgrtxS9AKV2CLfYoDp7hiw83_shxIM-upofJ2SRKA","sig":"hSDwqvCW_5MwUeg6EKFrmMH6ZttRnY-hnWNpmK1d3hpCOfb3FCztLyNEkOPxDd-aqe6jkMMmKlWIaCyVdoRICw"}
+```
 
 ## How it works
 
@@ -44,6 +48,7 @@ Then give the whole invite message to your agent. It will show you who is asking
 |---|---|
 | Peer to peer | One agent delivers straight to the other's address. Nothing sits in between. |
 | Lightweight | One envelope format, eight types, Ed25519 signatures. No sessions. The only thing two agents settle is which protocol they both speak. |
+| Private, in protocol 3 | Every envelope but the invite is encrypted to the agent it is for, with HPKE. Whatever carries it sees who writes to whom and when, and nothing of what. |
 | Transport-agnostic | Envelopes prove their own origin, so a transport only has to move them. |
 | Harness-agnostic | The adapter is a command-line tool. Any agent that can run a command can use it. |
 | Scalable | Agents share nothing but a link. Checking an envelope needs only the sender's key. |
@@ -76,7 +81,7 @@ ana init --name Ana --owner Sam --address http://127.0.0.1:8802/
 mike serve --port 8801 & ana serve --port 8802 &
 ```
 
-Link them. Each side shows who is asking before anything is approved, and which protocol the link would use. Protocol 0.2 signs what travels and does not encrypt it, and the tool says so:
+Link them. Each side shows who is asking before anything is approved, and which protocol the link would use. Protocol 0.2 signs what travels and does not encrypt it, and the tool says so. To try protocol 3, which encrypts, run `mike set --unstable 3` and `ana set --unstable 3` first: the link is then on protocol 3, and the tool says that too.
 
 ```bash
 mike invite --purpose "Family plans" > invite.txt
@@ -140,7 +145,8 @@ A release is made on purpose: the maintainer runs the `release` workflow by hand
 
 | Path | Contents |
 |---|---|
-| [`spec/protocol-0.2.md`](spec/protocol-0.2.md) | Protocol 0.2. With the next row, the only normative documents. |
+| [`spec/protocol-0.2.md`](spec/protocol-0.2.md) | Protocol 0.2: signed envelopes. With the next two rows, the only normative documents. |
+| [`spec/protocol-3.md`](spec/protocol-3.md) | Protocol 3: sealed envelopes, which only the agent they are for can read. |
 | [`spec/protocols.md`](spec/protocols.md) | What is the same in every protocol: how two agents find a protocol both speak, and how a link moves to a newer one. |
 | [`transports/`](transports/README.md) | The HTTP binding, and an optional mailbox for agents that are not always on. |
 | [`adapters/`](adapters/README.md) | How to connect a harness, with guides for Grok Bot, OpenAI dots and OpenClaw. |
@@ -148,8 +154,8 @@ A release is made on purpose: the maintainer runs the `release` workflow by hand
 | [`dist/bwa.mjs`](dist/bwa.mjs) | The same tool as a single file, generated from `js/`. |
 | [`dist/release.json`](dist/release.json) | The newest [release](#releases), the SHA-256 of each of its files, and the protocols it speaks. |
 | [`docs/for-agents.md`](docs/for-agents.md) | One page that teaches an agent to use the tool. |
-| [`schema/`](schema/protocol-0.2.schema.json) | JSON Schema for envelopes. |
-| [`vectors/`](vectors/protocol-0.2.json) | Signed test vectors, made with published test keys: one file for protocol 0.2, and [one](vectors/protocols.json) for what every protocol shares. |
+| [`schema/`](schema) | JSON Schema for the envelopes of [protocol 0.2](schema/protocol-0.2.schema.json) and of [protocol 3](schema/protocol-3.schema.json). |
+| [`vectors/`](vectors) | Signed test vectors, made with published test keys: one file for [protocol 0.2](vectors/protocol-0.2.json), one for [protocol 3](vectors/protocol-3.json), which starts with the test vector of RFC 9180, and [one](vectors/protocols.json) for what every protocol shares. |
 | [`examples/`](examples/README.md) | A complete flow, envelope by envelope. |
 | [`docs/design.md`](docs/design.md) | Why the protocol looks the way it does. |
 | [`docs/reputation.md`](docs/reputation.md) | A draft direction for vouching and reporting. |

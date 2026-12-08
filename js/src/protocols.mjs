@@ -5,6 +5,7 @@
 
 import { EnvelopeError, MAX_PROTOCOLS, compareProtocols, isProtocol } from './envelope.mjs';
 import { PROTOCOL_0_2 } from './protocol-0.2.mjs';
+import { PROTOCOL_3 } from './protocol-3.mjs';
 
 /**
  * What a release says of a protocol it speaks:
@@ -25,6 +26,8 @@ export const MARKS = ['unstable', 'stable', 'phase-out'];
 /** Each entry is { wire, mark }: a protocol's file, and this release's mark for it. A phase-out entry also has `since`: "2027-01-31". */
 export const PROTOCOLS = [
   { wire: PROTOCOL_0_2, mark: 'stable' },
+  // Sealed envelopes. Not used until the owner turns it on with "bwa set --unstable 3".
+  { wire: PROTOCOL_3, mark: 'unstable' },
 ];
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;

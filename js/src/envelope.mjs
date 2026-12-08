@@ -54,6 +54,12 @@ export function idOf(seed) {
 export const isAgentId = (value) =>
   typeof value === 'string' && value.length === 43 && unb64u(value).length === 32 && b64u(unb64u(value)) === value;
 
+/**
+ * The short form of an id, for two owners to compare over another channel: the first 10 bytes of
+ * the public key as lowercase hex, in five groups of four. See spec/protocol-3.md, section 8.1.
+ */
+export const shortId = (id) => unb64u(id).subarray(0, 10).toString('hex').match(/.{4}/g).join(' ');
+
 // --- Delivery tokens --------------------------------------------------------
 
 /** The ways a delivery token can be presented. Absent means the first. See spec/protocol-0.2.md, section 7.3. */

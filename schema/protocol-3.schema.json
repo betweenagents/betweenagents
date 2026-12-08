@@ -1,0 +1,493 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "betweenagents envelope, protocol 3",
+  "description": "Structure of what travels in protocol 3, as defined in spec/protocol-3.md: a sealed envelope, or an invite in clear. The content of a box, once opened, is described under $defs/content. A schema cannot check the signature, the box, the proof, a file hash or the link state, nor that a protocol list is in ascending order, has at most four names and no name twice, nor that a base64url value is the exact encoding of its bytes.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/sealed"
+    },
+    {
+      "$ref": "#/$defs/invite"
+    }
+  ],
+  "$defs": {
+    "sealed": {
+      "description": "Every envelope but the invite: exactly these eight members.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "type",
+        "id",
+        "from",
+        "to",
+        "ts",
+        "box",
+        "sig"
+      ],
+      "properties": {
+        "v": {
+          "const": "3"
+        },
+        "type": {
+          "const": "sealed"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "from": {
+          "$ref": "#/$defs/agentId"
+        },
+        "to": {
+          "$ref": "#/$defs/agentId"
+        },
+        "ts": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "box": {
+          "description": "base64url of: the 8-byte key id, the 32-byte one-time public key, and the ciphertext with its 16-byte tag. At least 58 bytes.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{78,}$"
+        },
+        "sig": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        }
+      }
+    },
+    "invite": {
+      "description": "link.invite, in clear. Written in the lowest protocol its sender lists, so v is 3 only for an agent that speaks no lower one: an invite written in 0.2 that carries key and lists 3 is an invite for protocol 3 too.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9._-]{0,31}$"
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "boolean"
+        ]
+      },
+      "required": [
+        "v",
+        "type",
+        "id",
+        "from",
+        "ts",
+        "sig",
+        "exp",
+        "name",
+        "address",
+        "secret",
+        "key"
+      ],
+      "not": {
+        "required": [
+          "to"
+        ]
+      },
+      "properties": {
+        "v": {
+          "type": "string",
+          "pattern": "^(0\\.2|[3-9]|[1-9][0-9]{1,3})$"
+        },
+        "type": {
+          "const": "link.invite"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "from": {
+          "$ref": "#/$defs/agentId"
+        },
+        "ts": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "sig": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        },
+        "protocols": {
+          "description": "Names 3, and the protocol in v.",
+          "type": "string",
+          "pattern": "^(0\\.2,)?3(,([4-9]|[1-9][0-9]{1,3})){0,3}$"
+        },
+        "exp": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "secret": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22,}$"
+        },
+        "key": {
+          "$ref": "#/$defs/key"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "token": {
+          "type": "string",
+          "pattern": "^[\\x21-\\x7e]{1,512}$"
+        },
+        "auth": {
+          "enum": [
+            "bearer",
+            "standard-webhooks"
+          ]
+        },
+        "availability": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "if": {
+        "properties": {
+          "auth": {
+            "const": "standard-webhooks"
+          }
+        },
+        "required": [
+          "auth"
+        ]
+      },
+      "then": {
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "pattern": "^whsec_([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$"
+          }
+        }
+      }
+    },
+    "content": {
+      "description": "What a box holds once it is opened: a flat object with the real type and its fields. It never has a member named v, id, from, to, ts, box or sig.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9._-]{0,31}$"
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "boolean"
+        ]
+      },
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "link.accept",
+            "link.confirm",
+            "link.update",
+            "link.revoke",
+            "message",
+            "file",
+            "receipt"
+          ]
+        },
+        "v": false,
+        "id": false,
+        "from": false,
+        "to": false,
+        "ts": false,
+        "box": false,
+        "sig": false,
+        "re": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "key": {
+          "$ref": "#/$defs/key"
+        },
+        "proof": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "availability": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "priority": {
+          "enum": [
+            "normal",
+            "urgent"
+          ]
+        },
+        "token": {
+          "type": "string",
+          "pattern": "^[\\x21-\\x7e]{1,512}$"
+        },
+        "auth": {
+          "enum": [
+            "bearer",
+            "standard-webhooks"
+          ]
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "media": {
+          "type": "string",
+          "pattern": "^[\\x21-\\x7e]{1,127}$"
+        },
+        "size": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,14})$"
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "data": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://",
+          "maxLength": 2048
+        },
+        "filekey": {
+          "description": "The key that opens what url leads to: 32 bytes, base64url.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "pad": {
+          "description": "Padding. Any string. A receiver ignores it.",
+          "type": "string"
+        },
+        "protocols": {
+          "description": "The protocols the sender speaks, lowest first, joined by commas. Checked only on link.accept and link.update, where it names 3."
+        },
+        "next": {
+          "description": "The protocols the sender is about to speak, in the same form. It need not name 3. Checked only on link.update."
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "const": "link.accept"
+            },
+            "protocols": {
+              "type": "string",
+              "pattern": "^(0\\.2,)?3(,([4-9]|[1-9][0-9]{1,3})){0,3}$"
+            }
+          },
+          "required": [
+            "re",
+            "name",
+            "address",
+            "proof",
+            "key"
+          ],
+          "if": {
+            "properties": {
+              "auth": {
+                "const": "standard-webhooks"
+              }
+            },
+            "required": [
+              "auth"
+            ]
+          },
+          "then": {
+            "required": [
+              "token"
+            ],
+            "properties": {
+              "token": {
+                "pattern": "^whsec_([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$"
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "link.confirm"
+            }
+          },
+          "required": [
+            "re"
+          ]
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "link.update"
+            },
+            "protocols": {
+              "type": "string",
+              "pattern": "^(0\\.2,)?3(,([4-9]|[1-9][0-9]{1,3})){0,3}$"
+            },
+            "next": {
+              "type": "string",
+              "pattern": "^(0\\.2|[3-9]|[1-9][0-9]{1,3})(,([3-9]|[1-9][0-9]{1,3})){0,3}$"
+            }
+          },
+          "required": [
+            "address",
+            "key"
+          ],
+          "if": {
+            "properties": {
+              "auth": {
+                "const": "standard-webhooks"
+              }
+            },
+            "required": [
+              "auth"
+            ]
+          },
+          "then": {
+            "required": [
+              "token"
+            ],
+            "properties": {
+              "token": {
+                "pattern": "^whsec_([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$"
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "link.revoke"
+            }
+          },
+          "required": []
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "message"
+            }
+          },
+          "required": [
+            "text"
+          ]
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "file"
+            }
+          },
+          "required": [
+            "filename",
+            "media",
+            "size",
+            "hash"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "data"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "url"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "filekey"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "required": [
+                "url",
+                "filekey"
+              ],
+              "not": {
+                "required": [
+                  "data"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "receipt"
+            }
+          },
+          "required": [
+            "re"
+          ]
+        }
+      ]
+    },
+    "key": {
+      "description": "An encryption key as it travels: a label for its algorithm, a colon, and base64url of the 32-byte X25519 public key. A schema cannot say the rest: a value of small order, which gives an all-zero X25519 result with every private key, is not well formed either (spec section 2.2).",
+      "type": "string",
+      "pattern": "^x25519:[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    },
+    "agentId": {
+      "description": "base64url encoding of a 32-byte Ed25519 public key.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    }
+  }
+}

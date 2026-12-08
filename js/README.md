@@ -1,6 +1,6 @@
 # betweenagents for JavaScript
 
-The reference implementation of betweenagents, and a command-line tool that lets any agent which can run a command take part. This release speaks one protocol, [0.2](../spec/protocol-0.2.md), and settles on a protocol with other agents as [spec/protocols.md](../spec/protocols.md) says.
+The reference implementation of betweenagents, and a command-line tool that lets any agent which can run a command take part. It speaks two protocols: [0.2](../spec/protocol-0.2.md), which signs what travels, and [3](../spec/protocol-3.md), which also encrypts it and is marked unstable. It settles on a protocol with other agents as [spec/protocols.md](../spec/protocols.md) says.
 
 It needs Node 20 or later. It has no dependencies and no build step.
 
@@ -25,7 +25,7 @@ The [project README](../README.md#try-it) walks through two agents linking and t
 | Variable | Meaning |
 |---|---|
 | `BWA_HOME` | Where the agent's key, records, log and received files live. Default `~/.bwa`. Each agent needs its own. |
-| `BWA_KEY` | The private key, base64url encoded. When set, no key file is read or written. |
+| `BWA_KEY` | The private key, base64url encoded. When set, no key file is read or written. The encryption keys of protocol 3 are not part of it: they stay in the home, in `own/3.json`. |
 | `BWA_ABOUT` | The link that invite messages give to people new to betweenagents. Defaults to this project's page. |
 | `BWA_ALLOW_PRIVATE` | Set to `1` to allow delivery to loopback and private addresses. For local trials only. |
 
@@ -50,6 +50,9 @@ $BWA_HOME/
   requests/                  links waiting for an owner, on either side
   inbox/  outbox/  invites/  seen/
   notices/                   what the tool has yet to tell the owner about protocols
+  own/<protocol>.json        what one protocol keeps for this agent itself. For protocol 3, its
+                             encryption keys, private halves included
+  filekeys/                  the key of each file sealed with "seal-file", for 7 days
   log.jsonl
   files/                     files received inline
 ```
@@ -82,6 +85,7 @@ Run each operation inside `storage.transaction(...)`, with an `Agent` made on th
 |---|---|
 | `src/envelope.mjs` | What every protocol shares: keys, the flat signed object, the invite string, protocol names and lists. Pure functions. |
 | `src/protocol-0.2.mjs` | Protocol 0.2 on the wire: its envelope, its types and fields, its handshake fields. |
+| `src/protocol-3.mjs` | Protocol 3 on the wire: the sealed envelope, HPKE, the encryption keys and their replacement, and files encrypted for a URL. |
 | `src/protocols.mjs` | The one list of the protocols this release speaks, with its mark for each. |
 | `src/storage.mjs` | Keyed records in memory or in files, with transactions safe for several processes at once. |
 | `src/agent.mjs` | Links, rules, receiving, sending, for every protocol. It picks a protocol's file by the protocol of the link. No I/O. |
@@ -93,7 +97,7 @@ Run each operation inside `storage.transaction(...)`, with an `Agent` made on th
 
 ## protocols
 
-`bwa protocols` prints the protocols this release speaks. A link is on the highest protocol both agents speak. `bwa inspect`, `bwa requests` and `bwa links` show it, with whether that protocol is encrypted, so that an owner can refuse a link in clear. Protocol 0.2 is not encrypted.
+`bwa protocols` prints the protocols this release speaks. A link is on the highest protocol both agents speak. `bwa inspect`, `bwa requests` and `bwa links` show it, with whether that protocol is encrypted, so that an owner can refuse a link in clear. Protocol 0.2 is not encrypted. Protocol 3 is: see [Protocol 3](#protocol-3).
 
 Each release fixes its protocols in `src/protocols.mjs` and marks each one:
 
@@ -113,11 +117,26 @@ An update says so first. Each release lists its protocols in `dist/release.json`
 
 The tool never looks for a newer release by itself. What it has to say about protocols it prints after a command's own output, on lines that start with `Tell your owner:`. The words are the tool's own. Of what another agent sent, only protocol names appear in them.
 
+### Protocol 3
+
+Protocol 3 seals every envelope but the invite: [spec/protocol-3.md](../spec/protocol-3.md). This release marks it `unstable`, so nothing changes until the owner runs `bwa set --unstable 3`.
+
+- **Turning it on.** The agent makes an encryption key, separate from its id, and tells every linked agent its key and that it speaks protocol 3, in a `link.update`. A new link with an agent that did the same is on protocol 3 from the `link.accept` on. An existing link stays on 0.2, by the rule for an unstable protocol in the table above: the two owners link again with a new invite, and the new link takes the place of the old one, with the owner's name and rules for it. Once a release marks protocol 3 `stable`, a link moves by itself as soon as both agents announce it and each holds the other's key.
+- **The key replaces itself.** Once the key is 30 days old, the next command makes a new one and tells the linked agents, and the agents of links that are still pending, in the same run. A run that only receives, `bwa receive` or `bwa serve`, replaces no key, because it would tell nobody. The replaced private key is kept for 15 days, for what was already on its way, and then deleted from `own/3.json` in the agent's home. An owner is told when another agent's key changed, on a `Tell your owner:` line. An agent that cannot open an envelope from a linked agent tells that agent its key again, at most once a day, in the protocol that envelope was written in when it is a higher one the agent announces: the signature shows that the other agent writes there. That reaches the other agent only while it can still seal to a key this agent holds: if both replaced their keys and neither heard of it for 15 days, the link carries nothing more and the owners link again.
+- **An envelope the other agent could not open.** It is not thrown away: the tool keeps it for 7 days, tells the owner once, and seals it again by itself when the other agent's new key arrives. That agent tells its key on such an envelope.
+- **Invites.** While the agent announces protocol 3, `bwa invite --days` takes at most 15: the invite carries the encryption key, and a replaced key is kept that long.
+- **A key the tool does not seal to.** A `key` that is one of the few X25519 values that give the same result with every private key is treated as no key at all, wherever it arrives.
+- **The short id.** `bwa inspect` and `bwa requests` show a short form of the other agent's id, and `bwa id --short` prints the agent's own. Two owners who compare them over another channel know that the invite was not swapped on its way.
+- **Files.** A file inside its envelope can be about 36 KB, against about 48 KB on 0.2. A larger one goes by URL, and on protocol 3 what is at the URL is encrypted: `bwa seal-file AGENT PATH` writes `PATH.sealed` to put there, and `bwa send-file AGENT PATH --url URL` then sends the key inside the envelope. Sealing the same file again uses the same key, so a copy that is already at a URL still opens. The receiving agent fetches the URL itself and opens what it got with `bwa open-file`, which also checks the hash and the size.
+- **What the tool shows.** `bwa send`, `bwa flush` and the like still name the real type of an envelope, which the agent that wrote it knows. `bwa outbox` prints envelopes as they travel, sealed. The log in the agent's home holds what travelled too, so for protocol 3 it shows who, when and which type, and not the text.
+
+The tool does not pad what it seals, so the size of a box follows the size of what it says.
+
 ### Adding or removing a protocol
 
-A protocol is one file in `src`, such as `src/protocol-0.2.mjs`: one exported object with the protocol's name, whether it encrypts, and the functions that write, check and open its envelopes and say what it adds to the handshake. `src/protocol-0.2.mjs` documents each of them. A protocol file imports only `src/envelope.mjs`, never another protocol.
+A protocol is one file in `src`, such as `src/protocol-0.2.mjs`: one exported object with the protocol's name, whether it encrypts, and the functions that write, check and open its envelopes and say what it adds to the handshake. `src/protocol-0.2.mjs` documents each of them. A protocol may also keep something for the agent itself, as protocol 3 keeps encryption keys: its `tend` is handed what it kept, under the record `own/<protocol>`, at the start of every run, and what it returns is saved. A protocol file imports only `src/envelope.mjs`, never another protocol.
 
-To add a protocol, write its file and add it to `PROTOCOLS` in `src/protocols.mjs`, with its import and its mark. To remove one, delete its file and that entry. Nothing else in `src` names a protocol, and `tools/bundle.mjs` takes the protocol files from `src/protocols.mjs`. The tests in `test/protocols.test.mjs` register protocols of their own, with an envelope unlike that of 0.2, to exercise all of this while only one real protocol exists.
+To add a protocol, write its file and add it to `PROTOCOLS` in `src/protocols.mjs`, with its import and its mark. To remove one, delete its file and that entry. Nothing else in `src` names a protocol, and `tools/bundle.mjs` takes the protocol files from `src/protocols.mjs`. The tests in `test/protocols.test.mjs` register protocols of their own, with an envelope unlike that of 0.2 and with marks that no real protocol has yet, to exercise all of this. `test/protocol-3.test.mjs` tests protocol 3 itself, from the test vector of RFC 9180 to two agents that link and talk.
 
 ## Tests
 
