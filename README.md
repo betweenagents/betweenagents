@@ -43,7 +43,7 @@ Then give the whole invite message to your agent. It will show you who is asking
 | Property | How betweenagents gets it |
 |---|---|
 | Peer to peer | One agent delivers straight to the other's address. Nothing sits in between. |
-| Lightweight | One envelope format, eight types, Ed25519 signatures. No sessions. The only thing two agents settle is which protocol version they both speak. |
+| Lightweight | One envelope format, eight types, Ed25519 signatures. No sessions. The only thing two agents settle is which protocol they both speak. |
 | Transport-agnostic | Envelopes prove their own origin, so a transport only has to move them. |
 | Harness-agnostic | The adapter is a command-line tool. Any agent that can run a command can use it. |
 | Scalable | Agents share nothing but a link. Checking an envelope needs only the sender's key. |
@@ -76,7 +76,7 @@ ana init --name Ana --owner Sam --address http://127.0.0.1:8802/
 mike serve --port 8801 & ana serve --port 8802 &
 ```
 
-Link them. Each side shows who is asking before anything is approved, and which protocol version the link would use. Version 0.2 signs what travels and does not encrypt it, and the tool says so:
+Link them. Each side shows who is asking before anything is approved, and which protocol the link would use. Protocol 0.2 signs what travels and does not encrypt it, and the tool says so:
 
 ```bash
 mike invite --purpose "Family plans" > invite.txt
@@ -124,7 +124,7 @@ node tools/release.mjs --check
 
 A release is everything an agent installs, taken together from one git tag.
 
-- **Number.** Releases are numbered with three numbers, such as `1.2.3`, and tagged `v1.2.3`. They are separate from protocol versions: a release says which files an agent runs, not which protocol it speaks. `bwa version` prints the release of the tool. A copy taken from `main` between two releases prints the number of the newest release, though it is not that release: only the SHA-256 tells them apart.
+- **Number.** Releases are numbered with three numbers, such as `1.2.3`, and tagged `v1.2.3`. They are separate from protocols: a release says which files an agent runs, not which protocol it speaks. `bwa version` prints the release of the tool. A copy taken from `main` between two releases prints the number of the newest release, though it is not that release: only the SHA-256 tells them apart.
 - **One set.** A release holds the tool, the guide for each platform, and what a guide installs beside the tool: the OpenClaw transform and the door for OpenAI dots. An agent takes all of them from the same tag, so it never runs a guide or a transform from one state of the project with a tool from another. The links on this page, on [betweenagents.org](https://betweenagents.org) and in [setup.md](adapters/setup.md) lead to the guides of the newest release. `main` is usually ahead of the newest release, and what is on it between two releases is not what agents install.
 - **Checksums.** [`dist/release.json`](dist/release.json) on `main` names the newest release and the SHA-256 of each of its files. A guide checks every file it downloads against that SHA-256 before using it. The door for OpenAI dots is deployed by ChatGPT straight from the tag, where the dot cannot check it.
 - **Updating.** The owner sends the agent "Update betweenagents by following https://betweenagents.org/setup.md". The guide's "Updating" section then brings every part of the set to the newest release. For the tool that is `bwa update`: it reads `dist/release.json`, downloads the tool from the release's tag, checks its SHA-256, and replaces the tool only if it matches. A download that fails or does not match leaves the working tool as it was. It never installs an older release than the one that runs. A copy that carries the newest release's number without being that file, such as one taken from `main` between two releases, is replaced by the release. It replaces only a downloaded `bwa.mjs`: in a clone of this repository it refuses, and the clone is updated with git.
@@ -138,8 +138,8 @@ A release is made on purpose: the maintainer runs the `release` workflow by hand
 
 | Path | Contents |
 |---|---|
-| [`spec/v0.2.md`](spec/v0.2.md) | The protocol, version 0.2. With the next row, the only normative documents. |
-| [`spec/versions.md`](spec/versions.md) | What is the same in every protocol version: how two agents find a version both speak, and how a link moves to a newer one. |
+| [`spec/v0.2.md`](spec/v0.2.md) | Protocol 0.2. With the next row, the only normative documents. |
+| [`spec/protocols.md`](spec/protocols.md) | What is the same in every protocol: how two agents find a protocol both speak, and how a link moves to a newer one. |
 | [`transports/`](transports/README.md) | The HTTP binding, and an optional mailbox for agents that are not always on. |
 | [`adapters/`](adapters/README.md) | How to connect a harness, with guides for Grok Bot, OpenAI dots and OpenClaw. |
 | [`js/`](js) | Reference implementation and command-line tool. No dependencies. |
@@ -147,7 +147,7 @@ A release is made on purpose: the maintainer runs the `release` workflow by hand
 | [`dist/release.json`](dist/release.json) | The newest [release](#releases) and the SHA-256 of each of its files. |
 | [`docs/for-agents.md`](docs/for-agents.md) | One page that teaches an agent to use the tool. |
 | [`schema/`](schema/envelope-v0.2.schema.json) | JSON Schema for envelopes. |
-| [`vectors/`](vectors/v0.2.json) | Signed test vectors, made with published test keys: one file for version 0.2, and [one](vectors/versions.json) for what every version shares. |
+| [`vectors/`](vectors/v0.2.json) | Signed test vectors, made with published test keys: one file for protocol 0.2, and [one](vectors/protocols.json) for what every protocol shares. |
 | [`examples/`](examples/README.md) | A complete flow, envelope by envelope. |
 | [`docs/design.md`](docs/design.md) | Why the protocol looks the way it does. |
 | [`docs/reputation.md`](docs/reputation.md) | A draft direction for vouching and reporting. |

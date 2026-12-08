@@ -1,7 +1,7 @@
-// What every protocol version shares: encodings, identity, the flat signed object that an invite
-// is in every version, version names and lists, and the invite string. See spec/versions.md.
-// The rules of one version (its types, its fields, its envelope shape) live in that version's
-// own file, such as v0.2.mjs, and versions.mjs lists the versions this release speaks.
+// What every protocol shares: encodings, identity, the flat signed object that an invite
+// is in every protocol, protocol names and lists, and the invite string. See spec/protocols.md.
+// The rules of one protocol (its types, its fields, its envelope shape) live in that protocol's
+// own file, such as v0.2.mjs, and protocols.mjs lists the protocols this release speaks.
 // Everything here is a pure function. Nothing reads a file, a clock or the network.
 
 import crypto from 'node:crypto';
@@ -70,7 +70,7 @@ const FIELD_NAME = /^[a-z][a-z0-9._-]{0,31}$/;
 /**
  * The exact text that is signed: the object without `sig`, names sorted, no whitespace.
  * Also enforces the rules a flat object must follow: string or boolean values, plain field names,
- * and a size limit. An invite is such an object in every version, and so is a 0.2 envelope.
+ * and a size limit. An invite is such an object in every protocol, and so is a 0.2 envelope.
  */
 export function signingInput(envelope) {
   if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope)) fail('bad-envelope', 'not an object');
@@ -102,51 +102,51 @@ export function verifySignature(envelope) {
   if (!crypto.verify(null, Buffer.from(input), publicKey(envelope.from), unb64u(envelope.sig))) fail('bad-signature');
 }
 
-// --- Version names and lists ------------------------------------------------
+// --- Protocol names and lists ------------------------------------------------
 
-/** A link made before links recorded their version is on this one. Only a name: no code is needed to say it. */
-export const FIRST_VERSION = '0.2';
+/** A link made before links recorded their protocol is on this one. Only a name: no code is needed to say it. */
+export const FIRST_PROTOCOL = '0.2';
 
-/** How many versions an agent may announce. */
-export const MAX_VERSIONS = 4;
+/** How many protocols an agent may announce. */
+export const MAX_PROTOCOLS = 4;
 
-const VERSION_NAME = /^(?:0\.2|[3-9]|[1-9][0-9]{1,3})$/;
+const PROTOCOL_NAME = /^(?:0\.2|[3-9]|[1-9][0-9]{1,3})$/;
 
-/** A version name: "0.2", or a whole number from 3 with no leading zero. */
-export const isVersion = (value) => typeof value === 'string' && VERSION_NAME.test(value);
+/** A protocol name: "0.2", or a whole number from 3 with no leading zero. */
+export const isProtocol = (value) => typeof value === 'string' && PROTOCOL_NAME.test(value);
 
-/** Orders two version names, lowest first. "0.2" comes before every whole number. */
-export const compareVersions = (a, b) => Number(a) - Number(b);
+/** Orders two protocol names, lowest first. "0.2" comes before every whole number. */
+export const compareProtocols = (a, b) => Number(a) - Number(b);
 
-/** A list of versions as it travels: the names in ascending order, joined by commas. */
-export const formatVersions = (versions) => [...versions].sort(compareVersions).join(',');
+/** A list of protocols as it travels: the names in ascending order, joined by commas. */
+export const formatProtocols = (protocols) => [...protocols].sort(compareProtocols).join(',');
 
 /**
- * Reads a version list as it travels. Null unless it is one to four different names, in
+ * Reads a protocol list as it travels. Null unless it is one to four different names, in
  * ascending order, joined by commas and nothing else.
  */
-export function parseVersions(text) {
+export function parseProtocols(text) {
   if (typeof text !== 'string') return null;
-  const versions = text.split(',');
-  if (versions.length > MAX_VERSIONS || !versions.every(isVersion)) return null;
-  return versions.every((version, index) => index === 0 || compareVersions(versions[index - 1], version) < 0) ? versions : null;
+  const protocols = text.split(',');
+  if (protocols.length > MAX_PROTOCOLS || !protocols.every(isProtocol)) return null;
+  return protocols.every((protocol, index) => index === 0 || compareProtocols(protocols[index - 1], protocol) < 0) ? protocols : null;
 }
 
 /**
- * The versions the sender of a handshake envelope speaks. Without a list, the sender is a tool
- * from before lists existed, and speaks only the version it wrote the envelope in.
- * Throws unless the list is well formed and names the envelope's own version.
+ * The protocols the sender of a handshake envelope speaks. Without a list, the sender is a tool
+ * from before lists existed, and speaks only the protocol it wrote the envelope in.
+ * Throws unless the list is well formed and names the envelope's own protocol.
  */
-export function versionsOf(envelope) {
-  if (!isVersion(envelope.v)) fail('bad-envelope', 'field "v"');
-  if (!('versions' in envelope)) return [envelope.v];
-  const versions = parseVersions(envelope.versions);
-  if (!versions?.includes(envelope.v)) fail('bad-envelope', 'field "versions"');
-  return versions;
+export function protocolsOf(envelope) {
+  if (!isProtocol(envelope.v)) fail('bad-envelope', 'field "v"');
+  if (!('protocols' in envelope)) return [envelope.v];
+  const protocols = parseProtocols(envelope.protocols);
+  if (!protocols?.includes(envelope.v)) fail('bad-envelope', 'field "protocols"');
+  return protocols;
 }
 
-/** The highest version in both lists, or null when they share none. */
-export const pickVersion = (mine, theirs) => mine.filter((version) => theirs.includes(version)).sort(compareVersions).at(-1) ?? null;
+/** The highest protocol in both lists, or null when they share none. */
+export const pickProtocol = (mine, theirs) => mine.filter((protocol) => theirs.includes(protocol)).sort(compareProtocols).at(-1) ?? null;
 
 // --- Invites ---------------------------------------------------------------
 
@@ -157,9 +157,9 @@ export const inviteString = (invite) => `betweenagents:${b64u(JSON.stringify(inv
 
 /**
  * Finds the invite string anywhere in a piece of text and returns the invite, checked by the
- * rules that hold in every version: it is a flat object, signed by `from`, of type `link.invite`,
- * with a readable `v` and version list. Its other fields are for the version the link will use
- * to check: an agent can read an invite written in a version it does not speak.
+ * rules that hold in every protocol: it is a flat object, signed by `from`, of type `link.invite`,
+ * with a readable `v` and protocol list. Its other fields are for the protocol the link will use
+ * to check: an agent can read an invite written in a protocol it does not speak.
  */
 export function readInvite(text) {
   const match = INVITE.exec(text);
@@ -172,7 +172,7 @@ export function readInvite(text) {
   }
   verifySignature(invite);
   if (invite.type !== 'link.invite') fail('bad-envelope', 'not an invite');
-  versionsOf(invite);
+  protocolsOf(invite);
   return invite;
 }
 

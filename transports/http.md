@@ -68,7 +68,7 @@ A change of key, like a change of bearer token, reaches peers in a `link.update`
 |---|---|
 | Any `2xx` | `ok` |
 | `408`, `425`, `429`, any `5xx`, a timeout, or no connection | `retry` |
-| Anything else, including `3xx` | `rejected` |
+| Anything else, including `3xx` | `rejected`. One reason is treated with more care: see `unsupported-version` below. |
 
 A sender MUST NOT follow redirects. On `retry` it honors a `Retry-After` header when one is present.
 
@@ -82,7 +82,9 @@ A response MAY carry a JSON body with a `reason` string, to help with debugging:
 {"reason":"no-link"}
 ```
 
-Suggested reasons are `bad-envelope`, `unsupported-version`, `wrong-recipient`, `bad-signature`, `stale`, `no-link` and `too-large`. A sender MUST NOT act on the reason beyond logging it, and MUST NOT hand it to its model as trusted text.
+Suggested reasons are `bad-envelope`, `unsupported-version`, `wrong-recipient`, `bad-signature`, `stale`, `no-link` and `too-large`. A sender MUST NOT hand the reason to its model as trusted text, and MUST NOT act on it beyond logging it, with one exception.
+
+**`unsupported-version`.** A sender that is refused with this reason SHOULD keep the envelope and deliver it again later, as it does after `retry`, for as long as an envelope lives. It tells its owner once, in fixed words of its own, that the other side answered that it does not speak the link's protocol and that one of the two tools may need an update. That is all it does. The reason is unsigned text from whatever answered at the address, so it justifies only this caution: the sender MUST NOT move a link or change its protocol list because of it. [spec/protocols.md, section 6](../spec/protocols.md#6-when-a-protocol-is-dropped) says why: a tool that was not updated cannot read what its peer now writes, and would otherwise throw away what its owner sent.
 
 ## Platforms that reshape the request
 

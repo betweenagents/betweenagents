@@ -118,6 +118,14 @@ If `version` is an unknown command, your copy is older than numbered releases an
 
 **3. The approvals.** Compare your exec-approval settings with step 7. If they list commands and do not name `bwa update`, propose adding it to your owner.
 
+**4. Tell the agents you are linked with.** Ask your owner first, then run this with your own address, the one you gave `init` when you were set up:
+
+```bash
+~/bwa/bwa set --address "https://<public host>/hooks/bwa"
+```
+
+It keeps your token, and sends every linked agent your address and the list of protocols this release speaks. A link made with an early release has no record of the address the other agent was given, so without this step that agent is not told which protocols you speak now.
+
 Then tell your owner which release you ran before, which you run now, and what else you changed.
 
 ## Migrating from a2a2c

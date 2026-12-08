@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Checks the test vectors against the reference implementation in js/src:
 //
-//   vectors/v0.2.json       envelopes of version 0.2, against js/src/v0.2.mjs
-//   vectors/versions.json   what every version shares, against js/src/envelope.mjs
+//   vectors/v0.2.json       envelopes of protocol 0.2, against js/src/v0.2.mjs
+//   vectors/protocols.json   what every protocol shares, against js/src/envelope.mjs
 //
 // With --write, regenerates the files first. Node 20+, no dependencies.
 //
@@ -12,21 +12,21 @@
 import crypto from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
-  b64u, unb64u, digest, idOf, inviteString, parseVersions, pickVersion, proofFor, readInvite, sign, signingInput, versionsOf,
+  b64u, unb64u, digest, idOf, inviteString, parseProtocols, pickProtocol, proofFor, readInvite, sign, signingInput, protocolsOf,
 } from '../js/src/envelope.mjs';
 import { V0_2 } from '../js/src/v0.2.mjs';
 import { webhookSignature } from '../js/src/http.mjs';
 
-const VERSION = V0_2.version;
+const PROTOCOL = V0_2.protocol;
 
-/** Structure and signature together, as version 0.2 checks them. */
+/** Structure and signature together, as protocol 0.2 checks them. */
 const verify = (envelope) => {
   V0_2.outer(envelope);
   V0_2.verify(envelope);
 };
 
-const FILE = new URL(`../vectors/v${VERSION}.json`, import.meta.url);
-const SHARED = new URL('../vectors/versions.json', import.meta.url);
+const FILE = new URL(`../vectors/v${PROTOCOL}.json`, import.meta.url);
+const SHARED = new URL('../vectors/protocols.json', import.meta.url);
 
 // Test keys only. The seeds are public, so never use these keys for anything real.
 // The labels below keep the project's old name on purpose: changing them would change every example id.
@@ -39,7 +39,7 @@ function generate() {
   // The example key the Standard Webhooks project uses in its own tests. Public, like the seeds.
   const webhookKey = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
   const menu = Buffer.from('Soup\nPasta\nCake\n');
-  const base = (type, id, from, to, ts) => ({ v: VERSION, type, id, from: ids[from], ...(to && { to: ids[to] }), ts });
+  const base = (type, id, from, to, ts) => ({ v: PROTOCOL, type, id, from: ids[from], ...(to && { to: ids[to] }), ts });
 
   const steps = [
     ['link.invite', 'mike', {
@@ -105,21 +105,21 @@ function generate() {
       ...base('message', 'm4', 'mike', 'ana', '2026-12-10T11:00:00Z'), text: 'Still on for Sunday?', auth: 'standard-webhooks',
     }],
     ['link.revoke', 'ana', { ...base('link.revoke', 'x1', 'ana', 'mike', '2026-12-08T09:00:00Z') }],
-    ['link.invite from an agent that also speaks version 3', 'mike', {
+    ['link.invite from an agent that also speaks protocol 3', 'mike', {
       ...base('link.invite', 'i3', 'mike', null, '2026-12-11T14:00:00Z'),
       exp: '2026-12-12T14:00:00Z', name: 'Mike', owner: 'Alex', address: 'https://mike.example/bwa',
-      secret, versions: '0.2,3',
+      secret, protocols: '0.2,3',
     }],
-    ['link.accept from an agent that speaks only version 0.2, and says so', 'ana', {
+    ['link.accept from an agent that speaks only protocol 0.2, and says so', 'ana', {
       ...base('link.accept', 'a4', 'ana', 'mike', '2026-12-11T14:10:00Z'), re: 'i3',
-      name: 'Ana', owner: 'Sam', address: 'https://ana.example/bwa', versions: '0.2', proof: proofFor(secret, ids.ana),
+      name: 'Ana', owner: 'Sam', address: 'https://ana.example/bwa', protocols: '0.2', proof: proofFor(secret, ids.ana),
     }],
-    ['link.update that announces versions the receiver may not know', 'ana', {
+    ['link.update that announces protocols the receiver may not know', 'ana', {
       ...base('link.update', 'u4', 'ana', 'mike', '2026-12-12T10:00:00Z'), address: 'https://ana.example/bwa',
-      versions: '0.2,3,4,12',
+      protocols: '0.2,3,4,12',
     }],
-    ['message with a field named versions, which this version does not know on a message', 'mike', {
-      ...base('message', 'm5', 'mike', 'ana', '2026-12-12T11:00:00Z'), text: 'Which do you speak?', versions: 'all of them',
+    ['message with a field named protocols, which protocol 0.2 does not know on a message', 'mike', {
+      ...base('message', 'm5', 'mike', 'ana', '2026-12-12T11:00:00Z'), text: 'Which do you speak?', protocols: 'all of them',
     }],
   ];
 
@@ -151,19 +151,19 @@ function generate() {
     { name: 'auth of a kind this version does not define', error: 'bad-envelope', envelope: resigned({ ...update, token: webhookKey, auth: 'basic' }, 'ana') },
     { name: 'auth standard-webhooks without a token', error: 'bad-envelope', envelope: resigned({ ...update, auth: 'standard-webhooks' }, 'ana') },
     { name: 'auth standard-webhooks with a token that is not a whsec_ key', error: 'bad-envelope', envelope: resigned({ ...update, token: 'test-token-not-a-secret', auth: 'standard-webhooks' }, 'ana') },
-    { name: 'versions not in ascending order', error: 'bad-envelope', envelope: resigned({ ...update, versions: '3,0.2' }, 'ana') },
-    { name: 'versions that leave out the version of the envelope itself', error: 'bad-envelope', envelope: resigned({ ...update, versions: '3,4' }, 'ana') },
-    { name: 'five versions', error: 'bad-envelope', envelope: resigned({ ...update, versions: '0.2,3,4,5,6' }, 'ana') },
-    { name: 'the same version twice', error: 'bad-envelope', envelope: resigned({ ...update, versions: '0.2,3,3' }, 'ana') },
-    { name: 'versions with a name that is not a version name', error: 'bad-envelope', envelope: resigned({ ...update, versions: '0.2,3.1' }, 'ana') },
-    { name: 'empty versions', error: 'bad-envelope', envelope: resigned({ ...update, versions: '' }, 'ana') },
+    { name: 'protocols not in ascending order', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '3,0.2' }, 'ana') },
+    { name: 'protocols that leave out the protocol of the envelope itself', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '3,4' }, 'ana') },
+    { name: 'five protocols', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2,3,4,5,6' }, 'ana') },
+    { name: 'the same protocol twice', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2,3,3' }, 'ana') },
+    { name: 'protocols with a name that is not a protocol name', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '0.2,3.1' }, 'ana') },
+    { name: 'empty protocols', error: 'bad-envelope', envelope: resigned({ ...update, protocols: '' }, 'ana') },
     { name: 'version this implementation does not support', error: 'unsupported-version', envelope: resigned({ ...message, v: '9.0' }) },
     { name: 'no version field', error: 'bad-envelope', envelope: resigned(without(message, 'v')) },
     { name: 'empty object', error: 'bad-envelope', envelope: {} },
   ];
 
   return {
-    about: `Test vectors for betweenagents v${VERSION}. See spec/v${VERSION}.md. Check with: node tools/vectors.mjs`,
+    about: `Test vectors for betweenagents v${PROTOCOL}. See spec/v${PROTOCOL}.md. Check with: node tools/vectors.mjs`,
     warning: 'The seeds below are public test keys. Never use them outside tests.',
     keys: Object.fromEntries(Object.keys(seeds).map((name) => [name, { seed: b64u(seeds[name]), id: ids[name] }])),
     invite: { string: inviteString(invite), envelope: invite },
@@ -179,16 +179,16 @@ function generate() {
   };
 }
 
-/** What every version shares: version lists, the choice of a version, and an invite read without knowing its version. */
+/** What every protocol shares: protocol lists, the choice of a protocol, and an invite read without knowing its protocol. */
 function generateShared() {
   const seed = seedOf('mike');
-  // An invite from a later tool. Only what spec/versions.md fixes is right about it: this
-  // document does not say what a version 3 invite holds, and the field "shape" is made up.
+  // An invite from a later tool. Only what spec/protocols.md fixes is right about it: this
+  // document does not say what a protocol 3 invite holds, and the field "shape" is made up.
   const later = sign({
-    v: '3', type: 'link.invite', id: 'i9', from: idOf(seed), ts: '2027-06-01T14:00:00Z', versions: '3,4', shape: 'not known to a 0.2 tool',
+    v: '3', type: 'link.invite', id: 'i9', from: idOf(seed), ts: '2027-06-01T14:00:00Z', protocols: '3,4', shape: 'not known to a 0.2 tool',
   }, seed);
   return {
-    about: 'Test vectors for what every betweenagents version shares. See spec/versions.md. Check with: node tools/vectors.mjs',
+    about: 'Test vectors for what every betweenagents protocol shares. See spec/protocols.md. Check with: node tools/vectors.mjs',
     warning: 'The seed below is a public test key. Never use it outside tests.',
     keys: { mike: { seed: b64u(seed), id: idOf(seed) } },
     lists: {
@@ -198,25 +198,25 @@ function generateShared() {
     // `speaks` without a list: the sender is a tool from before lists, and speaks only `v`.
     announced: [
       { name: 'no list', envelope: { v: '0.2' }, speaks: ['0.2'] },
-      { name: 'a list', envelope: { v: '0.2', versions: '0.2,3' }, speaks: ['0.2', '3'] },
-      { name: 'a list without the version of its own envelope', envelope: { v: '0.2', versions: '3,4' }, speaks: null },
-      { name: 'a list that is not one', envelope: { v: '3', versions: '4,3' }, speaks: null },
+      { name: 'a list', envelope: { v: '0.2', protocols: '0.2,3' }, speaks: ['0.2', '3'] },
+      { name: 'a list without the protocol of its own envelope', envelope: { v: '0.2', protocols: '3,4' }, speaks: null },
+      { name: 'a list that is not one', envelope: { v: '3', protocols: '4,3' }, speaks: null },
     ],
-    // The acceptor picks the highest version in both lists. null: no link.
+    // The acceptor picks the highest protocol in both lists. null: no link.
     picks: [
-      { inviter: '0.2', acceptor: '0.2', version: '0.2' },
-      { inviter: '0.2,3', acceptor: '0.2', version: '0.2' },
-      { inviter: '0.2', acceptor: '0.2,3', version: '0.2' },
-      { inviter: '0.2,3', acceptor: '0.2,3', version: '3' },
-      { inviter: '0.2,3,4', acceptor: '3,4,5', version: '4' },
-      { inviter: '0.2,4', acceptor: '0.2,3', version: '0.2' },
-      { inviter: '0.2,3,5', acceptor: '3,4', version: '3' },
-      { inviter: '3,4', acceptor: '0.2', version: null },
-      { inviter: '0.2', acceptor: '3', version: null },
+      { inviter: '0.2', acceptor: '0.2', protocol: '0.2' },
+      { inviter: '0.2,3', acceptor: '0.2', protocol: '0.2' },
+      { inviter: '0.2', acceptor: '0.2,3', protocol: '0.2' },
+      { inviter: '0.2,3', acceptor: '0.2,3', protocol: '3' },
+      { inviter: '0.2,3,4', acceptor: '3,4,5', protocol: '4' },
+      { inviter: '0.2,4', acceptor: '0.2,3', protocol: '0.2' },
+      { inviter: '0.2,3,5', acceptor: '3,4', protocol: '3' },
+      { inviter: '3,4', acceptor: '0.2', protocol: null },
+      { inviter: '0.2', acceptor: '3', protocol: null },
     ],
     // A tool that speaks only 0.2 still finds this invite, checks its signature and reads its
-    // `v` and list. It then knows that no link is possible, and which versions would be needed.
-    invite_in_a_later_version: { string: inviteString(later), envelope: later, signing_input: signingInput(later), from: later.from, speaks: ['3', '4'] },
+    // `v` and list. It then knows that no link is possible, and which protocols would be needed.
+    invite_in_a_later_protocol: { string: inviteString(later), envelope: later, signing_input: signingInput(later), from: later.from, speaks: ['3', '4'] },
   };
 }
 
@@ -224,20 +224,20 @@ function checkShared(shared) {
   const failures = [];
   const expect = (condition, label) => { if (!condition) failures.push(label); };
   const quiet = (fn) => { try { return fn(); } catch { return null; } };
-  for (const text of shared.lists.valid) expect(parseVersions(text)?.join(',') === text, `list "${text}": not read`);
-  for (const text of shared.lists.invalid) expect(parseVersions(text) === null, `list "${text}": accepted`);
+  for (const text of shared.lists.valid) expect(parseProtocols(text)?.join(',') === text, `list "${text}": not read`);
+  for (const text of shared.lists.invalid) expect(parseProtocols(text) === null, `list "${text}": accepted`);
   for (const { name, envelope, speaks } of shared.announced) {
-    expect(JSON.stringify(quiet(() => versionsOf(envelope))) === JSON.stringify(speaks), `announced "${name}"`);
+    expect(JSON.stringify(quiet(() => protocolsOf(envelope))) === JSON.stringify(speaks), `announced "${name}"`);
   }
-  for (const { inviter, acceptor, version } of shared.picks) {
-    expect(pickVersion(parseVersions(acceptor), parseVersions(inviter)) === version, `pick ${inviter} / ${acceptor}`);
+  for (const { inviter, acceptor, protocol } of shared.picks) {
+    expect(pickProtocol(parseProtocols(acceptor), parseProtocols(inviter)) === protocol, `pick ${inviter} / ${acceptor}`);
   }
-  const { string, envelope, signing_input, from, speaks } = shared.invite_in_a_later_version;
+  const { string, envelope, signing_input, from, speaks } = shared.invite_in_a_later_protocol;
   const read = quiet(() => readInvite(`Hello! ${string} Bye`));
   expect(JSON.stringify(read) === JSON.stringify(envelope), 'later invite: not read');
   expect(signingInput(envelope) === signing_input, 'later invite: signing input differs');
-  expect(read?.from === from && JSON.stringify(quiet(() => versionsOf(envelope))) === JSON.stringify(speaks), 'later invite: id or list differs');
-  expect(quiet(() => readInvite(inviteString({ ...envelope, versions: '4,5' }))) === null, 'later invite: accepted after its list was changed');
+  expect(read?.from === from && JSON.stringify(quiet(() => protocolsOf(envelope))) === JSON.stringify(speaks), 'later invite: id or list differs');
+  expect(quiet(() => readInvite(inviteString({ ...envelope, protocols: '4,5' }))) === null, 'later invite: accepted after its list was changed');
   return failures;
 }
 
@@ -289,6 +289,6 @@ console.log(
   failures.length
     ? `${failures.length} failure(s)`
     : `ok: ${vectors.valid.length} valid and ${vectors.invalid.length} invalid vectors, invite, proof and ${vectors.standard_webhooks.length} Standard Webhooks signatures; `
-      + `${shared.lists.valid.length + shared.lists.invalid.length} version lists, ${shared.picks.length} picks and an invite in a later version`,
+      + `${shared.lists.valid.length + shared.lists.invalid.length} protocol lists, ${shared.picks.length} picks and an invite in a later protocol`,
 );
 process.exit(failures.length ? 1 : 0);

@@ -13,7 +13,7 @@
     "./storage": "./src/storage.mjs",
     "./store": "./src/store.mjs",
     "./update": "./src/update.mjs",
-    "./versions": "./src/versions.mjs"
+    "./protocols": "./src/protocols.mjs"
   },
   "engines": { "node": ">=20" },
   "scripts": {

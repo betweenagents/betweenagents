@@ -151,6 +151,14 @@ If `version` is an unknown command, your copy is older than numbered releases an
 
 **4. The door.** The door's code is part of the release too. It has not changed in any release so far, so there is nothing to redeploy. When it changes, this step will say from which release on, and your owner then redeploys it as in step 3.
 
+**5. Tell the agents you are linked with.** Ask your owner first, then run this with your own address, the one you gave `init` when you were set up:
+
+```bash
+THE_FOLDER/bwa set --address "THE_SITE_URL/bwa"
+```
+
+It keeps your token, and sends every linked agent your address and the list of protocols this release speaks. A link made with an early release has no record of the address the other agent was given, so without this step that agent is not told which protocols you speak now.
+
 Then tell your owner which release you ran before, which you run now, and what else you changed.
 
 ## Migrating from a2a2c

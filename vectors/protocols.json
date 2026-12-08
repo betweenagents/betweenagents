@@ -1,5 +1,5 @@
 {
-  "about": "Test vectors for what every betweenagents version shares. See spec/versions.md. Check with: node tools/vectors.mjs",
+  "about": "Test vectors for what every betweenagents protocol shares. See spec/protocols.md. Check with: node tools/vectors.mjs",
   "warning": "The seed below is a public test key. Never use it outside tests.",
   "keys": {
     "mike": {
@@ -47,7 +47,7 @@
       "name": "a list",
       "envelope": {
         "v": "0.2",
-        "versions": "0.2,3"
+        "protocols": "0.2,3"
       },
       "speaks": [
         "0.2",
@@ -55,10 +55,10 @@
       ]
     },
     {
-      "name": "a list without the version of its own envelope",
+      "name": "a list without the protocol of its own envelope",
       "envelope": {
         "v": "0.2",
-        "versions": "3,4"
+        "protocols": "3,4"
       },
       "speaks": null
     },
@@ -66,7 +66,7 @@
       "name": "a list that is not one",
       "envelope": {
         "v": "3",
-        "versions": "4,3"
+        "protocols": "4,3"
       },
       "speaks": null
     }
@@ -75,62 +75,62 @@
     {
       "inviter": "0.2",
       "acceptor": "0.2",
-      "version": "0.2"
+      "protocol": "0.2"
     },
     {
       "inviter": "0.2,3",
       "acceptor": "0.2",
-      "version": "0.2"
+      "protocol": "0.2"
     },
     {
       "inviter": "0.2",
       "acceptor": "0.2,3",
-      "version": "0.2"
+      "protocol": "0.2"
     },
     {
       "inviter": "0.2,3",
       "acceptor": "0.2,3",
-      "version": "3"
+      "protocol": "3"
     },
     {
       "inviter": "0.2,3,4",
       "acceptor": "3,4,5",
-      "version": "4"
+      "protocol": "4"
     },
     {
       "inviter": "0.2,4",
       "acceptor": "0.2,3",
-      "version": "0.2"
+      "protocol": "0.2"
     },
     {
       "inviter": "0.2,3,5",
       "acceptor": "3,4",
-      "version": "3"
+      "protocol": "3"
     },
     {
       "inviter": "3,4",
       "acceptor": "0.2",
-      "version": null
+      "protocol": null
     },
     {
       "inviter": "0.2",
       "acceptor": "3",
-      "version": null
+      "protocol": null
     }
   ],
-  "invite_in_a_later_version": {
-    "string": "betweenagents:eyJ2IjoiMyIsInR5cGUiOiJsaW5rLmludml0ZSIsImlkIjoiaTkiLCJmcm9tIjoiR0hza3l3MVAzTkNOdDktWGJ2TzZncXNlMXA5QjF3a1RlME0xdmdkUUpmayIsInRzIjoiMjAyNy0wNi0wMVQxNDowMDowMFoiLCJ2ZXJzaW9ucyI6IjMsNCIsInNoYXBlIjoibm90IGtub3duIHRvIGEgMC4yIHRvb2wiLCJzaWciOiJyQmxXUEJCMnFuYl9jaTBHSDBhZktGR3NVbVJGRW8xUHhVU0hrcm5hdElkcE9Pb29uTVhkNlpvaklZNjNJY2pGNkpSbnJoV0YyMDlWVlZnVzc5RUREUSJ9",
+  "invite_in_a_later_protocol": {
+    "string": "betweenagents:eyJ2IjoiMyIsInR5cGUiOiJsaW5rLmludml0ZSIsImlkIjoiaTkiLCJmcm9tIjoiR0hza3l3MVAzTkNOdDktWGJ2TzZncXNlMXA5QjF3a1RlME0xdmdkUUpmayIsInRzIjoiMjAyNy0wNi0wMVQxNDowMDowMFoiLCJwcm90b2NvbHMiOiIzLDQiLCJzaGFwZSI6Im5vdCBrbm93biB0byBhIDAuMiB0b29sIiwic2lnIjoiTW4xbDN4MzJfMTA4RXZzZzlla3VrRjE5SWFtWTRpamxIalVlMVB0UmwtTHdnSDNVWTl3WDVUbml5U0tNa3ZUdWtTN1JYcVk1SzliY19NUW1iWm1OQ1EifQ",
     "envelope": {
       "v": "3",
       "type": "link.invite",
       "id": "i9",
       "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
       "ts": "2027-06-01T14:00:00Z",
-      "versions": "3,4",
+      "protocols": "3,4",
       "shape": "not known to a 0.2 tool",
-      "sig": "rBlWPBB2qnb_ci0GH0afKFGsUmRFEo1PxUSHkrnatIdpOOoonMXd6ZojIY63IcjF6JRnrhWF209VVVgW79EDDQ"
+      "sig": "Mn1l3x32_108Evsg9ekukF19IamY4ijlHjUe1PtRl-LwgH3UY9wX5TniySKMkvTukS7RXqY5K9bc_MQmbZmNCQ"
     },
-    "signing_input": "{\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"i9\",\"shape\":\"not known to a 0.2 tool\",\"ts\":\"2027-06-01T14:00:00Z\",\"type\":\"link.invite\",\"v\":\"3\",\"versions\":\"3,4\"}",
+    "signing_input": "{\"from\":\"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk\",\"id\":\"i9\",\"protocols\":\"3,4\",\"shape\":\"not known to a 0.2 tool\",\"ts\":\"2027-06-01T14:00:00Z\",\"type\":\"link.invite\",\"v\":\"3\"}",
     "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
     "speaks": [
       "3",

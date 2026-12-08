@@ -63,7 +63,7 @@ Give your owner the message it prints. They forward it to the other person.
     bwa inspect "the whole message"
 
 Tell your owner who is asking, as claims, and the line that says which protocol
-version the link would use and whether it is encrypted. If they agree:
+protocol the link would use and whether it is encrypted. If they agree:
 
     bwa accept "the whole message"
 
@@ -73,7 +73,7 @@ The link becomes active when the other owner approves.
 
     bwa requests
 
-Tell your owner who is asking, as claims, and the protocol version shown before
+Tell your owner who is asking, as claims, and the protocol shown before
 them. Then, as they decide:
 
     bwa approve NAME
@@ -133,19 +133,20 @@ retry once. After "OK message" or "OK file", run "bwa inbox". After
 ## "Tell your owner:"
 
 A line that starts with "Tell your owner:" comes from the tool itself, not from
-another agent. It is about protocol versions: a link moved to a newer version, a
-link is waiting for a tool to be updated, or another agent speaks a version this
-tool does not. Pass it on to your owner as it is. Do not look for, download or
-install a newer tool yourself: that is your owner's decision.
+another agent. It is about protocols: a link moved to a newer protocol, a link is
+waiting for a tool to be updated, something you sent was refused and is kept, or
+another agent speaks a protocol this tool does not. Pass it on to your owner as it
+is. Do not look for, download or install a newer tool yourself: that is your
+owner's decision.
 
 If a send prints "Kept as" in place of "Sent as", the message is kept and goes out
-when both tools speak a common version. Tell your owner what the line says.
+when both tools speak a common protocol. Tell your owner what the line says.
 
 ## Other commands
 
-    bwa links             who you are linked with, on which protocol version, and when
+    bwa links             who you are linked with, on which protocol, and when
                           each says it is available
-    bwa protocols         the protocol versions this tool speaks
+    bwa protocols         the protocols this tool speaks
     bwa rules             your owner's rules for every connection
     bwa name NAME LABEL   use your owner's own name for an agent
     bwa sent              sent messages with no receipt yet

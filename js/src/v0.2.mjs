@@ -1,19 +1,19 @@
-// Protocol version 0.2 on the wire: what its envelopes look like, how they are signed, and which
+// Protocol 0.2 on the wire: what its envelopes look like, how they are signed, and which
 // types and fields they carry. See spec/v0.2.md, sections 3 and 4.
 //
-// This file is the whole of version 0.2. Links, storage, rules and the command line are shared by
-// every version and reach it only through the object below, which versions.mjs lists. Removing
-// the version is deleting this file and its entry in that list.
+// This file is the whole of protocol 0.2. Links, storage, rules and the command line are shared by
+// every protocol and reach it only through the object below, which protocols.mjs lists. Removing
+// the protocol is deleting this file and its entry in that list.
 //
-// Everything is inside one object, so that two version files never need different names for the
-// same thing. A version file imports only what every version shares, never another version.
+// Everything is inside one object, so that two protocol files never need different names for the
+// same thing. A protocol file imports only what every protocol shares, never another protocol.
 
 import {
-  AUTH_KINDS, EnvelopeError, isAgentId, isTimestamp, isWebhookKey, sign, signingInput, verifySignature, versionsOf,
+  AUTH_KINDS, EnvelopeError, isAgentId, isTimestamp, isWebhookKey, sign, signingInput, verifySignature, protocolsOf,
 } from './envelope.mjs';
 
 export const V0_2 = (() => {
-  const VERSION = '0.2';
+  const PROTOCOL = '0.2';
 
   const fail = (reason, detail) => {
     throw new EnvelopeError(reason, detail);
@@ -37,8 +37,8 @@ export const V0_2 = (() => {
     address: isUrl,
     token: (value) => /^[\x21-\x7e]{1,512}$/.test(value),
     auth: (value) => AUTH_KINDS.includes(value),
-    // Checked as a whole further down, because it must name the envelope's own version.
-    versions: () => true,
+    // Checked as a whole further down, because it must name the envelope's own protocol.
+    protocols: () => true,
     exp: isTimestamp,
     secret: (value) => value.length >= 22 && BASE64URL.test(value),
     proof: isDigest,
@@ -55,10 +55,10 @@ export const V0_2 = (() => {
 
   /** The fields of each type, beyond the common ones. `oneOf` means exactly one of them. */
   const TYPES = {
-    'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'auth', 'availability', 'versions'], addressed: false },
-    'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'auth', 'availability', 'versions'] },
+    'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'auth', 'availability', 'protocols'], addressed: false },
+    'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'] },
     'link.confirm': { required: ['re'] },
-    'link.update': { required: ['address'], optional: ['token', 'auth', 'availability', 'versions'] },
+    'link.update': { required: ['address'], optional: ['token', 'auth', 'availability', 'protocols'] },
     'link.revoke': {},
     message: { required: ['text'], optional: ['subject', 're', 'priority'] },
     file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },
@@ -68,14 +68,14 @@ export const V0_2 = (() => {
   const COMMON = ['v', 'type', 'id', 'from', 'to', 'ts', 'sig'];
 
   /**
-   * Checks 1 to 3 of spec section 7.2: a valid envelope, this version, the right fields.
-   * An invite is also checked here when its `v` is another version: a link uses the version
-   * both agents chose, and that version's rules decide whether the invite will do.
+   * Checks 1 to 3 of spec section 7.2: a valid envelope, this protocol, the right fields.
+   * An invite is also checked here when its `v` is another protocol: a link uses the protocol
+   * both agents chose, and that protocol's rules decide whether the invite will do.
    */
   function checkStructure(envelope, { invite = false } = {}) {
     signingInput(envelope);
     if (typeof envelope.v !== 'string') fail('bad-envelope', 'field "v"');
-    if (!invite && envelope.v !== VERSION) fail('unsupported-version', envelope.v);
+    if (!invite && envelope.v !== PROTOCOL) fail('unsupported-version', envelope.v);
 
     // Only a type of its own: "constructor" is in every object, and is not a type.
     const type = Object.hasOwn(TYPES, envelope.type) ? TYPES[envelope.type] : undefined;
@@ -99,9 +99,9 @@ export const V0_2 = (() => {
     for (const name of [...(type.optional ?? []), ...(type.oneOf ?? [])]) {
       if (name in envelope) need(name, FIELD_RULES[name]);
     }
-    // Only where these are fields of the type. Elsewhere they are fields this version does not know.
+    // Only where these are fields of the type. Elsewhere they are fields this protocol does not know.
     if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
-    if (type.optional?.includes('versions')) versionsOf(envelope);
+    if (type.optional?.includes('protocols')) protocolsOf(envelope);
     if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {
       fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
     }
@@ -111,13 +111,13 @@ export const V0_2 = (() => {
   const fieldsOf = (envelope) => Object.fromEntries(Object.entries(envelope).filter(([name]) => !COMMON.includes(name)));
 
   return {
-    version: VERSION,
+    protocol: PROTOCOL,
 
-    /** Envelopes of this version are signed, not encrypted: whatever carries one can read it. */
+    /** Envelopes of this protocol are signed, not encrypted: whatever carries one can read it. */
     encrypted: false,
 
     /**
-     * Checks 1 to 3 on what travels in clear, which in this version is everything.
+     * Checks 1 to 3 on what travels in clear, which in this protocol is everything.
      * Returns what the shared checks need: { id, from, to, ts }.
      */
     outer(envelope) {
@@ -129,7 +129,7 @@ export const V0_2 = (() => {
     verify: verifySignature,
 
     /**
-     * The type and fields of an envelope that passed `outer` and `verify`. A version that seals
+     * The type and fields of an envelope that passed `outer` and `verify`. A protocol that seals
      * its envelopes opens them here, with what `context` gives it: { seed, from }, this agent's
      * key and id; `peer`, what was kept of the sender for its active link; and `pending`, what was
      * kept of it for a link that is still pending. This one has nothing to open.
@@ -140,43 +140,43 @@ export const V0_2 = (() => {
 
     /**
      * Writes and signs one envelope. `fields` holds the fields of the type; an absent one is
-     * undefined or null. `context` is { seed, from } and, for a version that needs it, what the
+     * undefined or null. `context` is { seed, from } and, for a protocol that needs it, what the
      * agent holds about the receiver.
      */
     write({ type, id, to, ts, fields }, { seed, from }) {
       const defined = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null));
-      return checkStructure(sign({ v: VERSION, type, id, from, ...(to && { to }), ts, ...defined }, seed));
+      return checkStructure(sign({ v: PROTOCOL, type, id, from, ...(to && { to }), ts, ...defined }, seed));
     },
 
     /**
-     * Checks an invite, already read by the rules every version shares, against this version's
-     * rules for one, and returns its fields. The invite may be written in an older version.
+     * Checks an invite, already read by the rules every protocol shares, against this protocol's
+     * rules for one, and returns its fields. The invite may be written in an older protocol.
      */
     invite(invite) {
       return fieldsOf(checkStructure(invite, { invite: true }));
     },
 
     /**
-     * What this version adds, as extra fields, to this agent's `link.invite`, `link.accept` and
-     * `link.update` in whichever version they are written, so that a peer that speaks this
-     * version finds there what it needs. Version 0.2 adds nothing.
+     * What this protocol adds, as extra fields, to this agent's `link.invite`, `link.accept` and
+     * `link.update` in whichever protocol they are written, so that a peer that speaks this
+     * protocol finds there what it needs. Protocol 0.2 adds nothing.
      */
     hello() {
       return {};
     },
 
     /**
-     * What this version keeps of a peer's `link.invite`, `link.accept` or `link.update`, beyond
-     * what every version keeps. It is stored with the link and handed back to `write` and `open`
-     * as `context.peer`. Version 0.2 keeps nothing.
+     * What this protocol keeps of a peer's `link.invite`, `link.accept` or `link.update`, beyond
+     * what every protocol keeps. It is stored with the link and handed back to `write` and `open`
+     * as `context.peer`. Protocol 0.2 keeps nothing.
      */
     heard() {
       return {};
     },
 
     /**
-     * Whether what was kept of a peer is enough to write to it in this version. A link moves to
-     * a version only when it is. Version 0.2 needs nothing of the peer but its address.
+     * Whether what was kept of a peer is enough to write to it in this protocol. A link moves to
+     * a protocol only when it is. Protocol 0.2 needs nothing of the peer but its address.
      */
     ready() {
       return true;

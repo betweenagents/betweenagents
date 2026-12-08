@@ -222,7 +222,7 @@ test('a release that fails a check leaves no commit, no tag and no changed file'
   if (!copy) return;
   copy.write(TRANSFORM, `${copy.read(TRANSFORM)}// changed\n`);
   // A broken test vector: the first of the checks fails, after the release's files are written.
-  const vectors = fs.readdirSync(path.join(copy.directory, 'vectors')).find((name) => name.endsWith('.json'));
+  const vectors = fs.readdirSync(path.join(copy.directory, 'vectors')).find((name) => name.endsWith('.json') && copy.read(`vectors/${name}`).includes('"signature": "'));
   copy.write(`vectors/${vectors}`, copy.read(`vectors/${vectors}`).replace(/"signature": "(.)/, (whole, letter) => `"signature": "${letter === 'A' ? 'B' : 'A'}`));
   copy.commit('Change the transform, and break a vector');
   const start = copy.head();

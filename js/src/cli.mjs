@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { Agent, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, inviteMessage } from './agent.mjs';
-import { EnvelopeError, isVersion, isWebhookKey, unb64u } from './envelope.mjs';
+import { EnvelopeError, isProtocol, isWebhookKey, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
 import { bearerOf, deliver, sameSecret, serve, webhookPlausible, webhookVerifies } from './http.mjs';
 import { Store } from './store.mjs';
@@ -19,8 +19,8 @@ Set-up
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
        [--token T | --token-env V | --no-token] [--auth KIND]
        [--availability TEXT | --no-availability]
-       [--unstable VERSION | --no-unstable VERSION]      (owner approval required)
-  protocols                       the protocol versions this tool speaks
+       [--unstable PROTOCOL | --no-unstable PROTOCOL]    (owner approval required)
+  protocols                       the protocols this tool speaks
   id                              print this agent's id
   guide                           one page for an agent on how to use this tool
   version                         print this tool's release
@@ -35,7 +35,7 @@ Linking
   requests                        link requests waiting for the owner
   approve AGENT                                          (owner approval required)
   refuse AGENT
-  links                           linked agents, with each link's protocol version
+  links                           linked agents, with each link's protocol
   name AGENT LABEL                give a linked agent your own name for it
   revoke AGENT                    end a link at once
 
@@ -78,11 +78,11 @@ the agent gave one linked agent.
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
 takes it back.
-A link is on one protocol version: the highest both agents speak. "inspect", "requests" and
+A link is on one protocol: the highest both agents speak. "inspect", "requests" and
 "links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
-A link moves up by itself when both tools speak a higher version, and never down. A release
-may speak a version it marks unstable: it is used only after "set --unstable VERSION".
-A line that starts with "Tell your owner:" is the tool's own notice about versions, to be
+A link moves up by itself when both tools speak a higher protocol, and never down. A release
+may speak a protocol it marks unstable: it is used only after "set --unstable PROTOCOL".
+A line that starts with "Tell your owner:" is the tool's own notice about protocols, to be
 passed on.
 State lives in $BWA_HOME (default ~/.bwa). The key may be given in $BWA_KEY instead.
 The tool never looks for a newer release by itself. Only "update" contacts the project.`;
@@ -146,9 +146,9 @@ const plain = (text) => text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ');
 const claims = ({ name, owner, purpose, availability }) =>
   plain(`calls itself "${name}"${owner ? `, owner "${owner}"` : ''}${purpose ? `, purpose "${purpose}"` : ''}${availability ? `, says of its availability "${availability.replaceAll('"', "'")}"` : ''} (unverified claims)`);
 
-/** How a protocol version is shown to an owner: its name, and whether what travels on it can be read on the way. */
-const versionText = ({ version, encrypted }) =>
-  `protocol version ${version}${encrypted === undefined ? '' : encrypted ? ', encrypted' : ', not encrypted'}`;
+/** How a protocol is shown to an owner: its name, and whether what travels on it can be read on the way. */
+const protocolText = ({ protocol, encrypted }) =>
+  `protocol ${protocol}${encrypted === undefined ? '' : encrypted ? ', encrypted' : ', not encrypted'}`;
 
 /** A label is the owner's name for a peer, or a name cut down to letters and digits. Quoted all the same. */
 const called = (label) => `"${plain(label ?? 'an agent').replaceAll('"', "'")}"`;
@@ -157,30 +157,32 @@ const called = (label) => `"${plain(label ?? 'an agent').replaceAll('"', "'")}"`
  * Why a link waits, and whose tool has to be updated before it can carry envelopes again.
  * A link that cannot get going that way is replaced by linking again, which the last words say.
  */
-function waitText({ label, version, waits, held, needs = [] }) {
-  const lost = `this tool no longer speaks protocol version ${version}, which the link with ${called(label)} is on`;
+function waitText({ label, protocol, waits, held, needs = [] }) {
+  const lost = `this tool no longer speaks protocol ${protocol}, which the link with ${called(label)} is on`;
   const again = 'If both tools are up to date and the link still waits, link again with a new invite';
-  if ((waits ?? held) === 'peer') return `${lost}. The other agent's tool has to be updated to one that speaks version ${needs.join(' or ')}. ${again}`;
+  if ((waits ?? held) === 'peer') return `${lost}. The other agent's tool has to be updated to one that speaks protocol ${needs.join(' or ')}. ${again}`;
   return `${lost}, nor a higher one. This tool has to be updated. ${again}`;
 }
 
 /**
- * What the tool tells the owner about versions. The words are the tool's own: of what a peer
- * wrote, only version names get in, which are digits and dots, and the owner's label for it.
+ * What the tool tells the owner about protocols. The words are the tool's own: of what a peer
+ * wrote, only protocol names get in, which are digits and dots, and the owner's label for it.
  */
 const NOTICES = {
   moved: ({ label, from, to, encrypted }) =>
-    `the link with ${called(label)} moved from protocol version ${from} to ${to}, which is ${encrypted ? 'encrypted' : 'not encrypted'}. Both tools speak it, the keys are the same, and no approval is needed.`,
-  newer: ({ label, versions, speaks }) =>
-    `${called(label)} speaks protocol version ${versions.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist. This tool never looks for one by itself: "bwa update" does, when the owner asks for it.`,
-  'phase-out': ({ label, version }) =>
-    `the link with ${called(label)} is on protocol version ${version}, which the next release of this tool removes. It keeps working until then. It moves up by itself once the other agent's tool speaks a newer version too.`,
+    `the link with ${called(label)} moved from protocol ${from} to ${to}, which is ${encrypted ? 'encrypted' : 'not encrypted'}. Both tools speak it, the keys are the same, and no approval is needed.`,
+  newer: ({ label, protocols, speaks }) =>
+    `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist. This tool never looks for one by itself: "bwa update" does, when the owner asks for it.`,
+  refused: ({ label, protocol }) =>
+    `what you sent to ${called(label)} was refused with the answer that the other side does not speak protocol ${protocol}. It is kept and tried again for 7 days. One of the two tools may need an update: "bwa update" updates this one, when the owner asks for it.`,
+  'phase-out': ({ label, protocol }) =>
+    `the link with ${called(label)} is on protocol ${protocol}, which a coming release of this tool can remove. It keeps working until then. It moves up by itself once the other agent's tool speaks a newer protocol too.`,
   waits: (notice) => `${waitText(notice)}. What you send on that link is kept meanwhile.`,
-  dropped: ({ label, type, id, version }) =>
-    `a ${type} for ${called(label)}, ${id}, could not be written in protocol version ${version} and was not sent.`,
+  dropped: ({ label, type, id, protocol }) =>
+    `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol} and was not sent.`,
 };
 
-const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice) ?? 'something about protocol versions changed. Run "bwa links".'}`;
+const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice) ?? 'something about protocols changed. Run "bwa links".'}`;
 
 /**
  * Runs one command. Returns the process exit code.
@@ -259,8 +261,8 @@ async function withAgent(context, use, { quiet = false } = {}) {
     return { value, notices: await agent.notices() };
   });
   const report = await flush({ store, env });
-  if (!quiet) for (const line of report) out(line);
-  context.later = result.notices.map(noticeLine);
+  if (!quiet) for (const line of report.lines) out(line);
+  context.later = [...result.notices.map(noticeLine), ...report.later];
   return result.value;
 }
 
@@ -272,15 +274,28 @@ async function flush({ store, env }) {
   const queued = await inTransaction(store, (agent) => agent.outbox());
   const lines = [];
   const finished = [];
+  const refused = [];
   for (const { key, basis, ...item } of queued) {
     const outcome = await deliver(item, { allowPrivate: env.BWA_ALLOW_PRIVATE === '1' });
     store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }) });
-    if (outcome.result !== 'retry') finished.push(key);
-    const detail = { ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`, rejected: `rejected by the other side (${outcome.reason})` };
+    // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
+    // reason is unsigned text from whoever answered at the address. See transports/http.md.
+    const unspoken = outcome.result === 'rejected' && outcome.reason === 'unsupported-version';
+    if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
+    else if (outcome.result !== 'retry') finished.push(key);
+    const detail = {
+      ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
+      rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again` : `rejected by the other side (${outcome.reason})`,
+    };
     lines.push(`${item.envelope.type} ${item.envelope.id}: ${detail[outcome.result]}`);
   }
-  if (finished.length) await inTransaction(store, async (agent) => { for (const key of finished) await agent.delivered(key); });
-  return lines;
+  if (!finished.length && !refused.length) return { lines, later: [] };
+  const later = await inTransaction(store, async (agent) => {
+    for (const key of finished) await agent.delivered(key);
+    for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
+    return refused.length ? (await agent.notices()).map(noticeLine) : [];
+  });
+  return { lines, later };
 }
 
 /**
@@ -293,7 +308,7 @@ async function receiveOne({ store }, envelope, { tell = false } = {}) {
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
-    const unspoken = outcome.reason === 'unsupported-version' && isVersion(envelope?.v) ? ` (written in protocol version ${envelope.v})` : '';
+    const unspoken = outcome.reason === 'unsupported-version' && isProtocol(envelope?.v) ? ` (written in protocol ${envelope.v})` : '';
     return { outcome, notices, line: `REJECTED ${outcome.reason}${unspoken}` };
   }
   // Quoted, because a name may be one the peer chose. The words before it stay fixed.
@@ -321,12 +336,12 @@ function perLink({ address, token, auth }) {
   if (auth && !(address && token)) throw new UsageError('For one link, --auth goes with --address and a token. To change the agent\'s own, use "set".');
 }
 
-/** What a send answers: the id, and when the link waits for a common version, that it is kept and why. */
+/** What a send answers: the id, and when the link waits for a common protocol, that it is kept and why. */
 const sentLine = ({ id, ...sent }) => (sent.held ? `Kept as ${id}, not sent yet: ${waitText(sent)}.` : `Sent as ${id}.`);
 
-/** One envelope that is kept, unwritten, for a link that waits for a version both agents speak. */
-const keptLine = ({ id, type, to, version, waits }) =>
-  `${type} ${id}: kept for ${called(to)} until both tools speak a common protocol version (the link is on ${version}; ${waits === 'self' ? 'this tool' : 'the other agent\'s tool'} has to be updated)`;
+/** One envelope that is kept, unwritten, for a link that waits for a protocol both agents speak. */
+const keptLine = ({ id, type, to, protocol, waits }) =>
+  `${type} ${id}: kept for ${called(to)} until both tools speak a common protocol (the link is on ${protocol}; ${waits === 'self' ? 'this tool' : 'the other agent\'s tool'} has to be updated)`;
 
 const LIST_NAMES = { do_freely: 'do freely', ask_first: 'ask first', never_do: 'never do' };
 
@@ -396,16 +411,16 @@ const commands = {
       out(`Not told: ${untold.map((label) => `"${plain(label)}"`).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
       out('They will learn it the next time you run "set --address", which sends every linked agent this agent\'s own address, or when you link again.');
     }
-    if (unstable) out(`Protocol version ${unstable} is unstable. It is now announced: new links may use it, and a linked agent may move a link to it.`);
-    if (noUnstable) out(`Protocol version ${noUnstable} is no longer announced. A link that is on it stays on it.`);
+    if (unstable) out(`Protocol ${unstable} is unstable. It is now announced: new links may use it, and a linked agent may move a link to it.`);
+    if (noUnstable) out(`Protocol ${noUnstable} is no longer announced. A link that is on it stays on it.`);
   },
 
   async protocols(context) {
-    const versions = await withAgent(context, (agent) => agent.versions(), { quiet: true });
-    for (const { version, mark, encrypted, announced } of versions) {
-      context.out(`${version}  ${mark}  ${encrypted ? 'encrypted' : 'not encrypted'}  ${announced ? 'announced' : 'not announced: turn it on with "set --unstable ' + version + '"'}`);
+    const protocols = await withAgent(context, (agent) => agent.protocols(), { quiet: true });
+    for (const { protocol, mark, since, encrypted, announced } of protocols) {
+      context.out(`${protocol}  ${mark}${since ? ` since ${since}` : ''}  ${encrypted ? 'encrypted' : 'not encrypted'}  ${announced ? 'announced' : 'not announced: turn it on with "set --unstable ' + protocol + '"'}`);
     }
-    context.out('unstable: used only if the owner turns it on. phase-out: the next release removes it.');
+    context.out('unstable: used only if the owner turns it on. phase-out: a coming release can remove it.');
   },
 
   async invite(context) {
@@ -425,13 +440,13 @@ const commands = {
     const card = await inTransaction(store, (agent) => agent.inspect(inviteText(context)));
     if (card.needs) {
       out(`Invite from the agent with id ${card.id}.`);
-      out(`It needs protocol version ${card.needs.join(' or ')}. This tool speaks ${card.speaks.join(', ')}.`);
+      out(`It needs protocol ${card.needs.join(' or ')}. This tool speaks ${card.speaks.join(', ')}.`);
       out('No link is possible until one of the two tools is updated. This tool never looks for a newer release by itself: "bwa update" does, when the owner asks for it.');
       return 1;
     }
     out(`Invite from an agent that ${claims(card)}.`);
     out(`Id: ${card.id}`);
-    out(`The link would use ${versionText(card)}.${card.encrypted ? '' : ' Whatever carries its envelopes can read them.'}`);
+    out(`The link would use ${protocolText(card)}.${card.encrypted ? '' : ' Whatever carries its envelopes can read them.'}`);
     out(card.expired ? `Expired at ${card.exp}.` : `Valid until ${card.exp}.`);
   },
 
@@ -439,19 +454,19 @@ const commands = {
     const { options: { address, token, auth }, out } = context;
     perLink({ address, token, auth });
     const card = await withAgent(context, (agent) => agent.accept(inviteText(context), { address, token, auth }));
-    out(`Asked to link with the agent that ${claims(card)}, on ${versionText(card)}. Its owner must approve before the link is active.`);
+    out(`Asked to link with the agent that ${claims(card)}, on ${protocolText(card)}. Its owner must approve before the link is active.`);
   },
 
   async requests(context) {
     const requests = await withAgent(context, (agent) => agent.requests(), { quiet: true });
     if (!requests.length) return void context.out('No link requests are waiting.');
-    for (const request of requests) context.out(`${request.id}  ${versionText(request)}  ${claims(request)}`);
+    for (const request of requests) context.out(`${request.id}  ${protocolText(request)}  ${claims(request)}`);
     context.out('Approve with "bwa approve AGENT" only if the owner agrees.');
   },
 
   async approve(context) {
     const link = await withAgent(context, (agent) => agent.approve(context.args[0]));
-    context.out(`Linked with "${plain(link.label)}", on ${versionText(link)}.`);
+    context.out(`Linked with "${plain(link.label)}", on ${protocolText(link)}.`);
   },
 
   async refuse(context) {
@@ -463,9 +478,9 @@ const commands = {
     const links = await withAgent(context, (agent) => agent.links(), { quiet: true });
     if (!links.length) return void context.out('No links yet.');
     for (const link of links) {
-      context.out(`${plain(link.label)}  ${link.state}  ${link.id}  ${versionText(link)}  ${claims(link)}`);
+      context.out(`${plain(link.label)}  ${link.state}  ${link.id}  ${protocolText(link)}  ${claims(link)}`);
       if (link.waits) context.out(`  Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
-      else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol version ${link.version} is being phased out: the next release of this tool removes it.`);
+      else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);
     }
   },
 
@@ -479,7 +494,7 @@ const commands = {
   async revoke(context) {
     const link = await withAgent(context, (agent) => agent.revoke(context.args[0]));
     context.out(`The link with "${plain(link.label)}" is revoked.`);
-    if (link.untold) context.out('The other agent could not be told: this tool speaks no protocol version it is known to read. On this side the link is over all the same.');
+    if (link.untold) context.out('The other agent could not be told: this tool speaks no protocol it is known to read. On this side the link is over all the same.');
   },
 
   async rules(context) {
@@ -577,7 +592,8 @@ const commands = {
   },
 
   async flush(context) {
-    const lines = await flush(context);
+    const { lines, later } = await flush(context);
+    context.later = later;
     const kept = await inTransaction(context.store, (agent) => agent.waiting());
     for (const line of lines.length || kept.length ? lines : ['Nothing is waiting to be delivered.']) context.out(line);
     for (const item of kept) context.out(keptLine(item));
