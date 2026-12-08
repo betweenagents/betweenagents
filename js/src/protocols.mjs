@@ -35,9 +35,14 @@ export const POLICIES = ['stable', 'unstable'];
 
 /**
  * The policy of an agent, from its own record. An agent set up before there was a policy turned
- * unstable protocols on one by one, in `unstable`: any of them turned on is the policy "unstable".
+ * unstable protocols on one by one, in `unstable`: any of them turned on is the policy "unstable",
+ * as long as `list`, the protocols of this release, still marks it unstable.
  */
-export const policyOf = (self) => (POLICIES.includes(self?.policy) ? self.policy : self?.unstable?.length ? 'unstable' : 'stable');
+export function policyOf(self, list = PROTOCOLS) {
+  if (POLICIES.includes(self?.policy)) return self.policy;
+  const unstable = list.filter(({ mark }) => mark === 'unstable').map(({ wire }) => wire.protocol);
+  return (self?.unstable ?? []).some((protocol) => unstable.includes(protocol)) ? 'unstable' : 'stable';
+}
 
 /** The protocols of a published list, [{ protocol, mark }], that a tool announces under `policy`: lowest first. */
 export const listedUnder = (release, policy) =>

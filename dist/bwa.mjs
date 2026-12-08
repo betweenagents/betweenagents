@@ -931,9 +931,14 @@ const POLICIES = ['stable', 'unstable'];
 
 /**
  * The policy of an agent, from its own record. An agent set up before there was a policy turned
- * unstable protocols on one by one, in `unstable`: any of them turned on is the policy "unstable".
+ * unstable protocols on one by one, in `unstable`: any of them turned on is the policy "unstable",
+ * as long as `list`, the protocols of this release, still marks it unstable.
  */
-const policyOf = (self) => (POLICIES.includes(self?.policy) ? self.policy : self?.unstable?.length ? 'unstable' : 'stable');
+function policyOf(self, list = PROTOCOLS) {
+  if (POLICIES.includes(self?.policy)) return self.policy;
+  const unstable = list.filter(({ mark }) => mark === 'unstable').map(({ wire }) => wire.protocol);
+  return (self?.unstable ?? []).some((protocol) => unstable.includes(protocol)) ? 'unstable' : 'stable';
+}
 
 /** The protocols of a published list, [{ protocol, mark }], that a tool announces under `policy`: lowest first. */
 const listedUnder = (release, policy) =>
@@ -1564,7 +1569,7 @@ class Agent {
    */
   async #spoken() {
     if (this.#spokenNow) return this.#spokenNow;
-    const spoken = new Spoken(this.#list, policyOf(await this.profile()));
+    const spoken = new Spoken(this.#list, policyOf(await this.profile(), this.#list));
     await this.#tend(spoken, false);
     this.#spokenNow = spoken;
     return spoken;
@@ -1655,8 +1660,9 @@ class Agent {
    * Going back to "stable" changes the list for new links. A link that is on an unstable protocol
    * stays on it, and that protocol stays in what is told on that link: a link never moves down.
    * Those links are returned, as the owner is shown a link, so that the owner can decide what to
-   * do with each: leave it, or make it again. So are the requests waiting for the owner on an
-   * unstable protocol, from an invite sent before, with `state` "pending".
+   * do with each: leave it, or make it again. So are the links still pending on an unstable
+   * protocol, from an invite sent or accepted before, with `state` "pending" and `role`: "inviter"
+   * when one waits for this owner's approval, "acceptor" when for the other owner's.
    */
   async setPolicy(policy) {
     if (!POLICIES.includes(policy)) throw new UsageError(`The protocol policy is ${POLICIES.map((name) => `"${name}"`).join(' or ')}.`);
@@ -1678,8 +1684,10 @@ class Agent {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state === 'active' && spoken.mark(protocolOf(link)) === 'unstable') links.push(await this.#describe(peer, link));
     }
-    for (const { id, name, protocol } of await this.requests()) {
-      if (spoken.mark(protocol) === 'unstable') links.push({ id, label: name, state: 'pending', protocol, mark: 'unstable' });
+    for (const peer of await this.#db.list('requests')) {
+      const request = await this.#db.get(KEY.request(peer));
+      const protocol = request && protocolOf(request);
+      if (protocol && spoken.mark(protocol) === 'unstable') links.push({ id: peer, label: request.label ?? request.name, state: 'pending', role: request.role, protocol, mark: 'unstable' });
     }
     return links;
   }
@@ -1897,7 +1905,7 @@ class Agent {
       await this.#db.put(KEY.request(peer), { ...request, after, said: saidOf(hello) ?? '' });
       told += 1;
     }
-    await this.configure({ spoke: stamp, ...(migrating && { policy: 'unstable' }) });
+    await this.configure({ spoke: stamp, ...(migrating && { policy: spoken.policy() }) });
     return told;
   }
 
@@ -1942,7 +1950,7 @@ class Agent {
   async leave(release) {
     const self = await this.profile();
     // What the new tool will announce under this owner's policy.
-    const announced = listedUnder(release, policyOf(self));
+    const announced = listedUnder(release, policyOf(self, this.#list));
     const next = formatProtocols((announced.length ? announced : listedUnder(release, 'unstable')).slice(-MAX_PROTOCOLS));
     const told = [];
     const untold = [];
@@ -4610,9 +4618,9 @@ const commands = {
       out('Protocol policy: stable. This agent lists only the protocols this release marks stable, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.');
       if (onUnstable.length) {
         out(`${onUnstable.length === 1 ? 'This link is' : 'These links are'} on a protocol this release marks unstable, and stay${onUnstable.length === 1 ? 's' : ''} on it: a link never moves down.`);
-        for (const link of onUnstable) out(`  ${called(link.label)}  on protocol ${link.protocol}  ${link.id}${link.state === 'pending' ? '  waiting for your approval' : ''}`);
+        for (const link of onUnstable) out(`  ${called(link.label)}  on protocol ${link.protocol}  ${link.id}${link.state !== 'pending' ? '' : link.role === 'inviter' ? '  waiting for your approval' : '  waiting for the other owner\'s approval'}`);
         out('Tell your owner. For each, the owner can keep it as it is, leave it with "bwa revoke AGENT", or make it again on a stable protocol with "bwa relink AGENT".');
-        if (onUnstable.some(({ state }) => state === 'pending')) out('A request that waits for approval is left with "bwa refuse AGENT".');
+        if (onUnstable.some(({ role }) => role === 'inviter')) out('A request that waits for your approval is left with "bwa refuse AGENT".');
       }
     }
   },

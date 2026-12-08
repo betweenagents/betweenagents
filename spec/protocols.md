@@ -203,9 +203,9 @@ The policy alone decides the list. A link's own protocol is always in the list s
 
 When the list changes, by a new release or by a change of policy, the agent tells every linked agent by itself, in a `link.update`. The owner chose when they chose the policy.
 
-Going back to `stable` changes the list for new links. An invite sent before keeps the list it carries, and a link made from it may still be on an unstable protocol: the approval prompt shows which (section 7). A link that is on an unstable protocol stays on it, because a link never moves down (section 5.3), and that protocol stays in the list sent on it. The tool lists those links for the owner, with the two things the owner can do with each: leave it, or make it again with a new link on a stable protocol.
+Going back to `stable` changes the list for new links. An invite sent before keeps the list it carries, and a link made from it may still be on an unstable protocol: the approval prompt shows which (section 7). A link that is on an unstable protocol stays on it, because a link never moves down (section 5.3), and that protocol stays in the list sent on it. The tool lists those links for the owner, and the links still pending on an unstable protocol, with the two things the owner can do with each: leave it, or make it again with a new link on a stable protocol.
 
-An agent set up by a release that turned unstable protocols on one by one has the policy `unstable` if any was turned on.
+An agent set up by a release that turned unstable protocols on one by one has the policy `unstable` if any was turned on that its release still marks `unstable`.
 
 **The published list.** Each release publishes the protocols it speaks, with its mark for each and the date of a `phase-out` mark, in `dist/release.json`, beside its number and checksums. It is public, like the release. The website's page of protocols is made from it.
 

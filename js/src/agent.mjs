@@ -298,7 +298,7 @@ export class Agent {
    */
   async #spoken() {
     if (this.#spokenNow) return this.#spokenNow;
-    const spoken = new Spoken(this.#list, policyOf(await this.profile()));
+    const spoken = new Spoken(this.#list, policyOf(await this.profile(), this.#list));
     await this.#tend(spoken, false);
     this.#spokenNow = spoken;
     return spoken;
@@ -389,8 +389,9 @@ export class Agent {
    * Going back to "stable" changes the list for new links. A link that is on an unstable protocol
    * stays on it, and that protocol stays in what is told on that link: a link never moves down.
    * Those links are returned, as the owner is shown a link, so that the owner can decide what to
-   * do with each: leave it, or make it again. So are the requests waiting for the owner on an
-   * unstable protocol, from an invite sent before, with `state` "pending".
+   * do with each: leave it, or make it again. So are the links still pending on an unstable
+   * protocol, from an invite sent or accepted before, with `state` "pending" and `role`: "inviter"
+   * when one waits for this owner's approval, "acceptor" when for the other owner's.
    */
   async setPolicy(policy) {
     if (!POLICIES.includes(policy)) throw new UsageError(`The protocol policy is ${POLICIES.map((name) => `"${name}"`).join(' or ')}.`);
@@ -412,8 +413,10 @@ export class Agent {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state === 'active' && spoken.mark(protocolOf(link)) === 'unstable') links.push(await this.#describe(peer, link));
     }
-    for (const { id, name, protocol } of await this.requests()) {
-      if (spoken.mark(protocol) === 'unstable') links.push({ id, label: name, state: 'pending', protocol, mark: 'unstable' });
+    for (const peer of await this.#db.list('requests')) {
+      const request = await this.#db.get(KEY.request(peer));
+      const protocol = request && protocolOf(request);
+      if (protocol && spoken.mark(protocol) === 'unstable') links.push({ id: peer, label: request.label ?? request.name, state: 'pending', role: request.role, protocol, mark: 'unstable' });
     }
     return links;
   }
@@ -631,7 +634,7 @@ export class Agent {
       await this.#db.put(KEY.request(peer), { ...request, after, said: saidOf(hello) ?? '' });
       told += 1;
     }
-    await this.configure({ spoke: stamp, ...(migrating && { policy: 'unstable' }) });
+    await this.configure({ spoke: stamp, ...(migrating && { policy: spoken.policy() }) });
     return told;
   }
 
@@ -676,7 +679,7 @@ export class Agent {
   async leave(release) {
     const self = await this.profile();
     // What the new tool will announce under this owner's policy.
-    const announced = listedUnder(release, policyOf(self));
+    const announced = listedUnder(release, policyOf(self, this.#list));
     const next = formatProtocols((announced.length ? announced : listedUnder(release, 'unstable')).slice(-MAX_PROTOCOLS));
     const told = [];
     const untold = [];

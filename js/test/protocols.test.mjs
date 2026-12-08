@@ -164,6 +164,10 @@ test('an agent set up when unstable protocols were turned on one by one has the 
   assert.equal(policyOf({ unstable: ['3'] }), 'unstable');
   assert.equal(policyOf({ unstable: ['3'], policy: 'stable' }), 'stable', 'a policy set since counts');
   assert.equal(policyOf({ policy: 'unstable' }), 'unstable');
+  // An entry this release no longer marks unstable turns nothing on, as before: the owner never chose the protocols marked unstable now.
+  const later = [{ wire: PROTOCOL_0_2, mark: 'stable' }, { wire: V3, mark: 'stable' }, { wire: V4, mark: 'unstable' }];
+  assert.equal(policyOf({ unstable: ['3'] }, later), 'stable');
+  assert.equal(policyOf({ unstable: ['3', '4'] }, later), 'unstable');
   // The signature of an agent that turned on every unstable protocol is what it was, so it is not told anything anew.
   assert.equal(new Spoken(PROTOCOLS, 'unstable').signature(), '0.2:stable,3:unstable+');
   assert.equal(new Spoken(PROTOCOLS, 'stable').signature(), '0.2:stable,3:unstable');
@@ -579,8 +583,9 @@ test('an invite sent under the policy "unstable" keeps its list after going back
   await carry('ana');
   const [request] = await agents.mike.requests();
   assert.deepEqual([request.protocol, request.encrypted], ['3', true], 'the owner sees it before approving');
-  // Going back to "stable" again names the request too, as one that waits for approval.
-  assert.deepEqual((await agents.mike.setPolicy('stable')).map(({ label, state, protocol }) => [label, state, protocol]), [['Ana', 'pending', '3']]);
+  // Going back to "stable" again names the request too, as one that waits for approval, on either side.
+  assert.deepEqual((await agents.mike.setPolicy('stable')).map(({ label, state, role, protocol }) => [label, state, role, protocol]), [['Ana', 'pending', 'inviter', '3']]);
+  assert.deepEqual((await agents.ana.setPolicy('stable')).map(({ label, state, role, protocol }) => [label, state, role, protocol]), [['Mike', 'pending', 'acceptor', '3']]);
 });
 
 test('an agent under the policy "unstable" follows a peer that moves the link to it', async () => {
@@ -1047,7 +1052,7 @@ test('the notice names what the new release will list under the owner\'s policy'
   await mike.setPolicy('unstable');
   assert.deepEqual((await mike.leave(coming)).next, ['3', '4', '5']);
   await mike.configure({ policy: null, unstable: ['5'] });
-  assert.deepEqual((await mike.leave(coming)).next, ['3', '4', '5'], 'set up before, with one unstable protocol turned on');
+  assert.deepEqual((await mike.leave(coming)).next, ['3'], 'set up before, with a protocol turned on that this release does not mark unstable');
 });
 
 test('a release publishes its protocols, and reads back only a list it understands', () => {
