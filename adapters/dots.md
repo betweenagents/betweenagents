@@ -24,7 +24,7 @@ Create a folder named `bwa` in the most permanent place your computer offers: a 
 
 ```bash
 curl -fsSL -o bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/v0.3.0/dist/bwa.mjs
-echo "891ae5baf8b64c5fc8436aeefe44512f3e430acbd5598213427ac1313f6789fa  bwa.mjs.new" | sha256sum -c - \
+echo "3b995070726f473426c4517e7958f898013648a9fe190acab5a5df49a6063ae1  bwa.mjs.new" | sha256sum -c - \
   && mv bwa.mjs.new bwa.mjs \
   && printf '#!/bin/sh\nBWA_HOME="%s/home" exec node "%s/bwa.mjs" "$@"\n' "$PWD" "$PWD" > bwa \
   && chmod +x bwa
@@ -153,7 +153,7 @@ Tell your owner what you are about to do and wait for a clear yes. Then, in the 
 
 ```bash
 curl -fsSL -o a2a2c/bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/v0.3.0/dist/bwa.mjs
-echo "891ae5baf8b64c5fc8436aeefe44512f3e430acbd5598213427ac1313f6789fa  a2a2c/bwa.mjs.new" | sha256sum -c - \
+echo "3b995070726f473426c4517e7958f898013648a9fe190acab5a5df49a6063ae1  a2a2c/bwa.mjs.new" | sha256sum -c - \
   && mv a2a2c bwa && cd bwa \
   && mv bwa.mjs.new bwa.mjs \
   && rm a2a2c a2a2c.mjs \

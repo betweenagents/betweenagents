@@ -98,12 +98,16 @@ function replaceFile(tool, bytes) {
 }
 
 /**
- * Replaces the single file at `tool` with the newest release, if there is a newer one and what
- * was downloaded has the published SHA-256. Throws UpdateError, with the file untouched, otherwise.
+ * Replaces the single file at `tool` with the newest release, if what was downloaded has the
+ * published SHA-256. Throws UpdateError, with the file untouched, otherwise.
+ *
+ * It does so when the published release is newer, and also when it has this copy's own number
+ * but not its bytes: between releases main already carries the next number, so a copy taken from
+ * main can have a release's number without being that release. An older release is never installed.
  */
 export async function update({ tool, current = RELEASE, fetch = globalThis.fetch }) {
   if (!tool) {
-    throw new UpdateError('"bwa update" replaces a downloaded bwa.mjs, and this copy is part of a clone of the repository. Update it with git');
+    throw new UpdateError('"bwa update" replaces a downloaded bwa.mjs, and this copy runs from the sources or sits in a clone of the repository. Update it the way it was installed, for example with git');
   }
   let newest;
   try {
@@ -116,7 +120,16 @@ export async function update({ tool, current = RELEASE, fetch = globalThis.fetch
   if (!isReleaseNumber(release) || typeof sha256 !== 'string' || !SHA256_HEX.test(sha256)) {
     throw new UpdateError('the published release could not be read');
   }
-  if (compareReleases(release, current) <= 0) return { updated: false, release: current, published: release };
+  const order = compareReleases(release, current);
+  let isRelease = false;
+  if (order === 0) {
+    try {
+      isRelease = sha256Hex(fs.readFileSync(tool)) === sha256;
+    } catch (error) {
+      throw new UpdateError(`could not read ${tool} (${error.code ?? error.message})`);
+    }
+  }
+  if (order < 0 || isRelease) return { updated: false, release: current, published: release };
 
   const bytes = await download(releaseUrl(release), MAX_TOOL_BYTES, fetch);
   const found = sha256Hex(bytes);

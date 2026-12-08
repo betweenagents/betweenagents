@@ -2,6 +2,9 @@ name: release
 
 # Tags the release that dist/release.json records. Run it by hand, on main, straight after
 # merging the pull request that recorded the release. See "Releases" in CONTRIBUTING.md.
+#
+# The tag goes on the commit of main that last changed dist/release.json, which is the commit
+# that recorded the release, even when main has moved on since.
 
 on:
   workflow_dispatch:
@@ -24,6 +27,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Go to the commit that recorded the release
+        run: |
+          commit="$(git log -1 --first-parent --format=%H -- dist/release.json)"
+          test -n "$commit"
+          git checkout --detach "$commit"
       - name: Check the test vectors
         run: node tools/vectors.mjs
       - name: Check the generated files

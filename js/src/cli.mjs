@@ -157,7 +157,9 @@ async function updateTool({ args, argv, out, fetch, tool }) {
   if (args.length || argv.length !== 1) throw new UsageError('update takes no arguments.');
   try {
     const { updated, from, release, published, sha256 } = await update({ tool, fetch });
-    if (updated) {
+    if (updated && from === release) {
+      out(`This copy called itself bwa ${release} and was not the released file. Replaced it with release ${release}. The download matched the published SHA-256, ${sha256}.`);
+    } else if (updated) {
       out(`Updated bwa from ${from} to ${release}. The download matched the published SHA-256, ${sha256}.`);
     } else {
       out(`bwa ${release} is up to date: the newest published release is ${published}. Nothing was changed.`);

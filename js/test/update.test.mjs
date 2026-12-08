@@ -78,9 +78,23 @@ test('update leaves the tool untouched when the download does not match', async 
   unchanged();
 });
 
-test('update does nothing when the published release is not newer', async () => {
+test('update replaces a copy that has the published number and not the released file', async () => {
+  // A copy taken from main between releases: it already carries the number of the next release.
+  const { run, tool, requests } = installed({ [NEWEST_RELEASE_URL]: published(RELEASE), [releaseUrl(RELEASE)]: NEW_TOOL });
+  const { code, text } = await run('update');
+  assert.equal(code, 0);
+  assert.match(text, new RegExp(`^This copy called itself bwa ${RELEASE} and was not the released file\\. Replaced it with release ${RELEASE}\\.`));
+  assert.equal(fs.readFileSync(tool, 'utf8'), NEW_TOOL);
+  assert.deepEqual(requests.map(({ url }) => url), [NEWEST_RELEASE_URL, releaseUrl(RELEASE)]);
+  // Now it is the released file, and a second run changes nothing.
+  assert.match((await run('update')).text, /is up to date/);
+  assert.equal(requests.length, 3);
+});
+
+test('update does nothing when the published release is this one or an older one', async () => {
   for (const release of [RELEASE, '0.0.1']) {
-    const { run, unchanged, requests } = installed({ [NEWEST_RELEASE_URL]: published(release), [releaseUrl(release)]: NEW_TOOL });
+    // The installed file is the released one when the numbers are equal.
+    const { run, unchanged, requests } = installed({ [NEWEST_RELEASE_URL]: published(release, OLD_TOOL), [releaseUrl(release)]: NEW_TOOL });
     const { code, text } = await run('update');
     assert.equal(code, 0);
     assert.match(text, new RegExp(`^bwa ${RELEASE} is up to date: the newest published release is ${release}\\. Nothing was changed\\.$`));
@@ -159,13 +173,13 @@ test('update does not run from the sources or from a clone, and contacts nothing
   const lines = [];
   const fetch = async () => assert.fail('nothing may be downloaded');
   assert.equal(await main(['update'], { out: (line) => void lines.push(line), fetch, tool: null }), 1);
-  assert.match(lines[0], /^Not updated: "bwa update" replaces a downloaded bwa\.mjs, and this copy is part of a clone/);
+  assert.match(lines[0], /^Not updated: "bwa update" replaces a downloaded bwa\.mjs, and this copy runs from the sources or sits in a clone/);
 
   // The clone's own dist/bwa.mjs is the single file, and is refused before anything is downloaded.
   const before = fs.readFileSync(path.join(repo, 'dist/bwa.mjs'));
   const inClone = spawnSync(process.execPath, ['dist/bwa.mjs', 'update'], { cwd: repo, encoding: 'utf8' });
   assert.equal(inClone.status, 1);
-  assert.match(inClone.stdout, /^Not updated: "bwa update" replaces a downloaded bwa\.mjs, and this copy is part of a clone/);
+  assert.match(inClone.stdout, /^Not updated: "bwa update" replaces a downloaded bwa\.mjs, and this copy runs from the sources or sits in a clone/);
   assert.deepEqual(fs.readFileSync(path.join(repo, 'dist/bwa.mjs')), before);
 });
 

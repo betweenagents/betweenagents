@@ -1,0 +1,2 @@
+# The published SHA-256 is of these bytes, so a checkout must not change its line endings.
+dist/bwa.mjs text eol=lf

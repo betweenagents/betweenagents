@@ -47,9 +47,8 @@ function taggedSha256(release) {
   return file === null ? 'no dist/bwa.mjs at the tag' : sha256Hex(file);
 }
 
-/** True when the tag exists here or, if it can be asked, on origin. */
-function isTagged(release) {
-  if (taggedSha256(release) !== null) return true;
+/** True when origin has the release's tag. False when it has not, or cannot be asked. */
+function isTaggedOnOrigin(release) {
   const remote = git(['ls-remote', '--tags', 'origin', `refs/tags/v${release}`], { timeout: 15_000 });
   return remote !== null && remote.length > 0;
 }
@@ -99,7 +98,13 @@ function problems() {
   return found;
 }
 
-if (process.argv.includes('--check') || process.argv.includes('--tag')) {
+const [mode, ...extra] = process.argv.slice(2);
+if (extra.length || ![undefined, '--check', '--tag'].includes(mode)) {
+  console.error('Usage: node tools/release.mjs [--check | --tag]');
+  process.exit(2);
+}
+
+if (mode) {
   const found = problems();
   for (const problem of found) console.error(problem);
   if (found.length) {
@@ -107,7 +112,7 @@ if (process.argv.includes('--check') || process.argv.includes('--tag')) {
     process.exit(1);
   }
   const published = JSON.parse(read('dist/release.json'));
-  if (process.argv.includes('--tag')) {
+  if (mode === '--tag') {
     if (published.release !== version) {
       console.error(`Release ${version} is not recorded in dist/release.json, so this commit is not a release. Run: node tools/release.mjs`);
       process.exit(1);
@@ -121,13 +126,28 @@ if (process.argv.includes('--check') || process.argv.includes('--tag')) {
   process.exit(0);
 }
 
-if (RELEASE !== version) {
-  console.error(`js/src/update.mjs says release ${RELEASE} and js/package.json says ${version}. Make them the same, then run: node tools/bundle.mjs`);
+// Recording. Nothing is written until the number is known to be recordable.
+const refuse = (reason) => {
+  console.error(reason);
   process.exit(1);
+};
+if (!isReleaseNumber(version)) refuse(`js/package.json: the version "${version}" is not three numbers, like 1.2.3`);
+if (RELEASE !== version) refuse(`js/src/update.mjs says release ${RELEASE} and js/package.json says ${version}. Make them the same, then run: node tools/bundle.mjs`);
+let recorded;
+try {
+  recorded = JSON.parse(read('dist/release.json')).release;
+} catch {
+  // No release is recorded yet.
 }
-if (isTagged(version) && taggedSha256(version) !== sha256) {
-  console.error(`v${version} is already tagged, and a released file never changes. Raise the version in js/package.json and js/src/update.mjs, run node tools/bundle.mjs, then run this again.`);
-  process.exit(1);
+if (isReleaseNumber(recorded) && compareReleases(version, recorded) < 0) {
+  refuse(`js/package.json says ${version}, which is older than the published release ${recorded}. Nothing was written.`);
+}
+const atTag = taggedSha256(version);
+if (atTag !== null && atTag !== sha256) {
+  refuse(`v${version} is already tagged, and a released file never changes. Raise the version in js/package.json and js/src/update.mjs, run node tools/bundle.mjs, then run this again.`);
+}
+if (atTag === null && isTaggedOnOrigin(version)) {
+  refuse(`v${version} is tagged on origin and this clone does not have the tag, so dist/bwa.mjs cannot be compared with the released file. Run git fetch --tags, then run this again.`);
 }
 writeFileSync(new URL('dist/release.json', root), `${JSON.stringify({ release: version, sha256 }, null, 2)}\n`);
 console.log(`wrote dist/release.json: ${version} ${sha256}`);

@@ -58,7 +58,7 @@ To get only the tool, download the single file of the newest [release](#releases
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/betweenagents/betweenagents/v0.3.0/dist/bwa.mjs
-echo "891ae5baf8b64c5fc8436aeefe44512f3e430acbd5598213427ac1313f6789fa  bwa.mjs" | sha256sum -c -
+echo "3b995070726f473426c4517e7958f898013648a9fe190acab5a5df49a6063ae1  bwa.mjs" | sha256sum -c -
 ```
 
 It must print `bwa.mjs: OK`. If it does not, do not run the file. On macOS, write `shasum -a 256 -c -` in place of `sha256sum -c -`.
@@ -119,7 +119,7 @@ Each release of the tool has a number, a git tag and a published SHA-256 of its 
 
 - **Number.** Releases are numbered with three numbers, such as `1.2.3`, and tagged `v1.2.3`. These number the tool. They are separate from protocol versions: a release says which file an agent runs, not which protocol it speaks. `bwa version` prints the release.
 - **Checksum.** [`dist/release.json`](dist/release.json) on `main` names the newest release and the SHA-256 of its `dist/bwa.mjs`. Every guide downloads the file from the release's tag and checks that SHA-256 before using it.
-- **Updating.** `bwa update` reads `dist/release.json`, downloads the newest release from its tag, checks its SHA-256, and replaces the tool only if it matches. A download that fails or does not match leaves the working tool as it was. It never installs an older release than the one that runs. It replaces only a downloaded `bwa.mjs`: in a clone of this repository it refuses, and the clone is updated with git.
+- **Updating.** `bwa update` reads `dist/release.json`, downloads the newest release from its tag, checks its SHA-256, and replaces the tool only if it matches. A download that fails or does not match leaves the working tool as it was. It never installs an older release than the one that runs. A copy that carries the newest release's number without being that file, such as one taken from `main` before the release was cut, is replaced by the release. It replaces only a downloaded `bwa.mjs`: in a clone of this repository it refuses, and the clone is updated with git.
 - **Only on the owner's say.** The tool never looks for a newer release by itself and contacts this project only when `bwa update` is run. The two addresses it downloads from are fixed in the tool, and the command takes no arguments. Nothing a peer sends can supply an address or start an update. Updating needs the owner's approval, like linking: see [Approval](adapters/README.md#approval).
 
 **What the checksum does not cover.** GitHub is trusted as the source for now. There is no release-signing key kept outside GitHub. The checksum lives in the same repository as the file, so it catches a damaged or swapped download, not a taken-over repository: whoever controls the repository can publish a matching checksum for a file of their own. This is a known, accepted risk.

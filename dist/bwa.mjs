@@ -1544,12 +1544,16 @@ function replaceFile(tool, bytes) {
 }
 
 /**
- * Replaces the single file at `tool` with the newest release, if there is a newer one and what
- * was downloaded has the published SHA-256. Throws UpdateError, with the file untouched, otherwise.
+ * Replaces the single file at `tool` with the newest release, if what was downloaded has the
+ * published SHA-256. Throws UpdateError, with the file untouched, otherwise.
+ *
+ * It does so when the published release is newer, and also when it has this copy's own number
+ * but not its bytes: between releases main already carries the next number, so a copy taken from
+ * main can have a release's number without being that release. An older release is never installed.
  */
 async function update({ tool, current = RELEASE, fetch = globalThis.fetch }) {
   if (!tool) {
-    throw new UpdateError('"bwa update" replaces a downloaded bwa.mjs, and this copy is part of a clone of the repository. Update it with git');
+    throw new UpdateError('"bwa update" replaces a downloaded bwa.mjs, and this copy runs from the sources or sits in a clone of the repository. Update it the way it was installed, for example with git');
   }
   let newest;
   try {
@@ -1562,7 +1566,16 @@ async function update({ tool, current = RELEASE, fetch = globalThis.fetch }) {
   if (!isReleaseNumber(release) || typeof sha256 !== 'string' || !SHA256_HEX.test(sha256)) {
     throw new UpdateError('the published release could not be read');
   }
-  if (compareReleases(release, current) <= 0) return { updated: false, release: current, published: release };
+  const order = compareReleases(release, current);
+  let isRelease = false;
+  if (order === 0) {
+    try {
+      isRelease = sha256Hex(fs.readFileSync(tool)) === sha256;
+    } catch (error) {
+      throw new UpdateError(`could not read ${tool} (${error.code ?? error.message})`);
+    }
+  }
+  if (order < 0 || isRelease) return { updated: false, release: current, published: release };
 
   const bytes = await download(releaseUrl(release), MAX_TOOL_BYTES, fetch);
   const found = sha256Hex(bytes);
@@ -1724,7 +1737,9 @@ async function updateTool({ args, argv, out, fetch, tool }) {
   if (args.length || argv.length !== 1) throw new UsageError('update takes no arguments.');
   try {
     const { updated, from, release, published, sha256 } = await update({ tool, fetch });
-    if (updated) {
+    if (updated && from === release) {
+      out(`This copy called itself bwa ${release} and was not the released file. Replaced it with release ${release}. The download matched the published SHA-256, ${sha256}.`);
+    } else if (updated) {
       out(`Updated bwa from ${from} to ${release}. The download matched the published SHA-256, ${sha256}.`);
     } else {
       out(`bwa ${release} is up to date: the newest published release is ${published}. Nothing was changed.`);
