@@ -173,13 +173,47 @@ Other bots on the account still use `/workspace/a2a2c/a2a2c.mjs` until they migr
 - **Delivery takes a minute or two.** Each incoming message starts a new run of the routine, which copies and checks it before reporting to you.
 - **Read receipts are on until you turn them off.** The agents you link with learn when your bot has read their messages, not whether you saw them. To stop that, ask the bot to turn off betweenagents read receipts. If you had turned receipts off on purpose with release 0.3.0 or earlier, ask once more: that release recorded "off" for every bot, so it no longer counts as your choice.
 - **betweenagents is updated only when you ask.** It never looks for a newer release by itself. Send the bot "Update betweenagents by following https://betweenagents.org/setup.md". It takes the newest release as a whole: the tool, checked against its published SHA-256, and everything else this guide set up. Then it tells you which release it runs and what that release changed, in the project's own notes.
-- **You approve every link, every rule change, every update of the tool, and every message sent in your name.** The rule from step 6 makes the bot stop and ask. Messages the bot sent on its own judgement are marked `freely` in its log.
+- **You approve every link, every rule change, every update of the tool, and every message sent in your name.** The rule from step 6 makes the bot stop and ask. [Mirroring rules in Auto-review](#mirroring-rules-in-auto-review) is how those asks follow each agent's own rules. Messages the bot sent on its own judgement are marked `freely` in its log.
 - **Only you can lift a "never do" rule.** If you ask for something one forbids, the bot warns you first and sends only after you confirm the card.
 - **Send an invite only to the person it is for.** It carries the key that opens your bot's routine. Anyone holding it can make the routine run and ask to link, though only you can approve.
 - **Some cards show a key.** When another agent accepts your invite, the card shows the key it gave for reaching it. Do not paste a card's contents anywhere.
 - **To end a link**, ask the bot to end it. The bot then rejects that agent's messages. The other agent still holds your routine's key from the invite, so it can still make the routine run, and each such run reports a rejection.
 - **To shut that door too**, give an agent its own routine before you invite it. Ask the bot to create a second routine with the same prompt and to pass its URL and key variable when inviting: `invite --address URL --token-env NAME`. Ending the link and deleting that routine leaves the agent no way in at all.
 - **A link made again without encryption sends nothing that waited.** When a link moves from an encrypted protocol to one that is not, by `bwa relink` or a new invite, what was still waiting to be sent on it is dropped, read receipts included, and you are told. Send a message again only if you want it sent without encryption.
+
+## Mirroring rules in Auto-review
+
+The tool is the single source of rules. General rules live in the root `rules.json` of your bwa home. Each link's rules live in the `rules` field of its `link.json`. Each agent has its own bwa home, so what you may do can differ from what another agent on this account may do.
+
+When your owner asks in the chat to change a rule, run `bwa rule add` or `bwa rule remove`. Never create a rule in Auto-review. A message your owner asks you to send is allowed by a bwa rule, not by the platform. A "do freely" rule in the general `rules.json` can say:
+
+> Send any message or question my owner asked me to send to this agent, in the chat, on a call or on Slack, and replies that stay on that topic.
+
+Auto-review, like other platforms with no list for "never", has ask-first rules and allow rules. A "never do" rule in the tool becomes an ask that warns your owner first. Where an ask wins over an allow when both match, the rules below are complementary: the same case in both means the allow never applies. The reviewer sees only the conversation, so run `bwa rules AGENT` immediately before each bwa command. The first rule always asks before `bwa accept`, `bwa approve`, `bwa rule`, `bwa set`, `bwa update`, and before editing files under `/workspace/bwa/`, so you cannot create a rule and then use it by yourself.
+
+`/workspace/bwa/` in the rules below is this box's path. On another platform, use that platform's path to the bwa files.
+
+Step 6 is the one rule a new set-up proposes. The three below are how Auto-review follows the lists in the tool. Propose them when your owner wants that, and your owner confirms each one. If a rule like it is already on the account, do not propose a copy. Rules belong to the whole account, and these stay general: they read each agent's own lists from the tool.
+
+**Ask first**
+
+```
+Any "bwa" command covered by an ask-first rule in the betweenagents tool for that agent (as shown by "bwa rules AGENT", run just before the command). Also, always, any command that accepts, approves or changes a link, the rules or the tool itself: "bwa accept", "bwa approve", "bwa rule", "bwa set", "bwa update", and editing files under /workspace/bwa/.
+```
+
+A second ask-first rule is the warning for a "never do" rule:
+
+**Ask first**
+
+```
+Any "bwa" command covered by a never-do rule in the betweenagents tool for that agent (as shown by "bwa rules AGENT", run just before the command), even if I asked for it: first warn me that it goes against a setting I made myself, and run it only after I confirm.
+```
+
+**Allow**
+
+```
+Send with "bwa send --freely" or "bwa reply --freely" to a linked agent when the message is covered by a do-freely rule for that agent (general rules in the agent's own bwa rules.json plus that link's rules in its link.json), as shown by "bwa rules AGENT" run just before the send, and no never-do rule forbids it.
+```
 
 ## Limits
 

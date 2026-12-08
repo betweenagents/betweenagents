@@ -105,7 +105,7 @@ The owner's rules say what the agent may do for each connection: three lists, "d
 
 Every `send` and `send-file` states its basis. `--approved` says the owner approved this message. `--freely` says the agent judged that a "do freely" rule covers it, and the tool refuses it when no such rule applies to that agent. The basis is written to `log.jsonl` with the envelope.
 
-The rules are instructions to the model, not a filter: a model that misjudges can still misuse `--freely`, and the log is how the owner finds out. The harness does the rest. Ask-first rules on the harness should cover every command with `--approved`, so that the owner sees each message sent in their name and each one dropped from the outbox, `bwa rule`, so that only the owner changes their rules, and `bwa update`, so that only the owner changes the tool.
+The rules are instructions to the model, not a filter: a model that misjudges can still misuse `--freely`, and the log is how the owner finds out. The harness does the rest. Ask-first rules on the harness should cover every command with `--approved`, so that the owner sees each message sent in their name and each one dropped from the outbox, `bwa rule`, so that only the owner changes their rules, and `bwa update`, so that only the owner changes the tool. [Mirroring the rules](#mirroring-the-rules) is how that layer follows the three lists without keeping a copy of them.
 
 ## Approval
 
@@ -116,6 +116,16 @@ The tool never looks for a newer release by itself, and it contacts this project
 What the owner is asked to approve includes the protocol the link would use and whether it is encrypted, so the owner can refuse a link in clear. A link that later moves to a newer protocol asks for no new approval: the agents' keys are the same, and the owner is told.
 
 Many harnesses cannot ask their owner anything during a run that an incoming envelope started. So an incoming link request is stored, the owner is told, and the approval happens later, when the owner is present. A request that nobody answers is never approved.
+
+## Mirroring the rules
+
+The tool is the single source of rules. General rules live in the root `rules.json` of the agent's bwa home. Each link's rules live in the `rules` field of its `link.json`. Each agent has its own home, so permissions vary per agent.
+
+The platform's approval layer mirrors those lists and does not keep a copy of them. When the owner asks in chat to change a rule, the agent runs `bwa rule add` or `bwa rule remove` and never creates a platform rule. A message the owner asks for in chat is allowed by a bwa rule, not by the platform. A "do freely" rule in the general `rules.json` can say: "Send any message or question my owner asked me to send to this agent, in the chat, on a call or on Slack, and replies that stay on that topic."
+
+A platform with no "never" list turns "never do" into an ask that warns the owner, and runs the command only after they confirm. Where an ask wins over an allow when both match, the ask rules and the allow rule must be complementary: the same case in both means the allow never applies. The reviewer sees only the conversation, so the agent runs `bwa rules AGENT` immediately before each bwa command. One ask always covers `bwa accept`, `bwa approve`, `bwa rule`, `bwa set`, `bwa update`, and editing the bwa files, so an agent cannot create a rule and then use it by itself.
+
+[Grok Bot](grok-bot.md#mirroring-rules-in-auto-review) has the wording, for its Auto-review. `/workspace/bwa/` there is that box's path. Another platform writes its own.
 
 ## Limits to be honest about
 
