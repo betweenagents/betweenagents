@@ -1357,10 +1357,17 @@ export class Agent {
     if (!(owes && !link.owes)) await this.#tell(peer, link.mine, await this.profile());
   }
 
-  /** Whether anything at all could be accepted from this sender: it has a link or a request, or an invite of this agent's is unused. */
+  /**
+   * Whether anything at all could be accepted from this sender: it has a link or a request, or an
+   * invite of this agent's is unused and a `link.accept` of it could still arrive. That is until
+   * 7 days after its `exp`: an accept is created before `exp`, and an envelope lives 7 days.
+   */
   async #expected(peer) {
     if ((await this.#db.get(KEY.link(peer))) || (await this.#db.get(KEY.request(peer)))) return true;
-    for (const id of await this.#db.list('invites')) if (!(await this.#db.get(KEY.invite(id)))?.used) return true;
+    for (const id of await this.#db.list('invites')) {
+      const invite = await this.#db.get(KEY.invite(id));
+      if (invite && !invite.used && this.#now().getTime() - Date.parse(invite.exp) <= RETENTION_MS) return true;
+    }
     return false;
   }
 

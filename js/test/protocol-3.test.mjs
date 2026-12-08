@@ -802,7 +802,7 @@ test('what no protocol can carry is refused also on a link that waits for the ot
 });
 
 test('nothing is decrypted for a stranger unless an invite is waiting, and a fetched file of another length is not decrypted', async () => {
-  const { agents: { mike, ana }, keysOf, now } = await sealedWorld();
+  const { agents: { mike, ana }, clock, storages, keysOf, now } = await sealedWorld();
   const [{ key: anaKey }] = await keysOf('ana');
   const other = PROTOCOL_3.tend(undefined, { now: new Date() }).keys[0].key;
   const fromEve = (id, key) => PROTOCOL_3.write({ type: 'message', id, to: ana.id, ts: now(), fields: { text: 'Hello.' } }, { seed: SEED('eve'), from: idOf(SEED('eve')), peer: { key } });
@@ -811,6 +811,12 @@ test('nothing is decrypted for a stranger unless an invite is waiting, and a fet
   // While an invite of hers is unused, a stranger's box is opened: a link.accept comes from one.
   await ana.invite();
   assert.deepEqual([(await ana.receive(fromEve('e3', anaKey))).reason, (await ana.receive(fromEve('e4', other))).reason], ['no-link', 'cannot-open']);
+  // Until no accept of that invite can arrive any more: 7 days after it expired, whether or not its record is still kept.
+  clock.now += 8 * DAY - MINUTE;
+  assert.equal((await ana.receive(fromEve('e5', other))).reason, 'cannot-open');
+  clock.now += 2 * MINUTE;
+  assert.ok(await storages.ana.get(`invites/${(await storages.ana.list('invites'))[0]}`), 'the record is still there');
+  assert.equal((await ana.receive(fromEve('e6', other))).reason, 'no-link');
   void mike;
 
   const bytes = crypto.randomBytes(500);
