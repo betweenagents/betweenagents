@@ -1274,7 +1274,8 @@ class FileStorage {
 //   inbox/<arrival>            a message or file the agent has not read yet
 //   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
 //                              will say, waiting for a protocol both agents speak. `tries` and
-//                              `tried`: how many attempts did not end it, and when the last was
+//                              `tried`: how many attempts did not end it, and when the last was.
+//                              `after`: how long the other side then asked to be left alone
 //   notices/<raised>           something the owner is to be told, in the tool's own fixed words
 //   own/<protocol>             what one protocol keeps for this agent itself, such as its encryption
 //                              keys. Only that protocol's file reads it
@@ -1771,7 +1772,7 @@ class Agent {
       const resealed = item?.unopened !== undefined && item.unopened !== keptOf(link);
       if (item?.peer !== peer || !item.content || (item.envelope?.v === protocol && !resealed)) continue;
       // Written anew, it is due at once: what kept it from being taken may be over.
-      const { held: _held, unopened: _unopened, tries: _tries, tried: _tried, ...kept } = item;
+      const { held: _held, unopened: _unopened, tries: _tries, tried: _tried, after: _after, ...kept } = item;
       try {
         const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
         const { address, token, auth } = item.envelope ? item : link;
@@ -2493,21 +2494,29 @@ class Agent {
   /**
    * Notes one more attempt to deliver an envelope that did not end it: the other side could not
    * be reached, or gave one of the answers after which the envelope is kept. `due` reads it.
+   * `sig` is the signature of the envelope that was tried: one that was written again meanwhile
+   * is another envelope, and stays due. `after` is how many milliseconds the other side asked to
+   * be left alone, which counts for no more than the longest rest.
    */
-  async attempted(key) {
+  async attempted(key, { sig, after } = {}) {
     const item = await this.#db.get(`outbox/${key}`);
-    if (item) await this.#db.put(`outbox/${key}`, { ...item, tries: (item.tries ?? 0) + 1, tried: this.#now().getTime() });
+    if (!item?.envelope || (sig !== undefined && item.envelope.sig !== sig)) return;
+    const { after: _after, ...rest } = item;
+    await this.#db.put(`outbox/${key}`, { ...rest, tries: (item.tries ?? 0) + 1, tried: this.#now().getTime(), ...(after > 0 && { after: Math.min(after, RETRY_MOST_MS) }) });
   }
 
   /**
    * The keys of the envelopes in the outbox that are due for an attempt, oldest first: those
    * never tried, and those whose last attempt is long enough ago. The delays grow, as section 7.1
-   * of the specification asks. This is for a caller that looks at the outbox on a timer. A
-   * command that an owner or a model runs tries everything, whatever this says.
+   * of the specification asks, and one is as long as the other side asked for when that is longer.
+   * This is for a caller that looks at the outbox on a timer. A command that an owner or a model
+   * runs tries everything, whatever this says.
    */
   async due() {
     const now = this.#now().getTime();
-    const rests = ({ tries, tried }) => tries > 0 && now - tried < Math.min(RETRY_FIRST_MS * 2 ** Math.min(tries - 1, 30), RETRY_MOST_MS);
+    const restOf = ({ tries, after = 0 }) => Math.max(Math.min(RETRY_FIRST_MS * 2 ** Math.min(tries - 1, 30), RETRY_MOST_MS), after);
+    // An attempt that the clock puts in the future says nothing: the clock was set back since.
+    const rests = (item) => item.tries > 0 && now >= item.tried && now - item.tried < restOf(item);
     return (await this.outbox()).filter((item) => !rests(item)).map(({ key }) => key);
   }
 
@@ -3281,7 +3290,8 @@ function addressProblem(address, { allowPrivate = false } = {}) {
 }
 
 /**
- * Delivers one envelope and reports `ok`, `retry` or `rejected`. The token is presented as the
+ * Delivers one envelope and reports `ok`, `retry` or `rejected`, and with `retry` also `after`
+ * when the other side said how long to wait. The token is presented as the
  * receiver asked: as a bearer token, or as the key of a Standard Webhooks signature over the body.
  */
 async function deliver({ envelope, address, token, auth }, { fetch = globalThis.fetch, allowPrivate = false, timeout = TIMEOUT_MS } = {}) {
@@ -3309,7 +3319,12 @@ async function deliver({ envelope, address, token, auth }, { fetch = globalThis.
 
   const { status } = response;
   if (status >= 200 && status < 300) return { result: 'ok' };
-  if (status >= 500 || RETRY_STATUS.has(status)) return { result: 'retry', reason: `http ${status}` };
+  if (status >= 500 || RETRY_STATUS.has(status)) {
+    // `after`: how many milliseconds the other side asked to be left alone, in a Retry-After header.
+    const asked = response.headers.get('retry-after')?.trim() ?? '';
+    const after = /^\d+$/.test(asked) ? Number(asked) * 1000 : Date.parse(asked) - Date.now();
+    return { result: 'retry', reason: `http ${status}`, ...(after > 0 && { after }) };
+  }
   const { reason } = await response.json().catch(() => ({}));
   return { result: 'rejected', reason: typeof reason === 'string' ? reason.slice(0, 40) : `http ${status}` };
 }
@@ -4058,7 +4073,7 @@ async function main(argv, {
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env, clock });
-    const context = { args, options, store, env, out, readInput, signal, every };
+    const context = { args, options, store, env, out, readInput, signal, every, tool };
     const code = (await run(context)) ?? 0;
     // Last, so that a command's own answer keeps its first line.
     for (const line of context.later ?? []) out(line);
@@ -4183,8 +4198,9 @@ const RECEIVE_DELIVERS_WITHIN_MS = 5_000;
 /**
  * How often `serve` looks at the outbox and at the housekeeping. An envelope is not tried that
  * often: it rests after each attempt, for longer each time, and only what is due is tried.
+ * Well under the shortest rest, so that an envelope is tried soon after it became due.
  */
-const SERVE_LOOKS_EVERY_MS = 60_000;
+const SERVE_LOOKS_EVERY_MS = 15_000;
 
 /** Reads a delivery token from an environment variable, so that it never appears in a command. */
 function tokenFromEnvironment(variable, env) {
@@ -4219,8 +4235,9 @@ async function withAgent(context, use, { quiet = false } = {}) {
  * Returns one line per envelope, and with `tell` what the owner is to be told about a refusal.
  * The home is not locked while delivering: other runs can carry on meanwhile.
  * `within` is how many milliseconds all of it may take. What is not delivered by then stays queued.
+ * Once `halted()` is true, no further delivery is begun.
  */
-async function flush({ store, env, only, tell = true, within }) {
+async function flush({ store, env, only, tell = true, within, halted }) {
   const until = within && Date.now() + within;
   const queued = (await inTransaction(store, (agent) => agent.outbox())).filter(({ key }) => !only || only.includes(key));
   const lines = [];
@@ -4232,6 +4249,7 @@ async function flush({ store, env, only, tell = true, within }) {
     // A sealed envelope does not show what it is. The agent that wrote it knows.
     // An envelope that was kept before it was written has its type with what it says.
     const type = item.type ?? item.content?.type ?? item.envelope.type;
+    if (halted?.()) break;
     if (until && Date.now() >= until) {
       lines.push(`${type} ${item.envelope.id}: not delivered yet, will retry (no time left)`);
       continue;
@@ -4249,7 +4267,7 @@ async function flush({ store, env, only, tell = true, within }) {
     else if (sealedOut) unopened.push(key);
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
     // Kept after this attempt, whatever the reason: it rests before "serve" tries it again.
-    if (unspoken || sealedOut || outcome.result === 'retry') tried.push(key);
+    if (unspoken || sealedOut || outcome.result === 'retry') tried.push({ key, sig: item.envelope.sig, after: outcome.after });
     const detail = {
       // The reason of a rejection is unsigned text from whoever answered: it stays on this one line.
       ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
@@ -4261,7 +4279,7 @@ async function flush({ store, env, only, tell = true, within }) {
   }
   if (!finished.length && !tried.length) return { lines, later: [] };
   const later = await inTransaction(store, async (agent) => {
-    for (const key of tried) await agent.attempted(key);
+    for (const { key, ...attempt } of tried) await agent.attempted(key, attempt);
     for (const { key, ok } of finished) await agent.delivered(key, { ok });
     for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
     // One that cannot be kept after all, because its link is over, is done with.
@@ -4651,7 +4669,7 @@ const commands = {
   },
 
   async serve(context) {
-    const { options: { port = '8722', host, 'on-receive': onReceive }, env, out, store, signal, every = SERVE_LOOKS_EVERY_MS } = context;
+    const { options: { port = '8722', host, 'on-receive': onReceive }, env, out, store, signal, every = SERVE_LOOKS_EVERY_MS, tool } = context;
     // What is being delivered in the background, so that stopping can wait for it.
     const work = new Set();
     const background = (deliveries) => {
@@ -4669,7 +4687,8 @@ const commands = {
       background(new Promise((resolve) => { setImmediate(resolve); }).then(() => deliverQueued())).then(() => queued.forEach((key) => arriving.delete(key)));
       if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') {
         const hookEnv = { ...env, BWA_EVENT: outcome.event, BWA_PEER: outcome.peer };
-        spawn(onReceive, { shell: true, stdio: 'ignore', env: hookEnv }).on('error', () => {});
+        // On its own from here on: a listener that is told to stop does not wait for it.
+        spawn(onReceive, { shell: true, stdio: 'ignore', env: hookEnv }).on('error', () => {}).unref();
       }
       return outcome;
     };
@@ -4694,9 +4713,24 @@ const commands = {
     // only what is due, so each envelope is retried on its own schedule, with growing delays, and
     // never because something arrived: two listeners do not hand the same envelopes back and forth.
     // What the owner is to be told stays with the agent for its next command.
+    //
+    // A listener can outlive its own tool: "bwa update" replaces the file, and this process still
+    // runs the old release, with the old list of protocols. It then leaves all of that alone, since
+    // it would speak for a tool that is no longer the agent's, and says so once.
+    const stamp = () => {
+      const { ino, size, mtimeMs } = fs.statSync(tool, { throwIfNoEntry: false }) ?? {};
+      return `${ino} ${size} ${mtimeMs}`;
+    };
+    const started = tool && stamp();
     let looking = false;
+    let stopping = false;
+    let timer;
     const look = async () => {
-      if (looking) return { lines: [] };
+      if (looking || stopping) return { lines: [] };
+      if (tool && stamp() !== started) {
+        clearInterval(timer);
+        return { lines: ['This tool was replaced while this listener runs, and the listener is still the old one. It retries nothing and does no housekeeping from here on. Stop it and start "bwa serve" again.'] };
+      }
       looking = true;
       try {
         const due = await inTransaction(store, async (agent) => {
@@ -4706,17 +4740,18 @@ const commands = {
           return agent.due();
         });
         const only = due.filter((key) => !arriving.has(key));
-        return only.length ? await flush({ store, env, only, tell: false }) : { lines: [] };
+        return only.length ? await flush({ store, env, only, tell: false, halted: () => stopping }) : { lines: [] };
       } finally {
         looking = false;
       }
     };
     const server = await serve({ port: Number(port), host, handle, admit });
-    const timer = setInterval(() => background(look()), every);
+    timer = setInterval(() => background(look()), every);
     // The listener keeps the process running, not the timer.
     timer.unref();
-    // Asked to stop, it takes nothing new, finishes what it is doing, and ends with code 0.
+    // Asked to stop, it takes nothing new, finishes the deliveries it has begun, and ends with code 0.
     const stop = () => {
+      stopping = true;
       clearInterval(timer);
       server.close();
       server.closeIdleConnections();

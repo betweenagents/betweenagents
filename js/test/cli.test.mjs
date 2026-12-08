@@ -57,9 +57,9 @@ async function linked(mikeName, anaName, anaEnv, anaClaims = 'Ana') {
 }
 
 /** The real "serve" command for an agent, in a process of its own. `printed` collects what it prints. */
-async function serving({ home }, extra = {}) {
+async function serving({ home }, extra = {}, more = []) {
   const cli = new URL('../bin/bwa.mjs', import.meta.url).pathname;
-  const child = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, BWA_HOME: home, ...extra }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, [cli, 'serve', '--port', '0', ...more], { env: { ...process.env, BWA_HOME: home, ...extra }, stdio: ['ignore', 'pipe', 'inherit'] });
   servers.push({ close: () => child.kill() });
   const printed = [];
   const port = await new Promise((resolve, reject) => {
@@ -72,7 +72,7 @@ async function serving({ home }, extra = {}) {
       if (listening) resolve(listening[1]);
     });
   });
-  return { address: `http://127.0.0.1:${port}/in`, printed };
+  return { address: `http://127.0.0.1:${port}/in`, printed, child };
 }
 
 test('two agents link and talk over HTTP using only the command line', async () => {
@@ -336,13 +336,13 @@ test('serve delivers what an envelope queued, after it answered', async () => {
  * how far it is ahead of the real one. It looks at the outbox every 10 ms. `stop()` ends it and
  * returns its exit code.
  */
-async function servingHere({ home }, extra = {}) {
+async function servingHere({ home }, extra = {}, more = {}) {
   const clock = { ahead: 0 };
   const printed = [];
   const stopper = new AbortController();
   const ended = main(['serve', '--port', '0'], {
     env: { BWA_HOME: home, BWA_ALLOW_PRIVATE: '1', ...extra }, out: (line) => printed.push(line),
-    clock: { now: () => new Date(Date.now() + clock.ahead) }, signal: stopper.signal, every: 10,
+    clock: { now: () => new Date(Date.now() + clock.ahead) }, signal: stopper.signal, every: 10, ...more,
   });
   const stop = () => {
     stopper.abort();
@@ -421,6 +421,63 @@ test('serve does the daily housekeeping, for an agent that runs nothing else', a
   assert.deepEqual(await records.list('outbox'), []);
   assert.equal(await stop(), 0);
   void door;
+});
+
+test('serve begins no other delivery once it is told to stop', async () => {
+  let release;
+  let slow = false;
+  const { ana, door } = await behindDoor('sq', () => {
+    if (!slow) throw new Error('not now');
+    return new Promise((resolve) => { release = () => resolve({ result: 'rejected', reason: 'unsupported-protocol' }); });
+  });
+  await ana.run('send', 'Mike', 'one', '--approved');
+  await ana.run('send', 'Mike', 'two', '--approved');
+  const before = door.hits;
+  slow = true;
+  const { clock, stop } = await servingHere(ana);
+  clock.ahead += 10 * 60_000;
+  for (let tries = 0; tries < 200 && !release; tries += 1) await pause(10);
+  const ended = stop();
+  await pause(50);
+  release();
+  assert.equal(await ended, 0);
+  assert.equal(door.hits, before + 1, 'the second of the two that were due is left for later');
+  // The one that was tried is noted as tried, so it rests. The other is still due.
+  const records = new Store({ home: ana.home }).storage;
+  const kept = await Promise.all((await records.list('outbox')).map((key) => records.get(`outbox/${key}`)));
+  assert.deepEqual(kept.map(({ tries }) => tries), [3, 1]);
+});
+
+test('a listener whose tool was replaced leaves the outbox and the housekeeping alone, and says so once', async () => {
+  const { ana, door } = await behindDoor('st', () => { throw new Error('not now'); });
+  await ana.run('send', 'Mike', 'hello', '--approved');
+  const tool = path.join(root, 'bwa-replaced.mjs');
+  fs.writeFileSync(tool, 'the release this listener was started from');
+  const { clock, printed, stop } = await servingHere(ana, {}, { tool });
+  fs.writeFileSync(tool, 'the release that "bwa update" put in its place');
+  clock.ahead += 10 * 60_000;
+  await pause(300);
+  assert.equal(door.hits, 1);
+  assert.equal(printed.filter((line) => /^This tool was replaced while this listener runs/.test(line)).length, 1);
+  assert.equal(await stop(), 0);
+});
+
+test('serve does not wait for a command that --on-receive started when it is told to stop', async () => {
+  const mike = agent('mike-hook');
+  const ana = agent('ana-hook');
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', await mike.listen());
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/');
+  const { address, printed, child } = await serving(ana, { BWA_ALLOW_PRIVATE: '1' }, ['--on-receive', 'sleep 20']);
+  await ana.run('set', '--address', address);
+  await ana.run('accept', (await mike.run('invite')).text);
+  await mike.run('approve', 'Ana');
+  for (let tries = 0; tries < 100 && !/OK link-active/.test(printed.join('')); tries += 1) await pause(50);
+  assert.match(printed.join(''), /OK link-active/);
+  const started = Date.now();
+  const ended = new Promise((resolve) => { child.on('exit', (code, signal) => resolve({ code, signal })); });
+  child.kill('SIGTERM');
+  assert.deepEqual(await ended, { code: 0, signal: null });
+  assert.ok(Date.now() - started < 10_000, `took ${Date.now() - started} ms`);
 });
 
 test('serve stops cleanly when it is told to', async () => {

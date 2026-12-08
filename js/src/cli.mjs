@@ -260,7 +260,7 @@ export async function main(argv, {
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env, clock });
-    const context = { args, options, store, env, out, readInput, signal, every };
+    const context = { args, options, store, env, out, readInput, signal, every, tool };
     const code = (await run(context)) ?? 0;
     // Last, so that a command's own answer keeps its first line.
     for (const line of context.later ?? []) out(line);
@@ -385,8 +385,9 @@ const RECEIVE_DELIVERS_WITHIN_MS = 5_000;
 /**
  * How often `serve` looks at the outbox and at the housekeeping. An envelope is not tried that
  * often: it rests after each attempt, for longer each time, and only what is due is tried.
+ * Well under the shortest rest, so that an envelope is tried soon after it became due.
  */
-const SERVE_LOOKS_EVERY_MS = 60_000;
+const SERVE_LOOKS_EVERY_MS = 15_000;
 
 /** Reads a delivery token from an environment variable, so that it never appears in a command. */
 function tokenFromEnvironment(variable, env) {
@@ -421,8 +422,9 @@ async function withAgent(context, use, { quiet = false } = {}) {
  * Returns one line per envelope, and with `tell` what the owner is to be told about a refusal.
  * The home is not locked while delivering: other runs can carry on meanwhile.
  * `within` is how many milliseconds all of it may take. What is not delivered by then stays queued.
+ * Once `halted()` is true, no further delivery is begun.
  */
-async function flush({ store, env, only, tell = true, within }) {
+async function flush({ store, env, only, tell = true, within, halted }) {
   const until = within && Date.now() + within;
   const queued = (await inTransaction(store, (agent) => agent.outbox())).filter(({ key }) => !only || only.includes(key));
   const lines = [];
@@ -434,6 +436,7 @@ async function flush({ store, env, only, tell = true, within }) {
     // A sealed envelope does not show what it is. The agent that wrote it knows.
     // An envelope that was kept before it was written has its type with what it says.
     const type = item.type ?? item.content?.type ?? item.envelope.type;
+    if (halted?.()) break;
     if (until && Date.now() >= until) {
       lines.push(`${type} ${item.envelope.id}: not delivered yet, will retry (no time left)`);
       continue;
@@ -451,7 +454,7 @@ async function flush({ store, env, only, tell = true, within }) {
     else if (sealedOut) unopened.push(key);
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
     // Kept after this attempt, whatever the reason: it rests before "serve" tries it again.
-    if (unspoken || sealedOut || outcome.result === 'retry') tried.push(key);
+    if (unspoken || sealedOut || outcome.result === 'retry') tried.push({ key, sig: item.envelope.sig, after: outcome.after });
     const detail = {
       // The reason of a rejection is unsigned text from whoever answered: it stays on this one line.
       ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
@@ -463,7 +466,7 @@ async function flush({ store, env, only, tell = true, within }) {
   }
   if (!finished.length && !tried.length) return { lines, later: [] };
   const later = await inTransaction(store, async (agent) => {
-    for (const key of tried) await agent.attempted(key);
+    for (const { key, ...attempt } of tried) await agent.attempted(key, attempt);
     for (const { key, ok } of finished) await agent.delivered(key, { ok });
     for (const { peer, protocol } of refused) await agent.refused(peer, protocol);
     // One that cannot be kept after all, because its link is over, is done with.
@@ -853,7 +856,7 @@ const commands = {
   },
 
   async serve(context) {
-    const { options: { port = '8722', host, 'on-receive': onReceive }, env, out, store, signal, every = SERVE_LOOKS_EVERY_MS } = context;
+    const { options: { port = '8722', host, 'on-receive': onReceive }, env, out, store, signal, every = SERVE_LOOKS_EVERY_MS, tool } = context;
     // What is being delivered in the background, so that stopping can wait for it.
     const work = new Set();
     const background = (deliveries) => {
@@ -871,7 +874,8 @@ const commands = {
       background(new Promise((resolve) => { setImmediate(resolve); }).then(() => deliverQueued())).then(() => queued.forEach((key) => arriving.delete(key)));
       if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') {
         const hookEnv = { ...env, BWA_EVENT: outcome.event, BWA_PEER: outcome.peer };
-        spawn(onReceive, { shell: true, stdio: 'ignore', env: hookEnv }).on('error', () => {});
+        // On its own from here on: a listener that is told to stop does not wait for it.
+        spawn(onReceive, { shell: true, stdio: 'ignore', env: hookEnv }).on('error', () => {}).unref();
       }
       return outcome;
     };
@@ -896,9 +900,24 @@ const commands = {
     // only what is due, so each envelope is retried on its own schedule, with growing delays, and
     // never because something arrived: two listeners do not hand the same envelopes back and forth.
     // What the owner is to be told stays with the agent for its next command.
+    //
+    // A listener can outlive its own tool: "bwa update" replaces the file, and this process still
+    // runs the old release, with the old list of protocols. It then leaves all of that alone, since
+    // it would speak for a tool that is no longer the agent's, and says so once.
+    const stamp = () => {
+      const { ino, size, mtimeMs } = fs.statSync(tool, { throwIfNoEntry: false }) ?? {};
+      return `${ino} ${size} ${mtimeMs}`;
+    };
+    const started = tool && stamp();
     let looking = false;
+    let stopping = false;
+    let timer;
     const look = async () => {
-      if (looking) return { lines: [] };
+      if (looking || stopping) return { lines: [] };
+      if (tool && stamp() !== started) {
+        clearInterval(timer);
+        return { lines: ['This tool was replaced while this listener runs, and the listener is still the old one. It retries nothing and does no housekeeping from here on. Stop it and start "bwa serve" again.'] };
+      }
       looking = true;
       try {
         const due = await inTransaction(store, async (agent) => {
@@ -908,17 +927,18 @@ const commands = {
           return agent.due();
         });
         const only = due.filter((key) => !arriving.has(key));
-        return only.length ? await flush({ store, env, only, tell: false }) : { lines: [] };
+        return only.length ? await flush({ store, env, only, tell: false, halted: () => stopping }) : { lines: [] };
       } finally {
         looking = false;
       }
     };
     const server = await serve({ port: Number(port), host, handle, admit });
-    const timer = setInterval(() => background(look()), every);
+    timer = setInterval(() => background(look()), every);
     // The listener keeps the process running, not the timer.
     timer.unref();
-    // Asked to stop, it takes nothing new, finishes what it is doing, and ends with code 0.
+    // Asked to stop, it takes nothing new, finishes the deliveries it has begun, and ends with code 0.
     const stop = () => {
+      stopping = true;
       clearInterval(timer);
       server.close();
       server.closeIdleConnections();

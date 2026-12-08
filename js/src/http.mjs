@@ -90,7 +90,8 @@ export function addressProblem(address, { allowPrivate = false } = {}) {
 }
 
 /**
- * Delivers one envelope and reports `ok`, `retry` or `rejected`. The token is presented as the
+ * Delivers one envelope and reports `ok`, `retry` or `rejected`, and with `retry` also `after`
+ * when the other side said how long to wait. The token is presented as the
  * receiver asked: as a bearer token, or as the key of a Standard Webhooks signature over the body.
  */
 export async function deliver({ envelope, address, token, auth }, { fetch = globalThis.fetch, allowPrivate = false, timeout = TIMEOUT_MS } = {}) {
@@ -118,7 +119,12 @@ export async function deliver({ envelope, address, token, auth }, { fetch = glob
 
   const { status } = response;
   if (status >= 200 && status < 300) return { result: 'ok' };
-  if (status >= 500 || RETRY_STATUS.has(status)) return { result: 'retry', reason: `http ${status}` };
+  if (status >= 500 || RETRY_STATUS.has(status)) {
+    // `after`: how many milliseconds the other side asked to be left alone, in a Retry-After header.
+    const asked = response.headers.get('retry-after')?.trim() ?? '';
+    const after = /^\d+$/.test(asked) ? Number(asked) * 1000 : Date.parse(asked) - Date.now();
+    return { result: 'retry', reason: `http ${status}`, ...(after > 0 && { after }) };
+  }
   const { reason } = await response.json().catch(() => ({}));
   return { result: 'rejected', reason: typeof reason === 'string' ? reason.slice(0, 40) : `http ${status}` };
 }

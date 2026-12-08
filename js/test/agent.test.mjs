@@ -633,3 +633,30 @@ test('an envelope rests after each attempt that did not end it, for longer each 
   await mike.attempted('no-such-key');
   assert.equal((await mike.outbox()).length, 1);
 });
+
+test('a rest is as long as the other side asked for, an attempt on another envelope does not count, and a clock set back hides nothing', async () => {
+  const { clock, mike, link } = await world();
+  await link();
+  await mike.send('Ana', { text: 'Lunch?', ...APPROVED });
+  const [{ key, envelope }] = await mike.outbox();
+  // The envelope was written again while it was being delivered: the attempt was on another one.
+  await mike.attempted(key, { sig: 'the signature of an earlier writing' });
+  assert.deepEqual(await mike.due(), [key]);
+  // Asked to wait ten minutes, where the rest would have been one.
+  await mike.attempted(key, { sig: envelope.sig, after: 10 * MINUTE });
+  clock.now += 10 * MINUTE - 1000;
+  assert.deepEqual(await mike.due(), []);
+  clock.now += 1000;
+  assert.deepEqual(await mike.due(), [key]);
+  // Asked to wait a year: no longer than the longest rest. And the next attempt forgets the last answer.
+  await mike.attempted(key, { sig: envelope.sig, after: 365 * DAY });
+  clock.now += 60 * MINUTE;
+  assert.deepEqual(await mike.due(), [key]);
+  await mike.attempted(key, { sig: envelope.sig });
+  clock.now += 4 * MINUTE;
+  assert.deepEqual(await mike.due(), [key], 'the third rest is four minutes');
+  // The clock was ahead when the attempt was noted, and has been set right since.
+  await mike.attempted(key);
+  clock.now -= DAY;
+  assert.deepEqual(await mike.due(), [key]);
+});
