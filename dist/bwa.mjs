@@ -3362,8 +3362,9 @@ async function flush({ store, env, only, tell = true, within }) {
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v });
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok' });
     const detail = {
+      // The reason of a rejection is unsigned text from whoever answered: it stays on this one line.
       ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
-      rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again` : `rejected by the other side (${outcome.reason})`,
+      rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again` : `rejected by the other side (${plain(outcome.reason ?? '')})`,
     };
     lines.push(`${item.envelope.type} ${item.envelope.id}: ${detail[outcome.result]}`);
   }
@@ -3695,7 +3696,8 @@ const commands = {
       const { lines, later } = await deliverQueued({ within: RECEIVE_DELIVERS_WITHIN_MS });
       if (!json) for (const text of [...lines, ...later]) out(text);
     } catch (error) {
-      if (!json) out(`What this made the agent queue was not delivered (${error.message}). A later command tries again.`);
+      // Not "not delivered": the other side may have taken it before this failed. It then gets a duplicate.
+      if (!json) out(`Delivering what this made the agent queue did not finish (${error.message}). A later command tries again.`);
     }
     return outcome.result === 'ok' ? 0 : 1;
   },
