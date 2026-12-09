@@ -463,6 +463,13 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   assert.match((await ana.run('inbox')).text, /"text":"Lunch on Sunday\?"/);
   const log = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8');
   assert.doesNotMatch(log, /Lunch on Sunday/, 'the log holds what travelled, which is sealed');
+  // So "stats" counts the sealed message, and says that its subject is not in the log.
+  await mike.run('send', 'Ana', 'Dinner on Monday?', '--approved', '--subject', 'Dinner');
+  const stats = (await mike.run('stats', 'Ana')).text;
+  assert.match(stats, /\n {2}Sent: 2 messages, the last at \S+; no file\.\n {2}Of these 2: 2 approved by the owner/);
+  assert.match(stats, /\n {2}Of the messages sent with --approved, 2 were encrypted, and the log does not show their subjects\.\n/);
+  assert.doesNotMatch(stats, /Dinner|Lunch/);
+  assert.match((await ana.run('inbox')).text, /"subject":"Dinner"/);
 
   // A file too large for an envelope goes by url: sealed first, opened with the key from the envelope.
   const report = path.join(root, 'report.bin');

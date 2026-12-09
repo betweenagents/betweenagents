@@ -74,6 +74,9 @@ Messages
                                   reply: answer the received message ID
                                   --context: a note for yourself, kept here and never sent;
                                   "inbox" shows it again beside the answer
+                                  --subject: a few words on what the message is about. The
+                                  tool does not require it; the guide asks for one on every
+                                  send and reply, so that "stats" can count by subject
   seal-file AGENT PATH            on an encrypted link, before "send-file --url": write PATH.sealed,
                                   the encrypted copy to put at the URL
   open-file PATH --key K --hash H --size N [--out PATH]
@@ -82,6 +85,10 @@ Messages
   inbox                           print what arrived, with the owner's rules for each sender
   sent                            sent messages with no receipt yet. A receipt says that the
                                   other agent read a message, not that its owner saw it
+  stats [AGENT]                   figures from the log for AGENT, or for every link: what was
+                                  delivered and received, and when; how many sends were --approved
+                                  and how many --freely; the subjects of the --approved ones.
+                                  It changes nothing
 
 Delivery
   receive [FILE] [--json]         check and store one envelope (default: standard input),
@@ -718,8 +725,8 @@ function tokenFromEnvironment(variable, env) {
   return env[variable];
 }
 
-/** Runs `use(agent)` on the stored agent in one transaction. */
-const inTransaction = (store, use) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock })));
+/** Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing. */
+const inTransaction = (store, use, { readOnly = false } = {}) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, readOnly })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent(context, use, { quiet = false } = {}) {
@@ -855,6 +862,84 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
 
 /** This agent's own earlier words, shortened and on one line. */
 const quoted = (text) => `"${plain(text.length > 500 ? `${text.slice(0, 500)}…` : text).replaceAll('"', "'")}"`;
+
+/** "1 message", "2 messages", "no message". */
+const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 's'}` : `no ${word}`);
+
+/**
+ * The figures of "stats" for one peer, from the lines of the log: what was sent to it and what
+ * came from it, and of the sends their basis and, where the log shows it, their subject. A send
+ * has a line for each try, with its result, and counts once, at the try that delivered it: one
+ * only tried, refused by the other side or dropped by the owner was not sent. Every release wrote
+ * the result on that line. Of a sealed envelope the log holds only the box, so its subject is not
+ * known. Nothing of a text or a file is kept.
+ */
+function figuresOf(log, peer) {
+  const kinds = ['message', 'file'];
+  const sent = new Map();
+  const received = { message: { count: 0 }, file: { count: 0 } };
+  for (const entry of log) {
+    const { direction, envelope } = entry;
+    if (direction === 'sent' && entry.result === 'ok' && envelope.to === peer) {
+      const kind = entry.type ?? envelope.type;
+      if (!kinds.includes(kind) || sent.has(envelope.id)) continue;
+      const shown = envelope.type === kind;
+      sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: shown && typeof envelope.subject === 'string' ? envelope.subject : undefined });
+    } else if (direction === 'received' && entry.result === 'ok' && kinds.includes(entry.event) && (entry.peer ?? envelope.from) === peer) {
+      received[entry.event].count += 1;
+      received[entry.event].last = entry.at;
+    }
+  }
+  const sends = [...sent.values()];
+  const ofKind = (kind) => {
+    const these = sends.filter((send) => send.kind === kind);
+    return { count: these.length, last: these.at(-1)?.at };
+  };
+  const approved = sends.filter(({ basis }) => basis === 'approved');
+  const subjects = new Map();
+  for (const { subject } of approved) if (subject?.trim()) subjects.set(subject.trim(), (subjects.get(subject.trim()) ?? 0) + 1);
+  const approvedMessages = approved.filter(({ kind }) => kind === 'message');
+  return {
+    sent: { message: ofKind('message'), file: ofKind('file') },
+    received,
+    approved: approved.length,
+    freely: sends.filter(({ basis }) => basis === 'freely').length,
+    unstated: sends.filter(({ basis }) => basis !== 'approved' && basis !== 'freely').length,
+    subjects: [...subjects].sort(([a, one], [b, other]) => other - one || a.localeCompare(b)),
+    unsubjected: approvedMessages.filter(({ shown, subject }) => shown && !subject?.trim()).length,
+    sealed: approvedMessages.filter(({ shown }) => !shown).length,
+  };
+}
+
+/** How many subjects "stats" prints for one link, the most frequent first. */
+const STATS_SUBJECTS = 20;
+
+/** The lines of "stats" for one link. */
+function statsLines(link, figures) {
+  const both = ({ message, file }) => [message, file].map(({ count, last }, index) => {
+    const word = index ? 'file' : 'message';
+    return count ? `${counted(count, word)}, the last at ${last}` : counted(0, word);
+  }).join('; ');
+  const { sent, received, approved, freely, unstated, subjects, unsubjected, sealed } = figures;
+  const lines = [`${plain(link.label)}  ${link.state}`, `  Sent: ${both(sent)}.`];
+  const total = sent.message.count + sent.file.count;
+  if (total) {
+    const bases = [`${approved} approved by the owner (--approved)`, `${freely} under a "do freely" rule (--freely)`];
+    if (unstated) bases.push(`${unstated} with no basis in the log, from a release before every send stated one`);
+    lines.push(`  Of these ${total}: ${bases.join(', ')}.`);
+  }
+  lines.push(`  Received: ${both(received)}.`);
+  if (subjects.length) {
+    lines.push('  Subjects of the messages sent with --approved, with how many had each:');
+    for (const [subject, count] of subjects.slice(0, STATS_SUBJECTS)) lines.push(`    ${count}  ${quoted(subject)}`);
+    if (subjects.length > STATS_SUBJECTS) lines.push(`    and ${subjects.length - STATS_SUBJECTS} other subjects, each less frequent`);
+  }
+  const unknown = [];
+  if (unsubjected) unknown.push(`${unsubjected} had no subject`);
+  if (sealed) unknown.push(`${sealed} ${sealed === 1 ? 'was' : 'were'} encrypted, and the log does not show ${sealed === 1 ? 'its subject' : 'their subjects'}`);
+  if (unknown.length) lines.push(`  Of the messages sent with --approved, ${unknown.join(', and ')}.`);
+  return lines;
+}
 
 const inviteText = ({ args, readInput }) => (args.length ? args.join(' ') : readInput());
 
@@ -1262,6 +1347,21 @@ const commands = {
     if (!waiting.length) return void context.out('No sent message waits for a receipt: each has one, or the owner had it dropped. A receipt says that the other agent read it. Its owner may not have seen it.');
     context.out('No receipt yet. This does not mean these were not read:');
     for (const { id, to, ts, basis } of waiting) context.out(`${id}  to ${plain(to)}  at ${ts}${basis ? `  ${basis}` : ''}`);
+  },
+
+  /**
+   * Figures for one link, or for every link, from the log: what was sent and received, and when,
+   * how many sends the owner approved and how many a "do freely" rule covered, and the subjects
+   * of the approved ones. It reads, and changes and sends nothing: no housekeeping, no delivery.
+   */
+  async stats(context) {
+    const { args: [reference], store, out } = context;
+    const links = await inTransaction(store, async (agent) => (reference ? [await agent.link(reference)] : agent.links()), { readOnly: true });
+    if (!links.length) return void out('No links yet.');
+    const log = store.readLog();
+    out(log.length ? `From the log, which begins at ${log[0].at}:` : 'The log is empty: nothing was sent or received yet.');
+    for (const link of links) for (const line of statsLines(link, figuresOf(log, link.id))) out(line);
+    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, and one dropped before it was delivered are not counted. No message text, file name or key is shown: of the messages, only the subjects of those sent with --approved.');
   },
 
   async receive(context) {

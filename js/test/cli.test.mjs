@@ -650,6 +650,128 @@ test('every send states its basis, and the basis is logged', async () => {
   assert.match(sent, /to Ana {2}at \S+ {2}approved$/m);
 });
 
+test('stats counts what was sent and received for a link, its bases and subjects, and shows no text', async () => {
+  const { mike, ana } = await linked('mike-stats', 'ana-stats');
+  assert.equal((await mike.run('stats')).text, 'No links yet.', 'a request is not a link');
+  await mike.run('approve', 'Ana');
+  assert.match((await mike.run('stats', 'Ana')).text, /^From the log, which begins at \S+:\nAna {2}active\n {2}Sent: no message; no file\.\n {2}Received: no message; no file\.\nThese count what was delivered and what arrived\. A message the owner refused, one not delivered yet, and one dropped before it was delivered are not counted\./);
+
+  await mike.run('rule', 'add', 'Ana', 'do-freely', 'Propose', 'meeting', 'times.');
+  await mike.run('send', 'Ana', 'Thursday at noon?', '--freely', '--subject', 'Meeting');
+  await mike.run('send', 'Ana', 'Secret plan one', '--approved', '--subject', 'Dinner');
+  await mike.run('send', 'Ana', 'Secret plan two', '--approved', '--subject', 'Dinner');
+  await mike.run('send', 'Ana', 'Secret plan three', '--approved', '--subject', 'Gift');
+  await mike.run('send', 'Ana', 'No subject here', '--approved');
+  const file = path.join(root, 'stats-note.txt');
+  fs.writeFileSync(file, 'file contents');
+  await mike.run('send-file', 'Ana', file, '--approved');
+  await ana.run('send', 'Mike', 'Hello back', '--approved');
+  // A send refused for its basis was never sent, and is not counted.
+  assert.match((await ana.run('send', 'Mike', 'Refused', '--freely', '--subject', 'Gift')).text, /No "do freely" rule applies/);
+
+  const { code, text } = await mike.run('stats', 'Ana');
+  assert.equal(code, 0);
+  const lines = text.split('\n');
+  assert.equal(lines[1], 'Ana  active');
+  assert.match(lines[2], /^ {2}Sent: 5 messages, the last at \S+; 1 file, the last at \S+\.$/);
+  assert.equal(lines[3], '  Of these 6: 5 approved by the owner (--approved), 1 under a "do freely" rule (--freely).');
+  assert.match(lines[4], /^ {2}Received: 1 message, the last at \S+; no file\.$/);
+  assert.deepEqual(lines.slice(5, 9), [
+    '  Subjects of the messages sent with --approved, with how many had each:',
+    '    2  "Dinner"',
+    '    1  "Gift"',
+    '  Of the messages sent with --approved, 1 had no subject.',
+  ]);
+  assert.doesNotMatch(text, /Secret|No subject here|Hello back|stats-note|file contents|Meeting/, 'no text, file name, or subject of a send under a rule');
+
+  // Every link, and the same for the other side, where the figures are mirrored.
+  assert.match((await mike.run('stats')).text, /\nAna {2}active\n {2}Sent: 5 messages/);
+  const other = (await ana.run('stats', 'Mike')).text;
+  assert.match(other, /\n {2}Sent: 1 message, the last at \S+; no file\.\n {2}Of these 1: 1 approved by the owner \(--approved\), 0 under a "do freely" rule \(--freely\)\.\n {2}Received: 5 messages, the last at \S+; 1 file, the last at \S+\.\n/);
+
+  assert.match((await mike.run('stats', 'Nobody')).text, /^Error: No agent matches "Nobody"\.$/);
+});
+
+/** Every file of a home, with its contents. */
+const filesOf = (home) => Object.fromEntries(fs.readdirSync(home, { recursive: true }).sort()
+  .filter((name) => fs.statSync(path.join(home, name)).isFile()).map((name) => [name, fs.readFileSync(path.join(home, name), 'base64')]));
+
+test('stats writes nothing, not even the housekeeping of its own keys that any other command does', async () => {
+  const DAY = 86_400_000;
+  const { mike } = await linked('mike-stats-ro', 'ana-stats-ro');
+  await mike.run('approve', 'Ana');
+  await mike.run('set', '--protocols', 'unstable');
+  const at = (ahead, ...argv) => main(argv, { env: { BWA_HOME: mike.home, BWA_ALLOW_PRIVATE: '1' }, out: () => {}, readInput: () => '', clock: { now: () => new Date(Date.now() + ahead) } });
+  // A run 31 days on replaces the encryption key of protocol 3. 16 days later the replaced one is due to be deleted.
+  await at(31 * DAY, 'links');
+  const own = await new Store({ home: mike.home }).storage.get('own/3');
+  assert.equal(own.keys.filter(({ replaced }) => replaced).length, 1, 'a replaced key is kept');
+  const before = filesOf(mike.home);
+  for (const argv of [['stats'], ['stats', 'Ana']]) {
+    assert.equal(await at(47 * DAY, ...argv), 0, argv.join(' '));
+    assert.deepEqual(filesOf(mike.home), before, argv.join(' '));
+  }
+  // Any other command does delete it.
+  await at(47 * DAY, 'links');
+  assert.equal((await new Store({ home: mike.home }).storage.get('own/3')).keys.filter(({ replaced }) => replaced).length, 0);
+});
+
+test('stats counts a send once it is delivered, dated by the delivery, and never one that was not', async () => {
+  let down = true;
+  const { ana } = await behindDoor('stats-late', () => { if (down) throw new Error('not now'); });
+  assert.match((await ana.run('send', 'Mike', 'one', '--approved', '--subject', 'Late')).text, /will retry/);
+  assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: no message; no file\.\n {2}Received/, 'only tried');
+  await pause(5);
+  down = false;
+  await ana.run('sent');
+  const delivered = fs.readFileSync(path.join(ana.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    .filter(({ direction, result, envelope }) => direction === 'sent' && result === 'ok' && envelope.type === 'message');
+  assert.equal(delivered.length, 1);
+  let text = (await ana.run('stats', 'Mike')).text;
+  assert.match(text, new RegExp(`\n {2}Sent: 1 message, the last at ${delivered[0].at}; no file\\.\n {2}Of these 1: 1 approved`));
+  assert.match(text, /\n {4}1 {2}"Late"\n/);
+
+  // One that never arrived, and that the owner then dropped, was not sent.
+  down = true;
+  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'two', '--approved', '--subject', 'Dropped')).text)[1];
+  assert.match((await ana.run('outbox', '--drop', id, '--approved')).text, /^Dropped the message/);
+  text = (await ana.run('stats', 'Mike')).text;
+  assert.match(text, /\n {2}Sent: 1 message, the last at \S+; no file\.\n {2}Of these 1: 1 approved/);
+  assert.doesNotMatch(text, /Dropped/);
+});
+
+test('stats lists 20 subjects at most, the most frequent first and alphabetically on a tie, and says when a send had no basis', async () => {
+  const { mike } = await linked('mike-stats-many', 'ana-stats-many');
+  await mike.run('approve', 'Ana');
+  const peer = (await new Store({ home: mike.home }).storage.list('links'))[0];
+  const line = (subject, basis = 'approved', result = 'ok') => JSON.stringify({
+    at: '2026-01-01T00:00:00.000Z', direction: 'sent', result, ...(basis && { basis }),
+    envelope: { id: crypto.randomUUID(), type: 'message', to: peer, ...(subject && { subject }) },
+  });
+  const lines = ['Beta', 'Alpha', 'Beta', 'Alpha', 'Gamma', 'Gamma'].map((subject) => line(subject));
+  for (let n = 1; n <= 20; n += 1) lines.push(line(`Once ${String(n).padStart(2, '0')}`));
+  lines.push(line('Retried only', 'approved', 'retry'), line(undefined, ''));
+  fs.appendFileSync(path.join(mike.home, 'log.jsonl'), `${lines.join('\n')}\n`);
+  const text = (await mike.run('stats', 'Ana')).text.split('\n');
+  const from = text.indexOf('  Subjects of the messages sent with --approved, with how many had each:');
+  assert.deepEqual(text.slice(from + 1, from + 6), ['    2  "Alpha"', '    2  "Beta"', '    2  "Gamma"', '    1  "Once 01"', '    1  "Once 02"']);
+  assert.equal(text[from + 20], '    1  "Once 17"');
+  assert.equal(text[from + 21], '    and 3 other subjects, each less frequent');
+  assert.equal(text[3], '  Of these 27: 26 approved by the owner (--approved), 0 under a "do freely" rule (--freely), 1 with no basis in the log, from a release before every send stated one.');
+  assert.doesNotMatch(text.join('\n'), /Retried only|Once 18/);
+});
+
+test('stats on an empty log, with no links, and with a line the log could not finish', async () => {
+  const lone = agent('lone-stats');
+  await lone.run('init', '--name', 'Lone', '--address', 'https://lone.test/in');
+  assert.equal((await lone.run('stats')).text, 'No links yet.');
+  const { mike } = await linked('mike-stats2', 'ana-stats2');
+  await mike.run('approve', 'Ana');
+  assert.match((await mike.run('stats')).text, /^From the log, which begins at /);
+  fs.appendFileSync(path.join(mike.home, 'log.jsonl'), '{"at":"2026-01-01T00:00:00Z","direction":"sent","envel');
+  assert.match((await mike.run('stats')).text, /\nAna {2}active\n {2}Sent: no message; no file\./);
+});
+
 test('rules are layered, numbered, changed by command, and printed above what each sender sent', async () => {
   const { mike, ana } = await linked('mike6', 'ana6');
   await mike.run('approve', 'Ana');

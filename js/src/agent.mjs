@@ -306,6 +306,14 @@ export function inviteMessage({ name, owner, string, about }) {
   ].join('\n');
 }
 
+/** `storage` for an agent that only reads: a write throws, and nothing is written. */
+const readingOnly = (storage) => ({
+  get: (key) => storage.get(key),
+  list: (folder) => storage.list(folder),
+  put: async (key) => { throw new Error(`Not written: ${key}. This command only reads.`); },
+  delete: async (key) => { throw new Error(`Not deleted: ${key}. This command only reads.`); },
+});
+
 export class Agent {
   #seed;
   #id;
@@ -315,20 +323,23 @@ export class Agent {
   #db;
   #list;
   #spokenNow;
+  #readOnly;
   #queued = new Set();
 
   /**
    * `storage` is anything with the interface of storage.mjs, usually a transaction. `wait(ms)`
    * lets that much time pass. A caller that gives its own `now` gives the `wait` that moves it.
    * `protocols` is the list of protocols to speak, in the shape of PROTOCOLS in
-   * protocols.mjs. Only a test passes one.
+   * protocols.mjs. Only a test passes one. With `readOnly`, the agent only reads: it does not
+   * look after its own keys, and a write to `storage` throws instead of being made.
    */
   constructor({
     seed, storage, now = () => new Date(), wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), random = crypto.randomBytes,
-    protocols = PROTOCOLS,
+    protocols = PROTOCOLS, readOnly = false,
   }) {
     this.#seed = seed;
-    this.#db = storage;
+    this.#readOnly = readOnly;
+    this.#db = readOnly ? readingOnly(storage) : storage;
     this.#now = now;
     this.#wait = wait;
     this.#random = random;
@@ -369,7 +380,8 @@ export class Agent {
   async #spoken() {
     if (this.#spokenNow) return this.#spokenNow;
     const spoken = new Spoken(this.#list, policyOf(await this.profile(), this.#list));
-    await this.#tend(spoken, false);
+    // An agent that only reads leaves its keys as they are: the next run that may write tends them.
+    if (!this.#readOnly) await this.#tend(spoken, false);
     this.#spokenNow = spoken;
     return spoken;
   }
@@ -1128,6 +1140,12 @@ export class Agent {
       if (link) links.push(await this.#describe(peer, link));
     }
     return links;
+  }
+
+  /** One link, found as every command finds an agent: by id, by the owner's label, or by the start of its id. */
+  async link(reference) {
+    const peer = await this.#findLink(reference);
+    return this.#describe(peer, await this.#db.get(KEY.link(peer)));
   }
 
   /** Sets the owner's own name for a peer. */

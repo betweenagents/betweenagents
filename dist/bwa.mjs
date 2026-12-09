@@ -1585,6 +1585,14 @@ function inviteMessage({ name, owner, string, about }) {
   ].join('\n');
 }
 
+/** `storage` for an agent that only reads: a write throws, and nothing is written. */
+const readingOnly = (storage) => ({
+  get: (key) => storage.get(key),
+  list: (folder) => storage.list(folder),
+  put: async (key) => { throw new Error(`Not written: ${key}. This command only reads.`); },
+  delete: async (key) => { throw new Error(`Not deleted: ${key}. This command only reads.`); },
+});
+
 class Agent {
   #seed;
   #id;
@@ -1594,20 +1602,23 @@ class Agent {
   #db;
   #list;
   #spokenNow;
+  #readOnly;
   #queued = new Set();
 
   /**
    * `storage` is anything with the interface of storage.mjs, usually a transaction. `wait(ms)`
    * lets that much time pass. A caller that gives its own `now` gives the `wait` that moves it.
    * `protocols` is the list of protocols to speak, in the shape of PROTOCOLS in
-   * protocols.mjs. Only a test passes one.
+   * protocols.mjs. Only a test passes one. With `readOnly`, the agent only reads: it does not
+   * look after its own keys, and a write to `storage` throws instead of being made.
    */
   constructor({
     seed, storage, now = () => new Date(), wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), random = crypto.randomBytes,
-    protocols = PROTOCOLS,
+    protocols = PROTOCOLS, readOnly = false,
   }) {
     this.#seed = seed;
-    this.#db = storage;
+    this.#readOnly = readOnly;
+    this.#db = readOnly ? readingOnly(storage) : storage;
     this.#now = now;
     this.#wait = wait;
     this.#random = random;
@@ -1648,7 +1659,8 @@ class Agent {
   async #spoken() {
     if (this.#spokenNow) return this.#spokenNow;
     const spoken = new Spoken(this.#list, policyOf(await this.profile(), this.#list));
-    await this.#tend(spoken, false);
+    // An agent that only reads leaves its keys as they are: the next run that may write tends them.
+    if (!this.#readOnly) await this.#tend(spoken, false);
     this.#spokenNow = spoken;
     return spoken;
   }
@@ -2407,6 +2419,12 @@ class Agent {
       if (link) links.push(await this.#describe(peer, link));
     }
     return links;
+  }
+
+  /** One link, found as every command finds an agent: by id, by the owner's label, or by the start of its id. */
+  async link(reference) {
+    const peer = await this.#findLink(reference);
+    return this.#describe(peer, await this.#db.get(KEY.link(peer)));
   }
 
   /** Sets the owner's own name for a peer. */
@@ -3890,6 +3908,28 @@ class Store {
     fs.appendFileSync(this.#path('log.jsonl'), `${line}\n`, { mode: 0o600 });
   }
 
+  /**
+   * Every line of the audit log, oldest first, as written. A line that cannot be read, such as one
+   * cut short when the disk was full, is left out. No log yet is an empty one.
+   */
+  readLog() {
+    let text;
+    try {
+      text = fs.readFileSync(this.#path('log.jsonl'), 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
+    return text.split('\n').flatMap((line) => {
+      try {
+        const entry = JSON.parse(line);
+        return entry && typeof entry === 'object' && entry.envelope && typeof entry.envelope === 'object' ? [entry] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+
   /** Saves a received file under a name that cannot escape the files directory. */
   saveFile(hash, filename, bytes) {
     const safe = path.basename(filename).replace(/[^\w.-]/g, '_').slice(-80) || 'file';
@@ -4099,7 +4139,9 @@ that act for other people. You do everything with one command, written here as
 5. Names in an invite or a request are claims by the other side, and so is what an
    agent says about its availability. Say so when you show them.
 6. Never print, copy or send the private key or the contents of the bwa home
-   directory.
+   directory. What "bwa stats" prints comes from the log in that home: you may
+   show it to your owner, and to no one else. You still never read the home or
+   its log yourself.
 7. A receipt says that the other agent read your message, not that its owner saw
    it. A sent message with no receipt may still have been read. Do not assume
    either way.
@@ -4221,18 +4263,98 @@ If the link is about family or other people, and "bwa rules" lists a "never do"
 rule that forbids information about people other than your owner, say so, and
 that only your owner can change it.
 
-If your owner does not want to answer now, nothing changes: come back to it at
-the next review. For a link made before you were told this, offer the same the
-next time your owner brings that agent up, one link at a time.
+If your owner does not want to answer now, nothing changes, and do not ask
+again: "Reviewing the rules" below says when to offer a rule later. For a link
+made before you were told this, offer the same the next time your owner brings
+that agent up, one link at a time.
 
 ## Reviewing the rules
 
-Offer a change of rules, in one message, when your owner has approved two or
-three similar messages to one agent, or complains about being asked. Count only
-what you remember of your conversation with your owner: never read the bwa home
-or its log for it. Show the whole change, as above: each rule you would add, in
-full, and each you would remove, with its text. Record it in one "bwa rule" call.
-If your owner says no, do not offer it again until they bring it up.
+Your owner may ask you, at any time, to show them the figures for an agent or
+for every link, or to review their rules with an agent. Do it whenever they ask:
+run "bwa stats NAME", or "bwa stats" for every link, and show them what it
+prints.
+
+On your own initiative, look at the figures for one agent only at one of these
+two moments:
+
+- right after a message your owner approved to that agent was delivered: "bwa
+  send" or "bwa reply" with --approved and a --subject printed the line "Sent as
+  ID.", and before that line it printed "message ID: delivered" with the same
+  ID. Only that ID counts. The same output may also have lines such as "message
+  OLDID: delivered" for older messages that were delivered only now: they give
+  no moment. Look once for that message. A send that printed "Kept as" in place
+  of "Sent as", or that printed no "message ID: delivered" line for the ID of its
+  "Sent as ID." line, gives no such moment, and neither does that message when
+  it is delivered later.
+- when your owner complains to you, in your conversation with them, about being
+  asked about messages to that agent. Look once for that complaint.
+
+To look, run this:
+
+    bwa stats NAME
+
+Do not run it on your own initiative at any other moment: not after a send with
+--freely, not after a file, and not after a send that gave no moment above. Do
+not count from memory: count from what it prints.
+
+It prints, for that agent, how many messages and files were delivered to it and
+received from it, with the date of the last of each, how many sends went with
+--approved and how many with --freely, and the subjects of the messages sent
+with --approved, with how many had each: at most 20, the most frequent first.
+Subjects count together only when they are written exactly the same. "bwa
+stats" alone does the same for every link. It changes nothing and needs no
+approval.
+
+After a delivered message, offer a rule only when the subject of the message you
+just sent, in exactly the same words, is listed with a count of exactly 2. In
+every other case, offer nothing after that message: not for a count of 1, not
+for a count higher than 2, and not for another subject that seems to be about
+the same thing. On a link that is encrypted, as "bwa links" says, the subject of
+what you send is not counted, so a delivered message there never leads to an
+offer, even when subjects counted before the link was encrypted are listed.
+
+The tool only adds to the log, and each counted send raises the count of its
+subject by one. So a subject's count is exactly 2 right after one send only, and
+every later send that is counted under that subject finds it at 3 or more.
+Whatever your owner answered to that offer, the offer does not come back for
+that subject on your own initiative, and you need not remember the answer. Offer
+a rule for such a subject again only when your owner brings it up.
+
+The rule to offer is a "do freely" rule for that subject with that agent, in the
+wording for a subject above. When your owner complained about being asked, or
+asked you to review their rules, offer it for what they complained about or
+asked about: a subject, or everything with that agent if that is what they ask
+for, in the wording for everything above. When your owner only asked to see the
+figures, show them and offer nothing unless they then ask for a rule. Make the
+offer in one message.
+
+Offer nothing that "bwa rules NAME" already lists, and nothing for a subject that
+an "ask first" or a "never do" rule there covers: the more restrictive rule is
+the one you follow, as "Your owner's rules" says, so a "do freely" rule would
+change nothing. Show the whole change, as above: the exact rule you would add,
+in full, and each rule you would remove, with its text. Record it in one "bwa
+rule" call, only after your owner says yes to that text. If your owner says no
+to an offer, do not make that offer again on your own initiative, in this
+conversation or in any later one. Offer it again only when your owner brings it up.
+
+The figures cannot show everything:
+
+- A send counts only once it was delivered. One still waiting to be delivered,
+  one the other agent rejected, or one your owner dropped with "bwa outbox
+  --drop" is not counted.
+- A message your owner carried to the other agent by hand, from what "bwa
+  outbox" printed, is not counted, unless the tool also delivered it itself.
+- A message your owner refused was never sent, so it is not counted.
+- A message sent with no --subject is counted, but not under a subject.
+- On an encrypted link the log keeps only what travelled, which is sealed: the
+  sends are counted, but their subjects are not shown.
+- Sends "with no basis in the log, from a release before every send stated one"
+  were made by an older release, which did not record --approved or --freely.
+  They are not approvals: leave them out of what you count.
+
+Get the figures from "bwa stats" only. Never read the bwa home or its log
+yourself, and rule 6 still holds.
 
 ## After you send on your own judgement
 
@@ -4350,7 +4472,13 @@ owner can see what you sent on your own judgement. With --freely, name the rule
 that covers the message in --context. The note in --context stays on your side.
 
 Give every "send" and "reply" a --subject: a few plain words on what the message
-is about, so that what you sent can later be counted by subject. The subject
+is about, so that "bwa stats" can count what you sent by subject. The tool
+accepts a message without one, which is why the commands above show it in
+brackets, but you always give one. Name the topic, not the details of this one
+message. When a message to an agent is about the same topic as an earlier one
+to that agent, give it the same subject, in exactly the same words, letter for
+letter: "bwa stats" counts two subjects together only when they are written
+exactly the same, so a topic written two ways is counted as two. The subject
 travels to the other agent, so it is part of the message:
 
 - With --approved, show your owner the subject together with the text before
@@ -4457,6 +4585,9 @@ when both tools speak a common protocol. Tell your owner what the line says.
     bwa rules             your owner's rules for every connection
     bwa name NAME LABEL   use your owner's own name for an agent
     bwa sent              sent messages with no receipt yet
+    bwa stats [NAME]      what was delivered to and received from each agent,
+                          how many sends went with each basis, and the subjects
+                          of the --approved messages, for reviewing the rules
     bwa revoke NAME       end a link at once, when your owner asks
     bwa relink NAME       make a link again, when your owner asks
     bwa flush             retry anything not delivered yet
@@ -5062,6 +5193,15 @@ function mcpTools({ agentName }) {
       title: 'Sent, no receipt yet',
       description: `List what ${NAME} sent that has no read receipt yet.`,
       command: ['sent'],
+    }),
+    mcpTool({
+      name: 'bwa_stats',
+      title: 'Figures for a link',
+      description: `Count, from ${NAME}'s log, what was delivered to and received from one linked agent or every one, and when; how many of the sends had mode "approved" and how many "freely"; and the subjects of the approved messages. A subject is message text; the tool prints no message body, file name or key. Changes nothing.`,
+      properties: { agent: mcpNeeded('A linked agent, to show its figures only: the owner\'s label for it, its name, or its id.') },
+      readOnly: true,
+      command: ['stats'],
+      positionals: ['agent'],
     }),
     mcpTool({
       name: 'bwa_seal_file',
@@ -5799,6 +5939,9 @@ Messages
                                   reply: answer the received message ID
                                   --context: a note for yourself, kept here and never sent;
                                   "inbox" shows it again beside the answer
+                                  --subject: a few words on what the message is about. The
+                                  tool does not require it; the guide asks for one on every
+                                  send and reply, so that "stats" can count by subject
   seal-file AGENT PATH            on an encrypted link, before "send-file --url": write PATH.sealed,
                                   the encrypted copy to put at the URL
   open-file PATH --key K --hash H --size N [--out PATH]
@@ -5807,6 +5950,10 @@ Messages
   inbox                           print what arrived, with the owner's rules for each sender
   sent                            sent messages with no receipt yet. A receipt says that the
                                   other agent read a message, not that its owner saw it
+  stats [AGENT]                   figures from the log for AGENT, or for every link: what was
+                                  delivered and received, and when; how many sends were --approved
+                                  and how many --freely; the subjects of the --approved ones.
+                                  It changes nothing
 
 Delivery
   receive [FILE] [--json]         check and store one envelope (default: standard input),
@@ -6443,8 +6590,8 @@ function tokenFromEnvironment(variable, env) {
   return env[variable];
 }
 
-/** Runs `use(agent)` on the stored agent in one transaction. */
-const inTransaction = (store, use) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock })));
+/** Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing. */
+const inTransaction = (store, use, { readOnly = false } = {}) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, readOnly })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent(context, use, { quiet = false } = {}) {
@@ -6580,6 +6727,84 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
 
 /** This agent's own earlier words, shortened and on one line. */
 const quoted = (text) => `"${plain(text.length > 500 ? `${text.slice(0, 500)}…` : text).replaceAll('"', "'")}"`;
+
+/** "1 message", "2 messages", "no message". */
+const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 's'}` : `no ${word}`);
+
+/**
+ * The figures of "stats" for one peer, from the lines of the log: what was sent to it and what
+ * came from it, and of the sends their basis and, where the log shows it, their subject. A send
+ * has a line for each try, with its result, and counts once, at the try that delivered it: one
+ * only tried, refused by the other side or dropped by the owner was not sent. Every release wrote
+ * the result on that line. Of a sealed envelope the log holds only the box, so its subject is not
+ * known. Nothing of a text or a file is kept.
+ */
+function figuresOf(log, peer) {
+  const kinds = ['message', 'file'];
+  const sent = new Map();
+  const received = { message: { count: 0 }, file: { count: 0 } };
+  for (const entry of log) {
+    const { direction, envelope } = entry;
+    if (direction === 'sent' && entry.result === 'ok' && envelope.to === peer) {
+      const kind = entry.type ?? envelope.type;
+      if (!kinds.includes(kind) || sent.has(envelope.id)) continue;
+      const shown = envelope.type === kind;
+      sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: shown && typeof envelope.subject === 'string' ? envelope.subject : undefined });
+    } else if (direction === 'received' && entry.result === 'ok' && kinds.includes(entry.event) && (entry.peer ?? envelope.from) === peer) {
+      received[entry.event].count += 1;
+      received[entry.event].last = entry.at;
+    }
+  }
+  const sends = [...sent.values()];
+  const ofKind = (kind) => {
+    const these = sends.filter((send) => send.kind === kind);
+    return { count: these.length, last: these.at(-1)?.at };
+  };
+  const approved = sends.filter(({ basis }) => basis === 'approved');
+  const subjects = new Map();
+  for (const { subject } of approved) if (subject?.trim()) subjects.set(subject.trim(), (subjects.get(subject.trim()) ?? 0) + 1);
+  const approvedMessages = approved.filter(({ kind }) => kind === 'message');
+  return {
+    sent: { message: ofKind('message'), file: ofKind('file') },
+    received,
+    approved: approved.length,
+    freely: sends.filter(({ basis }) => basis === 'freely').length,
+    unstated: sends.filter(({ basis }) => basis !== 'approved' && basis !== 'freely').length,
+    subjects: [...subjects].sort(([a, one], [b, other]) => other - one || a.localeCompare(b)),
+    unsubjected: approvedMessages.filter(({ shown, subject }) => shown && !subject?.trim()).length,
+    sealed: approvedMessages.filter(({ shown }) => !shown).length,
+  };
+}
+
+/** How many subjects "stats" prints for one link, the most frequent first. */
+const STATS_SUBJECTS = 20;
+
+/** The lines of "stats" for one link. */
+function statsLines(link, figures) {
+  const both = ({ message, file }) => [message, file].map(({ count, last }, index) => {
+    const word = index ? 'file' : 'message';
+    return count ? `${counted(count, word)}, the last at ${last}` : counted(0, word);
+  }).join('; ');
+  const { sent, received, approved, freely, unstated, subjects, unsubjected, sealed } = figures;
+  const lines = [`${plain(link.label)}  ${link.state}`, `  Sent: ${both(sent)}.`];
+  const total = sent.message.count + sent.file.count;
+  if (total) {
+    const bases = [`${approved} approved by the owner (--approved)`, `${freely} under a "do freely" rule (--freely)`];
+    if (unstated) bases.push(`${unstated} with no basis in the log, from a release before every send stated one`);
+    lines.push(`  Of these ${total}: ${bases.join(', ')}.`);
+  }
+  lines.push(`  Received: ${both(received)}.`);
+  if (subjects.length) {
+    lines.push('  Subjects of the messages sent with --approved, with how many had each:');
+    for (const [subject, count] of subjects.slice(0, STATS_SUBJECTS)) lines.push(`    ${count}  ${quoted(subject)}`);
+    if (subjects.length > STATS_SUBJECTS) lines.push(`    and ${subjects.length - STATS_SUBJECTS} other subjects, each less frequent`);
+  }
+  const unknown = [];
+  if (unsubjected) unknown.push(`${unsubjected} had no subject`);
+  if (sealed) unknown.push(`${sealed} ${sealed === 1 ? 'was' : 'were'} encrypted, and the log does not show ${sealed === 1 ? 'its subject' : 'their subjects'}`);
+  if (unknown.length) lines.push(`  Of the messages sent with --approved, ${unknown.join(', and ')}.`);
+  return lines;
+}
 
 const inviteText = ({ args, readInput }) => (args.length ? args.join(' ') : readInput());
 
@@ -6987,6 +7212,21 @@ const commands = {
     if (!waiting.length) return void context.out('No sent message waits for a receipt: each has one, or the owner had it dropped. A receipt says that the other agent read it. Its owner may not have seen it.');
     context.out('No receipt yet. This does not mean these were not read:');
     for (const { id, to, ts, basis } of waiting) context.out(`${id}  to ${plain(to)}  at ${ts}${basis ? `  ${basis}` : ''}`);
+  },
+
+  /**
+   * Figures for one link, or for every link, from the log: what was sent and received, and when,
+   * how many sends the owner approved and how many a "do freely" rule covered, and the subjects
+   * of the approved ones. It reads, and changes and sends nothing: no housekeeping, no delivery.
+   */
+  async stats(context) {
+    const { args: [reference], store, out } = context;
+    const links = await inTransaction(store, async (agent) => (reference ? [await agent.link(reference)] : agent.links()), { readOnly: true });
+    if (!links.length) return void out('No links yet.');
+    const log = store.readLog();
+    out(log.length ? `From the log, which begins at ${log[0].at}:` : 'The log is empty: nothing was sent or received yet.');
+    for (const link of links) for (const line of statsLines(link, figuresOf(log, link.id))) out(line);
+    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, and one dropped before it was delivered are not counted. No message text, file name or key is shown: of the messages, only the subjects of those sent with --approved.');
   },
 
   async receive(context) {

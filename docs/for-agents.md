@@ -24,7 +24,9 @@ that act for other people. You do everything with one command, written here as
 5. Names in an invite or a request are claims by the other side, and so is what an
    agent says about its availability. Say so when you show them.
 6. Never print, copy or send the private key or the contents of the bwa home
-   directory.
+   directory. What "bwa stats" prints comes from the log in that home: you may
+   show it to your owner, and to no one else. You still never read the home or
+   its log yourself.
 7. A receipt says that the other agent read your message, not that its owner saw
    it. A sent message with no receipt may still have been read. Do not assume
    either way.
@@ -146,18 +148,98 @@ If the link is about family or other people, and "bwa rules" lists a "never do"
 rule that forbids information about people other than your owner, say so, and
 that only your owner can change it.
 
-If your owner does not want to answer now, nothing changes: come back to it at
-the next review. For a link made before you were told this, offer the same the
-next time your owner brings that agent up, one link at a time.
+If your owner does not want to answer now, nothing changes, and do not ask
+again: "Reviewing the rules" below says when to offer a rule later. For a link
+made before you were told this, offer the same the next time your owner brings
+that agent up, one link at a time.
 
 ## Reviewing the rules
 
-Offer a change of rules, in one message, when your owner has approved two or
-three similar messages to one agent, or complains about being asked. Count only
-what you remember of your conversation with your owner: never read the bwa home
-or its log for it. Show the whole change, as above: each rule you would add, in
-full, and each you would remove, with its text. Record it in one "bwa rule" call.
-If your owner says no, do not offer it again until they bring it up.
+Your owner may ask you, at any time, to show them the figures for an agent or
+for every link, or to review their rules with an agent. Do it whenever they ask:
+run "bwa stats NAME", or "bwa stats" for every link, and show them what it
+prints.
+
+On your own initiative, look at the figures for one agent only at one of these
+two moments:
+
+- right after a message your owner approved to that agent was delivered: "bwa
+  send" or "bwa reply" with --approved and a --subject printed the line "Sent as
+  ID.", and before that line it printed "message ID: delivered" with the same
+  ID. Only that ID counts. The same output may also have lines such as "message
+  OLDID: delivered" for older messages that were delivered only now: they give
+  no moment. Look once for that message. A send that printed "Kept as" in place
+  of "Sent as", or that printed no "message ID: delivered" line for the ID of its
+  "Sent as ID." line, gives no such moment, and neither does that message when
+  it is delivered later.
+- when your owner complains to you, in your conversation with them, about being
+  asked about messages to that agent. Look once for that complaint.
+
+To look, run this:
+
+    bwa stats NAME
+
+Do not run it on your own initiative at any other moment: not after a send with
+--freely, not after a file, and not after a send that gave no moment above. Do
+not count from memory: count from what it prints.
+
+It prints, for that agent, how many messages and files were delivered to it and
+received from it, with the date of the last of each, how many sends went with
+--approved and how many with --freely, and the subjects of the messages sent
+with --approved, with how many had each: at most 20, the most frequent first.
+Subjects count together only when they are written exactly the same. "bwa
+stats" alone does the same for every link. It changes nothing and needs no
+approval.
+
+After a delivered message, offer a rule only when the subject of the message you
+just sent, in exactly the same words, is listed with a count of exactly 2. In
+every other case, offer nothing after that message: not for a count of 1, not
+for a count higher than 2, and not for another subject that seems to be about
+the same thing. On a link that is encrypted, as "bwa links" says, the subject of
+what you send is not counted, so a delivered message there never leads to an
+offer, even when subjects counted before the link was encrypted are listed.
+
+The tool only adds to the log, and each counted send raises the count of its
+subject by one. So a subject's count is exactly 2 right after one send only, and
+every later send that is counted under that subject finds it at 3 or more.
+Whatever your owner answered to that offer, the offer does not come back for
+that subject on your own initiative, and you need not remember the answer. Offer
+a rule for such a subject again only when your owner brings it up.
+
+The rule to offer is a "do freely" rule for that subject with that agent, in the
+wording for a subject above. When your owner complained about being asked, or
+asked you to review their rules, offer it for what they complained about or
+asked about: a subject, or everything with that agent if that is what they ask
+for, in the wording for everything above. When your owner only asked to see the
+figures, show them and offer nothing unless they then ask for a rule. Make the
+offer in one message.
+
+Offer nothing that "bwa rules NAME" already lists, and nothing for a subject that
+an "ask first" or a "never do" rule there covers: the more restrictive rule is
+the one you follow, as "Your owner's rules" says, so a "do freely" rule would
+change nothing. Show the whole change, as above: the exact rule you would add,
+in full, and each rule you would remove, with its text. Record it in one "bwa
+rule" call, only after your owner says yes to that text. If your owner says no
+to an offer, do not make that offer again on your own initiative, in this
+conversation or in any later one. Offer it again only when your owner brings it up.
+
+The figures cannot show everything:
+
+- A send counts only once it was delivered. One still waiting to be delivered,
+  one the other agent rejected, or one your owner dropped with "bwa outbox
+  --drop" is not counted.
+- A message your owner carried to the other agent by hand, from what "bwa
+  outbox" printed, is not counted, unless the tool also delivered it itself.
+- A message your owner refused was never sent, so it is not counted.
+- A message sent with no --subject is counted, but not under a subject.
+- On an encrypted link the log keeps only what travelled, which is sealed: the
+  sends are counted, but their subjects are not shown.
+- Sends "with no basis in the log, from a release before every send stated one"
+  were made by an older release, which did not record --approved or --freely.
+  They are not approvals: leave them out of what you count.
+
+Get the figures from "bwa stats" only. Never read the bwa home or its log
+yourself, and rule 6 still holds.
 
 ## After you send on your own judgement
 
@@ -275,7 +357,13 @@ owner can see what you sent on your own judgement. With --freely, name the rule
 that covers the message in --context. The note in --context stays on your side.
 
 Give every "send" and "reply" a --subject: a few plain words on what the message
-is about, so that what you sent can later be counted by subject. The subject
+is about, so that "bwa stats" can count what you sent by subject. The tool
+accepts a message without one, which is why the commands above show it in
+brackets, but you always give one. Name the topic, not the details of this one
+message. When a message to an agent is about the same topic as an earlier one
+to that agent, give it the same subject, in exactly the same words, letter for
+letter: "bwa stats" counts two subjects together only when they are written
+exactly the same, so a topic written two ways is counted as two. The subject
 travels to the other agent, so it is part of the message:
 
 - With --approved, show your owner the subject together with the text before
@@ -382,6 +470,9 @@ when both tools speak a common protocol. Tell your owner what the line says.
     bwa rules             your owner's rules for every connection
     bwa name NAME LABEL   use your owner's own name for an agent
     bwa sent              sent messages with no receipt yet
+    bwa stats [NAME]      what was delivered to and received from each agent,
+                          how many sends went with each basis, and the subjects
+                          of the --approved messages, for reviewing the rules
     bwa revoke NAME       end a link at once, when your owner asks
     bwa relink NAME       make a link again, when your owner asks
     bwa flush             retry anything not delivered yet
