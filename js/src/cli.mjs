@@ -13,7 +13,7 @@ import { serveMcp } from './mcp.mjs';
 import { mcpTools } from './mcp-tools.mjs';
 import { Spoken, reasonNow } from './protocols.mjs';
 import { Store } from './store.mjs';
-import { RELEASE, UpdateError, notesToShow, singleFile, update } from './update.mjs';
+import { LOOK_EVERY_MS, RELEASE, UpdateError, newerRelease, notesToShow, singleFile, update } from './update.mjs';
 
 const USAGE = `betweenagents: one person's agent talking to another's, with both owners' consent.
 
@@ -21,7 +21,7 @@ Set-up
   init --name NAME --address URL [--owner NAME] [--token T | --token-env V] [--auth KIND]
        [--availability TEXT]
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
-       [--token T | --token-env V | --no-token] [--auth KIND]
+       [--token T | --token-env V | --no-token] [--auth KIND] [--release-check on|off]
        [--availability TEXT | --no-availability]
        [--protocols stable|unstable]                     (owner approval required)
   protocols                       the protocols this tool speaks, and the protocol policy
@@ -160,7 +160,17 @@ dropped with "outbox --drop ID --approved". Without an answer it is kept. "serve
 --on-receive command with BWA_EVENT=notice when it has raised such a notice, which "sent",
 "inbox" and most other commands then print. "receive --json" and "outbox" print no notices.
 State lives in $BWA_HOME (default ~/.bwa). The key may be given in $BWA_KEY instead.
-The tool never looks for a newer release by itself. Only "update" contacts the project.
+--release-check says whether the tool looks for a newer release. It is on unless the owner
+turned it off with "set --release-check off". Then, at most once every 7 days, a command reads
+the file of the newest release from the project's fixed address on GitHub, and when a newer
+release exists it ends with one "Tell your owner:" line that says so. That is one request a
+week, which shows GitHub, not the project, that a machine at this network address runs the
+tool. A look that fails is not tried again before a week has passed. There is no timer: no
+command, no look. "serve", "mcp", "outbox", "receive --json", "update" and the commands that
+change nothing ("help", "guide", "version", "id", "inspect", "stats") do not look, nor does
+a copy in a clone of the repository. Nothing a linked agent sends starts a look, skips one or
+says where to look.
+Looking installs nothing. Only "update" does, and only on the owner's word.
 When the newest release no longer speaks the protocol a link is on, "update" installs
 nothing and lists those links: each would wait until the other agent's tool is updated too.
 "update --let-links-wait" is the owner's word to go ahead. It first tells each of those
@@ -175,7 +185,7 @@ const OPTIONS = {
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
-  short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
+  'release-check': { type: 'string' }, short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
   protocols: { type: 'string' }, unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, 'in-clear': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, drop: { type: 'string' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   agent: { type: 'string' }, help: { type: 'boolean', short: 'h' }, tag: { type: 'string', multiple: true },
   'do-freely': { type: 'string', multiple: true }, 'ask-first': { type: 'string', multiple: true }, 'never-do': { type: 'string', multiple: true },
@@ -304,7 +314,7 @@ const NOTICES = {
   moved: ({ label, from, to, encrypted }) =>
     `the link with ${called(label)} moved from protocol ${from} to ${to}, which is ${encrypted ? 'encrypted' : 'not encrypted'}. Both tools speak it, the keys are the same, and no approval is needed.`,
   newer: ({ label, protocols, speaks }) =>
-    `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist. This tool never looks for one by itself: "bwa update" does, when the owner asks for it.`,
+    `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.`,
   refused: ({ label, protocol }) =>
     `what you sent to ${called(label)} was refused with the answer that the other side does not speak protocol ${protocol}. It is kept and tried again for 7 days. One of the two tools may need an update: "bwa update" updates this one, when the owner asks for it.`,
   'phase-out': ({ label, protocol }) =>
@@ -401,8 +411,9 @@ export async function main(argv, {
     const store = new Store({ env, clock });
     const context = { args, options, store, env, out, readInput, signal, every, tool };
     const code = (await run(context)) ?? 0;
+    const looked = LOOKS(command, options) ? await lookForRelease({ store, tool, fetch, clock }) : [];
     // Last, so that a command's own answer keeps its first line.
-    for (const line of context.later ?? []) out(line);
+    for (const line of [...(context.later ?? []), ...looked]) out(line);
     return code;
   } catch (error) {
     const expected = error instanceof UsageError || error instanceof EnvelopeError
@@ -415,6 +426,52 @@ export async function main(argv, {
     return 2;
   }
 }
+
+/**
+ * Whether a command looks for a newer release. Not "outbox" and "receive --json", which print no
+ * notices; not "serve", which runs for long and answers other agents; and not "id", "inspect" and
+ * "stats", which change nothing and are offered by "bwa mcp" as read-only tools. "help", "guide",
+ * "version", "update" and "mcp" never come here.
+ */
+const LOOKS = (command, options) => !['serve', 'outbox', 'id', 'inspect', 'stats'].includes(command) && !(command === 'receive' && options.json);
+
+/**
+ * At most once every LOOK_EVERY_MS, and unless the owner turned it off, looks whether a newer
+ * release is published. Returns the lines for the owner: one when there is a newer release, and
+ * none otherwise.
+ *
+ * The date of the look is recorded first, in the home, and kept whatever the look gives: a look
+ * that fails is not tried again before the week is out. No date yet means it is due. Nothing of
+ * the look comes from an envelope, an option or the environment: the address is fixed in
+ * update.mjs, and only the published number is read, as a number. Nothing is installed.
+ *
+ * A copy that is not a downloaded single file does not look: "bwa update" refuses to replace it.
+ * The tests that run the sources therefore never look. The tests that run a copy of dist/bwa.mjs
+ * do, and are kept off the network by a fetch they preload through NODE_OPTIONS.
+ */
+async function lookForRelease({ store, tool, fetch, clock }) {
+  if (!tool || !store.exists()) return [];
+  try {
+    const now = clock?.now?.() ?? new Date();
+    const due = await store.transaction(async (records) => {
+      const self = await records.get('self');
+      if (!self || self.releaseCheck === false) return false;
+      const last = Date.parse(self.releaseLooked ?? '');
+      if (Number.isFinite(last) && now.getTime() - last < LOOK_EVERY_MS && last <= now.getTime()) return false;
+      await records.put('self', { ...self, releaseLooked: timestamp(now) });
+      return true;
+    });
+    if (!due) return [];
+    const release = await newerRelease({ fetch });
+    return release ? [releaseLine(release)] : [];
+  } catch {
+    // A look never fails a command.
+    return [];
+  }
+}
+
+/** The tool's own words when a newer release is published. Only the number comes from the answer, checked as a number. */
+export const releaseLine = (release) => `Tell your owner: release ${release} of betweenagents is published, and this agent runs release ${RELEASE}. Nothing was installed. If they want it, they can ask for the update with the message "Update betweenagents by following ${SET_UP}". They can turn this weekly look off with "bwa set --release-check off".`;
 
 /**
  * "bwa update". It takes no arguments at all, so that nothing can tell it where to download
@@ -1107,7 +1164,7 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable }, out } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck }, out } = context;
     // The options of releases 0.4.0 and 0.5.0, kept for one release: any unstable protocol turned on is the policy "unstable".
     const old = unstable !== undefined ? '--unstable' : noUnstable !== undefined ? '--no-unstable' : undefined;
     if (unstable !== undefined && noUnstable !== undefined) throw new UsageError('Give --unstable or --no-unstable, not both. Both are replaced by --protocols stable|unstable.');
@@ -1117,6 +1174,7 @@ const commands = {
     // The links that stay on an unstable protocol, when the policy goes back to "stable".
     let onUnstable = [];
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
+    if (releaseCheck !== undefined && !['on', 'off'].includes(releaseCheck)) throw new UsageError('--release-check takes "on" or "off".');
     if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
     if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
@@ -1128,7 +1186,7 @@ const commands = {
       return stated || moved ? { ...result, later: await agent.owed() } : result;
     });
     async function change(agent) {
-      const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on' });
+      const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on', releaseCheck: releaseCheck && releaseCheck === 'on' });
       // The old options named a protocol that this release marks unstable, and are refused as before for any other.
       const named = unstable ?? noUnstable;
       if (old) {
@@ -1160,6 +1218,8 @@ const commands = {
     if (later.length) {
       out(`Not told yet: ${later.map((label) => `"${plain(label)}"`).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
     }
+    if (releaseCheck === 'off') out('Release check: off. The tool no longer looks for a newer release. "bwa update" still does, when the owner asks for it.');
+    if (releaseCheck === 'on') out('Release check: on. At most once every 7 days, a command looks whether a newer release is published, and says so in a "Tell your owner:" line. It installs nothing.');
     if (old) out(`"${old}" is replaced by "--protocols ${policy}", which this command did. A coming release no longer has it.`);
     if (policy === 'unstable') {
       out('Protocol policy: unstable. This agent lists the protocols this release marks unstable too, and tells linked agents when its list changes. A link moves to the highest protocol both agents list, also an unstable one.');
@@ -1218,7 +1278,7 @@ const commands = {
     if (card.needs) {
       out(`Invite from the agent with id ${card.id}.`);
       out(`It needs protocol ${card.needs.join(' or ')}. This tool speaks ${card.speaks.join(', ')}.`);
-      out('No link is possible until one of the two tools is updated. This tool never looks for a newer release by itself: "bwa update" does, when the owner asks for it.');
+      out('No link is possible until one of the two tools is updated. "bwa update" installs a newer release of this tool, when the owner asks for it.');
       return 1;
     }
     out(`Invite from an agent that ${claims(card)}.`);

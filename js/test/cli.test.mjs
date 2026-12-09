@@ -1385,7 +1385,7 @@ test('what the tool has to tell the owner about protocols is printed once, in fi
   const { text } = await mike.run('links');
   assert.deepEqual(text.split('\n').slice(1), [
     'Tell your owner: the link with "Ana" moved from protocol 0.2 to 3, which is encrypted. Both tools speak it, the keys are the same, and no approval is needed.',
-    'Tell your owner: "Ana" speaks protocol 4, 5, which this tool does not. This tool speaks 0.2. A newer release of this tool may exist. This tool never looks for one by itself: "bwa update" does, when the owner asks for it.',
+    'Tell your owner: "Ana" speaks protocol 4, 5, which this tool does not. This tool speaks 0.2. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.',
     'Tell your owner: the link with "Ana" is on protocol 0.2, which a coming release of this tool can remove. It keeps working until then. It moves up by itself once the other agent\'s tool speaks a newer protocol too.',
     'Tell your owner: this tool no longer speaks protocol 0.2, which the link with "Ana" is on. The other agent\'s tool has to be updated to one that speaks protocol 3 or 4. If both tools are up to date and the link still waits, link again with a new invite. What you send on that link is kept meanwhile.',
   ]);
@@ -1424,7 +1424,7 @@ test('an invite that needs a protocol this tool does not speak is refused in the
   assert.equal(inspected.text, [
     `Invite from the agent with id ${idOf(seed)}.`,
     'It needs protocol 4 or 5. This tool speaks 0.2.',
-    'No link is possible until one of the two tools is updated. This tool never looks for a newer release by itself: "bwa update" does, when the owner asks for it.',
+    'No link is possible until one of the two tools is updated. "bwa update" installs a newer release of this tool, when the owner asks for it.',
   ].join('\n'));
   assert.deepEqual(await ana.run('accept', inviteString(invite)), {
     code: 2,
@@ -1442,7 +1442,7 @@ test('an invite that needs a protocol this tool does not speak is refused in the
 });
 
 test('a notice goes to whoever reads the output, and waits for the next command when a program does', async () => {
-  const newer = 'Tell your owner: "Ana" speaks protocol 4, which this tool does not. This tool speaks 0.2, 3. A newer release of this tool may exist. This tool never looks for one by itself: "bwa update" does, when the owner asks for it.';
+  const newer = 'Tell your owner: "Ana" speaks protocol 4, which this tool does not. This tool speaks 0.2, 3. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.';
   for (const [name, options, expected] of [['mike-r', [], [newer]], ['mike-j', ['--json'], []]]) {
     const mike = agent(name);
     await mike.run('init', '--name', 'Mike', '--address', 'https://mike.example/in');
