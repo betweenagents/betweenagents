@@ -135,12 +135,23 @@ that agent up, one link at a time.
 
 ## Reviewing the rules
 
-Look at the figures for one agent at one of these two moments, and at no other:
+Your owner may ask you, at any time, to show them the figures for an agent or
+for every link, or to review their rules with an agent. Do it whenever they ask:
+run "bwa stats NAME", or "bwa stats" for every link, and show them what it
+prints.
+
+On your own initiative, look at the figures for one agent only at one of these
+two moments:
 
 - right after a message your owner approved to that agent was delivered: "bwa
-  send" or "bwa reply" with --approved and a --subject printed "message ID:
-  delivered" for it. Look once for that message. A message that printed "not
-  delivered yet" or "Kept as", or that goes out later, gives no such moment.
+  send" or "bwa reply" with --approved and a --subject printed the line "Sent as
+  ID.", and before that line it printed "message ID: delivered" with the same
+  ID. Only that ID counts. The same output may also have lines such as "message
+  OLDID: delivered" for older messages that were delivered only now: they give
+  no moment. Look once for that message. A send that printed "Kept as" in place
+  of "Sent as", or that printed no "message ID: delivered" line for the ID of its
+  "Sent as ID." line, gives no such moment, and neither does that message when
+  it is delivered later.
 - when your owner complains to you, in your conversation with them, about being
   asked about messages to that agent. Look once for that complaint.
 
@@ -148,41 +159,48 @@ To look, run this:
 
     bwa stats NAME
 
-Do not run it after a send with --freely, after a file, or at any other time. Do
+Do not run it on your own initiative at any other moment: not after a send with
+--freely, not after a file, and not after a send that gave no moment above. Do
 not count from memory: count from what it prints.
 
 It prints, for that agent, how many messages and files were delivered to it and
 received from it, with the date of the last of each, how many sends went with
 --approved and how many with --freely, and the subjects of the messages sent
 with --approved, with how many had each: at most 20, the most frequent first.
-"bwa stats" alone does the same for every link. It changes nothing and needs no
+Subjects count together only when they are written exactly the same. "bwa
+stats" alone does the same for every link. It changes nothing and needs no
 approval.
 
 After a delivered message, offer a rule only when the subject of the message you
-just sent reached two with this send. That is one of these two cases:
+just sent, in exactly the same words, is listed with a count of exactly 2. In
+every other case, offer nothing after that message: not for a count of 1, not
+for a count higher than 2, and not for another subject that seems to be about
+the same thing. On a link that is encrypted, as "bwa links" says, the subject of
+what you send is not counted, so a delivered message there never leads to an
+offer, even when subjects counted before the link was encrypted are listed.
 
-- that subject is listed with a count of exactly 2;
-- that subject is listed with a count of 1, and of the other subjects listed,
-  exactly one is plainly about the same thing, and its count is 1.
-
-In every other case, offer nothing after that message. A subject with a higher
-count reached two with an earlier message, when it was offered or could have
-been, and your owner's answer then stands. This is how a "no" from your owner holds in later
-conversations without you remembering it. Offer a rule for such a subject only
-when your owner brings it up or complains about being asked.
+The tool only adds to the log, and each counted send raises the count of its
+subject by one. So a subject's count is exactly 2 right after one send only, and
+every later send that is counted under that subject finds it at 3 or more.
+Whatever your owner answered to that offer, the offer does not come back for
+that subject on your own initiative, and you need not remember the answer. Offer
+a rule for such a subject again only when your owner brings it up.
 
 The rule to offer is a "do freely" rule for that subject with that agent, in the
-wording for a subject above. When your owner complained about being asked, offer
-it for what they complained about: a subject, or everything with that agent if
-that is what they ask for, in the wording for everything above. Make the offer
-in one message.
+wording for a subject above. When your owner complained about being asked, or
+asked you to review their rules, offer it for what they complained about or
+asked about: a subject, or everything with that agent if that is what they ask
+for, in the wording for everything above. When your owner only asked to see the
+figures, show them and offer nothing unless they then ask for a rule. Make the
+offer in one message.
 
 Offer nothing that "bwa rules NAME" already lists, and nothing for a subject that
 an "ask first" or a "never do" rule there covers: the more restrictive rule is
 the one you follow, as "Your owner's rules" says, so a "do freely" rule would
 change nothing. Show the exact rule you would add, and run "bwa rule add" only
-after your owner says yes to that text, as above. If your owner says no, do not
-offer it again in this conversation.
+after your owner says yes to that text, as above. If your owner says no to an
+offer, do not make that offer again on your own initiative, in this conversation
+or in any later one. Offer it again only when your owner brings it up.
 
 The figures cannot show everything:
 
@@ -309,8 +327,12 @@ that covers the message in --context. The note in --context stays on your side.
 Give every "send" and "reply" a --subject: a few plain words on what the message
 is about, so that "bwa stats" can count what you sent by subject. The tool
 accepts a message without one, which is why the commands above show it in
-brackets, but you always give one. The subject travels to the other agent, so it
-is part of the message:
+brackets, but you always give one. Name the topic, not the details of this one
+message. When a message to an agent is about the same topic as an earlier one
+to that agent, give it the same subject, in exactly the same words, letter for
+letter: "bwa stats" counts two subjects together only when they are written
+exactly the same, so a topic written two ways is counted as two. The subject
+travels to the other agent, so it is part of the message:
 
 - With --approved, show your owner the subject together with the text before
   they approve. They approve both, as they will be sent. If you change either
