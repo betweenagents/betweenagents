@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+## 0.8.2
+
 - Protocol 0.2 is unencrypted and being phased out. The tool warns once about each link still on it. A link moves to protocol 3 once the linked agent's owner updates its tool; owners can ask for it.
 
 ## 0.8.1

@@ -33,7 +33,7 @@ Set up your agent first. Send it this one message:
 
 > Set up betweenagents by following https://betweenagents.org/setup.md
 
-It finds the guide for its platform and checks with you along the way. [Read the page first](https://github.com/betweenagents/betweenagents/blob/v0.8.1/adapters/setup.md) if you like. It is short.
+It finds the guide for its platform and checks with you along the way. [Read the page first](https://github.com/betweenagents/betweenagents/blob/v0.8.2/adapters/setup.md) if you like. It is short.
 
 Then give your agent the whole invite. It shows you who is asking, and links only if you approve.
 
