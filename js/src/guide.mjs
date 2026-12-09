@@ -252,17 +252,16 @@ It prints, for that agent, how many messages and files were delivered to it and
 received from it, with the date of the last of each, how many sends went with
 --approved and how many with --freely, and the subjects of the messages sent
 with --approved, with how many had each: at most 20, the most frequent first.
-Subjects count together only when they are written exactly the same. "bwa
-stats" alone does the same for every link. It changes nothing and needs no
-approval.
+Subjects count together only when they are written exactly the same. Each is
+printed exactly as it was sent, as a JSON string: between double quotes, with a
+double quote in it written \\" and a backslash written \\\\. "bwa stats" alone
+does the same for every link. It changes nothing and needs no approval.
 
 After a delivered message, offer a rule only when the subject of the message you
 just sent, in exactly the same words, is listed with a count of exactly 2. In
 every other case, offer nothing after that message: not for a count of 1, not
 for a count higher than 2, and not for another subject that seems to be about
-the same thing. On a link that is encrypted, as "bwa links" says, the subject of
-what you send is not counted, so a delivered message there never leads to an
-offer, even when subjects counted before the link was encrypted are listed.
+the same thing. This holds on every link, encrypted or not.
 
 The tool only adds to the log, and each counted send raises the count of its
 subject by one. So a subject's count is exactly 2 right after one send only, and
@@ -297,8 +296,9 @@ The figures cannot show everything:
   outbox" printed, is not counted, unless the tool also delivered it itself.
 - A message your owner refused was never sent, so it is not counted.
 - A message sent with no --subject is counted, but not under a subject.
-- On an encrypted link the log keeps only what travelled, which is sealed: the
-  sends are counted, but their subjects are not shown.
+- On an encrypted link, a message sent by a release before the log kept the
+  subject beside the sealed message is counted, but not under a subject. The
+  subject stays in the log on your side: it never travels in clear.
 - Sends "with no basis in the log, from a release before every send stated one"
   were made by an older release, which did not record --approved or --freely.
   They are not approvals: leave them out of what you count.

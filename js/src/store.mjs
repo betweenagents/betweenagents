@@ -10,6 +10,7 @@
 //                             keys, which stay here also when the identity key is in $BWA_KEY
 //   $BWA_HOME/log.jsonl     every envelope accepted or sent, and every message or file the owner
 //                           had dropped before it was delivered, for the owner to audit
+//                           Beside a sealed message sent, its subject, which never travels in clear
 //   $BWA_HOME/files/        files received inline
 //
 // Several agents can share a machine and a user: each has its own home, and nothing is written
@@ -20,7 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { UsageError, importState, setUp } from './agent.mjs';
 import { b64u, newSeed, unb64u } from './envelope.mjs';
-import { FileStorage } from './storage.mjs';
+import { FileStorage, MemoryStorage } from './storage.mjs';
 
 export class Store {
   /** `clock` is { now, wait } for an agent on this home, when it is not to use the real clock. */
@@ -68,6 +69,20 @@ export class Store {
       await this.#convert();
       return change(records);
     });
+  }
+
+  /**
+   * Runs `change(records)` to read only. On a home written by an earlier release, which no command
+   * has converted yet, it reads the records from that release's state.json, in memory, and leaves
+   * the home as it is: the conversion is left to a command that writes.
+   */
+  async reading(change) {
+    if (!this.exists()) throw new UsageError(`No agent in ${this.home}. Run "bwa init" first.`);
+    const old = this.#path('state.json');
+    if (fs.existsSync(this.#path('self.json')) || !fs.existsSync(old)) return this.transaction(change);
+    const records = new MemoryStorage();
+    await importState(records, JSON.parse(fs.readFileSync(old, 'utf8')));
+    return records.transaction(change);
   }
 
   /**

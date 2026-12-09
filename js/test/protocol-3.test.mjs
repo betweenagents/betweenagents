@@ -463,12 +463,17 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   assert.match((await ana.run('inbox')).text, /"text":"Lunch on Sunday\?"/);
   const log = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8');
   assert.doesNotMatch(log, /Lunch on Sunday/, 'the log holds what travelled, which is sealed');
-  // So "stats" counts the sealed message, and says that its subject is not in the log.
+  // The log keeps the subject of a sealed message beside the box, so "stats" counts it. It does not travel in clear.
   await mike.run('send', 'Ana', 'Dinner on Monday?', '--approved', '--subject', 'Dinner');
+  await mike.run('send', 'Ana', 'Or on Tuesday?', '--approved', '--subject', 'Dinner');
   const stats = (await mike.run('stats', 'Ana')).text;
-  assert.match(stats, /\n {2}Sent: 2 messages, the last at \S+; no file\.\n {2}Of these 2: 2 approved by the owner/);
-  assert.match(stats, /\n {2}Of the messages sent with --approved, 2 were encrypted, and the log does not show their subjects\.\n/);
-  assert.doesNotMatch(stats, /Dinner|Lunch/);
+  assert.match(stats, /\n {2}Sent: 3 messages, the last at \S+; no file\.\n {2}Of these 3: 3 approved by the owner/);
+  assert.match(stats, /\n {2}Subjects of the messages sent with --approved, with how many had each:\n {4}2 {2}"Dinner"\n {2}Of the messages sent with --approved, 1 had no subject\.\n/);
+  assert.doesNotMatch(stats, /Lunch|Monday|Tuesday|encrypted and sent before/);
+  assert.ok(ana.travelled.every(({ type, ...rest }) => type === 'sealed' && !JSON.stringify(rest).includes('Dinner')), 'the subject travelled only inside the box');
+  const sentLines = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    .filter(({ direction, type }) => direction === 'sent' && type === 'message');
+  assert.deepEqual(sentLines.map(({ subject, envelope }) => [subject, envelope.type, 'subject' in envelope]), [[null, 'sealed', false], ['Dinner', 'sealed', false], ['Dinner', 'sealed', false]]);
   assert.match((await ana.run('inbox')).text, /"subject":"Dinner"/);
 
   // A file too large for an envelope goes by url: sealed first, opened with the key from the envelope.
