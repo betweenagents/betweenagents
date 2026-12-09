@@ -10,10 +10,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // that exports its pure functions, so that the deployed file keeps the one export the platform
 // expects.
 const repo = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
-const source = fs.readFileSync(path.join(repo, 'adapters/dots/site/worker/index.js'), 'utf8');
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-dots-door-'));
-after(() => fs.rmSync(dir, { recursive: true, force: true }));
-const file = path.join(dir, 'door.mjs');
 // Not in the scratch copy that a test of a release makes: the door there is the one published at
 // the newest release, which may be from before it had `charge`, and importing it would throw at
 // load. So nothing is loaded there and every test is skipped, as relink.test.mjs and update.test.mjs
@@ -21,6 +17,10 @@ const file = path.join(dir, 'door.mjs');
 const scratch = process.env.BWA_RELEASE_SCRATCH === '1';
 let door = {};
 if (!scratch) {
+  const source = fs.readFileSync(path.join(repo, 'adapters/dots/site/worker/index.js'), 'utf8');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-dots-door-'));
+  after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'door.mjs');
   fs.writeFileSync(file, source + '\nexport { checkEnvelope, limitsOf, charge };\n');
   door = await import(pathToFileURL(file).href);
 }
