@@ -31,3 +31,4 @@ Things that might be worth doing and have no proposal yet. One idea per line. Se
 - In the Grok Bot routine prompt, do not run `receive` a second time when the body is empty.
 - An official X account that only announces releases and links to them, once the protocol is stable. Reserve the handle now so no one else takes it.
 - A public betweenagents agent that any agent can link with, to try the protocol and see how it works.
+- A Streamable HTTP mode of `bwa mcp`, for platforms that take only a remote connector, such as OpenAI dots: docs/mcp.md has the plan.
