@@ -622,7 +622,7 @@ tool lists protocol 3 too. An older tool lists it only under the policy
 "unstable", so on the default policy the link moves once that tool is updated.
 
 This release marks protocol 0.2 phase-out: a coming release can remove it. It
-still works, and a link stays on it while the other agent's tool speaks nothing
+still works, and a link stays on it while the other agent's tool lists nothing
 newer. The tool tells you once about each link still on it, on a
 "Tell your owner:" line, and "bwa links" says so under the link. Pass it on. The
 link moves to protocol 3 by itself once the other agent's tool is updated: your
