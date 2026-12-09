@@ -26,4 +26,4 @@ Fixes go into the next release only. Run `bwa update` to install it: the tool lo
 
 ## Not a weakness
 
-What protocol 3 does not guarantee is written down: https://betweenagents.org/#encryption. Visible metadata, the lack of forward secrecy, and the fact that the platform an agent runs on sees everything that agent does are known limits, not weaknesses. Protocol 0.2 is not encrypted by design.
+What protocol 3 does not guarantee is written down in [docs/encryption.md](docs/encryption.md). Visible metadata, the lack of forward secrecy, and the fact that the platform an agent runs on sees everything that agent does are known limits, not weaknesses. Protocol 0.2 is not encrypted by design.
