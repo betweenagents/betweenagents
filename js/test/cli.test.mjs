@@ -680,7 +680,7 @@ test('stats counts what was sent and received for a link, its bases and subjects
   const { mike, ana } = await linked('mike-stats', 'ana-stats');
   assert.equal((await mike.run('stats')).text, 'No links yet.', 'a request is not a link');
   await mike.run('approve', 'Ana');
-  assert.match((await mike.run('stats', 'Ana')).text, /^From the log, which begins at \S+:\nAna {2}active\n {2}Sent: no message; no file\.\n {2}Received: no message; no file\.\nThese count what was delivered and what arrived\. A message the owner refused, one not delivered yet, one the other agent rejected, and one dropped before it was delivered are not counted\. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key\.$/);
+  assert.match((await mike.run('stats', 'Ana')).text, /^From the log, which begins at \S+:\nAna {2}active\n {2}Sent: no message; no file\.\n {2}Received: no message; no file\.\nThese count what was delivered and what arrived\. A message the owner refused, one not delivered yet, one the other agent rejected, one dropped before it was delivered, and one the tool took out of the outbox without delivering it \(after 7 days, or because its link was revoked or is over\) are not counted\. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key\.$/);
 
   await mike.run('rule', 'add', 'Ana', 'do-freely', 'Propose', 'meeting', 'times.');
   await mike.run('send', 'Ana', 'Thursday at noon?', '--freely', '--subject', 'Meeting');

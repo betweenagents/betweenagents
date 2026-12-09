@@ -8425,7 +8425,7 @@ const commands = {
     }
     out(first ? `From the log, which begins at ${first}:` : 'The log is empty: nothing was sent or received yet.');
     for (const link of links) for (const line of statsLines(link, figuresOf(tallies.get(link.id)))) out(line);
-    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, one the other agent rejected, and one dropped before it was delivered are not counted. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key.');
+    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, one the other agent rejected, one dropped before it was delivered, and one the tool took out of the outbox without delivering it (after 7 days, or because its link was revoked or is over) are not counted. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key.');
   },
 
   async receive(context) {
