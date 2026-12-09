@@ -20,6 +20,7 @@
 //                              `mine`: the address, token, auth and protocol list this agent gave
 //                              that peer, `after`: the `ts` a `link.update` to that peer has to
 //                              be later than, `protocol`: the protocol the link is on,
+//                              `heard`: the highest protocol the peer has written in on it,
 //                              `protocols`: the protocols the peer last said it speaks,
 //                              `peerLeaving`: { ts, next } while the peer has said that it is
 //                              about to stop speaking the link's protocol, and `toldLeaving`:
@@ -27,7 +28,10 @@
 //                              `relink`: { id, exp, protocol } while this agent asks that peer to
 //                              make the link again, by the `link.relink` with that id
 //                              `crossing`: on a link made again in place of one on another
-//                              protocol, that protocol, until the peer has written in the new one
+//                              protocol, that protocol, until the peer has written in the new one,
+//                              `first`: the `began` of the first of the links that took each
+//                              other's place with no gap, the time a message, file or receipt of
+//                              the peer may not be older than
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days.
 //                              `dropped`: when the owner had it taken out of the outbox
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
@@ -751,7 +755,10 @@ export class Agent {
     // Nor does an old link that this one was made again in place of.
     const { refused: _refused, peerLeaving: _peerLeaving, toldLeaving: _toldLeaving, crossing: _crossing, reconfirm: _reconfirm, ...rest } = link;
     let moved = { ...rest, protocol, heard: link.heard ?? from, encrypted: spoken.wire(protocol).encrypted };
-    await this.#notify({ kind: 'moved', peer, label: link.label, from, to: protocol, encrypted: spoken.wire(protocol).encrypted });
+    // Moved by this agent's own doing: the peer has not written in the new protocol yet, and what it
+    // still writes in the old one is accepted until it does. When that one is in clear, the owner is told.
+    const clear = moved.heard !== protocol && moved.encrypted && spoken.wire(moved.heard)?.encrypted === false ? moved.heard : undefined;
+    await this.#notify({ kind: 'moved', peer, label: link.label, from, to: protocol, encrypted: moved.encrypted, ...(clear && { clear }) });
     moved = await this.#warn(peer, moved);
     // The peer follows when it sees an envelope in the new protocol, so it is owed one: a `link.update`.
     moved.owes = true;
@@ -1649,7 +1656,8 @@ export class Agent {
       return await this.#track(peer, await this.#send('message', peer, { text, subject, re, priority: urgent ? 'urgent' : undefined }, { basis }), basis, { text, note: context });
     } catch (error) {
       if (error.reason !== 'too-large') throw error;
-      const { protocol, encrypted } = await this.#describe(peer, await this.#db.get(KEY.link(peer)));
+      const protocol = protocolOf(await this.#db.get(KEY.link(peer)));
+      const encrypted = (await this.#spoken()).wire(protocol)?.encrypted;
       throw new UsageError(`That message is too long for one envelope of protocol ${protocol}${encrypted ? ', which holds less because it is encrypted' : ''}. Send it in parts, or as a file by URL.`);
     }
   }
@@ -2354,13 +2362,13 @@ export class Agent {
     },
 
     message: async ({ from, id, ts, text, subject, re, priority }) => {
-      await this.#activeLink(from);
+      await this.#linkOf(from, ts);
       await this.#arrived({ kind: 'message', peer: from, id, ts, re, subject, urgent: priority === 'urgent' || undefined, text });
       return 'message';
     },
 
     file: async ({ from, id, ts, re, filename, media, size, hash, data, url, filekey }) => {
-      await this.#activeLink(from);
+      await this.#linkOf(from, ts);
       if (data !== undefined) {
         const bytes = unb64u(data);
         if (String(bytes.length) !== size || digest(bytes) !== hash) reject('bad-envelope');
@@ -2371,7 +2379,7 @@ export class Agent {
     },
 
     receipt: async ({ from, re, ts }) => {
-      await this.#activeLink(from);
+      await this.#linkOf(from, ts);
       const sent = await this.#db.get(KEY.sent(from, re));
       if (sent) await this.#db.put(KEY.sent(from, re), { ...sent, confirmed: ts });
       return 'receipt';
@@ -2558,9 +2566,13 @@ export class Agent {
     // In place of an active link on another protocol, the peer's envelopes in the old link's protocol
     // are still taken until it has used the new one: they may cross the handshake on the way.
     const crossing = before?.state === 'active' && protocolOf(before) !== protocol ? protocolOf(before) : undefined;
+    // In place of an active link, what the peer wrote on that one is still accepted: it is written
+    // again with its own `ts` (section 4.1). After a gap, nothing from before the new link is.
+    // A link stored by a release that kept no `first` sets no bound, nor do the links that take its place.
+    const first = before?.state === 'active' ? before.first : began;
     const link = await this.#warn(peer, defined({
       state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
-      protocol, heard: protocol, protocols, kept, newer, began, crossing, encrypted: (await this.#spoken()).wire(protocol)?.encrypted,
+      protocol, heard: protocol, protocols, kept, newer, began, first, crossing, encrypted: (await this.#spoken()).wire(protocol)?.encrypted,
       // Only where to deliver: what the handshake listed stays, so that the new link offers no protocol the old one did.
       ...(toldLater && { mine: defined({ ...mine, address: toldLater.address, token: toldLater.token, auth: toldLater.auth }), owes: true }),
     }));
@@ -2623,6 +2635,18 @@ export class Agent {
     return link?.state === 'active' ? link : reject('no-link');
   }
 
+  /**
+   * The active link a message, file or receipt of the peer, created at `ts`, comes on. One created
+   * before that link began was written for a link that is gone, and is refused as `no-link`: a link
+   * that was revoked and made again later does not take what was refused while there was none.
+   * What the peer wrote on a link that this one took the place of, with no gap, is still taken.
+   * A link stored by a release that kept no `first` takes any `ts`.
+   */
+  async #linkOf(peer, ts) {
+    const link = await this.#activeLink(peer);
+    return link.first === undefined || ts >= link.first ? link : reject('no-link');
+  }
+
   async #activePeer(reference) {
     const peer = await this.#findLink(reference);
     if ((await this.#db.get(KEY.link(peer))).state !== 'active') throw new UsageError('That link has been revoked.');
@@ -2678,10 +2702,15 @@ export class Agent {
     // the one of its answer, before the confirm comes, or the old link's, before the peer has the confirm.
     const answered = state === 'active' ? await this.#db.get(KEY.request(id)) : undefined;
     const also = [answered?.role === 'acceptor' && answered.protocol, link.crossing].find((name) => name && spoken.wire(name)?.encrypted === false);
-    const clear = encrypted && also ? also : undefined;
+    // This agent moved the link up by itself, and the peer has not written in the link's protocol yet:
+    // until it does, what it writes in the protocol it used before is accepted, in clear when that one is.
+    const heard = state === 'active' && link.heard && link.heard !== protocol && spoken.wire(link.heard)?.encrypted === false ? link.heard : undefined;
+    const clear = encrypted && (also || heard) ? also || heard : undefined;
     if (clear) encrypted = false;
+    // Why: the link is being made again, or the peer has yet to write in the link's protocol.
+    const until = clear && (also ? 'relinked' : 'peer-writes');
     return {
-      id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear }),
+      id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear, until }),
       ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
       ...(next && { next }),
       ...(relink && { relinking: { protocol: relink.protocol, encrypted: spoken.wire(relink.protocol)?.encrypted, exp: relink.exp } }),

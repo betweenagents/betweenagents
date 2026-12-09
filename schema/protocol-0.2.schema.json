@@ -394,7 +394,7 @@
   ],
   "$defs": {
     "agentId": {
-      "description": "base64url encoding of a 32-byte Ed25519 public key.",
+      "description": "base64url encoding of a 32-byte Ed25519 public key. The key must also be usable, as spec/protocols.md, section 2.1, says: y below p and not a point of small order, which a pattern cannot check.",
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
     },

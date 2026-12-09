@@ -316,13 +316,19 @@ test('a link moves up once both agents announce a higher protocol, and both owne
   assert.equal((await linkOf('mike')).protocol, '3', 'Mike now knows both lists');
   const queued = (await agents.mike.outbox()).map(({ envelope }) => [envelope.v, envelope.type]);
   assert.deepEqual(queued, [['3', 'sealed'], ['3', 'sealed']], 'what was waiting is written again in 3, and Mike tells Ana in 3');
+  // Until Ana writes in 3, Mike still takes what she writes in 0.2, in clear: the link is not shown as encrypted.
+  const before = (await agents.mike.links())[0];
+  assert.deepEqual([before.protocol, before.encrypted, before.clear, before.until], ['3', false, '0.2', 'peer-writes']);
   await settle();
   assert.equal((await linkOf('ana')).protocol, '3', 'Ana follows');
+  const after = (await agents.mike.links())[0];
+  assert.deepEqual([after.protocol, after.encrypted, after.clear], ['3', true, undefined], 'encrypted once Ana wrote in 3');
+  assert.equal((await ana.links())[0].encrypted, true, 'Ana followed Mike, who wrote in 3 first');
   assert.equal((await agents.mike.outbox()).length + (await ana.outbox()).length, 0, 'and the two do not keep telling each other');
   assert.deepEqual((await ana.read()).map(({ text }) => text), ['written before the move']);
 
   const [moved] = await agents.mike.notices();
-  assert.deepEqual(moved, { kind: 'moved', peer: ana.id, label: 'Ana', from: '0.2', to: '3', encrypted: true });
+  assert.deepEqual(moved, { kind: 'moved', peer: ana.id, label: 'Ana', from: '0.2', to: '3', encrypted: true, clear: '0.2' }, 'told that Ana is in clear until she writes in 3');
   assert.deepEqual(await noticesOf('ana'), ['newer', 'moved'], 'told when its old tool met a newer one, and told, not asked, of the move');
   assert.equal((await agents.mike.requests()).length, 0, 'no new approval');
 
