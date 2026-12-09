@@ -469,6 +469,8 @@ that line:
 
     bwa open-file path/to/fetched --key FILEKEY --hash HASH --size SIZE --out path/to/file
 
+It writes a new file, and refuses a path that exists already.
+
 Answer on your own only where a "do freely" rule covers the answer, and send it
 with "bwa reply ID ... --freely", where ID is the id of the message you answer.
 For anything else, tell your owner what arrived and ask.

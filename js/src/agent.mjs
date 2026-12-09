@@ -33,7 +33,8 @@
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side, or, with `relink`, one
 //                              that makes an active link again: role "relink" while the peer's
-//                              `link.relink` waits for this agent's owner
+//                              `link.relink` waits for this agent's owner. `replaces`: an accept of
+//                              a new invite from the peer of an active link, made only in its place
 //   invites/<env id>           an invite this agent created, with `tags`: the owner's tags for the
 //                              link it makes, which are not sent. Or, with `relink`: the peer's id,
 //                              what its `link.relink` said, which an accept answers as it does an invite
@@ -1242,8 +1243,10 @@ export class Agent {
     const kept = await this.#kept(fields);
     const sent = await this.#send('link.accept', card.id, { re: invite.id, proof, ...self }, { record: { ...destination, kept }, protocol, fixed: true });
     const newer = await this.#newer(card.id, cleanLabel(card.name, card.id), theirs);
+    // Accepted from the peer of an active link, the request is made only in place of that link.
+    const replaces = (await this.#db.get(KEY.link(card.id)))?.state === 'active' || undefined;
     await this.#db.put(KEY.request(card.id), defined({
-      role: 'acceptor', accept: sent.id, exp: card.exp, ...destination,
+      role: 'acceptor', accept: sent.id, replaces, exp: card.exp, ...destination,
       name: card.name, owner: card.owner, purpose: card.purpose, availability: card.availability, mine: mineOf(self, hello),
       updated: invite.ts, after: sent.ts, protocol, protocols: theirs, kept, newer,
     }));
@@ -1323,8 +1326,10 @@ export class Agent {
     // What was kept for the link will never be written now, so no receipt for it can come either.
     for (const { content } of await this.#unqueue(peer, (item) => !item.envelope)) await this.#db.delete(KEY.sent(peer, content.id));
     // A link that ends is not made again: what either agent asked for that goes too.
+    // Every request open with that peer ends, whatever made it, and an answer to one that is still queued is not sent.
     await this.#withdraw(peer);
-    if ((await this.#db.get(KEY.request(peer)))?.relink) await this.#db.delete(KEY.request(peer));
+    await this.#db.delete(KEY.request(peer));
+    await this.#unqueue(peer, (item) => item.type === 'link.accept');
     const { relink: _relink, ...ended } = link;
     link = { ...ended, state: 'revoked' };
     await this.#db.put(KEY.link(peer), link);
@@ -2223,8 +2228,8 @@ export class Agent {
     'link.confirm': async ({ from, re, ts }) => {
       const request = await this.#db.get(KEY.request(from));
       if (request?.role !== 'acceptor' || request.accept !== re) reject('no-link');
-      // A link made again only takes the place of one that is still there.
-      if (request.relink && (await this.#db.get(KEY.link(from)))?.state !== 'active') reject('no-link');
+      // A link made again, by `relink` or by a new invite, only takes the place of one that is still there.
+      if ((request.relink || request.replaces) && (await this.#db.get(KEY.link(from)))?.state !== 'active') reject('no-link');
       await this.#activate(from, { ...request, began: ts });
       await this.#catchUp(from);
       return request.relink ? 'link-relinked' : 'link-active';

@@ -67,7 +67,7 @@ Every command except `init`, `serve` and `mcp` has a tool. A test compares the t
 | `bwa_sent` | | `sent` |
 | `bwa_stats` | `agent` | `stats` |
 | `bwa_seal_file` | `agent`*, `path`* | `seal-file` |
-| `bwa_open_file` | `path`*, `key`*, `hash`*, `size`*, `out` | `open-file` |
+| `bwa_open_file` | `path`*, `key`*, `hash`*, `size`*, `out` (a new file: a path that exists is refused) | `open-file` |
 | `bwa_invite` | `purpose`, `days`, `save_to`, `address`, `token_env`, `auth`, `tags` | `invite`, each tag as `--tag` |
 | `bwa_inspect` | `invite`* | `inspect`, the invite on standard input |
 | `bwa_accept` | `invite`*, `address`, `token_env`, `auth` | `accept`, the invite on standard input |

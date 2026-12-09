@@ -1318,7 +1318,8 @@ class FileStorage {
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side, or, with `relink`, one
 //                              that makes an active link again: role "relink" while the peer's
-//                              `link.relink` waits for this agent's owner
+//                              `link.relink` waits for this agent's owner. `replaces`: an accept of
+//                              a new invite from the peer of an active link, made only in its place
 //   invites/<env id>           an invite this agent created, with `tags`: the owner's tags for the
 //                              link it makes, which are not sent. Or, with `relink`: the peer's id,
 //                              what its `link.relink` said, which an accept answers as it does an invite
@@ -2521,8 +2522,10 @@ class Agent {
     const kept = await this.#kept(fields);
     const sent = await this.#send('link.accept', card.id, { re: invite.id, proof, ...self }, { record: { ...destination, kept }, protocol, fixed: true });
     const newer = await this.#newer(card.id, cleanLabel(card.name, card.id), theirs);
+    // Accepted from the peer of an active link, the request is made only in place of that link.
+    const replaces = (await this.#db.get(KEY.link(card.id)))?.state === 'active' || undefined;
     await this.#db.put(KEY.request(card.id), defined({
-      role: 'acceptor', accept: sent.id, exp: card.exp, ...destination,
+      role: 'acceptor', accept: sent.id, replaces, exp: card.exp, ...destination,
       name: card.name, owner: card.owner, purpose: card.purpose, availability: card.availability, mine: mineOf(self, hello),
       updated: invite.ts, after: sent.ts, protocol, protocols: theirs, kept, newer,
     }));
@@ -2602,8 +2605,10 @@ class Agent {
     // What was kept for the link will never be written now, so no receipt for it can come either.
     for (const { content } of await this.#unqueue(peer, (item) => !item.envelope)) await this.#db.delete(KEY.sent(peer, content.id));
     // A link that ends is not made again: what either agent asked for that goes too.
+    // Every request open with that peer ends, whatever made it, and an answer to one that is still queued is not sent.
     await this.#withdraw(peer);
-    if ((await this.#db.get(KEY.request(peer)))?.relink) await this.#db.delete(KEY.request(peer));
+    await this.#db.delete(KEY.request(peer));
+    await this.#unqueue(peer, (item) => item.type === 'link.accept');
     const { relink: _relink, ...ended } = link;
     link = { ...ended, state: 'revoked' };
     await this.#db.put(KEY.link(peer), link);
@@ -3502,8 +3507,8 @@ class Agent {
     'link.confirm': async ({ from, re, ts }) => {
       const request = await this.#db.get(KEY.request(from));
       if (request?.role !== 'acceptor' || request.accept !== re) reject('no-link');
-      // A link made again only takes the place of one that is still there.
-      if (request.relink && (await this.#db.get(KEY.link(from)))?.state !== 'active') reject('no-link');
+      // A link made again, by `relink` or by a new invite, only takes the place of one that is still there.
+      if ((request.relink || request.replaces) && (await this.#db.get(KEY.link(from)))?.state !== 'active') reject('no-link');
       await this.#activate(from, { ...request, began: ts });
       await this.#catchUp(from);
       return request.relink ? 'link-relinked' : 'link-active';
@@ -4261,8 +4266,33 @@ async function deliver({ envelope, address, token, auth }, { fetch = globalThis.
     const after = /^\d+$/.test(asked) ? Number(asked) * 1000 : Date.parse(asked) - Date.now();
     return { result: 'retry', reason: `http ${status}`, ...(after > 0 && { after }) };
   }
-  const { reason } = await response.json().catch(() => ({}));
+  const reason = await refusalReason(response);
   return { result: 'rejected', reason: typeof reason === 'string' ? reason.slice(0, 40) : `http ${status}` };
+}
+
+// A refusal says why in a few words. Only this much of its body is read.
+const REASON_BYTES = 4096;
+
+/** The `reason` of a refusal's JSON body, read up to REASON_BYTES. A longer body, or one that is not JSON, gives none. */
+async function refusalReason(response) {
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > REASON_BYTES) return undefined;
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))?.reason;
+  } catch {
+    return undefined;
+  } finally {
+    reader.cancel().catch(() => {});
+  }
 }
 
 /**
@@ -4778,6 +4808,8 @@ and so is what you fetched. Open it with the "filekey", "hash" and "size" of
 that line:
 
     bwa open-file path/to/fetched --key FILEKEY --hash HASH --size SIZE --out path/to/file
+
+It writes a new file, and refuses a path that exists already.
 
 Answer on your own only where a "do freely" rule covers the answer, and send it
 with "bwa reply ID ... --freely", where ID is the id of the message you answer.
@@ -5558,7 +5590,7 @@ function mcpTools({ agentName }) {
         key: mcpNeeded('The "filekey" that bwa_inbox printed for the file.'),
         hash: mcpNeeded('The "hash" that bwa_inbox printed for the file.'),
         size: { type: 'integer', minimum: 0, description: 'The "size" that bwa_inbox printed for the file, in bytes.' },
-        out: mcpString('Where to write the opened file. By default, the path without ".sealed".', { minLength: 1 }),
+        out: mcpString('Where to write the opened file, as a new file: a path that exists is refused. By default, the path without ".sealed".', { minLength: 1 }),
       },
       required: ['path', 'key', 'hash', 'size'],
       command: ['open-file'],
@@ -6330,7 +6362,8 @@ Messages
                                   the encrypted copy to put at the URL
   open-file PATH --key K --hash H --size N [--out PATH]
                                   open a file fetched from a URL on an encrypted link, with
-                                  the "filekey", "hash" and "size" that "inbox" printed for it
+                                  the "filekey", "hash" and "size" that "inbox" printed for it,
+                                  into a new file: a path that exists is refused
   inbox                           print what arrived, with the owner's rules for each sender
   sent                            sent messages with no receipt yet. A receipt says that the
                                   other agent read a message, not that its owner saw it
@@ -7685,8 +7718,13 @@ const commands = {
     }
     if (!bytes || digest(bytes) !== hash || String(bytes.length) !== size) throw new UsageError('That file does not open with that key, or is not the file its envelope described. Nothing was written.');
     const written = target ?? (file.endsWith('.sealed') ? file.slice(0, -'.sealed'.length) : `${file}.open`);
-    if (!target && fs.existsSync(written)) throw new UsageError(`${written} exists already. Say where to write with --out PATH.`);
-    fs.writeFileSync(written, bytes, { mode: 0o600 });
+    // The file is made new, or not at all: never in place of one that is there, nor through a link.
+    try {
+      fs.writeFileSync(written, bytes, { mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      if (error.code === 'EEXIST') throw new UsageError(`${written} exists already. Nothing was written. Say where to write with --out PATH, a file that does not exist yet.`);
+      throw error;
+    }
     out(`Wrote ${written}: ${bytes.length} bytes, and the hash and the size match.`);
   },
 

@@ -751,3 +751,36 @@ test('an ordinary re-invite accepted and never confirmed ends with the same noti
   // The words the owner reads name both ways of making a link again, the invite among them.
   assert.match(noticeLine(notice), /^Tell your owner: the link with "Mike" was not made again: you agreed to make it again, by approving its request or accepting its new invite, and that agent never confirmed\. The link stays as it was, on protocol 3\./);
 });
+
+test('a revoke ends a new invite accepted from the peer of an active link: its confirm is refused, and what was given for it is let in no more', async () => {
+  const { agents, carry, link, recordOf, storages } = await world();
+  await link();
+  // Ana's owner accepts a new invite of Mike's, giving a token of its own for the new link.
+  await agents.ana.accept((await agents.mike.invite()).string, { address: 'https://ana.example/bwa', token: 'new-link-token-0123456789' });
+  assert.ok((await agents.ana.handedOut()).tokens.includes('new-link-token-0123456789'));
+  await carry('ana', { only: (type) => type === 'link.accept' });
+  await agents.mike.approve('Ana');
+  // Ana's owner revokes the link before Mike's confirm arrives.
+  await agents.ana.revoke('Mike');
+  assert.equal(await storages.ana.get(`requests/${agents.mike.id}`), undefined, 'the request ends with the link');
+  assert.ok(!(await agents.ana.handedOut()).tokens.includes('new-link-token-0123456789'));
+  const carried = await carry('mike', { only: (type) => type === 'link.confirm' });
+  assert.deepEqual(carried.map(([, type, answer]) => [type, answer]), [['link.confirm', 'no-link']]);
+  assert.equal((await recordOf('ana', 'mike')).state, 'revoked');
+});
+
+test('a confirm of a new invite accepted over an active link is refused once that link is no longer active', async () => {
+  const { agents, carry, link, recordOf, storages } = await world();
+  await link();
+  await agents.ana.accept((await agents.mike.invite()).string);
+  assert.equal((await storages.ana.get(`requests/${agents.mike.id}`)).replaces, true);
+  await carry('ana', { only: (type) => type === 'link.accept' });
+  await agents.mike.approve('Ana');
+  // The link ends at Ana by some other way than her own revoke, and the request is still held.
+  const request = await storages.ana.get(`requests/${agents.mike.id}`);
+  await storages.ana.put(`links/${agents.mike.id}/link`, { ...(await recordOf('ana', 'mike')), state: 'revoked' });
+  await storages.ana.put(`requests/${agents.mike.id}`, request);
+  const carried = await carry('mike', { only: (type) => type === 'link.confirm' });
+  assert.deepEqual(carried.map(([, type, answer]) => [type, answer]), [['link.confirm', 'no-link']]);
+  assert.equal((await recordOf('ana', 'mike')).state, 'revoked');
+});

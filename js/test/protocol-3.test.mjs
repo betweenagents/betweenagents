@@ -495,6 +495,20 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash)).text, /^Error: open-file needs a path, and --key, --hash and --size/);
   assert.match((await ana.run('open-file', fetched, '--key', b64u(crypto.randomBytes(32)), '--hash', item.hash, '--size', item.size, '--out', path.join(root, 'other'))).text, /^Error: That file does not open with that key/);
   assert.equal(fs.existsSync(path.join(root, 'other')), false);
+  // --out makes a new file too: an existing file, and a link to one, are refused and left as they were.
+  const there = path.join(root, 'there.txt');
+  fs.writeFileSync(there, 'kept');
+  assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash, '--size', item.size, '--out', there)).text, /^Error: \S+there\.txt exists already\. Nothing was written\./);
+  assert.equal(fs.readFileSync(there, 'utf8'), 'kept');
+  const pointer = path.join(root, 'pointer');
+  fs.symlinkSync(there, pointer);
+  assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash, '--size', item.size, '--out', pointer)).text, /^Error: \S+pointer exists already\. Nothing was written\./);
+  assert.equal(fs.readFileSync(there, 'utf8'), 'kept');
+  assert.ok(fs.lstatSync(pointer).isSymbolicLink());
+  const dangling = path.join(root, 'dangling');
+  fs.symlinkSync(path.join(root, 'nowhere'), dangling);
+  assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash, '--size', item.size, '--out', dangling)).text, /^Error: \S+dangling exists already\. Nothing was written\./);
+  assert.equal(fs.existsSync(path.join(root, 'nowhere')), false);
 
   // Back to the policy "stable": new links use a stable protocol, the link stays on 3, and the owner hears what can be done with it.
   const back = (await mike.run('set', '--protocols', 'stable')).text.split('\n');

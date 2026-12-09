@@ -32,6 +32,36 @@ test('a retry says how long the other side asked to be left alone, when it did',
   assert.deepEqual(await deliver(item, { fetch: answer(400, { 'retry-after': '120' }) }), { result: 'rejected', reason: 'http 400' });
 });
 
+test('the reason of a refusal is read from a short body only, and the rest of it is not read', async () => {
+  const item = { envelope: { id: 'm1' }, address: 'https://peer.example/in' };
+  // A body that would never end: only what fits the limit is read, and then it is cancelled.
+  let pulled = 0;
+  let cancelled = false;
+  const endless = (headers = {}) => async () => new Response(new ReadableStream({
+    pull(controller) {
+      pulled += 1;
+      controller.enqueue(new TextEncoder().encode(`{"reason":"${'x'.repeat(1000)}`));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  }), { status: 400, headers });
+  assert.deepEqual(await deliver(item, { fetch: endless() }), { result: 'rejected', reason: 'http 400' });
+  assert.ok(cancelled && pulled < 10, `${pulled} chunks read`);
+  pulled = 0;
+  cancelled = false;
+  assert.deepEqual(await deliver(item, { fetch: endless({ 'content-length': '100000000' }) }), { result: 'rejected', reason: 'http 400' });
+  assert.ok(cancelled && pulled < 10, `${pulled} chunks read`);
+  // A large body that is valid JSON is not read for its reason either.
+  const large = JSON.stringify({ reason: 'no-link', padding: 'x'.repeat(100_000) });
+  assert.deepEqual(await deliver(item, { fetch: async () => new Response(large, { status: 400 }) }), { result: 'rejected', reason: 'http 400' });
+  assert.deepEqual(await deliver(item, { fetch: async () => new Response(large, { status: 400, headers: { 'content-length': String(large.length) } }) }), { result: 'rejected', reason: 'http 400' });
+  // A short one is, and a body that is not JSON, or none, gives the status.
+  assert.deepEqual(await deliver(item, { fetch: async () => new Response('{"reason":"no-link"}', { status: 400 }) }), { result: 'rejected', reason: 'no-link' });
+  assert.deepEqual(await deliver(item, { fetch: async () => new Response('not json', { status: 403 }) }), { result: 'rejected', reason: 'http 403' });
+  assert.deepEqual(await deliver(item, { fetch: async () => new Response(null, { status: 404 }) }), { result: 'rejected', reason: 'http 404' });
+});
+
 test('addresses on private networks are refused unless the owner allows them', () => {
   assert.equal(addressProblem('https://peer.example/in'), null);
   assert.equal(addressProblem('http://peer.example/in'), 'not https');

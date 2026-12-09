@@ -285,7 +285,7 @@ export function mcpTools({ agentName }) {
         key: mcpNeeded('The "filekey" that bwa_inbox printed for the file.'),
         hash: mcpNeeded('The "hash" that bwa_inbox printed for the file.'),
         size: { type: 'integer', minimum: 0, description: 'The "size" that bwa_inbox printed for the file, in bytes.' },
-        out: mcpString('Where to write the opened file. By default, the path without ".sealed".', { minLength: 1 }),
+        out: mcpString('Where to write the opened file, as a new file: a path that exists is refused. By default, the path without ".sealed".', { minLength: 1 }),
       },
       required: ['path', 'key', 'hash', 'size'],
       command: ['open-file'],
