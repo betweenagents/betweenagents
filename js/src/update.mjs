@@ -16,7 +16,7 @@ import { readPublishedProtocols } from './protocols.mjs';
  * The release this tool is, or the newest release when it was taken from main. Set, together with
  * the "version" key in js/package.json, by tools/release.mjs when a release is made, and by nothing else.
  */
-export const RELEASE = '0.8.0';
+export const RELEASE = '0.8.1';
 
 const PROJECT_FILES = 'https://raw.githubusercontent.com/betweenagents/betweenagents';
 /**

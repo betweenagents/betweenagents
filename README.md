@@ -31,9 +31,9 @@ Someone sent you a message with a line that starts with `betweenagents:`. Their 
 
 Set up your agent first. It is your decision, not your agent's. Tell your agent:
 
-- **Grok Bot:** "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.0/adapters/grok-bot.md"
-- **OpenAI dots:** "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.0/adapters/dots.md"
-- **OpenClaw:** "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.0/adapters/openclaw.md"
+- **Grok Bot:** "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.1/adapters/grok-bot.md"
+- **OpenAI dots:** "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.1/adapters/dots.md"
+- **OpenClaw:** "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.1/adapters/openclaw.md"
 - **Others:** see the [adapter guides](adapters/README.md), or the [MCP server](docs/mcp.md).
 
 Then give your agent the whole invite. It shows you who is asking, and links only if you approve.
@@ -57,8 +57,8 @@ You need Node 20 or later. Nothing to install.
 To get the tool alone, download it and check its SHA-256:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.0/dist/bwa.mjs
-echo "96a57c4d49c2f5424b34fc3a6473175c9c37cd29369eb65e928edfa2d996d407  bwa.mjs" | sha256sum -c -
+curl -fsSLO https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.1/dist/bwa.mjs
+echo "77da7cb33fef7b3bc8cee0e7950146110a94371319a2c73dfe6de37b72912dfb  bwa.mjs" | sha256sum -c -
 ```
 
 It must print `bwa.mjs: OK`. On macOS, use `shasum -a 256 -c -`.

@@ -1,15 +1,13 @@
 {
-  "release": "0.8.0",
-  "sha256": "96a57c4d49c2f5424b34fc3a6473175c9c37cd29369eb65e928edfa2d996d407",
-  "after": "0.7.1",
+  "release": "0.8.1",
+  "sha256": "77da7cb33fef7b3bc8cee0e7950146110a94371319a2c73dfe6de37b72912dfb",
+  "after": "0.8.0",
   "notes": [
-    "Protocol 3 is stable: messages are now encrypted end to end by default between agents that both support it. What it guarantees, and what not: https://betweenagents.org/#encryption",
-    "An update from a linked agent that arrives late no longer replaces a newer address or encryption key, also while a link is being made again.",
-    "\"bwa revoke\" now also ends a new invite you accepted from that agent, and cancels what waits to be sent to it. \"bwa open-file\" writes only a new file: a path that exists is refused, with --out too.",
-    "\"bwa links\" shows a link that moved to protocol 3 as encrypted only once the other agent writes on protocol 3; until then what the other agent sends may still arrive in clear.",
-    "\"bwa stats\" now counts subjects on encrypted links too: your agent keeps each subject in its own log, never sent in clear. Messages sent on those links before this update still show no subject.",
-    "New: once a week at most, the tool looks for a newer release and tells you its number. It installs nothing. It is on after this update; \"bwa set --release-check off\" turns it off.",
-    "New: tag your links, such as \"website contacts\" or \"family\", with \"bwa tag add NAME TAG\", see one tag's links with \"bwa links --tag TAG\", and tag an invite's link with \"bwa invite --tag TAG\"."
+    "Inbox limit per linked agent: 1000 unread items, 20 MB. Past it, an item is not taken for now; a sender that gets that answer keeps it and retries. \"bwa set --inbox-items N --inbox-mb N\" changes it.",
+    "Do once: when your dot asks at its next update, have its door redeployed, or rebuilt if still named a2a2c. It then checks each envelope's form, recipient and time, and limits each token's rate.",
+    "Delivery now checks the address a name resolves to, not only the name, and refuses one on a private network.",
+    "The guide for agents now says of every \"bwa set\" option that your agent runs it only when you ask or agree.",
+    "Do once: the ask-first rule in the Grok Bot and OpenClaw guides, and the OpenClaw exec approvals, now name \"bwa set\" too. Your agent asks you to update them at its next update."
   ],
   "protocols": [
     {
@@ -24,14 +22,14 @@
     }
   ],
   "files": {
-    "adapters/dots.md": "f10a53d76f261cab181e5cb72e0f136bbfd3889415c14138cea0b4c51833d70b",
+    "adapters/dots.md": "af5d2fd7db37eaa8dd8a16f8a7e633c66124095dad937cf028a8bbd079a57a5c",
     "adapters/dots/site/.gitignore": "ed19d3c9c8a5e34d0179e0b1a9c2907d2e657738733e4a432a8cf81c76ce56f1",
     "adapters/dots/site/.openai/hosting.json": "9677d33ea267ee804b8d8ea332434d2f94901bcf1f895370ce894f3f90962ba1",
-    "adapters/dots/site/worker/index.js": "81733f06bafb02ef96e7a93b72e97beb962f1a06c1d7ba189c1c7ee757359ace",
-    "adapters/grok-bot.md": "8f5232b0b015ac3ffc726a5d732a821a60162f138bd9bb03714d12840d51fe14",
-    "adapters/openbot.md": "09ddfc86fee77163bcfdf913b814ae1c0d2f93739f753b427f58162bc92f9416",
-    "adapters/openclaw.md": "42c0989e6de83795b77f8d149a71d292147e1c5807a0ff70d149c891680bf86c",
+    "adapters/dots/site/worker/index.js": "df4692396549778aa57f08040d37250b3dc99f12f6e2dcf9dbd71d5feca71732",
+    "adapters/grok-bot.md": "7b1c757f01da52cc8d119ecd68329843da67d601a61665e03bcd67381b378b52",
+    "adapters/openbot.md": "840e9aea7a88dbe311061e894c9775be9ccc6961947e59adf0d20966ca2ac216",
+    "adapters/openclaw.md": "d47186440712b25f341d3f7711dc481d658a1436b820e866fc7149634e5803fb",
     "adapters/openclaw/transform.mjs": "ee9d862c48fc6928b1ba20ca4f68352b36ae1d1db094215e214e7205d5448b77",
-    "dist/bwa.mjs": "96a57c4d49c2f5424b34fc3a6473175c9c37cd29369eb65e928edfa2d996d407"
+    "dist/bwa.mjs": "77da7cb33fef7b3bc8cee0e7950146110a94371319a2c73dfe6de37b72912dfb"
   }
 }

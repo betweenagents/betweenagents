@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+## 0.8.1
+
 - Inbox limit per linked agent: 1000 unread items, 20 MB. Past it, an item is not taken for now; a sender that gets that answer keeps it and retries. "bwa set --inbox-items N --inbox-mb N" changes it.
 - Do once: when your dot asks at its next update, have its door redeployed, or rebuilt if still named a2a2c. It then checks each envelope's form, recipient and time, and limits each token's rate.
 - Delivery now checks the address a name resolves to, not only the name, and refuses one on a private network.
