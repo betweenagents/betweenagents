@@ -34,6 +34,7 @@ No fix subagent starts until all four are checked. What a failed gate does:
 2. **Author and head are known and announced.** A fork (`head.repo` is not `base.repo`), or an
    author who is neither the user nor one of their sessions: build the fixes, and **stop before the
    push** for the user's express yes, asked in plain text. The answer holds for the whole request.
+   It never covers bringing `main` into a fork: that is the author's (`SKILL.md` § 8.6).
 3. **The tree is on the branch, at the pull request's head, and clean.**
 
    ```bash
@@ -43,11 +44,14 @@ No fix subagent starts until all four are checked. What a failed gate does:
    git status --porcelain                     # must be empty
    ```
 
-   Not on the branch: make a worktree in the scratchpad, `git worktree add "$WT" "<branch>"`, or
+   `WT` names the tree you work in. On the branch, it is this tree:
+   `WT=$(git rev-parse --show-toplevel)`. Not on the branch: set `WT` to a new directory in the
+   scratchpad and make a worktree there, `git worktree add "$WT" "<branch>"`, or
    `git worktree add --track -b "<branch>" "$WT" "origin/<branch>"` if the local branch does not
-   exist. **Never `-B`**: it resets the local branch and loses unpushed commits. If `HEAD` does not
-   match `origin/<branch>`, the local branch diverged: **stop**. A dirty tree also stops the cycle:
-   reverting a failed batch would erase the user's uncommitted work with it.
+   exist, and run the checks again in it. **Never `-B`**: it resets the local branch and loses
+   unpushed commits. If `HEAD` does not match `origin/<branch>`, the local branch diverged:
+   **stop**. A dirty tree also stops the cycle: reverting a failed batch would erase the user's
+   uncommitted work with it. Bringing `main` in (`SKILL.md` § 8.6) runs these same checks first.
 4. **Checks green before the first fix.** Run the four checks of rule 6. Red already at the start,
    and no fix can be blamed for it. Say so, then go on or stop, but know it.
 
@@ -151,15 +155,17 @@ The first one empty is a false clean report. A name in the second that is in no 
 that ran over its neighbour. Either way, revert that batch and count the finding as not fixed:
 
 ```bash
-[ -n "$TARGETS" ] || { echo "TARGETS is empty: stop"; exit 1; }
-old=$(git -C "$WT" ls-files -- $TARGETS)
-new=$(git -C "$WT" ls-files --others --exclude-standard -- $TARGETS)
-[ -n "$old" ] && git -C "$WT" checkout -- $old
-[ -n "$new" ] && git -C "$WT" clean -fd -- $new
+TARGETS=("<path 1>" "<path 2>")   # an array, one quoted path per entry
+[ "${#TARGETS[@]}" -gt 0 ] || { echo "TARGETS is empty: stop"; exit 1; }
+mapfile -d '' -t old < <(git -C "$WT" ls-files -z -- "${TARGETS[@]}")
+mapfile -d '' -t new < <(git -C "$WT" ls-files -z --others --exclude-standard -- "${TARGETS[@]}")
+[ "${#old[@]}" -gt 0 ] && git -C "$WT" checkout -- "${old[@]}"
+[ "${#new[@]}" -gt 0 ] && git -C "$WT" clean -fd -- "${new[@]}"
 ```
 
-`$TARGETS` are the batch's paths plus any found outside it. Tracked paths go back with `checkout`,
-which aborts entirely on an untracked one; new files go with `clean`. **No command here ever runs
+`TARGETS` are the batch's paths plus any found outside it, relative to `$WT`. Arrays and `-z`
+keep a path with spaces whole. Tracked paths go back with `checkout`, which aborts entirely on an
+untracked one; new files go with `clean`. **No command here ever runs
 with an empty path list**: `ls-files` with no path lists the whole tree, and `checkout` or `clean`
 with no path touches every file in it, the other batches' included.
 
@@ -186,8 +192,9 @@ attribution lines; then `git push -u origin <branch>`, with the name, never a ba
 With no blocking finding pending, and **before** the closing pass, run once each:
 
 - **the four checks**, if the last round skipped `node --test`;
-- **a final sweep: one lens, on the whole diff of the pull request** (`BASE...HEAD`), not on the
-  last delta. Each round reviewed its own delta, so nobody has looked at the result as one thing.
+- **a final sweep: one lens, on the whole diff of the pull request** (`BASE...HEAD`, with `BASE`
+  taken again after `git fetch origin main`, as in `SKILL.md` § 3), not on the last delta. Each
+  round reviewed its own delta, so nobody has looked at the result as one thing.
 
 The sweep is not a round: it does not count against the rounds asked. A blocking finding here is
 **not** success: open a round if one is left, or end with *rounds used
@@ -228,12 +235,17 @@ pass that fixed nothing also declares itself: `closing pass: nothing was worth i
 | **Success** | no blocking finding pending, and the closing pass done |
 | **Failure · no convergence** | the number of blocking findings did not fall in two rounds in a row |
 | **Failure · recurring point** | a point appears for the **third** time, in three rounds |
-| **Failure · rounds used up** | the number the user gave is spent, with a blocking finding pending |
+| **Failure · rounds used up** | the number the user gave, counted from the start of this request (plus one after a design decision, `SKILL.md` § 4), is spent, with a blocking finding pending |
 | **Failure · design decision** | the fix means choosing between two designs |
 | **Failure · regression** | a fix broke the checks and the repair batch did not recover them |
 
 When several fire in one round: design decision > regression > recurring point > success > no
 convergence > rounds used up. The closing pass belongs to Success only.
+
+A round after bringing `main` in, or any other round after the cycle ended, is outside these six:
+it fixes nothing, and a blocking finding there ends it with `blocked: <finding>` (`SKILL.md`
+§ 8.6). The one exception is the round asked after a design decision (`SKILL.md` § 4): it fixes,
+and ends with one of the six.
 
 A **second** pass on a point is normal: the fix reached the place the finding named and not its
 neighbours. It adds one duty to the batch: list every place the question appears before editing.
@@ -250,7 +262,8 @@ I do not recommend merging — <reason in one sentence> · <the question I need 
 ```
 
 While it runs, one line per round: `round <N>: <b> blocking, <n> notes, <r> regressions · <link>`.
-At the end, **one** block: findings by severity as in `SKILL.md` § 7, the closing-pass line, the
-verdict. The reports are on the pull request; repeat none of them here.
+At the end, **one** block: findings by severity as in `SKILL.md` § 7, the closing-pass line, CI on
+the final head (`green`, `red` or `pending`, read only after it settled, as the CI item of
+`SKILL.md` § 9 says), the verdict. The reports are on the pull request; repeat none of them here.
 
 **A verdict is not permission to merge.** That is `SKILL.md` § 9.

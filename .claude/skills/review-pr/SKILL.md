@@ -62,8 +62,9 @@ git branch --show-current    # empty means a detached HEAD, which is not "on the
 - **The user already said the branch is free** in this request ("I archived that session", "no one
   is on it", "branch released"): go on, and say in the announcement that the user released it.
   Do not ask twice. A line `Branch released — <sha>` in the request (the coordinator of
-  `orchestrate` writes it) counts the same, once its SHA matches the pull request's head. If it does not match, **STOP**
-and say so, with both SHAs: whoever released the branch checked other code.
+  `orchestrate` writes it) counts the same, once its SHA matches the pull request's head. If it
+  does not match, **STOP** and say so, with both SHAs: whoever released the branch checked other
+  code.
 - **Any other case:** you are entering another session's branch. Say so in one line, post the
   prompt below, and **STOP**. No lens, no clone, no announcement.
 
@@ -106,6 +107,7 @@ If they differ, ask again: the report would be about code that is no longer the 
 `main` shows the commits of `main` as reversals by this pull request.
 
 ```bash
+git fetch origin main
 BASE=$(git merge-base origin/main <head>)
 git diff "$BASE"...<head> --stat
 ```
@@ -143,8 +145,13 @@ Mode: <plain review (one round) | cycle, up to <R> rounds, fixes delegated>.
 `review-pr <n>` alone **fixes nothing**: it reviews, posts and stops. Cycle mode starts only when
 the user asks for rounds: `max 3 rounds`, `3 rounds`, `fix and review`, `close the PR`. Rounds
 without a number mean **3**. A round is a review: "max 3" is at most three reviews, so at most two
-fixes. A clean round 1 ends the cycle at round 1. A verdict in favour is not permission to merge
+fixes. The rounds count from the start of **this** request, never from rounds earlier on the pull
+request. A clean round 1 ends the cycle at round 1. A verdict in favour is not permission to merge
 (§ 9).
+
+**A round asked after a design decision** (by the user, or by a coordinator by message) is one
+round beyond those asked. It may fix, by `cycle.md`, with the decision written in the fix brief,
+and it ends as any cycle does: on Success, the final sweep and the closing pass run.
 
 If the user asks for `light` or `deep` with the number, use what they asked and say they chose it.
 
@@ -163,8 +170,7 @@ the rest. Pick lenses by what the diff does, not the whole list.
 - **S2 · Claims the code does not support.** On round 1, S2 gets the **whole** description of the
   pull request and checks **every declarative sentence** in it against the code, and the comments
   in the diff too: "the only writer" when there are others, "this closes the gap" when it only
-narrows it.
-  Not a list of claims you picked: a curated list is how the central claim escapes.
+  narrows it. Not a list of claims you picked: a curated list is how the central claim escapes.
 
 ### House rules
 
@@ -280,6 +286,8 @@ The comment:
   (contested with evidence) or **dismissed** (a note not worth it), the last two with the reason.
 - What was checked and passed: **at most 10 lines**.
 - What you ran, with the result, and what you did not run.
+- **CI on the head reported**: `green`, `red` or `pending`, read only after CI settled on that head
+  (the CI item of § 9 says how long to wait). A head that moved is a new head: see § 8.
 - A table, one line per lens:
 
   | Lens | Model | Duration | Verdict |
@@ -352,22 +360,42 @@ and the verdict. Not found: **STOP and say so**. The cycle is not improvised fro
 ## 8.6 Bringing `main` into the branch
 
 When the user or a coordinator asks for it, or when the pull request is behind `main` and the
-merge needs it, bring `main` in, on the pull request's branch:
+merge needs it, bring `main` in, on the pull request's branch. This is the only way this skill
+brings `main` in: never a rebase, never on a detached `HEAD`.
 
-```bash
-git fetch origin main
-git merge --no-edit origin/main
-git push -u origin <branch>
-```
+1. **A fork** (`head.repo` is not `base.repo` in
+   `gh api repos/betweenagents/betweenagents/pulls/<n>`): do not merge and do not push. **STOP**
+   and report that the author must bring `main` in.
+2. **The tree checks of gate 3 in `cycle.md`**, all of them, before the merge:
+   `git fetch origin "<branch>"`; on the branch, not a detached `HEAD` (a worktree, as gate 3
+   says, if this tree is elsewhere); `HEAD` equals `origin/<branch>`; `git status --porcelain`
+   empty. Any one failing: **STOP** and report which.
+3. The branch gate (§ 2) still holds, and so does the user's express yes before the push on
+   someone else's pull request.
+4. Merge and push:
+
+   ```bash
+   git fetch origin main
+   git merge --no-edit origin/main
+   git push -u origin "<branch>"
+   ```
 
 A merge with no conflict is a git operation, not an edit by hand: it does not break "you do not
-write code". The branch gate (§ 2) still holds, and so does the user's yes for someone else's pull
-request or a fork. **A conflict:** `git merge --abort`, **STOP**, and report the conflicting files.
+write code". **A conflict:** `git merge --abort`, **STOP**, and report the conflicting files.
 Resolving it is a code change, and not the reviewer's.
 
-After the merge, run a delta round by § 8 and report again, with the new head and base. This round
-answers `main` moving: it does **not** count against the rounds the user asked for, and it runs
-even after the cycle has ended. It re-checks only; the closing pass does not run again.
+After the push, run a delta round by § 8 and report again, with the new head and the new base
+(§ 7). The delta is what the merge changed in the pull request's own diff: compare
+`git diff <old base>...<old head>` with `git diff <new base>...<new head>`, and read every file
+that `main` changed and the pull request also touches. This round answers `main` moving: it does
+**not** count against the rounds asked, and it runs even after the cycle has ended. It re-checks
+only: no fix, and the closing pass does not run again.
+
+**A blocking finding in this round, or in any round after the cycle ended, is not fixed here**
+(the one exception is the round asked after a design decision, § 4).
+Report it with the outcome `blocked: <finding>` and **STOP**. Whoever asked (the user, or the
+coordinator) starts the fix and a new review cycle. With no blocking finding, the report carries
+the merge gate of § 9 again, CI included, on the new head.
 
 ## 9. End of the review — and merge only if told
 
@@ -375,12 +403,15 @@ even after the cycle has ended. It re-checks only; the closing pass does not run
 does not hold the review. With none pending, say in one line that the pull request is ready, and
 **stop**. In cycle mode the same point leads to the closing pass and the verdict (`cycle.md`).
 
-The review also ends in two other cases, and in both you say **the question** the user has to
-answer:
+The review also ends in these cases, named as in `cycle.md`, and in each you say **the
+question** the user has to answer:
 
-- **A design decision:** the fix would change something the owner decided, or choose between two
-  designs. That is not the fixer's to settle.
-- **No convergence:** the same point comes back round after round.
+- **Design decision:** the fix would change something the owner decided, or choose between two
+  designs. That is not the fixer's to settle. A round asked after the decision follows § 4.
+- **No convergence:** the count of blocking findings did not fall in two rounds in a row.
+- **Recurring point:** the same point comes back a third time.
+- **Blocked:** a blocking finding in the round after bringing `main` in, or in any round after
+  the cycle ended (§ 8.6).
 
 ### Merge
 
@@ -389,11 +420,17 @@ clean, merge" are instructions. These are **not**: silence, "take it to the end"
 from an earlier task, or the review having come out clean. **When in doubt, you are not told to** —
 and do not ask for it now: end with the pull request ready and waiting, which is the normal end.
 
-With the instruction, check each item before merging, and report each as `checked` or
-`blocked by <detail>`:
+With the instruction, or when the request asks you to report the gate, check each item, and
+report each as `checked` or `blocked by <detail>`:
 
 - no blocking finding pending and no design decision open;
-- **CI green on the final SHA**, read from the API: not the SHA you reviewed, if it moved;
+- **CI green on the final SHA**, read from the API: not the SHA you reviewed, if it moved. CI must
+  settle first. Read
+  `gh api 'repos/betweenagents/betweenagents/commits/<sha>/check-runs?per_page=100'`. Zero runs,
+  or any run whose `status` is not `completed`, is pending: wait a couple of minutes and read
+  again. Still pending after ~20 minutes: report this item as `pending`, not `checked`, and do not
+  merge. Settled, every run's `conclusion` is `success`, `neutral` or `skipped`, or the item is
+  `blocked by` the failing runs;
 - the four checks of rule 6 ran, by you or by CI, and you said which;
 - `Fixes #N` in the description, once per issue (`Fixes #1, fixes #2`: written `Fixes #1, #2`
   only the first closes), never only in the title;
@@ -405,8 +442,9 @@ it, **check that each issue closed**. If one did not, close it by hand and say w
 ## 10. Never
 
 - Never edit a file yourself. In a plain review, no commit, no push, no fix, except bringing in
-  `main` by § 8.6. In cycle mode, commit and push are yours, only on the pull request's branch, only after validation, and only with the
-  user's express yes for someone else's pull request or a fork.
+  `main` by § 8.6. In cycle mode, commit and push are yours, only on the pull request's branch,
+  only after validation, and only with the user's express yes for someone else's pull request or
+  a fork. A merge of `main` is never pushed to a fork (§ 8.6).
 - Never commit on `main`, never open a pull request, never rewrite someone else's history.
 - Never merge without the instruction of § 9.
 - Never make a release, never run the `release` workflow, never create a tag (rule 7).

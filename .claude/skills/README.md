@@ -4,7 +4,7 @@ Project skills for Claude Code. Each one gives a session one shape for a step of
 
 | Skill | What it does |
 |---|---|
-| [`propose`](propose/SKILL.md) | turns an idea into a `proposal` issue, and writes no code |
+| [`propose`](propose/SKILL.md) | opens the `proposal` issue and, when the idea was a line in `ideas.md`, one pull request that only deletes that line; writes no code |
 | [`implement`](implement/SKILL.md) | delivers one pull request from an issue, a bug or a small request |
 | [`review-pr`](review-pr/SKILL.md) | reviews a pull request with independent lenses; with rounds, also fixes, and ends with a verdict |
 | [`orchestrate`](orchestrate/SKILL.md) | coordinates a larger piece of work across child sessions, and never edits code |

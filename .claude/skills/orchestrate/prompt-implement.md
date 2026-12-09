@@ -5,8 +5,8 @@ the prompt becomes a literal instruction to the child. The text between the two 
 prompt.
 
 **For a subagent of yours** (`SKILL.md` § 4.5) the prompt is the same, with the "When you finish"
-paragraph replaced by "When you finish, and only then, answer with the block below and nothing
-else", followed by the same block.
+paragraph replaced by "When you finish, or stop before the end, answer with the block below and
+nothing else", followed by the same block.
 
 ---
 
@@ -42,8 +42,9 @@ report.
 - Nobody will answer a question here: decide the most conservative way and say so in the report.
 - Never touch what a release sets, never run the `release` workflow, never create a tag.
 
-**When you finish**, and only then, report to the coordinator with
-`send_message(session_id="@parent")` of the `claude-code-remote` server, in this form:
+**When you finish**, and also whenever you stop before the end, report to the coordinator with
+`send_message(session_id="@parent")` of the `claude-code-remote` server, in this form. A stop midway
+is reported as `blocked: <reason>`: a stop not reported is work nobody knows has stopped.
 
 ```
 IMPLEMENTATION <phase N> — <ready | blocked: reason>

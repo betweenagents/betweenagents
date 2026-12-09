@@ -136,14 +136,23 @@ gh api repos/betweenagents/betweenagents/issues/<umbrella>/sub_issues -F sub_iss
 
 Get the id with `gh api repos/betweenagents/betweenagents/issues/<n> --jq .id`.
 
-**If the idea came from `ideas.md`**, its line is deleted in the same change that opens the issue
-(rule 4). Right after opening the issue, do it yourself:
+**If the idea came from `ideas.md`**, rule 4 says its line goes when the issue opens. An issue
+cannot carry a file change, so do it as a pull request of its own, opened right after the issue,
+that only deletes that line. If the line is already gone, skip all of this.
 
-1. `git fetch origin main`, then a branch `claude/<short-name>` from `origin/main`, then
+1. `git status --porcelain` must print nothing. If it prints anything, stop and tell the person
+   what is in the tree.
+2. `git fetch origin main`, then a branch `claude/<short-name>` from `origin/main`, then
    `git branch --unset-upstream` at once.
-2. One commit that only deletes that line, ending with the attribution lines for commits.
-3. `git push -u origin <branch>`, then a pull request that names the issue ("Proposal: #N").
-   Do not use `Fixes`: the issue stays open. End it with the attribution lines for pull requests.
+3. Delete that one line. One commit, ending with the attribution lines for commits.
+4. `git push -u origin <branch>`, then open the pull request. Only `gh api` REST works here:
+
+   ```bash
+   gh api repos/betweenagents/betweenagents/pulls -f title='Remove the ideas.md line of #N' -f head=<branch> -f base=main -f body='<body>'
+   ```
+
+   The body says "Proposal: #N" and that the pull request only deletes the line. Do not write
+   `Fixes`: the issue stays open. End the body with the attribution footer for pull requests.
 
 This is the only file you change. Never commit on `main`. Say the pull request in the close.
 

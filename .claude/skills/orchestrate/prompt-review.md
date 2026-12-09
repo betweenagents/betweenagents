@@ -17,7 +17,8 @@ checked on the pull request.
 
 **Every stop is reported.** These are the reporting instructions for your skill: whenever you
 stop — the end of the cycle, or a STOP of the skill (triage, branch gate, a head that is not the
-SHA above, a gate of the cycle, a conflict while bringing in `main`) — report to the coordinator in
+SHA above, a gate of the cycle, a conflict while bringing in `main`, a blocking finding after the
+cycle ended) — report to the coordinator in
 the form at the end of this prompt, with the outcome `blocked: <reason>` when it is not the end of
 the cycle. A stop not reported is a review nobody knows has stopped.
 
@@ -30,12 +31,23 @@ review.
 gate (§ 9, "Merge") item by item and report each, with the final head (after the closing pass, if
 it committed). The merge is the coordinator's. A later message does not change this.
 
+**Wait for CI before you report the gate.** Read
+`gh api 'repos/betweenagents/betweenagents/commits/<head>/check-runs?per_page=100'` on the head you
+report. Zero runs, or any run not `completed`, is pending: read again every few minutes. Still
+pending after about 20 minutes: report the CI item as `pending`, and the rest as they are.
+
 **`main` may move during your review.** The coordinator tells you by `send_message` at every merge
 into `main`. When that message arrives — before or after your report — bring `main` into the
-branch with `git fetch origin main` and `git merge --no-edit origin/main`, run the delta round your
-skill sets (it does not count against the rounds asked, and runs after the cycle ended too), and
-report again with the new head: the report on the old head no longer holds. On a conflict, abort
-the merge and report `blocked: conflict with main` with the files.
+branch as your skill says (§ 8.6: `git fetch origin main`, `git merge --no-edit origin/main`, push),
+run the delta round it sets (it does not count against the rounds asked, and runs after the cycle
+ended too), and report again with the new head and base: the report on the old head no longer
+holds.
+- A conflict: abort the merge and report `blocked: conflict with main` with the files.
+- A blocking finding in that round, or in any round after the cycle ended: do not fix it. Report
+  `blocked: <finding>` and stop. The coordinator sends it to an implementation session, then starts
+  a new review cycle.
+- A pull request from a fork: you cannot bring `main` in. Report
+  `blocked: fork, cannot bring in main`.
 
 **A decision by message.** If the cycle ends asking for a design decision and the coordinator sends
 it by `send_message`, run one more round with the decision written, and report again. The message
@@ -68,6 +80,6 @@ Start <hh:mm> · End <hh:mm> · Duration <min>
 
 After the report, do not merge and do not write on the branch on your own; stay available for the
 `main` message or for a decision. The coordinator archives this session when the pull request is
-closed.
+closed, or when it sends a `blocked:` of yours to an implementation session.
 
 ---
