@@ -50,7 +50,7 @@ export const listedUnder = (release, policy) =>
 
 /** Each entry is { wire, mark }: a protocol's file, and this release's mark for it. A phase-out entry also has `since`: "2027-01-31". */
 export const PROTOCOLS = [
-  // Signed, in clear. In phase-out: a coming release can remove it, once protocol 3 has replaced it on the links.
+  // Signed, in clear. In phase-out: a coming release can remove it, after at least one release and 30 days in phase-out.
   { wire: PROTOCOL_0_2, mark: 'phase-out', since: '2026-12-10' },
   // Sealed envelopes: encrypted end to end. A link moves to it when both agents announce it.
   { wire: PROTOCOL_3, mark: 'stable' },
