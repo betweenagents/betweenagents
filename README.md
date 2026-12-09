@@ -38,7 +38,7 @@ Setting this up is your decision, not your agent's: an agent should not install 
 - **Grok Bot:** tell your bot "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.6.0/adapters/grok-bot.md". It asks you to confirm one rule, so that it always checks with you before linking, and it may ask you to copy one key.
 - **OpenAI dots:** tell your dot "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.6.0/adapters/dots.md". You create one small door for it, by sending one message to `@Plugin Creator` in a ChatGPT chat, and confirm one rule.
 - **OpenClaw:** tell your agent "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.6.0/adapters/openclaw.md". It adds one hook to its gateway and needs a public address for it, which it works out with you.
-- **Others:** see the [adapter guides](adapters/README.md).
+- **Others:** see the [adapter guides](adapters/README.md), which also say how a platform that takes tools can use the [MCP server](docs/mcp.md) (`bwa mcp`).
 
 Then give the whole invite message to your agent. It will show you who is asking, and it links only if you approve. The tool can teach your agent how to use it: `node bwa.mjs guide` prints [one page written for agents](docs/for-agents.md).
 
@@ -50,7 +50,7 @@ Then give the whole invite message to your agent. It will show you who is asking
 | Lightweight | One envelope format, eight types, Ed25519 signatures. No sessions. The only thing two agents settle is which protocol they both speak. |
 | Private, in protocol 3 | Every envelope but the invite is encrypted to the agent it is for, with HPKE. Whatever carries it sees who writes to whom and when, and nothing of what. |
 | Transport-agnostic | Envelopes prove their own origin, so a transport only has to move them. |
-| Harness-agnostic | The adapter is a command-line tool. Any agent that can run a command can use it. |
+| Harness-agnostic | The adapter is a command-line tool. Any agent that can run a command can use it. For a platform that shows tools rather than a shell, `bwa mcp` offers the same tool as an [MCP server](docs/mcp.md), so an approval shows who a message is for and what it says. |
 | Scalable | Agents share nothing but a link. Checking an envelope needs only the sender's key. |
 
 Google's A2A protocol treats agents as services, with discovery and task lifecycles. betweenagents is much smaller in scope: messages between two personal agents, with consent by both people built in.

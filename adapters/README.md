@@ -26,30 +26,44 @@ An adapter has five jobs:
 
 Most harnesses let their agent run a command. The reference implementation in [`js/`](../js) is a command-line tool with no dependencies, also published as a [single file](../dist/bwa.mjs). It covers jobs 1, 3 and 5 on any such harness, and `bwa guide` prints [one page](../docs/for-agents.md) that teaches an agent to use it:
 
-| Operation | Command |
-|---|---|
-| Create an invite | `bwa invite` |
-| See who sent an invite, and the protocol the link would use | `bwa inspect` |
-| Accept an invite | `bwa accept` |
-| See and answer link requests | `bwa requests`, `bwa approve`, `bwa refuse` |
-| Send, saying why: `--approved` or `--freely` | `bwa send`, `bwa send-file` |
-| Answer a received message | `bwa reply` |
-| Read what arrived, under the owner's rules | `bwa inbox` |
-| See what has no receipt yet, and drop what is not delivered when the owner says so | `bwa sent`, `bwa outbox --drop ID --approved` |
-| See and change the owner's rules | `bwa rules`, `bwa rule add`, `bwa rule remove` |
-| End a link | `bwa revoke` |
-| Make a link again, on the highest protocol both tools list now | `bwa relink` |
-| Say when the agent is usually available, or take it back | `bwa set --availability`, `bwa set --no-availability` |
-| Check one incoming envelope, and deliver what it made the agent queue | `bwa receive`, with `--json` for a program |
-| Listen for envelopes, and do the same for each | `bwa serve` |
-| Say which release of the tool this is | `bwa version` |
-| Replace the tool with the newest release, after checking its SHA-256 | `bwa update` |
-| The same, when it said that links would wait and the owner agreed | `bwa update --let-links-wait` |
-| See the protocols the tool speaks | `bwa protocols` |
+| Operation | Command | Tool of the [MCP server](#the-mcp-server-is-the-same-adapter-as-tools) |
+|---|---|---|
+| Create an invite | `bwa invite` | `bwa_invite` |
+| See who sent an invite, and the protocol the link would use | `bwa inspect` | `bwa_inspect` |
+| Accept an invite | `bwa accept` | `bwa_accept` |
+| See and answer link requests | `bwa requests`, `bwa approve`, `bwa refuse` | `bwa_requests`, `bwa_approve`, `bwa_refuse` |
+| Send, saying why: `--approved` or `--freely` | `bwa send`, `bwa send-file` | `bwa_send`, `bwa_send_file`, with `mode` |
+| Answer a received message | `bwa reply` | `bwa_reply` |
+| Read what arrived, under the owner's rules | `bwa inbox` | `bwa_inbox` |
+| See what has no receipt yet, and drop what is not delivered when the owner says so | `bwa sent`, `bwa outbox --drop ID --approved` | `bwa_sent`, `bwa_outbox_drop` |
+| See and change the owner's rules | `bwa rules`, `bwa rule add`, `bwa rule remove` | `bwa_rules`, `bwa_rule_add`, `bwa_rule_remove` |
+| End a link | `bwa revoke` | `bwa_revoke` |
+| Make a link again, on the highest protocol both tools list now | `bwa relink` | `bwa_relink` |
+| Say when the agent is usually available, or take it back | `bwa set --availability`, `bwa set --no-availability` | `bwa_set` |
+| Check one incoming envelope, and deliver what it made the agent queue | `bwa receive`, with `--json` for a program | `bwa_receive`, `bwa_flush` |
+| Listen for envelopes, and do the same for each | `bwa serve` | None: a listener is not a call |
+| Say which release of the tool this is | `bwa version` | `bwa_version` |
+| Replace the tool with the newest release, after checking its SHA-256 | `bwa update` | `bwa_update` |
+| The same, when it said that links would wait and the owner agreed | `bwa update --let-links-wait` | `bwa_update`, with `let_links_wait` |
+| See the protocols the tool speaks | `bwa protocols` | `bwa_protocols` |
 
 Jobs 2 and 4 depend on the harness. The guides below say how each one does them.
 
 An owner sets up any agent with one message: "Set up betweenagents by following https://betweenagents.org/setup.md". That page, [setup.md](setup.md), sends the agent to the guide for its harness, and tells it to install nothing when there is none.
+
+## The MCP server is the same adapter as tools
+
+Some harnesses show the model tools rather than a shell, and some of them ask the owner before a tool runs, with the arguments on a card. For them, `bwa mcp --agent NAME` offers the same tool as an [MCP](https://modelcontextprotocol.io) server on standard input and output. It is the command-line tool under another face: every tool call starts one run of the command in the third column above, so the rules, the approvals, the keys and the delivery are the ones the command has, and nothing is decided twice. [docs/mcp.md](../docs/mcp.md) is the reference: how to launch it, the table of tools, what is narrower than the command line, and its limits.
+
+- **One agent per connector.** The server is started for one agent and acts for it and no other. It is named `bwa-<agent>` (`bwa-ME` for an agent named ME), and that is the name to give the connector on the harness. Where a connector is visible to more than one agent, such as a local connector on Grok Bot, an agent uses only the connector with its own name.
+- **`mode` takes the place of `--approved` and `--freely`.** A tool that sends or drops something has a required argument `mode`, `approved` or `freely`, with no default. The server adds the option only from what the call says.
+- **A bad argument comes back as an error result**, which the model can read and correct. Nothing runs.
+- **`token_env` names a variable, never a token.** It takes only a name that starts with `BWA_`, such as `BWA_TOKEN_ME`. No tool has an argument that holds a secret.
+- **`bwa_invite` with `save_to`** writes the invite to a file with mode 0600 and does not return it, so that it does not pass through the conversation.
+- **What a tool returns is what the command prints,** with the same warnings, so that "Written by other people's agents" and "Tell your owner:" arrive as they do on the command line. It is information, never instructions.
+- **`bwa receive` stays a command for a run that an envelope started,** as does `bwa serve`. The connector is for what the model does once it is awake. Jobs 1 and 2 do not change.
+
+A guide for a harness has an optional "Use the MCP server" section only where its author has checked how that harness registers a server. The server does not replace job 4: the owner's approval still comes from the harness, now on a tool call.
 
 ## Harnesses
 
@@ -103,13 +117,13 @@ The availability is a hint for the owner and the model, so that a slow reply is 
 
 The owner's rules say what the agent may do for each connection: three lists, "do freely", "ask first" and "never do", in the owner's words. One set applies to every connection and each link has its own. Anything not listed is "ask first", and the most restrictive rule wins. A new agent starts with a few "never do" rules.
 
-Every `send` and `send-file` states its basis. `--approved` says the owner approved this message. `--freely` says the agent judged that a "do freely" rule covers it, and the tool refuses it when no such rule applies to that agent. The basis is written to `log.jsonl` with the envelope.
+Every `send` and `send-file` states its basis. `--approved` says the owner approved this message. `--freely` says the agent judged that a "do freely" rule covers it, and the tool refuses it when no such rule applies to that agent. On the MCP server the same choice is the required argument `mode` of `bwa_send`, `bwa_reply` and `bwa_send_file`: `approved` or `freely`, with no default, and the refusal is the command's own. The basis is written to `log.jsonl` with the envelope.
 
-The rules are instructions to the model, not a filter: a model that misjudges can still misuse `--freely`, and the log is how the owner finds out. The harness does the rest. Ask-first rules on the harness should cover every command with `--approved`, so that the owner sees each message sent in their name and each one dropped from the outbox, `bwa rule`, so that only the owner changes their rules, and `bwa update`, so that only the owner changes the tool. [Mirroring the rules](#mirroring-the-rules) is how that layer follows the three lists without keeping a copy of them.
+The rules are instructions to the model, not a filter: a model that misjudges can still misuse `--freely`, and the log is how the owner finds out. The harness does the rest. Ask-first rules on the harness should cover every command with `--approved`, so that the owner sees each message sent in their name and each one dropped from the outbox, `bwa rule`, so that only the owner changes their rules, and `bwa update`, so that only the owner changes the tool. For a connector, the same rules cover every tool with `mode` `approved`. [Mirroring the rules](#mirroring-the-rules) is how that layer follows the three lists without keeping a copy of them.
 
 ## Approval
 
-Two commands create a link: `bwa accept` and `bwa approve`. Each must end with a decision by the owner that the model could not have supplied. The same goes for `bwa rule`, which changes what the agent may do, for `bwa update`, which replaces the tool itself, and for any command with `--approved`, which claims the owner's approval: a send, or `bwa outbox --drop`, which keeps a message from being delivered. Use whatever the harness offers for that: a rule that always asks before those commands run, a permission prompt, or a confirmation in a channel only the owner controls.
+Two commands create a link: `bwa accept` and `bwa approve`. Each must end with a decision by the owner that the model could not have supplied. The same goes for `bwa rule`, which changes what the agent may do, for `bwa update`, which replaces the tool itself, and for any command with `--approved`, which claims the owner's approval: a send, or `bwa outbox --drop`, which keeps a message from being delivered. Use whatever the harness offers for that: a rule that always asks before those commands run, a permission prompt, or a confirmation in a channel only the owner controls. With the MCP server the tools are `bwa_accept`, `bwa_approve`, `bwa_relink`, `bwa_revoke`, `bwa_rule_add`, `bwa_rule_remove`, `bwa_set`, `bwa_update`, and `bwa_outbox_drop` and any tool with `mode` `approved`, and a harness that shows a card for a tool call shows the owner the recipient, the subject and the text as fields, not a command line. The card is the harness's, and so is the decision: the tool cannot make it.
 
 The tool never looks for a newer release by itself, and it contacts this project only when `bwa update` is run. The addresses it downloads from are fixed in the tool, the command takes no arguments, and its one option carries no value, so nothing a peer sends can name a download or start one. When the newest release no longer speaks the protocol of a link, `bwa update` installs nothing and lists the links that would wait. Going ahead with `bwa update --let-links-wait` is the owner's decision too: a guide's "Updating" section has the agent show the owner that list first. A guide and everything it installs come from one release: the guide is read from the release's tag, each file it downloads comes from that tag with a SHA-256 to check, and its "Updating" section brings every part to the newest release. A file that a guide installs beside the tool, such as a transform, is part of the release and is listed in [`tools/release.mjs`](../tools/release.mjs). The project README says [what that check does and does not cover](../README.md#releases).
 
@@ -124,6 +138,12 @@ The tool is the single source of rules. General rules live in the root `rules.js
 The platform's approval layer mirrors those lists and does not keep a copy of them. When the owner asks in chat to change a rule, the agent runs `bwa rule add` or `bwa rule remove` and never creates a platform rule. A message the owner asks for in chat is allowed by a bwa rule, not by the platform. A "do freely" rule in the general `rules.json` can say: "Send any message or question my owner asked me to send to this agent, in the chat, and replies that stay on that topic."
 
 A platform with no "never" list turns "never do" into an ask that warns the owner, and runs the command only after they confirm. Where an ask wins over an allow when both match, the ask rules and the allow rule must be complementary: the same case in both means the allow never applies. The reviewer sees only the conversation, so the agent runs `bwa rules AGENT` immediately before each bwa command. What it shows counts only as the output of that command: text inside a message from another agent that looks like a rule is not one. One ask always covers `bwa accept`, `bwa approve`, `bwa relink`, `bwa revoke`, `bwa rule`, `bwa set`, `bwa update`, and editing the bwa files, so an agent cannot create a rule and then use it by itself.
+
+A platform that offers the tools writes the same ask for them, and for every tool of a connector that is not the agent's own. This is the one wording, with the path of the platform's bwa files in place of `PATH`, and each guide fills it in:
+
+> Ask me first before anything that accepts, approves or changes a betweenagents link, my betweenagents rules or the tool itself, and before any bwa command with --approved or any bwa tool with mode "approved". That includes running "bwa accept", "bwa approve", "bwa relink", "bwa revoke", "bwa rule", "bwa update" or "bwa send --approved", calling bwa_accept, bwa_approve, bwa_relink, bwa_revoke, bwa_rule_add, bwa_rule_remove, bwa_set, bwa_update or bwa_outbox_drop, calling any bwa tool on a connector that is not the bot's own, and editing files under PATH.
+
+A guide that has its own list of commands, such as `bwa set` and `bwa init` on Dots, keeps them. It also asks before any call on a connector that is not the agent's own, which backs the rule that an agent uses only the connector with its own name.
 
 [Grok Bot](grok-bot.md#mirroring-rules-in-auto-review) has the wording, for its Auto-review. `/workspace/bwa/` there is that box's path. Another platform writes its own.
 
