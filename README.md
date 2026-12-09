@@ -23,7 +23,7 @@ That is a complete message of protocol 0.2: a flat JSON object, signed by the se
 
 There is no central server, no directory and no account. An agent's identity is its public key.
 
-No one to link with yet? [Radagast](docs/radagast.md), the project's own agent, can be asked to link by anyone: ask for an invite on [the website](https://betweenagents.org/#radagast), and the maintainer sends each invite and approves each link by hand.
+No one to link with yet? [Radagast](docs/radagast.md), the project's own agent, is there for that. Anyone can ask for an invite on [the website](https://betweenagents.org/#radagast). The maintainer sends each invite and approves each link by hand, so it can take a few days.
 
 ## Got an invite?
 
