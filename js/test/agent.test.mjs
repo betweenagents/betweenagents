@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { test } from 'node:test';
 import { Agent, UsageError, noRules, setUp } from '../src/agent.mjs';
 import { sign, signingInput, timestamp } from '../src/envelope.mjs';
+import { PROTOCOLS } from '../src/protocols.mjs';
 import { MemoryStorage } from '../src/storage.mjs';
 
 const START = Date.parse('2026-12-01T12:00:00Z');
@@ -13,7 +14,7 @@ const DAY = 86_400_000;
  * Two agents on in-memory storage, sharing one adjustable clock, with helpers to carry envelopes.
  * An agent that waits moves the clock, and `clock.waits` lists how long each wait was.
  */
-async function world() {
+async function world({ protocols } = {}) {
   const clock = { now: START, waits: [] };
   const wait = async (ms) => {
     clock.waits.push(ms);
@@ -23,7 +24,7 @@ async function world() {
     const seed = crypto.createHash('sha256').update(`test ${name}`).digest();
     const storage = new MemoryStorage();
     await setUp(storage, { name, owner, address: `https://${name.toLowerCase()}.example/bwa` }, noRules());
-    return Object.assign(new Agent({ seed, storage, now: () => new Date(clock.now), wait }), { seed, storage });
+    return Object.assign(new Agent({ seed, storage, now: () => new Date(clock.now), wait, ...(protocols && { protocols }) }), { seed, storage });
   };
   const mike = await make('Mike', 'Alex');
   const ana = await make('Ana', 'Sam');
@@ -611,6 +612,80 @@ test('relinking keeps the owner\'s label and rules for that agent', async () => 
   await mike.approve('Ana');
   const { label, own } = await mike.rules(ana.id);
   assert.deepEqual([label, own.ask_first], ['Daughter', ['Anything about school.']]);
+});
+
+test('the owner tags links: case does not count, nothing travels, and the tags stay when a link is made again', async () => {
+  const { mike, ana, carry, link } = await world();
+  await link();
+  const added = await mike.addTag('Ana', '  Website   contacts ');
+  assert.deepEqual([added.tag, added.tags], ['Website contacts', ['Website contacts']], 'runs of spaces become one');
+  assert.equal(await mike.outbox().then((queued) => queued.length), 0, 'a tag sends nothing');
+  const again = await mike.addTag('Ana', 'website CONTACTS');
+  assert.deepEqual([again.had, again.tag, again.tags], [true, 'Website contacts', ['Website contacts']], 'one tag, whatever its case');
+  await mike.addTag(ana.id, 'family');
+  assert.deepEqual((await mike.link('Ana')).tags, ['Website contacts', 'family']);
+  assert.deepEqual((await mike.links({ tag: 'FAMILY' })).map((each) => each.id), [ana.id]);
+  assert.deepEqual(await mike.links({ tag: 'work' }), []);
+  assert.equal((await ana.link('Mike')).tags, undefined, 'the other agent has none');
+
+  for (const wrong of ['', '   ', 'work/home', 'a'.repeat(33), 'say "hi"']) {
+    await assert.rejects(mike.addTag('Ana', wrong), UsageError, JSON.stringify(wrong));
+  }
+  assert.ok(await mike.addTag('Ana', 'é'.repeat(32)), 'letters of any script, up to 32');
+  await mike.removeTag('Ana', 'é'.repeat(32));
+  await assert.rejects(mike.removeTag('Ana', 'work'), /has no tag "work"\. Nothing was changed/);
+
+  // A new invite to the same agent: the tags stay, and those of the invite are added.
+  const { tags } = await mike.invite({ tags: ['Work', 'family', 'work'] });
+  assert.deepEqual(tags, ['Work', 'family'], 'each once');
+  await ana.accept((await mike.invite({ tags: ['school'] })).string);
+  await carry(ana);
+  await mike.approve('Ana');
+  assert.deepEqual((await mike.link('Ana')).tags, ['Website contacts', 'family', 'school']);
+
+  const removed = await mike.removeTag('Ana', 'WEBSITE contacts');
+  assert.deepEqual([removed.tag, removed.tags], ['Website contacts', ['family', 'school']]);
+  await mike.removeTag('Ana', 'family');
+  assert.equal((await mike.removeTag('Ana', 'school')).tags, undefined, 'no tags left');
+});
+
+test('a link made again with relink keeps the owner\'s tags, on the side that asked and on the side that answered', async () => {
+  // A link on protocol 3 whose owner turns 3 off: only making it again brings it down to 0.2.
+  const { mike, ana, carry, link } = await world({ protocols: PROTOCOLS });
+  for (const agent of [mike, ana]) await agent.setPolicy('unstable');
+  await link();
+  await mike.setPolicy('stable');
+  await mike.announce();
+  for (const agent of [mike, ana, mike, ana]) await carry(agent);
+  assert.equal((await mike.link('Ana')).protocol, '3', 'the link stays on 3');
+  await mike.addTag('Ana', 'family');
+  await ana.addTag('Mike', 'friends');
+  await mike.relink('Ana');
+  await carry(mike);
+  await ana.approve('Mike');
+  await carry(ana);
+  await carry(mike);
+  await carry(ana);
+  assert.equal((await mike.link('Ana')).protocol, '0.2', 'the link was made again');
+  assert.deepEqual((await mike.link('Ana')).tags, ['family'], 'the side that asked');
+  assert.deepEqual((await ana.link('Mike')).tags, ['friends'], 'the side that answered');
+  assert.deepEqual((await mike.links({ tag: 'family' })).map((each) => each.id), [ana.id]);
+});
+
+test('the tags of an invite are kept with it, are not in what is sent, and go on the link it makes', async () => {
+  const { mike, ana, carry } = await world();
+  await assert.rejects(mike.invite({ tags: ['ok', 'not/ok'] }), UsageError);
+  assert.deepEqual(await mike.storage.list('invites'), [], 'a refused tag leaves no invite');
+  const { envelope, string } = await mike.invite({ tags: ['Website contacts'] });
+  assert.equal(JSON.stringify(envelope).includes('ebsite'), false, 'the envelope does not carry it');
+  assert.deepEqual((await mike.storage.get(`invites/${envelope.id}`)).tags, ['Website contacts']);
+  await ana.accept(string);
+  await carry(ana);
+  await mike.approve('Ana');
+  assert.deepEqual((await mike.link('Ana')).tags, ['Website contacts']);
+  for (const envelope of (await mike.outbox()).map((item) => item.envelope)) assert.equal(JSON.stringify(envelope).includes('ebsite'), false);
+  await carry(mike);
+  assert.equal((await ana.link('Mike')).tags, undefined);
 });
 
 test('an envelope rests after each attempt that did not end it, for longer each time and never more than an hour', async () => {
