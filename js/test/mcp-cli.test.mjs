@@ -518,7 +518,20 @@ test('a real process from a copy of dist/bwa.mjs, away from the repository, writ
   try {
     const tool = path.join(directory, 'bwa.mjs');
     fs.copyFileSync(path.join(repository, 'dist/bwa.mjs'), tool);
-    const env = { BWA_HOME: path.join(directory, 'home') };
+    // A copy away from the repository looks for a newer release, and the tests never reach the
+    // network: every process gets a fetch that answers only the published release file, and
+    // only once `newer` is written, as a network that is down otherwise would.
+    const newer = path.join(directory, 'newer.json');
+    const preload = path.join(directory, 'offline.mjs');
+    fs.writeFileSync(preload, `import fs from 'node:fs';
+globalThis.fetch = async (url) => {
+  if (String(url) === 'https://raw.githubusercontent.com/betweenagents/betweenagents/main/dist/release.json' && fs.existsSync(${JSON.stringify(newer)})) {
+    return new Response(fs.readFileSync(${JSON.stringify(newer)}));
+  }
+  throw new TypeError('fetch failed', { cause: { code: 'ENETUNREACH' } });
+};
+`);
+    const env = { BWA_HOME: path.join(directory, 'home'), NODE_OPTIONS: `--import=${JSON.stringify(preload)}` };
     const made = await new Promise((resolve) => {
       const child = spawn(process.execPath, [tool, 'init', '--name', 'Zoe', '--address', 'https://zoe.example/in'], { env: { ...process.env, ...env } });
       child.on('close', resolve);
@@ -532,6 +545,15 @@ test('a real process from a copy of dist/bwa.mjs, away from the repository, writ
       { id: 3, method: 'tools/call', params: { name: 'bwa_version', arguments: {} } },
       { id: 4, method: 'tools/call', params: { name: 'bwa_send', arguments: { agent: 'x', text: 'y', mode: 'approved' } } },
       { id: 5, method: 'server/discover', params: modern },
+      // "init" looked, and the network was down. The look is due again, and a newer release is out:
+      // the tool call runs a command, which looks, and its result carries the tool's line.
+      () => {
+        const self = path.join(directory, 'home', 'self.json');
+        const { releaseLooked, ...rest } = JSON.parse(fs.readFileSync(self, 'utf8'));
+        assert.match(releaseLooked, /^\d{4}-\d\d-\d\dT/);
+        fs.writeFileSync(self, JSON.stringify({ ...rest, releaseLooked: '2000-01-01T00:00:00Z' }));
+        fs.writeFileSync(newer, JSON.stringify({ release: '99.0.0', sha256: '0'.repeat(64) }));
+      },
       { id: 6, method: 'tools/call', params: { ...modern, name: 'bwa_links', arguments: {} } },
       // The tool is replaced while the server runs: the next call runs the new file, and says the layer is old.
       () => fs.appendFileSync(tool, '\n// changed\n'),
@@ -553,6 +575,8 @@ test('a real process from a copy of dist/bwa.mjs, away from the repository, writ
     assert.equal(answers.get(5).result.supportedVersions[0], '2026-07-28');
     assert.equal(answers.get(6).result.resultType, 'complete');
     assert.equal(answers.get(6).result.isError, false);
+    assert.match(answers.get(6).result.content[0].text, /\nTell your owner: release 99\.0\.0 of betweenagents is published, and this agent runs release \d+\.\d+\.\d+\. Nothing was installed\./);
+    assert.doesNotMatch(answers.get(7).result.content[0].text, /Tell your owner/, 'the next look is a week later');
     assert.doesNotMatch(answers.get(3).result.content[0].text, /Restart the connector/);
     assert.match(answers.get(7).result.content[0].text, /^bwa release .*\nNote: the tool was updated after this connector started\..*Restart the connector\.$/s);
     assert.match(stderr, /^bwa mcp: serving the agent "Zoe"/);

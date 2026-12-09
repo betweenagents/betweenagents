@@ -468,7 +468,7 @@ export class Agent {
     return this.#db.get('self');
   }
 
-  /** Changes this agent's own name, owner, link for newcomers, or receipts setting. */
+  /** Changes this agent's own name, owner, link for newcomers, receipts or release-check setting. */
   async configure(changes) {
     const self = await this.profile();
     for (const [name, value] of Object.entries(changes)) if (value !== undefined) self[name] = value;

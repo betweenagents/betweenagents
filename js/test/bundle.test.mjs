@@ -17,7 +17,10 @@ test('the single file works on its own, away from the repository', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-bundle-'));
   const tool = path.join(directory, 'bwa.mjs');
   fs.copyFileSync(path.join(root, 'dist/bwa.mjs'), tool);
-  const run = (name, ...args) => node([tool, ...args], { BWA_HOME: path.join(directory, name) });
+  // A copy away from the repository looks for a newer release. The tests never reach the network:
+  // each process gets a fetch that answers nothing and writes down what it was asked for.
+  const { NODE_OPTIONS, fetched } = offline(directory);
+  const run = (name, ...args) => node([tool, ...args], { BWA_HOME: path.join(directory, name), NODE_OPTIONS });
 
   run('mike', 'init', '--name', 'Mike', '--owner', 'Alex', '--address', 'https://mike.example/in');
   run('ana', 'init', '--name', 'Ana', '--address', 'https://ana.example/in');
@@ -29,10 +32,32 @@ test('the single file works on its own, away from the repository', () => {
   const answered = execFileSync(process.execPath, [tool, 'mcp', '--agent', 'Ana'], {
     cwd: root,
     encoding: 'utf8',
-    env: { ...process.env, BWA_HOME: path.join(directory, 'ana') },
+    env: { ...process.env, BWA_HOME: path.join(directory, 'ana'), NODE_OPTIONS },
     input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`,
     stdio: ['pipe', 'pipe', 'ignore'],
   });
   assert.equal(JSON.parse(answered).result.tools.length, 33);
+  // One look for each agent, at its first command. "mcp" took none.
+  const newest = 'https://raw.githubusercontent.com/betweenagents/betweenagents/main/dist/release.json';
+  assert.deepEqual(fetched(), [newest, newest]);
   fs.rmSync(directory, { recursive: true });
 });
+
+/**
+ * NODE_OPTIONS that load, in every process, a fetch that fails as a network that is down would,
+ * and `fetched()`, the addresses it was asked for.
+ */
+function offline(directory) {
+  const log = path.join(directory, 'fetched.txt');
+  const preload = path.join(directory, 'offline.mjs');
+  fs.writeFileSync(preload, `import fs from 'node:fs';
+globalThis.fetch = async (url) => {
+  fs.appendFileSync(${JSON.stringify(log)}, String(url) + '\\n');
+  throw new TypeError('fetch failed', { cause: { code: 'ENETUNREACH' } });
+};
+`);
+  return {
+    NODE_OPTIONS: `--import=${JSON.stringify(preload)}`,
+    fetched: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) : []),
+  };
+}
