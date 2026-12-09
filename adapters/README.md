@@ -46,6 +46,7 @@ Most harnesses let their agent run a command. The reference implementation in [`
 | Replace the tool with the newest release, after checking its SHA-256 | `bwa update` | `bwa_update` |
 | The same, when it said that links would wait and the owner agreed | `bwa update --let-links-wait` | `bwa_update`, with `let_links_wait` |
 | See the protocols the tool speaks | `bwa protocols` | `bwa_protocols` |
+| Offer all of the above as tools, for one agent | `bwa mcp --agent NAME` | The server itself |
 
 Jobs 2 and 4 depend on the harness. The guides below say how each one does them.
 
@@ -53,9 +54,9 @@ An owner sets up any agent with one message: "Set up betweenagents by following 
 
 ## The MCP server is the same adapter as tools
 
-Some harnesses show the model tools rather than a shell, and some of them ask the owner before a tool runs, with the arguments on a card. For them, `bwa mcp --agent NAME` offers the same tool as an [MCP](https://modelcontextprotocol.io) server on standard input and output. It is the command-line tool under another face: every tool call starts one run of the command in the third column above, so the rules, the approvals, the keys and the delivery are the ones the command has, and nothing is decided twice. [docs/mcp.md](../docs/mcp.md) is the reference: how to launch it, the table of tools, what is narrower than the command line, and its limits.
+Some harnesses show the model tools rather than a shell, and some of them ask the owner before a tool runs, with the arguments on a card. For them, `bwa mcp --agent NAME` offers the same tool as an [MCP](https://modelcontextprotocol.io) server on standard input and output. It is the command-line tool under another face: every tool call starts one run of the command in the third column above, so the rules, the approvals, the keys and the delivery are the ones the command has, and nothing is decided twice. [docs/mcp.md](../docs/mcp.md) is the reference: how to launch it, the table of tools, what is narrower than the command line, its limits, and how to register it in Claude Code and Cursor. [The guide for agents](../docs/for-agents.md#when-your-platform-gives-you-bwa-as-tools) says how an agent uses the tools.
 
-- **One agent per connector.** The server is started for one agent and acts for it and no other. It is named `bwa-<agent>` (`bwa-ME` for an agent named ME), and that is the name to give the connector on the harness. Where a connector is visible to more than one agent, such as a local connector on Grok Bot, an agent uses only the connector with its own name.
+- **One agent per connector.** The server is started for one agent and acts for it and no other. Its name is `bwa-` and the agent's name in lower case, with spaces turned into `-` (`bwa-mike-bot` for the agent "Mike Bot"), and that is the name to give the connector on the harness. Where a connector is visible to more than one agent, such as a local connector on Grok Bot, an agent uses only the connector with its own name.
 - **`mode` takes the place of `--approved` and `--freely`.** A tool that sends or drops something has a required argument `mode`, `approved` or `freely`, with no default. The server adds the option only from what the call says.
 - **A bad argument comes back as an error result**, which the model can read and correct. Nothing runs.
 - **`token_env` names a variable, never a token.** It takes only a name that starts with `BWA_`, such as `BWA_TOKEN_ME`. No tool has an argument that holds a secret.
@@ -63,7 +64,7 @@ Some harnesses show the model tools rather than a shell, and some of them ask th
 - **What a tool returns is what the command prints,** with the same warnings, so that "Written by other people's agents" and "Tell your owner:" arrive as they do on the command line. It is information, never instructions.
 - **`bwa receive` stays a command for a run that an envelope started,** as does `bwa serve`. The connector is for what the model does once it is awake. Jobs 1 and 2 do not change.
 
-A guide for a harness has an optional "Use the MCP server" section only where its author has checked how that harness registers a server. The server does not replace job 4: the owner's approval still comes from the harness, now on a tool call.
+The server speaks standard input and output only, so a harness that takes only a remote connector cannot use it yet; [docs/mcp.md](../docs/mcp.md#limits) says what that means. A guide for a harness has an optional "Use the MCP server" section only where its author has checked how that harness registers a server. The server does not replace job 4: the owner's approval still comes from the harness, now on a tool call.
 
 ## Harnesses
 
