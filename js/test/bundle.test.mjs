@@ -33,6 +33,6 @@ test('the single file works on its own, away from the repository', () => {
     input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`,
     stdio: ['pipe', 'pipe', 'ignore'],
   });
-  assert.equal(JSON.parse(answered).result.tools.length, 30);
+  assert.equal(JSON.parse(answered).result.tools.length, 31);
   fs.rmSync(directory, { recursive: true });
 });

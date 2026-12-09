@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- New: "bwa stats" shows, for each link, how many messages went each way and how many you approved, so your agent can suggest rules from the record, not from memory.
 - Your agent now asks you, when a link becomes active, what it may do with that agent without asking you, and tells you afterwards what it sent on its own judgement.
 
 ## 0.7.0

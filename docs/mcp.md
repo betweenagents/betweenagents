@@ -65,6 +65,7 @@ Every command except `init`, `serve` and `mcp` has a tool. A test compares the t
 | `bwa_send_file` | `agent`*, `path`*, `mode`*, `media_type`, `url`, `re`, `context` | `send-file` |
 | `bwa_inbox` | | `inbox` |
 | `bwa_sent` | | `sent` |
+| `bwa_stats` | `agent` | `stats` |
 | `bwa_seal_file` | `agent`*, `path`* | `seal-file` |
 | `bwa_open_file` | `path`*, `key`*, `hash`*, `size`*, `out` | `open-file` |
 | `bwa_invite` | `purpose`, `days`, `save_to`, `address`, `token_env`, `auth` | `invite` |
@@ -95,7 +96,7 @@ Every command except `init`, `serve` and `mcp` has a tool. A test compares the t
 
 For `bwa_rule_add` and `bwa_rule_remove`, exactly one of `agent` and `all_connections: true` is given.
 
-`readOnlyHint` is true only for `bwa_inspect`, `bwa_id`, `bwa_guide`, `bwa_version` and `bwa_outbox`. The other tools that list things also do the housekeeping of every command, and may deliver what waits. `destructiveHint` is true for `bwa_revoke`, `bwa_rule_remove`, `bwa_outbox_drop`, `bwa_relink` and `bwa_update`.
+`readOnlyHint` is true only for `bwa_inspect`, `bwa_id`, `bwa_guide`, `bwa_version`, `bwa_outbox` and `bwa_stats`. The other tools that list things also do the housekeeping of every command, and may deliver what waits. `destructiveHint` is true for `bwa_revoke`, `bwa_rule_remove`, `bwa_outbox_drop`, `bwa_relink` and `bwa_update`.
 
 No value can become an option or reach a shell. Each option is one word, `--name=value`, each positional comes after `--`, and the command is started with no shell. A value such as `--approved`, `-h`, an agent id that starts with `-`, or text with quotes and line breaks arrives as a value.
 

@@ -192,6 +192,15 @@ export function mcpTools({ agentName }) {
       command: ['sent'],
     }),
     mcpTool({
+      name: 'bwa_stats',
+      title: 'Figures for a link',
+      description: `Count, from ${NAME}'s log, what was sent to and received from one linked agent or every one, and when; how many sends had mode "approved" and how many "freely"; and the subjects of the approved ones. Shows no text. Changes nothing.`,
+      properties: { agent: mcpNeeded('A linked agent, to show its figures only: the owner\'s label for it, its name, or its id.') },
+      readOnly: true,
+      command: ['stats'],
+      positionals: ['agent'],
+    }),
+    mcpTool({
       name: 'bwa_seal_file',
       title: 'Encrypt a file for a link',
       description: 'Write an encrypted copy of a file, PATH.sealed, to put at a URL before bwa_send_file with url, on an encrypted link.',

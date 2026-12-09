@@ -1063,6 +1063,12 @@ export class Agent {
     return links;
   }
 
+  /** One link, found as every command finds an agent: by id, by the owner's label, or by the start of its id. */
+  async link(reference) {
+    const peer = await this.#findLink(reference);
+    return this.#describe(peer, await this.#db.get(KEY.link(peer)));
+  }
+
   /** Sets the owner's own name for a peer. */
   async rename(reference, wanted) {
     const peer = await this.#findLink(reference);

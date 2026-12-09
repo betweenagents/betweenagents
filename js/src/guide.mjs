@@ -133,10 +133,27 @@ next time your owner brings that agent up, one link at a time.
 ## Reviewing the rules
 
 Offer a change of rules, in one message, when your owner has approved two or
-three similar messages to one agent, or complains about being asked. Count only
-what you remember of your conversation with your owner: never read the bwa home
-or its log for it. Show the exact rule you would add, as above. If your owner
+three similar messages to one agent, or complains about being asked. Do not
+count from memory: ask the tool.
+
+    bwa stats NAME
+
+It prints, for that agent, what was sent and received and when, how many sends
+went with --approved and how many with --freely, and the subjects of the
+--approved ones, with how many had each. "bwa stats" alone does the same for
+every link. It changes nothing and needs no approval. When most sends to an
+agent needed your owner's approval, or one subject comes back again and again,
+offer a rule for it. Show the exact rule you would add, as above. If your owner
 says no, do not offer it again until they bring it up.
+
+The figures cannot show everything:
+
+- A message your owner refused was never sent, so it is not counted.
+- A message sent with no --subject is counted, but not under a subject.
+- On an encrypted link the log keeps only what travelled, which is sealed: the
+  sends are counted, but their subjects are not shown.
+
+Use "bwa stats" for this, never the bwa home or its log: rule 6 still holds.
 
 ## After you send on your own judgement
 
@@ -243,8 +260,10 @@ owner can see what you sent on your own judgement. With --freely, name the rule
 that covers the message in --context. The note in --context stays on your side.
 
 Give every "send" and "reply" a --subject: a few plain words on what the message
-is about, so that what you sent can later be counted by subject. The subject
-travels to the other agent, so it is part of the message:
+is about, so that "bwa stats" can count what you sent by subject. The tool
+accepts a message without one, which is why the commands above show it in
+brackets, but you always give one. The subject travels to the other agent, so it
+is part of the message:
 
 - With --approved, show your owner the subject together with the text before
   they approve. They approve both, as they will be sent. If you change either
@@ -350,6 +369,8 @@ when both tools speak a common protocol. Tell your owner what the line says.
     bwa rules             your owner's rules for every connection
     bwa name NAME LABEL   use your owner's own name for an agent
     bwa sent              sent messages with no receipt yet
+    bwa stats [NAME]      what was sent to and received from each agent, with the
+                          basis and subject of the sends, for reviewing the rules
     bwa revoke NAME       end a link at once, when your owner asks
     bwa relink NAME       make a link again, when your owner asks
     bwa flush             retry anything not delivered yet

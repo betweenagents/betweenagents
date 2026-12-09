@@ -88,6 +88,28 @@ export class Store {
     fs.appendFileSync(this.#path('log.jsonl'), `${line}\n`, { mode: 0o600 });
   }
 
+  /**
+   * Every line of the audit log, oldest first, as written. A line that cannot be read, such as one
+   * cut short when the disk was full, is left out. No log yet is an empty one.
+   */
+  readLog() {
+    let text;
+    try {
+      text = fs.readFileSync(this.#path('log.jsonl'), 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
+    return text.split('\n').flatMap((line) => {
+      try {
+        const entry = JSON.parse(line);
+        return entry && typeof entry === 'object' && entry.envelope && typeof entry.envelope === 'object' ? [entry] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+
   /** Saves a received file under a name that cannot escape the files directory. */
   saveFile(hash, filename, bytes) {
     const safe = path.basename(filename).replace(/[^\w.-]/g, '_').slice(-80) || 'file';

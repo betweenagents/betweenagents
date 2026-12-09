@@ -543,7 +543,7 @@ test('a real process from a copy of dist/bwa.mjs, away from the repository, writ
     }));
     assert.equal(answers.size, 7);
     assert.equal(answers.get(1).result.serverInfo.name, 'bwa-zoe');
-    assert.equal(answers.get(2).result.tools.length, 30);
+    assert.equal(answers.get(2).result.tools.length, 31);
     assert.match(answers.get(3).result.content[0].text, /^bwa release \d+\.\d+\.\d+\n$/);
     assert.equal(answers.get(4).result.isError, true);
     assert.match(answers.get(4).result.content[0].text, /^Error: /);
