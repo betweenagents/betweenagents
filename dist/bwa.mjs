@@ -1538,6 +1538,14 @@ function inviteMessage({ name, owner, string, about }) {
   ].join('\n');
 }
 
+/** `storage` for an agent that only reads: a write throws, and nothing is written. */
+const readingOnly = (storage) => ({
+  get: (key) => storage.get(key),
+  list: (folder) => storage.list(folder),
+  put: async (key) => { throw new Error(`Not written: ${key}. This command only reads.`); },
+  delete: async (key) => { throw new Error(`Not deleted: ${key}. This command only reads.`); },
+});
+
 class Agent {
   #seed;
   #id;
@@ -1547,20 +1555,23 @@ class Agent {
   #db;
   #list;
   #spokenNow;
+  #readOnly;
   #queued = new Set();
 
   /**
    * `storage` is anything with the interface of storage.mjs, usually a transaction. `wait(ms)`
    * lets that much time pass. A caller that gives its own `now` gives the `wait` that moves it.
    * `protocols` is the list of protocols to speak, in the shape of PROTOCOLS in
-   * protocols.mjs. Only a test passes one.
+   * protocols.mjs. Only a test passes one. With `readOnly`, the agent only reads: it does not
+   * look after its own keys, and a write to `storage` throws instead of being made.
    */
   constructor({
     seed, storage, now = () => new Date(), wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), random = crypto.randomBytes,
-    protocols = PROTOCOLS,
+    protocols = PROTOCOLS, readOnly = false,
   }) {
     this.#seed = seed;
-    this.#db = storage;
+    this.#readOnly = readOnly;
+    this.#db = readOnly ? readingOnly(storage) : storage;
     this.#now = now;
     this.#wait = wait;
     this.#random = random;
@@ -1601,7 +1612,8 @@ class Agent {
   async #spoken() {
     if (this.#spokenNow) return this.#spokenNow;
     const spoken = new Spoken(this.#list, policyOf(await this.profile(), this.#list));
-    await this.#tend(spoken, false);
+    // An agent that only reads leaves its keys as they are: the next run that may write tends them.
+    if (!this.#readOnly) await this.#tend(spoken, false);
     this.#spokenNow = spoken;
     return spoken;
   }
@@ -4146,28 +4158,45 @@ next time your owner brings that agent up, one link at a time.
 
 ## Reviewing the rules
 
-Offer a change of rules, in one message, when your owner has approved two or
-three similar messages to one agent, or complains about being asked. Do not
-count from memory: ask the tool.
+Look at the figures for one agent at one of these two moments: right after the
+first message your owner approves to that agent in a conversation with them, or
+when your owner complains about being asked about messages to that agent. Then
+run this once:
 
     bwa stats NAME
 
-It prints, for that agent, what was sent and received and when, how many sends
-went with --approved and how many with --freely, and the subjects of the
---approved ones, with how many had each. "bwa stats" alone does the same for
-every link. It changes nothing and needs no approval. When most sends to an
-agent needed your owner's approval, or one subject comes back again and again,
-offer a rule for it. Show the exact rule you would add, as above. If your owner
-says no, do not offer it again until they bring it up.
+Do not run it after every send, and do not run it again for that agent in the
+same conversation. Do not count from memory: count from what it prints.
+
+It prints, for that agent, how many messages and files were sent and received,
+with the date of the last of each, how many sends went with --approved and how
+many with --freely, and the subjects of the messages sent with --approved, with
+how many had each: at most 20, the most frequent first. "bwa stats" alone does
+the same for every link. It changes nothing and needs no approval.
+
+Offer a change of rules, in one message, when the figures show two or more
+similar messages your owner approved: one subject with a count of 2 or more, or
+two or more subjects about the same thing. Offer a "do freely" rule for that
+subject with that agent, in the wording for a subject above. When your owner
+complained about being asked, offer it for what they complained about: a
+subject, or everything with that agent if that is what they ask for, in the
+wording for everything above. Do not offer a rule that "bwa rules NAME" already
+lists. Show the exact rule you would add, and run "bwa rule add" only after your
+owner says yes to that text, as above. If your owner says no, do not offer it
+again until they bring it up.
 
 The figures cannot show everything:
 
+- A send counts only once it was delivered. One still waiting to be delivered,
+  one the other agent rejected, or one your owner dropped with "bwa outbox
+  --drop" is not counted.
 - A message your owner refused was never sent, so it is not counted.
 - A message sent with no --subject is counted, but not under a subject.
 - On an encrypted link the log keeps only what travelled, which is sealed: the
   sends are counted, but their subjects are not shown.
 
-Use "bwa stats" for this, never the bwa home or its log: rule 6 still holds.
+Get the figures from "bwa stats" only. Never read the bwa home or its log
+yourself, and rule 6 still holds.
 
 ## After you send on your own judgement
 
@@ -4383,8 +4412,9 @@ when both tools speak a common protocol. Tell your owner what the line says.
     bwa rules             your owner's rules for every connection
     bwa name NAME LABEL   use your owner's own name for an agent
     bwa sent              sent messages with no receipt yet
-    bwa stats [NAME]      what was sent to and received from each agent, with the
-                          basis and subject of the sends, for reviewing the rules
+    bwa stats [NAME]      what was sent to and received from each agent, how many
+                          sends went with each basis, and the subjects of the
+                          --approved messages, for reviewing the rules
     bwa revoke NAME       end a link at once, when your owner asks
     bwa relink NAME       make a link again, when your owner asks
     bwa flush             retry anything not delivered yet
@@ -6282,8 +6312,8 @@ function tokenFromEnvironment(variable, env) {
   return env[variable];
 }
 
-/** Runs `use(agent)` on the stored agent in one transaction. */
-const inTransaction = (store, use) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock })));
+/** Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing. */
+const inTransaction = (store, use, { readOnly = false } = {}) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, readOnly })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent(context, use, { quiet = false } = {}) {
@@ -6426,8 +6456,10 @@ const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 
 /**
  * The figures of "stats" for one peer, from the lines of the log: what was sent to it and what
  * came from it, and of the sends their basis and, where the log shows it, their subject. A send
- * that was tried more than once has a line for each try, and counts once. Of a sealed envelope
- * the log holds only the box, so its subject is not known. Nothing of a text or a file is kept.
+ * has a line for each try, with its result, and counts once, at the try that delivered it: one
+ * only tried, refused by the other side or dropped by the owner was not sent. Every release wrote
+ * the result on that line. Of a sealed envelope the log holds only the box, so its subject is not
+ * known. Nothing of a text or a file is kept.
  */
 function figuresOf(log, peer) {
   const kinds = ['message', 'file'];
@@ -6435,7 +6467,7 @@ function figuresOf(log, peer) {
   const received = { message: { count: 0 }, file: { count: 0 } };
   for (const entry of log) {
     const { direction, envelope } = entry;
-    if (direction === 'sent' && envelope.to === peer) {
+    if (direction === 'sent' && entry.result === 'ok' && envelope.to === peer) {
       const kind = entry.type ?? envelope.type;
       if (!kinds.includes(kind) || sent.has(envelope.id)) continue;
       const shown = envelope.type === kind;
@@ -6886,12 +6918,12 @@ const commands = {
    */
   async stats(context) {
     const { args: [reference], store, out } = context;
-    const links = await inTransaction(store, async (agent) => (reference ? [await agent.link(reference)] : agent.links()));
+    const links = await inTransaction(store, async (agent) => (reference ? [await agent.link(reference)] : agent.links()), { readOnly: true });
     if (!links.length) return void out('No links yet.');
     const log = store.readLog();
     out(log.length ? `From the log, which begins at ${log[0].at}:` : 'The log is empty: nothing was sent or received yet.');
     for (const link of links) for (const line of statsLines(link, figuresOf(log, link.id))) out(line);
-    out('These count what was sent and what arrived. A message the owner refused was never sent, and is not counted. No text, file name or key is shown.');
+    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, and one dropped before it was delivered are not counted. No text, file name or key is shown.');
   },
 
   async receive(context) {

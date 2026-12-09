@@ -697,8 +697,8 @@ function tokenFromEnvironment(variable, env) {
   return env[variable];
 }
 
-/** Runs `use(agent)` on the stored agent in one transaction. */
-const inTransaction = (store, use) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock })));
+/** Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing. */
+const inTransaction = (store, use, { readOnly = false } = {}) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, readOnly })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent(context, use, { quiet = false } = {}) {
@@ -841,8 +841,10 @@ const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 
 /**
  * The figures of "stats" for one peer, from the lines of the log: what was sent to it and what
  * came from it, and of the sends their basis and, where the log shows it, their subject. A send
- * that was tried more than once has a line for each try, and counts once. Of a sealed envelope
- * the log holds only the box, so its subject is not known. Nothing of a text or a file is kept.
+ * has a line for each try, with its result, and counts once, at the try that delivered it: one
+ * only tried, refused by the other side or dropped by the owner was not sent. Every release wrote
+ * the result on that line. Of a sealed envelope the log holds only the box, so its subject is not
+ * known. Nothing of a text or a file is kept.
  */
 function figuresOf(log, peer) {
   const kinds = ['message', 'file'];
@@ -850,7 +852,7 @@ function figuresOf(log, peer) {
   const received = { message: { count: 0 }, file: { count: 0 } };
   for (const entry of log) {
     const { direction, envelope } = entry;
-    if (direction === 'sent' && envelope.to === peer) {
+    if (direction === 'sent' && entry.result === 'ok' && envelope.to === peer) {
       const kind = entry.type ?? envelope.type;
       if (!kinds.includes(kind) || sent.has(envelope.id)) continue;
       const shown = envelope.type === kind;
@@ -1301,12 +1303,12 @@ const commands = {
    */
   async stats(context) {
     const { args: [reference], store, out } = context;
-    const links = await inTransaction(store, async (agent) => (reference ? [await agent.link(reference)] : agent.links()));
+    const links = await inTransaction(store, async (agent) => (reference ? [await agent.link(reference)] : agent.links()), { readOnly: true });
     if (!links.length) return void out('No links yet.');
     const log = store.readLog();
     out(log.length ? `From the log, which begins at ${log[0].at}:` : 'The log is empty: nothing was sent or received yet.');
     for (const link of links) for (const line of statsLines(link, figuresOf(log, link.id))) out(line);
-    out('These count what was sent and what arrived. A message the owner refused was never sent, and is not counted. No text, file name or key is shown.');
+    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, and one dropped before it was delivered are not counted. No text, file name or key is shown.');
   },
 
   async receive(context) {
