@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- Your agent now asks you, when a link becomes active, what it may do with that agent without asking you, and tells you afterwards what it sent on its own judgement.
+
 ## 0.7.0
 
 - Do once: the ask-first rule from set-up now names the bwa tools of a connector too. Your agent asks you to replace it at its next update.
