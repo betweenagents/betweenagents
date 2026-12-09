@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// betweenagents release 0.7.0: the whole command-line tool in one file. Needs Node 20 or later, nothing else.
+// betweenagents release 0.7.1: the whole command-line tool in one file. Needs Node 20 or later, nothing else.
 // Generated from js/src by tools/bundle.mjs. Edit the sources, not this file.
 // https://github.com/betweenagents/betweenagents
 
@@ -4912,7 +4912,7 @@ https://github.com/betweenagents/betweenagents/tree/main/adapters
  * The release this tool is, or the newest release when it was taken from main. Set, together with
  * the "version" key in js/package.json, by tools/release.mjs when a release is made, and by nothing else.
  */
-const RELEASE = '0.7.0';
+const RELEASE = '0.7.1';
 
 const PROJECT_FILES = 'https://raw.githubusercontent.com/betweenagents/betweenagents';
 /**

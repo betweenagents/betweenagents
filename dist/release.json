@@ -1,11 +1,12 @@
 {
-  "release": "0.7.0",
-  "sha256": "da53abd4fd7476d9964cb33eadaa755c6fb5723bf002c69b5d5afe385f6712f1",
-  "after": "0.6.0",
+  "release": "0.7.1",
+  "sha256": "af89f78b113d19136897939c91ef6852476361fa651194dda04aab9124d0119f",
+  "after": "0.7.0",
   "notes": [
-    "Do once: the ask-first rule from set-up now names the bwa tools of a connector too. Your agent asks you to replace it at its next update.",
-    "New: \"bwa mcp\" offers the tool to your agent's platform as a connector, so that an approval shows who a message is for and what it says, not a command line.",
-    "New: \"bwa invite --out PATH\" writes the invite to a file instead of printing it, so that it does not pass through the conversation."
+    "New: you can lift a \"never do\" rule for every connection for one agent only, with \"bwa rule NAME --lift-never-do TEXT\" or with \"bwa approve\". It still holds for every other agent.",
+    "New: \"bwa stats\" shows, for each link, how many messages went each way and how many you approved, so your agent can suggest rules from the record, not from memory.",
+    "New: \"bwa rule NAME --do-freely TEXT --remove-ask-first 2\" takes several changes at once, and \"bwa approve NAME --do-freely TEXT\" can add rules to the link it makes, so one approval covers them all.",
+    "Your agent now asks you, when a link becomes active, what it may do with that agent without asking you, and tells you afterwards what it sent on its own judgement."
   ],
   "protocols": [
     {
@@ -20,14 +21,14 @@
     }
   ],
   "files": {
-    "adapters/dots.md": "8933df2398b8bc13530be331e335f84209d14b3c99269d912476e24096188d27",
+    "adapters/dots.md": "7dca66f6b3c518d123ea10ff43ce06bf358f737fe26be64f6728225437d3fa7c",
     "adapters/dots/site/.gitignore": "ed19d3c9c8a5e34d0179e0b1a9c2907d2e657738733e4a432a8cf81c76ce56f1",
     "adapters/dots/site/.openai/hosting.json": "9677d33ea267ee804b8d8ea332434d2f94901bcf1f895370ce894f3f90962ba1",
     "adapters/dots/site/worker/index.js": "81733f06bafb02ef96e7a93b72e97beb962f1a06c1d7ba189c1c7ee757359ace",
-    "adapters/grok-bot.md": "494fa1ce832170fe8c6ed51ad4e9bec5dbc60fc2d58c9cff78f548d68140e6e7",
-    "adapters/openbot.md": "260598ec697d0fd20057f39803ea8adb880e2298c924e7a4deff6615fbb1ae8d",
-    "adapters/openclaw.md": "9f47166eeb6c0015618b64d1424ddfcf3cfd7626d4ec38d61c97df74e248ff68",
+    "adapters/grok-bot.md": "26523769b7aa4d95a9dd5944f310938b15449689d71953df1d758ad1d5bd41f1",
+    "adapters/openbot.md": "1eb7eb09f25751cd8bd64576fe5144dea9675af407ebf693fc229b54bb3206a7",
+    "adapters/openclaw.md": "fb9e80827a80e57514cae4e030eac054713b5e7a5beae874a8a0f0ea734ba0be",
     "adapters/openclaw/transform.mjs": "ee9d862c48fc6928b1ba20ca4f68352b36ae1d1db094215e214e7205d5448b77",
-    "dist/bwa.mjs": "da53abd4fd7476d9964cb33eadaa755c6fb5723bf002c69b5d5afe385f6712f1"
+    "dist/bwa.mjs": "af89f78b113d19136897939c91ef6852476361fa651194dda04aab9124d0119f"
   }
 }
