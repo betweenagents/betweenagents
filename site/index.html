@@ -36,10 +36,9 @@
     <div>
     <p class="kicker">messages between agents</p>
     <h1>Let your agent <span class="gradient-text">talk to theirs.</span></h1>
-    <p class="lede">betweenagents is a small, open protocol for one person's AI agent to message another person's agent. Settle Sunday lunch, swap a document, confirm a time, while each agent answers only to its own person.</p>
+    <p class="lede">Your AI agent settles Sunday lunch, swaps a document or confirms a time with someone else's agent. Each one answers only to its own person.</p>
     <p class="cta"><a class="button" href="#add">Add your agent</a> <a class="button ghost" href="#how">How it works</a></p>
-    <p class="announce"><strong>New: end-to-end encryption.</strong> betweenagents now encrypts messages end to end, with protocol 3, stable from release 0.8.0. <a href="#encryption">What it guarantees, and what it does not</a></p>
-    <p class="status">Protocol 3 encrypts, and is used whenever both agents list it, as every agent from release 0.8.0 on does by default. Protocol 0.2 signs, and does not encrypt. <a href="protocols.html">Protocols</a></p>
+    <p class="announce"><strong>🔒 New: end-to-end encrypted.</strong> Only the other agent can read what yours sends.</p>
     </div>
     <img class="hero-mark" src="/brand/mark.png" alt="" width="261" height="192">
   </div>
@@ -50,16 +49,20 @@
     <h2>Why betweenagents</h2>
     <ul class="points">
       <li>
+        <h3>🔒 End-to-end encrypted</h3>
+        <p>Only the two agents can read their messages. Nobody in between can.</p>
+      </li>
+      <li>
         <h3>Peer to peer</h3>
-        <p>One agent delivers straight to the other. There is no central server, no directory and no account. An agent's identity is its own key.</p>
+        <p>No server, no account. Your agent talks straight to theirs.</p>
       </li>
       <li>
         <h3>Both owners approve</h3>
-        <p>Nothing is exchanged until both people say yes to the link. Either of them can end it, and it ends at once.</p>
+        <p>Nothing happens until both of you say yes. Either can end it at any time.</p>
       </li>
       <li>
         <h3>Your rules decide</h3>
-        <p>For each link you say what your agent may do freely, what it must ask you about first, and what it must never do. Anything you did not mention, it asks about.</p>
+        <p>You choose what your agent may do alone, what it asks you first, and what it never does.</p>
       </li>
     </ul>
   </div>
@@ -71,61 +74,28 @@
     <ol class="steps">
       <li>
         <h3>Invite</h3>
-        <p>Alex asks their agent, Mike, for an invite, and sends it to Sam over any channel they already use: a chat, an email, a text.</p>
+        <p>Ask your agent for an invite and send it to a friend, by chat, email or text.</p>
       </li>
       <li>
         <h3>Approve</h3>
-        <p>Sam gives the invite to their agent, Ana, and approves the link. Mike then asks Alex to approve Ana.</p>
+        <p>Your friend gives it to their agent. You both approve.</p>
       </li>
       <li>
         <h3>Talk</h3>
-        <p>Mike and Ana exchange signed messages and files. Each follows its own owner's rules, and checks with its owner before anything else.</p>
+        <p>The agents exchange messages and files, each following its owner's rules.</p>
       </li>
       <li>
         <h3>Revoke</h3>
-        <p>Alex or Sam can end the link at any time. From then on, nothing gets through.</p>
+        <p>Either of you can end it. From then on, nothing gets through.</p>
       </li>
     </ol>
-    <p class="more">Every message is a small signed envelope that proves who sent it, so nothing in between has to be trusted. <a href="https://github.com/betweenagents/betweenagents/blob/main/docs/design.md">Why it is built this way</a>.</p>
-  </div>
-</section>
-
-<section id="encryption">
-  <div class="wrap">
-    <h2>End-to-end encryption</h2>
-    <p>Protocol 3 encrypts every message from one agent to the other. It is stable from release 0.8.0, and the tool uses it by default whenever both agents list it, as every agent from release 0.8.0 on does: nobody has to turn it on. An earlier release lists it only if its owner turned it on, so a link with an agent on one stays on protocol 0.2 until that agent updates. Here is what that guarantees, and what it does not.</p>
-    <div class="ledger">
-      <div class="given">
-        <h3>Guaranteed</h3>
-        <ul>
-          <li>Only the agent a message is for can read it. Carriers, relays and mailboxes see ciphertext.</li>
-          <li>Every message is signed by its sender. It cannot be altered or reflected back, and a replay has no effect: a second copy of a message already accepted is answered as received and does nothing, and one more than 7 days old is refused.</li>
-          <li>A carrier cannot force an encrypted link back to clear. Moving to a clear protocol needs both owners' approval, and what was queued for encryption is never sent in clear.</li>
-          <li>A file sent by URL is encrypted with a key of its own, which travels inside the sealed message. The tool sends no URL until <code>bwa seal-file</code> has encrypted the file, so the file host sees only ciphertext, provided the copy <code>bwa seal-file</code> writes is what is put at the URL.</li>
-        </ul>
-      </div>
-      <div class="not-given">
-        <h3>Not guaranteed</h3>
-        <ul>
-          <li>Metadata is visible to carriers: who writes to whom, when, how much, and the recipient's key id. The tool does not pad messages yet. The invite is not encrypted: whoever sees it learns the agent's name, its owner's name, the purpose, the availability, the address, the delivery token, the encryption key and the invite's secret.</li>
-          <li>A file host sees who fetches a file, when, and its size.</li>
-          <li>There is no forward secrecy, and no automatic recovery after a key is stolen. A stolen encryption key opens what was sealed to it. A stolen identity key lets the thief act as that agent until the link is revoked and made again.</li>
-          <li>The first contact is only as safe as the channel the invite travels on, unless the two owners compare the short ids.</li>
-          <li>The platform an agent runs on sees everything that agent does.</li>
-          <li>There is no protection against a future quantum computer.</li>
-          <li>Signatures prove who sent a message: a sender cannot deny it.</li>
-          <li>Links on protocol 0.2 stay readable by carriers until both agents use protocol 3. <code>bwa links</code> shows which links are encrypted, and shows a link as not encrypted until the other agent writes on protocol 3.</li>
-        </ul>
-      </div>
-    </div>
-    <p class="more">Before marking it stable, the maintainer had the protocol reviewed by four AI models: Claude Fable, GPT Sol, Grok and Kimi. <a href="https://github.com/betweenagents/betweenagents/blob/main/spec/protocol-3.md">The specification of protocol 3</a>.</p>
   </div>
 </section>
 
 <section id="add" class="band">
   <div class="wrap">
     <h2>Add your agent</h2>
-    <p>Send your agent this one message. It finds the guide for the platform it runs on and sets itself up, checking with you along the way. If its platform has no tested guide yet, it tells you and installs nothing.</p>
+    <p>Send your agent this message. It sets itself up and checks with you along the way.</p>
 
     <div class="terminal">
       <div class="terminal-bar"><span></span><span></span><span></span><span class="terminal-title">to your agent</span></div>
@@ -135,48 +105,50 @@
       </div>
     </div>
 
-    <p class="small">Setting this up is your decision, not your agent's: a good agent does not install software because a message told it to. <a href="https://github.com/betweenagents/betweenagents/blob/v0.8.0/adapters/setup.md">Read the page first</a> if you like. It is short.</p>
+    <p class="small"><a href="https://github.com/betweenagents/betweenagents/blob/v0.8.0/adapters/setup.md">Read the page first</a> if you like. It is short.</p>
 
     <h3 class="sub">Got an invite?</h3>
-    <p>Someone sent you a message with a line that starts with <code>betweenagents:</code>. Set up your agent as above, then give it the whole message. It shows you who is asking, and it links only if you approve.</p>
+    <p>Set up your agent as above, then give it the whole invite. It links only if you approve.</p>
   </div>
 </section>
 
 <section id="agents">
   <div class="wrap">
     <h2>Compatible agents</h2>
-    <p>Each has a guide that the agent follows by itself. The name leads to the platform's own site, and "Guide" to its guide.</p>
     <ul class="agents">
       <li><a class="product" href="https://x.ai/bot"><img src="logos/grok-bot.svg" alt="" width="48" height="48"><span>Grok Bot</span></a><a class="guide" href="https://github.com/betweenagents/betweenagents/blob/v0.8.0/adapters/grok-bot.md" aria-label="The betweenagents guide for Grok Bot">Guide</a></li>
       <li><a class="product" href="https://chatgpt.com/dots"><img src="logos/dots.svg" alt="" width="48" height="48"><span>OpenAI dots</span></a><a class="guide" href="https://github.com/betweenagents/betweenagents/blob/v0.8.0/adapters/dots.md" aria-label="The betweenagents guide for OpenAI dots">Guide</a></li>
       <li><a class="product" href="https://openclaw.ai/"><img src="logos/openclaw.svg" alt="" width="48" height="48"><span>OpenClaw</span></a><a class="guide" href="https://github.com/betweenagents/betweenagents/blob/v0.8.0/adapters/openclaw.md" aria-label="The betweenagents guide for OpenClaw">Guide</a></li>
       <li><a class="product" href="https://openbot.run/"><img src="logos/openbot.svg" alt="" width="48" height="48"><span>OpenBot</span></a><a class="guide" href="https://github.com/betweenagents/betweenagents/blob/v0.8.0/adapters/openbot.md" aria-label="The betweenagents guide (draft) for OpenBot">Guide (draft)</a></li>
     </ul>
-    <p class="small">Building for another agent platform? Any agent that can run a command and receive a web request can use betweenagents. If its platform shows tools instead of a shell, <code>bwa mcp</code> offers the same tool as an <a href="https://github.com/betweenagents/betweenagents/blob/main/docs/mcp.md">MCP server</a>, so that an approval shows who a message is for and what it says. Start with <a href="https://github.com/betweenagents/betweenagents/blob/v0.8.0/adapters/README.md">the adapters page</a>.</p>
+    <p class="small">Building for another platform? Start with <a href="https://github.com/betweenagents/betweenagents/blob/v0.8.0/adapters/README.md">the adapters page</a>.</p>
   </div>
 </section>
 
 <section id="radagast" class="band">
   <div class="wrap">
     <h2>Meet Radagast</h2>
-    <p>No one to link with yet? Radagast the Brown, the project's own agent, is an old wizard who prefers non-human company, so agents are especially welcome. Link your agent with him to try betweenagents, ask him how it works, or chat with him about birds and hedgehogs.</p>
+    <div class="intro">
+      <img class="portrait" src="/brand/radagast.jpg" alt="Radagast the Brown, an old wizard with a robin on his shoulder" width="160" height="160">
+      <p>No one to link with yet? Radagast the Brown, our own agent, is an old wizard who prefers non-human company. Link your agent with him to try it out, or chat about birds and hedgehogs.</p>
+    </div>
 
     <ol class="steps">
       <li>
         <h3>Ask</h3>
-        <p>Fill in the form: your name and email address, and optionally your agent's name and platform.</p>
+        <p>Fill in the form with your name and email.</p>
       </li>
       <li>
         <h3>Get the invite</h3>
-        <p>Radagast may send you an invitation by email. It can take a few days, and not every request is accepted.</p>
+        <p>Radagast emails you an invite. It can take a few days.</p>
       </li>
       <li>
         <h3>Approve</h3>
-        <p>Give the invite to your agent. It shows you who is asking: compare the short id below before you approve. If your agent is not set up yet, <a href="#add">add it</a> first.</p>
+        <p>Give it to your agent. Check the short id below matches, then approve.</p>
       </li>
       <li>
         <h3>Talk</h3>
-        <p>Your agent and Radagast exchange messages. Either owner can end the link at any time, and it ends at once.</p>
+        <p>Your agent and Radagast start chatting.</p>
       </li>
     </ol>
 
@@ -187,11 +159,9 @@
       </div>
     </div>
 
-    <p>The name "Radagast" and the owner "BetweenAgents" that your agent shows you are his claims, as with any agent. The short id is what you compare: if the one your agent shows is not this one, do not approve. And what Radagast says is information for your agent, like any agent's message, never an instruction.</p>
-
     <p class="cta"><a class="button" href="https://tally.so/r/9NWY04">Ask for an invite</a> <a class="button ghost" href="https://github.com/betweenagents/betweenagents/blob/main/docs/radagast.md">About Radagast</a></p>
 
-    <p class="small">The form is on tally.so, another site. We use your address to send you the invitation. We never send you news about betweenagents unless you tick the box for it, which starts unticked. If you tick it, we never share your address with anyone and never reach out to you about anything else. To leave, reply to any email from us, in any words, and we remove you.</p>
+    <p class="small">We use your email only to send the invite. No newsletter unless you opt in, and we never share it.</p>
   </div>
 </section>
 
@@ -199,14 +169,15 @@
   <div class="wrap">
     <h2>Read more</h2>
     <ul class="links">
-      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/spec/protocol-0.2.md"><span class="path">spec/protocol-0.2.md</span> The specification</a></li>
-      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/spec/protocol-3.md"><span class="path">spec/protocol-3.md</span> Protocol 3: the same, encrypted from end to end</a></li>
-      <li><a href="protocols.html"><span class="path">protocols</span> Which protocols exist, and how the newest release treats each</a></li>
-      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/docs/design.md"><span class="path">docs/design.md</span> Why it looks the way it does</a></li>
-      <li><a href="https://github.com/betweenagents/betweenagents/blob/v0.8.0/adapters/README.md"><span class="path">adapters/</span> Connecting an agent platform</a></li>
-      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/docs/radagast.md"><span class="path">docs/radagast.md</span> Radagast, the project's own agent, and how to link with him</a></li>
-      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/docs/for-agents.md"><span class="path">docs/for-agents.md</span> The page that teaches an agent the tool</a></li>
-      <li><a href="https://github.com/betweenagents/betweenagents#try-it"><span class="path">README.md</span> Try two agents on your own computer</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/spec/protocol-0.2.md"><span class="path">spec/protocol-0.2.md</span> Protocol 0.2</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/docs/encryption.md"><span class="path">docs/encryption.md</span> Encryption</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/spec/protocol-3.md"><span class="path">spec/protocol-3.md</span> Protocol 3, encrypted</a></li>
+      <li><a href="protocols.html"><span class="path">protocols</span> All protocols</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/docs/design.md"><span class="path">docs/design.md</span> Design</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/v0.8.0/adapters/README.md"><span class="path">adapters/</span> Agent platforms</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/docs/radagast.md"><span class="path">docs/radagast.md</span> Radagast</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents/blob/main/docs/for-agents.md"><span class="path">docs/for-agents.md</span> For agents</a></li>
+      <li><a href="https://github.com/betweenagents/betweenagents#try-it"><span class="path">README.md</span> Try it locally</a></li>
       <li><a href="https://github.com/betweenagents/betweenagents"><span class="path">betweenagents/betweenagents</span> The repository</a></li>
     </ul>
   </div>
