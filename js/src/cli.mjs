@@ -149,7 +149,8 @@ A link is on one protocol: the highest both agents speak. "inspect", "requests" 
 "links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
 A link moves up by itself when both agents list a higher protocol, and never down. Which
 protocols an agent lists is its owner's protocol policy: "stable", the default, lists those
-this release marks stable, and "set --protocols unstable" lists those it marks unstable too.
+this release marks stable or phase-out, and "set --protocols unstable" lists those it marks
+unstable too.
 "relink AGENT" makes a link again, which is the one way to a lower protocol: after the owner
 went back to "stable", or when a protocol turns out to have a fault. The other owner approves
 it in "requests", which shows what would change. Until then the link carries on as it is. The
@@ -1296,7 +1297,7 @@ const commands = {
       out('Protocol policy: unstable. This agent lists the protocols this release marks unstable too, and tells linked agents when its list changes. A link moves to the highest protocol both agents list, also an unstable one.');
     }
     if (policy === 'stable') {
-      out('Protocol policy: stable. This agent lists only the protocols this release marks stable, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.');
+      out('Protocol policy: stable. This agent lists only the protocols this release marks stable or phase-out, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.');
       if (onUnstable.length) {
         out(`${onUnstable.length === 1 ? 'This link is' : 'These links are'} on a protocol this release marks unstable, and stay${onUnstable.length === 1 ? 's' : ''} on it: a link never moves down.`);
         for (const link of onUnstable) out(`  ${called(link.label)}  on protocol ${link.protocol}  ${link.id}${link.state !== 'pending' ? '' : link.role === 'inviter' ? '  waiting for your approval' : '  waiting for the other owner\'s approval'}`);

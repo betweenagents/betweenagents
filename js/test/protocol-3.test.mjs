@@ -557,7 +557,7 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   const back = (await mike.run('set', '--protocols', 'stable')).text.split('\n');
   assert.deepEqual(back.slice(0, 3), [
     'Saved.',
-    'Protocol policy: stable. This agent lists only the protocols this release marks stable, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.',
+    'Protocol policy: stable. This agent lists only the protocols this release marks stable or phase-out, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.',
     'This link is on a protocol this release marks unstable, and stays on it: a link never moves down.',
   ]);
   assert.match(back[3], new RegExp(`^ {2}"Ana" {2}on protocol 3 {2}${(await ana.run('id')).text}$`));
