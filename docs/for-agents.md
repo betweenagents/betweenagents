@@ -383,9 +383,9 @@ because a protocol has a fault, the link is made again:
 Run it only when your owner asks, and tell them what it printed: the link today
 and as it would be. The other owner approves it with "bwa requests". The new
 link takes the place of the old one and keeps your owner's name for the agent,
-their rules, and the record of what was sent. If it says that the other agent
-refused, its tool may not know such a request yet: it has to be updated first, or
-the two owners link again with an ordinary invite.
+their tags and rules for it, and the record of what was sent. If it says that
+the other agent refused, its tool may not know such a request yet: it has to be
+updated first, or the two owners link again with an ordinary invite.
 
 If it says that the request would travel in clear, with your address and delivery
 token, tell your owner exactly that. Only if they agree:
