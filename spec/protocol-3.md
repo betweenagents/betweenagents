@@ -535,7 +535,7 @@ A ratchet. Encryption that resists a quantum computer. Hiding the sender from ca
 - identity keys with their short ids, and encryption keys with their key ids;
 - invites in both forms, and invites that protocol 3 refuses;
 - sealed envelopes of every type, `link.relink` among them, each with its content, plaintext, `info`, associated data, one-time private key, `enc` and signing input. With the one-time key a vector can be reproduced exactly. A one-time key is otherwise random, and an implementation MUST NOT offer a way to set it outside its tests;
-- envelopes that must be refused, each with the reason: a box changed with and without a new signature, clear members changed and signed again, an envelope taken over by another sender, a box sealed to a key the receiver does not hold, members in clear beside the eight, and content that is not well formed, among it a name that appears twice and a `key` of small order;
+- envelopes that must be refused, each with the reason: a box changed with and without a new signature, clear members changed and signed again, an envelope taken over by another sender, a signature that differs from a valid one only in that its S is not below L (`bad-signature`), a box sealed to a key the receiver does not hold, members in clear beside the eight, and content that is not well formed, among it a name that appears twice and a `key` of small order;
 - a file as it is put at a URL.
 
 [`vectors/protocols.json`](../vectors/protocols.json) holds the cases that do not depend on a protocol. [`schema/protocol-3.schema.json`](../schema/protocol-3.schema.json) describes the sealed envelope, the invite and the content of a box.

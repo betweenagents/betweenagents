@@ -981,6 +981,16 @@ test('a link made again in place of an active one still takes what the peer wrot
   assert.deepEqual((await mike.read()).map(({ text, filename }) => text ?? filename).sort(), ['Lunch on Sunday?', 'a.txt']);
 });
 
+test('a message dated exactly at the first moment of the link is taken', async () => {
+  const { agents: { mike, ana }, clock, link, recordOf } = await world();
+  clock.now += 60 * MINUTE;
+  await link();
+  const { first } = await recordOf('mike');
+  assert.ok(first, 'the record has a first');
+  const message = (id, ts) => sign({ v: '0.2', type: 'message', id, from: ana.id, to: mike.id, ts, text: 'Lunch on Sunday?' }, SEED('ana'));
+  assert.equal((await mike.receive(message('e1', first))).event, 'message', 'ts equal to first is not before it');
+});
+
 test('a link stored without `first` takes a message of any ts, and so do the links made again in its place', async () => {
   const { agents: { mike, ana }, clock, link, recordOf, storages, now } = await world();
   const old = now();
@@ -993,6 +1003,11 @@ test('a link stored without `first` takes a message of any ts, and so do the lin
   assert.ok(stored.began > old);
   await storages.mike.put(`links/${ana.id}/link`, stored);
   assert.equal((await mike.receive(message('f2'))).event, 'message', 'no bound');
+  const file = sign({ v: '0.2', type: 'file', id: 'f2f', from: ana.id, to: mike.id, ts: old, filename: 'a.txt', media: 'text/plain', size: '2', hash: digest(Buffer.from('hi')), data: b64u(Buffer.from('hi')) }, SEED('ana'));
+  assert.equal((await mike.receive(file)).event, 'file', 'a file, no bound');
+  const { id: sent } = await mike.send('Ana', { text: 'See you there.', ...APPROVED });
+  const receipt = sign({ v: '0.2', type: 'receipt', id: 'f2r', from: ana.id, to: mike.id, ts: old, re: sent }, SEED('ana'));
+  assert.equal((await mike.receive(receipt)).result, 'ok', 'a receipt, no bound');
   // Made again in place of that link, with no gap: still no `first`, and still no bound.
   clock.now += MINUTE;
   await link();

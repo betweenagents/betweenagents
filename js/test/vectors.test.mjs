@@ -30,6 +30,19 @@ test('every invalid vector is rejected for the stated reason', () => {
   }
 });
 
+test('a signature whose S is not below L is refused, though with L taken from S it verifies', () => {
+  const L = 2n ** 252n + 27742317777372353535851937790883648493n;
+  const vector = vectors.invalid.find(({ name }) => name.startsWith('a signature whose S is not below L'));
+  assert.ok(vector, 'the vector is there');
+  const sig = unb64u(vector.envelope.sig);
+  const S = BigInt(`0x${Buffer.from(sig.subarray(32)).reverse().toString('hex')}`);
+  assert.ok(S >= L);
+  const reduced = Buffer.from((S - L).toString(16).padStart(64, '0'), 'hex').reverse();
+  const valid = { ...vector.envelope, sig: Buffer.concat([sig.subarray(0, 32), reduced]).toString('base64url') };
+  assert.doesNotThrow(() => verify(valid), 'only its S keeps it from verifying');
+  assert.throws(() => verify(vector.envelope), (thrown) => thrown.reason === 'bad-signature');
+});
+
 test('the invite string is found inside other text, and the proof matches', () => {
   assert.deepEqual(readInvite(`Hello!\n${vectors.invite.string}\nBye`), vectors.invite.envelope);
   assert.equal(proofFor(vectors.proof.secret, vectors.proof.acceptor), vectors.proof.proof);

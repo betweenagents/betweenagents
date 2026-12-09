@@ -1393,7 +1393,7 @@ test('what the tool has to tell the owner about protocols is printed once, in fi
   // Moved by this agent, before the other has written in the new protocol: said plainly that it may still arrive in clear.
   await records.put('notices/5', { kind: 'moved', peer, label: 'Ana', from: '0.2', to: '3', encrypted: true, clear: '0.2' });
   assert.equal((await mike.run('links')).text.split('\n').at(-1),
-    'Tell your owner: the link with "Ana" moved from protocol 0.2 to 3, which is encrypted. Both tools speak it, the keys are the same, and no approval is needed. It is encrypted once "Ana" writes on protocol 3; until then what it sends arrives in clear, on protocol 0.2.');
+    'Tell your owner: the link with "Ana" moved from protocol 0.2 to 3. Both tools speak it, the keys are the same, and no approval is needed. The link becomes encrypted once "Ana" writes on protocol 3; until then what "Ana" sends arrives in clear, on protocol 0.2.');
   // And "links" says so for as long as it lasts.
   const record = await records.get(`links/${peer}/link`);
   await records.put(`links/${peer}/link`, { ...record, protocol: '3', heard: '0.2', encrypted: true });

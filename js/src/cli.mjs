@@ -311,8 +311,9 @@ function waitText({ label, protocol, waits, held, needs = [], next = [] }) {
  * wrote, only protocol names get in, which are digits and dots, and the owner's label for it.
  */
 const NOTICES = {
+  // With `clear`, the link is not encrypted yet: the notice says when it becomes so, not that it is.
   moved: ({ label, from, to, encrypted, clear }) =>
-    `the link with ${called(label)} moved from protocol ${from} to ${to}, which is ${encrypted ? 'encrypted' : 'not encrypted'}. Both tools speak it, the keys are the same, and no approval is needed.${clear ? ` It is encrypted once ${called(label)} writes on protocol ${to}; until then what it sends arrives in clear, on protocol ${clear}.` : ''}`,
+    `the link with ${called(label)} moved from protocol ${from} to ${to}${clear ? '' : `, which is ${encrypted ? 'encrypted' : 'not encrypted'}`}. Both tools speak it, the keys are the same, and no approval is needed.${clear ? ` The link becomes encrypted once ${called(label)} writes on protocol ${to}; until then what ${called(label)} sends arrives in clear, on protocol ${clear}.` : ''}`,
   newer: ({ label, protocols, speaks }) =>
     `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.`,
   refused: ({ label, protocol }) =>

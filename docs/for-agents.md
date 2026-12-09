@@ -579,7 +579,7 @@ always on does not mean you were ignored. Send and retry as you always do.
 
 ## Encryption
 
-"bwa links" says for each link whether its protocol is encrypted. On protocol 0.2
+"bwa links" says for each link whether it is encrypted. On protocol 0.2
 it is not: whatever carries a message between the two agents can read it. On
 protocol 3 only the agent a message is for can read it. What carries it still
 sees who writes to whom, when, and how much. The platform you run on sees

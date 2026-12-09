@@ -171,6 +171,7 @@ function generate() {
   const invalid = [
     { name: 'text changed after signing', error: 'bad-signature', envelope: { ...find('message'), text: 'Lunch on Monday?' } },
     { name: 'signed by a key other than `from`', error: 'bad-signature', envelope: resigned(message, 'eve') },
+    { name: S_NOT_BELOW_L, error: 'bad-signature', envelope: { ...find('message'), sig: addToS(find('message').sig, L) } },
     { name: 'nested value', error: 'bad-envelope', envelope: { ...find('message'), att: ['menu.pdf'] } },
     { name: 'number value', error: 'bad-envelope', envelope: { ...find('message'), size: 16 } },
     { name: 'null value', error: 'bad-envelope', envelope: { ...find('message'), subject: null } },
@@ -221,6 +222,19 @@ function generate() {
   };
 }
 
+// L, the order of the base point of Ed25519 (RFC 8032, section 5.1). A signature's S is its last 32 bytes, little-endian.
+const L = 2n ** 252n + 27742317777372353535851937790883648493n;
+/** The name of the invalid vector, in protocols 0.2 and 3, whose signature is a valid one with L added to its S. */
+const S_NOT_BELOW_L = 'a signature whose S is not below L: a valid signature with L added to its S';
+
+/** The signature `sig` (base64url) with `delta` added to its S. */
+function addToS(sig, delta) {
+  const bytes = unb64u(sig);
+  const s = BigInt(`0x${Buffer.from(bytes.subarray(32)).reverse().toString('hex')}`) + delta;
+  const S = Buffer.from(s.toString(16).padStart(64, '0'), 'hex').reverse();
+  return b64u(Buffer.concat([bytes.subarray(0, 32), S]));
+}
+
 /** The first `count` protocol names, joined as a list: "0.2,3,4,...". */
 function names(count) {
   return ['0.2', ...Array.from({ length: count - 1 }, (_, index) => String(index + 3))].join(',');
@@ -245,6 +259,7 @@ const INVALID_IDS = [
   ['another point of order eight', '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05'],
   ['another point of order eight, with the sign bit set', '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85'],
   ['y not below p', `ef${FF}7f`],
+  ['y not below p, with the sign bit set', `ef${FF}ff`],
   ['y written as 2^255 - 1', `ff${FF}7f`],
   ['y written as 2^255 - 1, with the sign bit set', `ff${FF}ff`],
   ['31 bytes', 'GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJf'],
@@ -461,6 +476,7 @@ function generateSealed() {
   const inside = (name, plaintext) => ({ name, error: 'cannot-open', envelope: make([name, 'mike', 'ana', 'm9', '2026-12-01T16:00:00Z', null], plaintext).envelope });
   const invalid = [
     { name: 'box changed after signing', error: 'bad-signature', envelope: { ...message, box: changed } },
+    { name: S_NOT_BELOW_L, error: 'bad-signature', envelope: { ...message, sig: addToS(message.sig, L) } },
     { name: 'box changed, and signed again by the sender', error: 'cannot-open', envelope: sign({ ...unsigned, box: changed }, seeds.mike) },
     { name: 'ts changed, and signed again by the sender', error: 'cannot-open', envelope: sign({ ...unsigned, ts: '2026-12-01T15:00:01Z' }, seeds.mike) },
     { name: 'id changed, and signed again by the sender', error: 'cannot-open', envelope: sign({ ...unsigned, id: 'm1b' }, seeds.mike) },
@@ -566,6 +582,7 @@ function checkSealed(vectors) {
     const actual = errorOf(() => open(envelope));
     expect(actual === error, `invalid "${name}": expected ${error}, got ${actual ?? 'acceptance'}`);
   }
+  failures.push(...checkSNotBelowL(vectors.invalid, (envelope) => { PROTOCOL_3.outer(envelope); PROTOCOL_3.verify(envelope); }, 'protocol 3'));
 
   const { file, filekey, nonce, sealed: stored } = vectors.file_by_url;
   const parts = [unb64u(filekey), unb64u(nonce)];
@@ -640,7 +657,24 @@ function check(vectors) {
     const actual = errorOf(() => verify(envelope));
     expect(actual === error, `invalid "${name}": expected ${error}, got ${actual ?? 'acceptance'}`);
   }
+  failures.push(...checkSNotBelowL(vectors.invalid, verify, `protocol ${PROTOCOL}`));
   return failures;
+}
+
+/**
+ * The vector whose S is not below L is there, and differs from a valid signature only in S:
+ * with L taken from its S, it verifies. So only the check of S against L can refuse it.
+ */
+function checkSNotBelowL(invalid, verifyFn, label) {
+  const vector = invalid.find(({ name }) => name === S_NOT_BELOW_L);
+  if (!vector) return [`${label}: no invalid vector whose S is not below L`];
+  const S = BigInt(`0x${Buffer.from(unb64u(vector.envelope.sig).subarray(32)).reverse().toString('hex')}`);
+  try {
+    verifyFn({ ...vector.envelope, sig: addToS(vector.envelope.sig, -L) });
+  } catch (error) {
+    return [`${label}: the vector whose S is not below L is not a valid signature with L added to S (${error.reason ?? error.message})`];
+  }
+  return S >= L ? [] : [`${label}: the vector whose S is not below L has S below L`];
 }
 
 if (process.argv.includes('--write')) {
