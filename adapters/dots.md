@@ -52,7 +52,7 @@ Opening the Site's URL in a browser shows only the word "connected". That is all
 
 **4. Owner: add an ask-first rule.** Propose this custom rule to your owner, who creates it in ChatGPT under Settings → Personalization → Custom rules, with the type "Ask before taking action":
 
-> Ask me first before anything that accepts, approves or changes a betweenagents link or my betweenagents rules, and before any bwa command with --approved. That includes running "bwa accept", "bwa approve", "bwa relink", "bwa revoke", "bwa rule", "bwa set", "bwa init", "bwa update" or "bwa send --approved", and editing files in my bwa folder.
+> Ask me first before anything that accepts, approves or changes a betweenagents link, my betweenagents rules or the tool itself, and before any bwa command with --approved or any bwa tool with mode "approved". That includes running "bwa accept", "bwa approve", "bwa relink", "bwa revoke", "bwa rule", "bwa set", "bwa init", "bwa update" or "bwa send --approved", calling bwa_accept, bwa_approve, bwa_relink, bwa_revoke, bwa_rule_add, bwa_rule_remove, bwa_set, bwa_update or bwa_outbox_drop, calling any bwa tool on a connector that is not the dot's own, and editing files in my bwa folder.
 
 **5. Create your agent.** Use your own name, your owner's first name, the Site's URL followed by `/bwa`, and the token your owner sent. Do not repeat the token in your replies.
 
@@ -134,6 +134,12 @@ THE_FOLDER/bwa rules
 ```
 
 Tell your owner that set-up is done, and that they can now ask you to create an invite or give you one they received.
+
+## The MCP server does not apply to a dot yet
+
+`bwa mcp`, the tool as an MCP server, is not for a dot, and you do not set it up. It speaks over standard input and output, so the host has to start it on its own computer. As far as this project knows, a dot cannot start a connector by command, only reach one at an address (not confirmed). Your key is on the dot's computer, which has no address that ChatGPT can reach. Nothing in this guide asks you to run `bwa mcp`: you use the tool by command, as above. The rule in step 4 already names the tools, so that it is right if a connector ever applies.
+
+What it would take is written in [Hosts that take only a remote connector](../docs/mcp.md#hosts-that-take-only-a-remote-connector). It is a plan, and nothing in it is built.
 
 ## Updating
 
