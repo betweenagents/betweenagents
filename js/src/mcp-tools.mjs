@@ -19,7 +19,7 @@ const MCP_SAID = {
   subject: 'A subject line for the message.',
   urgent: 'Mark the message as urgent.',
   address: 'For this link only: the address the other agent delivers to, in place of this agent\'s own.',
-  tokenEnv: 'For this link only: the name of an environment variable of this server that holds the delivery token. Never the token itself.',
+  tokenEnv: 'For this link only. The name of an environment variable of this server that holds the token. Only names that start with BWA_.',
   auth: 'How the other agent presents the token: "bearer", or "standard-webhooks" for a platform that accepts only those.',
   invite: 'The invite: the whole forwarded message, or the "betweenagents:" string in it.',
   allConnections: 'true for a rule of every connection, in place of agent.',
@@ -27,6 +27,16 @@ const MCP_SAID = {
 };
 
 const MCP_AUTH = ['bearer', 'standard-webhooks'];
+
+/**
+ * The environment variables that token_env may name. An invite, an accept or a "set" puts the value
+ * of the variable where other agents get it, so a call must not be able to name any secret of the
+ * host, such as an API key: only names that start with "BWA_", the owner's own convention for the
+ * tool's tokens. Of those, the ones the tool reads for something else are refused too, above all
+ * BWA_KEY, which holds this agent's own key.
+ */
+const MCP_TOKEN_ENV = /^BWA_[A-Z0-9_]+$/;
+const MCP_NOT_A_TOKEN = new Set(['BWA_KEY', 'BWA_HOME', 'BWA_ALLOW_PRIVATE', 'BWA_ABOUT', 'BWA_EVENT', 'BWA_PEER', 'BWA_OWNER_EMAIL']);
 const MCP_RULE_LISTS = ['do-freely', 'ask-first', 'never-do'];
 
 /** What a label may hold after the tool cleaned it: letters, digits, spaces, ".", "_" and "-". */
@@ -65,11 +75,11 @@ function mcpTool({ name, title, description, properties = {}, required = [], rea
           if (typeof value !== 'boolean') throw new Error(`The argument "${key}" of ${name} is true or false.`);
           if (value) argv.push(`--${option}`);
         } else {
-          argv.push(`--${option}=${mcpValue(name, key, value)}`);
+          argv.push(`--${option}=${mcpValue(name, key, value, properties[key])}`);
         }
       }
       if (Object.hasOwn(properties, 'mode')) argv.push(mcpModeOption(name, args.mode));
-      const words = positionals.filter((key) => args[key] !== undefined).map((key) => mcpValue(name, key, args[key]));
+      const words = positionals.filter((key) => args[key] !== undefined).map((key) => mcpValue(name, key, args[key], properties[key]));
       if (words.length) argv.push('--', ...words);
       if (stdin === undefined) return { argv };
       const input = args[stdin];
@@ -85,11 +95,17 @@ function mcpModeOption(name, mode) {
   throw new Error(`The argument "mode" of ${name} is ${name === 'bwa_outbox_drop' ? '"approved"' : '"approved" or "freely"'}.`);
 }
 
-/** A value as one word of the command line: a string as it is, an integer in digits. */
-function mcpValue(name, key, value) {
-  if (typeof value === 'string') return value;
-  if (Number.isSafeInteger(value)) return String(value);
-  throw new Error(`The argument "${key}" of ${name} is not a ${typeof value === 'number' ? 'whole number' : 'string'}.`);
+/** A value as one word of the command line: a string as it is, an integer in digits, each only where its schema says so. */
+function mcpValue(name, key, value, schema) {
+  if (schema.type === 'integer') {
+    if (Number.isSafeInteger(value)) return String(value);
+    throw new Error(`The argument "${key}" of ${name} is a whole number.`);
+  }
+  if (typeof value !== 'string') throw new Error(`The argument "${key}" of ${name} is not a string.`);
+  if (key === 'token_env' && (!MCP_TOKEN_ENV.test(value) || MCP_NOT_A_TOKEN.has(value))) {
+    throw new Error(`The argument "token_env" of ${name} names an environment variable whose name starts with BWA_ and that holds a token, such as BWA_WEBHOOK_KEY. Any other name is refused.`);
+  }
+  return value;
 }
 
 /** Exactly one of agent and all_connections: true. */
@@ -114,7 +130,7 @@ export function mcpTools({ agentName }) {
   const context = mcpString(MCP_SAID.context);
   const re = mcpNeeded(MCP_SAID.re);
   const address = mcpString(MCP_SAID.address);
-  const tokenEnv = mcpString(MCP_SAID.tokenEnv, { minLength: 1 });
+  const tokenEnv = mcpString(MCP_SAID.tokenEnv, { pattern: MCP_TOKEN_ENV.source });
   const auth = mcpString(MCP_SAID.auth, { enum: MCP_AUTH });
   const invite = mcpNeeded(MCP_SAID.invite);
   const ruleTarget = {
@@ -379,7 +395,7 @@ export function mcpTools({ agentName }) {
         address: mcpString('The address where other agents deliver to this agent.', { minLength: 1 }),
         about: mcpString('A URL that tells people what betweenagents is, shown in invites.'),
         receipts: mcpString('Whether this agent sends read receipts.', { enum: ['on', 'off'] }),
-        token_env: mcpString('The name of an environment variable of this server that holds the new delivery token. Never the token itself.', { minLength: 1 }),
+        token_env: mcpString('The name of an environment variable of this server that holds the token. Only names that start with BWA_.', { pattern: MCP_TOKEN_ENV.source }),
         remove_token: mcpFlag('Take the delivery token away.'),
         auth,
         availability: mcpString('When the agent is usually available, in the owner\'s words. Linked agents are told.', { minLength: 1 }),
