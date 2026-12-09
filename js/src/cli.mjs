@@ -504,26 +504,26 @@ async function mcpServer({ args, options, env, tool, input, output, log, limits 
   // The commands under way. A server told to stop ends them first, so that none outlives it and
   // finishes a send or an update that the host has cancelled.
   const children = new Set();
-  const stop = (signalName) => {
+  let stopping = false;
+  const stop = async (signalName) => {
     const alive = [...children].filter(running);
     const leave = () => process.exit(128 + STOP_SIGNALS[signalName]);
-    if (!alive.length) return leave();
-    log(`bwa mcp: ${signalName}: ending ${alive.length} command(s) under way`);
-    for (const child of alive) child.kill('SIGTERM');
-    const timer = setTimeout(() => {
-      for (const child of alive) if (running(child)) child.kill('SIGKILL');
-      leave();
-    }, CHILD_GRACE_MS);
-    return Promise.all(alive.map((child) => new Promise((resolve) => {
-      if (running(child)) child.once('exit', resolve);
-      else resolve();
-    }))).then(() => {
-      clearTimeout(timer);
-      leave();
-    });
+    // A second signal while the first waits: no more grace.
+    if (stopping) {
+      await killed(alive);
+      return leave();
+    }
+    stopping = true;
+    if (alive.length) {
+      log(`bwa mcp: ${signalName}: ending ${alive.length} command(s) under way`);
+      for (const child of alive) child.kill('SIGTERM');
+      await exited(alive, CHILD_GRACE_MS);
+      await killed(alive);
+    }
+    return leave();
   };
   const handlers = Object.keys(STOP_SIGNALS).map((signalName) => [signalName, () => stop(signalName)]);
-  for (const [signalName, handler] of handlers) process.once(signalName, handler);
+  for (const [signalName, handler] of handlers) process.on(signalName, handler);
   try {
     await serveMcp({
       input,
@@ -553,6 +553,26 @@ const CHILD_GRACE_MS = 2_000;
 
 /** True while a child process has not exited. */
 const running = (child) => child.exitCode === null && child.signalCode === null;
+
+/** How long the server waits for a killed child to be gone, so that it does not leave it behind unreaped. */
+const KILLED_WAIT_MS = 1_000;
+
+/** Resolves when every one of the children has exited, or after `ms`, whichever comes first. */
+function exited(list, ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    Promise.all(list.map((child) => (running(child) ? new Promise((done) => { child.once('exit', done); }) : null))).then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+/** Kills the children that still run, and waits for them to be gone. */
+function killed(list) {
+  for (const child of list) if (running(child)) child.kill('SIGKILL');
+  return exited(list, KILLED_WAIT_MS);
+}
 
 /** Which directory a path is now, so that one put in its place is told apart. */
 function directoryOf(home) {

@@ -422,26 +422,65 @@ test('with the key in BWA_KEY, a home swapped under the server is refused by its
   assert.equal(await k.close(), 0);
 });
 
-test('a server told to stop ends the command under way, and exits with 128 and the signal', { skip: process.platform === 'win32' && 'signals are not sent this way on Windows' }, async () => {
-  const quin = await agent('Quin', 'Alex');
+/**
+ * Starts a real "bwa mcp" with a stand-in for the tool, calls `tool` on it, and once the command
+ * runs sends the server each of `signals`, `gap` milliseconds apart. Gives how the server ended,
+ * how long after the first signal, and whether the command still runs.
+ */
+async function stopDuringCall(name, tool, signals, gap = 200) {
+  const home = await agent(name, 'Alex');
   const { fake, pids, ids } = fakeTool();
   const wrapper = path.join(path.dirname(fake), 'server.mjs');
   fs.writeFileSync(wrapper, `import { main } from ${JSON.stringify(new URL('../src/cli.mjs', import.meta.url).href)};
 process.exitCode = await main(['mcp'], { tool: ${JSON.stringify(fake)} });
 `);
-  const server = spawn(process.execPath, [wrapper], { env: { ...process.env, ...quin.env, FAKE_PIDS: pids }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, [wrapper], { env: { ...process.env, ...home.env, FAKE_PIDS: pids }, stdio: ['pipe', 'pipe', 'pipe'] });
   let stdout = '';
   server.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
   const closed = new Promise((resolve) => { server.on('close', (code, signal) => resolve({ code, signal })); });
-  server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'bwa_version', arguments: {} } })}\n`);
+  server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: {} } })}\n`);
   for (let waited = 0; !ids().length && waited < 10_000; waited += 20) await settle(20);
   const [pid] = ids();
   assert.ok(pid && alive(pid));
-  server.kill('SIGTERM');
-  assert.deepEqual(await closed, { code: 143, signal: null });
+  // Let the stand-in set up its own handling of signals before the first one.
   await settle(200);
-  assert.ok(!alive(pid), 'the command outlived the server');
-  assert.equal(stdout, '');
+  const began = Date.now();
+  for (const [index, signal] of signals.entries()) {
+    if (index) await settle(gap);
+    server.kill(signal);
+  }
+  const ended = await closed;
+  const elapsed = Date.now() - began;
+  await settle(200);
+  return { ...ended, elapsed, running: alive(pid), stdout };
+}
+
+const STOPPING = { skip: process.platform === 'win32' && 'signals are not sent this way on Windows' };
+
+test('a server told to stop ends the command under way, and exits with 128 and the signal', STOPPING, async () => {
+  const stopped = await stopDuringCall('Quin', 'bwa_version', ['SIGTERM']);
+  assert.deepEqual([stopped.code, stopped.signal], [143, null]);
+  assert.ok(!stopped.running, 'the command outlived the server');
+  assert.ok(stopped.elapsed < 1500, `ended after ${stopped.elapsed} ms`);
+  assert.equal(stopped.stdout, '');
+  const interrupted = await stopDuringCall('Quinn', 'bwa_version', ['SIGINT']);
+  assert.deepEqual([interrupted.code, interrupted.running], [130, false]);
+});
+
+test('a command that ignores the stop is killed after the grace', STOPPING, async () => {
+  const stopped = await stopDuringCall('Rex', 'bwa_id', ['SIGTERM']);
+  assert.deepEqual([stopped.code, stopped.signal], [143, null]);
+  assert.ok(!stopped.running, 'the command outlived the server');
+  assert.ok(stopped.elapsed >= 1800 && stopped.elapsed < 5000, `ended after ${stopped.elapsed} ms`);
+});
+
+test('a second signal kills the command at once, and the server exits', STOPPING, async () => {
+  const stopped = await stopDuringCall('Rae', 'bwa_id', ['SIGTERM', 'SIGTERM']);
+  assert.deepEqual([stopped.code, stopped.signal], [143, null]);
+  assert.ok(!stopped.running, 'the command outlived the server');
+  assert.ok(stopped.elapsed < 1500, `ended after ${stopped.elapsed} ms`);
+  const twice = await stopDuringCall('Ria', 'bwa_id', ['SIGINT', 'SIGINT']);
+  assert.deepEqual([twice.code, twice.running], [130, false]);
 });
 
 /** Starts a real "bwa mcp" process, and gives what it wrote on each stream once its input ends. */
