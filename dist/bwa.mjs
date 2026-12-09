@@ -4416,6 +4416,17 @@ async function checkedAddresses(hostname, { resolve, allowPrivate }) {
   return addresses;
 }
 
+/** `promise`, or the signal's reason as soon as it fires, whichever comes first. */
+function withinSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((done, fail) => {
+    const stop = () => fail(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+    promise.then(done, fail).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
 /**
  * Sends one request the way `fetch` would, with no redirect followed, and gives back its status,
  * headers and body. The name is resolved once, the answer is checked, and the connection can go
@@ -4424,7 +4435,10 @@ async function checkedAddresses(hostname, { resolve, allowPrivate }) {
 async function send(address, { method, headers, body, signal }, { resolve = resolveName, request, allowPrivate = false } = {}) {
   const url = new URL(address);
   const hostname = url.hostname.replace(/^\[(.*)\]$/, '$1');
-  const addresses = await checkedAddresses(hostname, { resolve, allowPrivate });
+  // The signal bounds the whole attempt, the name's resolution included. An answer that comes
+  // after it fired is not used, so no connection follows it.
+  const addresses = await withinSignal(checkedAddresses(hostname, { resolve, allowPrivate }), signal);
+  signal?.throwIfAborted();
   // The connection asks this, and gets only what was checked.
   const lookup = (name, options, callback) => {
     const fitting = addresses.filter(({ family }) => !options?.family || family === options.family);
@@ -5042,9 +5056,12 @@ note says where your owner asked, tell them there.
 A file that came by URL has "url" in its line. The tool does not fetch it. If
 your owner wants it, fetch it yourself, with the caution due to any address
 another agent wrote. Such an address can point anywhere, your owner's own
-computer and network included, so fetch it only with a tool that refuses
-loopback and private addresses. When the line also has "filekey", the link is
-encrypted and so is what you fetched. Open it with the "filekey", "hash" and
+computer and network included, and so can a redirect it leads to, so fetch it
+only over https and with a tool that refuses loopback and private addresses,
+on every redirect too. If you have no such tool, or cannot tell whether yours
+refuses them, do not fetch it: give your owner the address and let them fetch
+it. When the line also has "filekey", the link is
+encrypted and so is what was fetched. Open it with the "filekey", "hash" and
 "size" of that line:
 
     bwa open-file path/to/fetched --key FILEKEY --hash HASH --size SIZE --out path/to/file

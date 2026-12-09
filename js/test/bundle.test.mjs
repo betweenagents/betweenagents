@@ -18,7 +18,8 @@ test('the single file works on its own, away from the repository', () => {
   const tool = path.join(directory, 'bwa.mjs');
   fs.copyFileSync(path.join(root, 'dist/bwa.mjs'), tool);
   // A copy away from the repository looks for a newer release. The tests never reach the network:
-  // each process gets a fetch that answers nothing and writes down what it was asked for.
+  // each process gets a fetch that answers nothing and writes down what it was asked for, and no
+  // socket connects, so no delivery by http.request or https.request, to a name or an IP, goes out.
   const { NODE_OPTIONS, fetched } = offline(directory);
   const run = (name, ...args) => node([tool, ...args], { BWA_HOME: path.join(directory, name), NODE_OPTIONS });
 
@@ -44,16 +45,22 @@ test('the single file works on its own, away from the repository', () => {
 });
 
 /**
- * NODE_OPTIONS that load, in every process, a fetch and a name lookup that fail as a network
- * that is down would, and `fetched()`, the addresses the fetch was asked for.
+ * NODE_OPTIONS that load, in every process, a fetch, a name lookup and a socket connect that fail
+ * as a network that is down would, and `fetched()`, the addresses the fetch (only the fetch,
+ * which is the release look) was asked for. Deliveries use http.request and are not logged.
  */
 function offline(directory) {
   const log = path.join(directory, 'fetched.txt');
   const preload = path.join(directory, 'offline.mjs');
   fs.writeFileSync(preload, `import dns from 'node:dns';
 import fs from 'node:fs';
+import net from 'node:net';
 dns.promises.lookup = async () => {
   throw Object.assign(new Error('offline'), { code: 'ENETUNREACH' });
+};
+net.Socket.prototype.connect = function () {
+  process.nextTick(() => this.destroy(Object.assign(new Error('offline'), { code: 'ENETUNREACH' })));
+  return this;
 };
 globalThis.fetch = async (url) => {
   fs.appendFileSync(${JSON.stringify(log)}, String(url) + '\\n');

@@ -210,6 +210,28 @@ test('a delivery that takes too long is tried again later', async () => {
   }
 });
 
+test('a name that does not resolve in time is tried again later, and no connection follows', async () => {
+  let opened = 0;
+  const request = () => { opened += 1; throw new Error('no connection expected'); };
+  let answer;
+  const resolve = () => new Promise((done) => { answer = done; });
+  const started = Date.now();
+  // A timer of the test's own keeps the process running while the resolver never answers.
+  let bound;
+  const late = new Promise((done) => { bound = setTimeout(() => done('still pending'), 3000); });
+  try {
+    const result = await Promise.race([deliver({ envelope: { a: 1 }, address: 'https://peer.example/in', token: 't' }, { timeout: 200, resolve, request }), late]);
+    assert.deepEqual(result, { result: 'retry', reason: 'TimeoutError' });
+    assert.ok(Date.now() - started < 2000);
+  } finally {
+    clearTimeout(bound);
+  }
+  // An answer that comes after the timeout is not used.
+  answer([{ address: '93.184.216.34', family: 4 }]);
+  await new Promise((done) => setImmediate(done));
+  assert.equal(opened, 0);
+});
+
 // A key and signature from the Standard Webhooks project's own tests.
 const KEY = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
 

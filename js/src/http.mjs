@@ -171,6 +171,17 @@ async function checkedAddresses(hostname, { resolve, allowPrivate }) {
   return addresses;
 }
 
+/** `promise`, or the signal's reason as soon as it fires, whichever comes first. */
+function withinSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((done, fail) => {
+    const stop = () => fail(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+    promise.then(done, fail).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
 /**
  * Sends one request the way `fetch` would, with no redirect followed, and gives back its status,
  * headers and body. The name is resolved once, the answer is checked, and the connection can go
@@ -179,7 +190,10 @@ async function checkedAddresses(hostname, { resolve, allowPrivate }) {
 export async function send(address, { method, headers, body, signal }, { resolve = resolveName, request, allowPrivate = false } = {}) {
   const url = new URL(address);
   const hostname = url.hostname.replace(/^\[(.*)\]$/, '$1');
-  const addresses = await checkedAddresses(hostname, { resolve, allowPrivate });
+  // The signal bounds the whole attempt, the name's resolution included. An answer that comes
+  // after it fired is not used, so no connection follows it.
+  const addresses = await withinSignal(checkedAddresses(hostname, { resolve, allowPrivate }), signal);
+  signal?.throwIfAborted();
   // The connection asks this, and gets only what was checked.
   const lookup = (name, options, callback) => {
     const fitting = addresses.filter(({ family }) => !options?.family || family === options.family);
