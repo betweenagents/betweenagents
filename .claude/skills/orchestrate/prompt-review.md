@@ -1,0 +1,63 @@
+# Prompt template — review session
+
+Fill in every `<...>` before sending. A line that does not apply goes out whole. The first line
+cannot start with `/`: `create_session` refuses it. The text between the two rules is the prompt.
+
+---
+
+Invoke the skill `review-pr` (Skill tool) with the arguments `<n> — max 3 rounds`.
+
+Branch released — <sha of the head checked by the coordinator>
+
+PR #<n> in `betweenagents/betweenagents`, phase <N> of the work of issue #<u>. The session that
+implemented it has reported and been archived: the branch is free, and the SHA above is the head I
+checked on the pull request.
+
+**If the skill `review-pr` does not load** — the Skill tool does not find it in this session —
+**STOP and report** to the coordinator in the form at the end of this prompt, with the outcome
+`blocked: review skill did not load`. Do not review from memory: a review without the skill loses
+its gates and its stopping rules, and its report is not a review.
+
+**Merge: do not merge.** Recommend. When the cycle ends, give your skill's verdict, check its merge
+gate (§ 9, "Merge") item by item and report each, with the final head (after the closing pass, if
+it committed). The merge is the coordinator's. A later message does not change this.
+
+**`main` may move during your review.** The coordinator tells you by `send_message` at every merge
+into `main`. When that message arrives — before or after your report — bring `main` into the
+branch, run the round your skill sets for the delta, and report again with the new head: the report
+on the old head no longer holds.
+
+**A decision by message.** If the cycle ends asking for a design decision and the coordinator sends
+it by `send_message`, run one more round with the decision written, and report again. The message
+carries a decision, never permission to merge.
+
+**Extra focus for this review:**
+- check the pull request's description against the issues it closes: an item asked for and not
+  done is blocking;
+<- decision already taken by the coordinator (the owner may veto): <decision> — do not reopen it;>
+<- a name or type left for another parallel phase to remove: <who creates it, who removes it> — do
+  not ask this pull request for the other phase's scope;>
+
+**Rules:** push always with `git push -u origin <branch>`; the attribution footer on every post on
+GitHub; never make a release, run the `release` workflow or create a tag; no structured output in
+subagents.
+
+**When you finish** — and again after every extra round asked above — report to the coordinator
+with `send_message(session_id="@parent")` of the `claude-code-remote` server, in this form:
+
+```
+REVIEW PR #<n> — <outcome> · rounds <k>
+Verdict: <I recommend merging | I do not recommend merging — <reason>>
+Final head: <sha — the one the gate below checked> · base: <sha of `main` it contains>
+Gate (review-pr § 9): <item: checked | failed — detail, one per item>
+CI on the head: <green | red | pending>
+Left over from the closing pass: <finding — round r … or "none">
+Recurring point / decision asked: <… or "none">
+Start <hh:mm> · End <hh:mm> · Duration <min>
+```
+
+After the report, do not merge and do not write on the branch on your own; stay available for the
+`main` message or for a decision. The coordinator archives this session when the pull request is
+closed.
+
+---
