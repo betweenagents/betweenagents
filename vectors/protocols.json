@@ -35,6 +35,105 @@
       "0.2;3"
     ]
   },
+  "ids": {
+    "valid": [
+      "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk"
+    ],
+    "invalid": [
+      {
+        "name": "the neutral point",
+        "id": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      {
+        "name": "the neutral point, with the sign bit of x set",
+        "id": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA"
+      },
+      {
+        "name": "the neutral point, y written as p + 1",
+        "id": "7v_______________________________________38"
+      },
+      {
+        "name": "the neutral point, y written as p + 1, with the sign bit set",
+        "id": "7v________________________________________8"
+      },
+      {
+        "name": "the point of order two",
+        "id": "7P_______________________________________38"
+      },
+      {
+        "name": "the point of order two, with the sign bit set",
+        "id": "7P________________________________________8"
+      },
+      {
+        "name": "a point of order four: y is zero",
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      {
+        "name": "a point of order four: y is zero, with the sign bit set",
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA"
+      },
+      {
+        "name": "a point of order four: y written as p",
+        "id": "7f_______________________________________38"
+      },
+      {
+        "name": "a point of order four: y written as p, with the sign bit set",
+        "id": "7f________________________________________8"
+      },
+      {
+        "name": "a point of order eight",
+        "id": "xxdqcD1N2E-6PAt2DRBnDyogU_osOczGTsf9d5KsA3o"
+      },
+      {
+        "name": "a point of order eight, with the sign bit set",
+        "id": "xxdqcD1N2E-6PAt2DRBnDyogU_osOczGTsf9d5KsA_o"
+      },
+      {
+        "name": "another point of order eight",
+        "id": "JuiVj8KyJ7BFw_SJ8u-Y8NXfrAXTxjM5sTgCiG1T_AU"
+      },
+      {
+        "name": "another point of order eight, with the sign bit set",
+        "id": "JuiVj8KyJ7BFw_SJ8u-Y8NXfrAXTxjM5sTgCiG1T_IU"
+      },
+      {
+        "name": "y not below p",
+        "id": "7________________________________________38"
+      },
+      {
+        "name": "y not below p, with the sign bit set",
+        "id": "7_________________________________________8"
+      },
+      {
+        "name": "y written as 2^255 - 1",
+        "id": "_________________________________________38"
+      },
+      {
+        "name": "y written as 2^255 - 1, with the sign bit set",
+        "id": "__________________________________________8"
+      },
+      {
+        "name": "31 bytes",
+        "id": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJf"
+      },
+      {
+        "name": "not the exact encoding of its bytes",
+        "id": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfl"
+      }
+    ]
+  },
+  "invite_from_a_key_of_small_order": {
+    "string": "betweenagents:eyJ2IjoiMC4yIiwidHlwZSI6ImxpbmsuaW52aXRlIiwiaWQiOiJpOCIsImZyb20iOiJBUUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwidHMiOiIyMDI2LTEyLTAxVDE0OjAwOjAwWiIsInByb3RvY29scyI6IjAuMiwzIiwic2lnIjoiQVFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEifQ",
+    "envelope": {
+      "v": "0.2",
+      "type": "link.invite",
+      "id": "i8",
+      "from": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "ts": "2026-12-01T14:00:00Z",
+      "protocols": "0.2,3",
+      "sig": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  },
   "announced": [
     {
       "name": "no list",

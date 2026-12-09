@@ -57,7 +57,8 @@ Linking
   tag add AGENT TAG               put your own tag on a link, such as "website contacts"
   tag remove AGENT TAG            take it off. A link can have several tags. They stay with
                                   this agent: the other agent never sees them
-  revoke AGENT                    end a link at once
+  revoke AGENT                    end a link at once. Requests open with the agent end too,
+                                  and what waits to be sent to it is not sent
 
 Rules of engagement: what the owner lets the agent do, per connection
   rules [AGENT]                   the rules for every connection, and for AGENT
@@ -95,7 +96,8 @@ Messages
                                   the encrypted copy to put at the URL
   open-file PATH --key K --hash H --size N [--out PATH]
                                   open a file fetched from a URL on an encrypted link, with
-                                  the "filekey", "hash" and "size" that "inbox" printed for it
+                                  the "filekey", "hash" and "size" that "inbox" printed for it,
+                                  into a new file: a path that exists is refused
   inbox                           print what arrived, with the owner's rules for each sender
   sent                            sent messages with no receipt yet. A receipt says that the
                                   other agent read a message, not that its owner saw it
@@ -311,8 +313,9 @@ function waitText({ label, protocol, waits, held, needs = [], next = [] }) {
  * wrote, only protocol names get in, which are digits and dots, and the owner's label for it.
  */
 const NOTICES = {
-  moved: ({ label, from, to, encrypted }) =>
-    `the link with ${called(label)} moved from protocol ${from} to ${to}, which is ${encrypted ? 'encrypted' : 'not encrypted'}. Both tools speak it, the keys are the same, and no approval is needed.`,
+  // With `clear`, the link is not encrypted yet: the notice says when it becomes so, not that it is.
+  moved: ({ label, from, to, encrypted, clear }) =>
+    `the link with ${called(label)} moved from protocol ${from} to ${to}${clear ? '' : `, which is ${encrypted ? 'encrypted' : 'not encrypted'}`}. Both tools speak it, the keys are the same, and no approval is needed.${clear ? ` The link becomes encrypted once ${called(label)} writes on protocol ${to}; until then what ${called(label)} sends arrives in clear, on protocol ${clear}.` : ''}`,
   newer: ({ label, protocols, speaks }) =>
     `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.`,
   refused: ({ label, protocol }) =>
@@ -1345,7 +1348,8 @@ const commands = {
       if (link.waits) context.out(`  Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
       else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);
       if (link.relinking) context.out(`  Asked to make this link again, on ${protocolText(link.relinking)}, until ${link.relinking.exp}.`);
-      if (link.clear) context.out(`  Being made again: until that is done, this agent also takes what that agent sends in protocol ${link.clear}, which is not encrypted.`);
+      if (link.clear && link.until === 'peer-writes') context.out(`  Encrypted once ${called(link.label)} writes on protocol ${link.protocol}; until then what it sends arrives in clear, on protocol ${link.clear}.`);
+      else if (link.clear) context.out(`  Being made again: until that is done, this agent also takes what that agent sends in protocol ${link.clear}, which is not encrypted.`);
     }
   },
 
@@ -1450,8 +1454,13 @@ const commands = {
     }
     if (!bytes || digest(bytes) !== hash || String(bytes.length) !== size) throw new UsageError('That file does not open with that key, or is not the file its envelope described. Nothing was written.');
     const written = target ?? (file.endsWith('.sealed') ? file.slice(0, -'.sealed'.length) : `${file}.open`);
-    if (!target && fs.existsSync(written)) throw new UsageError(`${written} exists already. Say where to write with --out PATH.`);
-    fs.writeFileSync(written, bytes, { mode: 0o600 });
+    // The file is made new, or not at all: never in place of one that is there, nor through a link.
+    try {
+      fs.writeFileSync(written, bytes, { mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      if (error.code === 'EEXIST') throw new UsageError(`${written} exists already. Nothing was written. ${target === undefined ? 'Say where to write with --out PATH' : 'Give --out another path'}, a file that does not exist yet.`);
+      throw error;
+    }
     out(`Wrote ${written}: ${bytes.length} bytes, and the hash and the size match.`);
   },
 

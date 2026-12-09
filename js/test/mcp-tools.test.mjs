@@ -83,7 +83,7 @@ test('each description is the plan\'s, with the agent\'s own name', () => {
   assert.equal(said.bwa_name, 'Give a linked agent the owner\'s own name for it.');
   assert.equal(said.bwa_tag_add, 'Put one of the owner\'s tags on a link, such as "website contacts". A link can have several. Tags stay with this agent: the other agent never sees them.');
   assert.equal(said.bwa_tag_remove, 'Take one of the owner\'s tags off a link.');
-  assert.equal(said.bwa_revoke, 'End Mike\'s link with this agent at once. Only when the owner asked for it.');
+  assert.equal(said.bwa_revoke, 'End Mike\'s link with this agent at once. Requests open with it end too, and what waits to be sent to it is not sent. Only when the owner asked for it.');
   assert.equal(said.bwa_rules, 'Show the owner\'s rules for every connection, and for one agent.');
   assert.equal(said.bwa_rule_add, 'Add a rule, in the owner\'s words, to what Mike may do for one agent or for every connection. With changes in place of list and text: several rules added and removed in one call, all or none, and for one agent "never do" rules for every connection lifted for that agent only, or restored. Only when the owner said so.');
   assert.equal(said.bwa_rule_remove, 'Remove one of the owner\'s rules, by its number in its list. Only when the owner said so.');

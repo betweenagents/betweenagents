@@ -285,7 +285,7 @@ export function mcpTools({ agentName }) {
         key: mcpNeeded('The "filekey" that bwa_inbox printed for the file.'),
         hash: mcpNeeded('The "hash" that bwa_inbox printed for the file.'),
         size: { type: 'integer', minimum: 0, description: 'The "size" that bwa_inbox printed for the file, in bytes.' },
-        out: mcpString('Where to write the opened file. By default, the path without ".sealed".', { minLength: 1 }),
+        out: mcpString('Where to write the opened file, as a new file: a path that exists is refused. By default, the path without ".sealed".', { minLength: 1 }),
       },
       required: ['path', 'key', 'hash', 'size'],
       command: ['open-file'],
@@ -420,7 +420,7 @@ export function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_revoke',
       title: 'End a link',
-      description: `End ${NAME}'s link with this agent at once. Only when the owner asked for it.`,
+      description: `End ${NAME}'s link with this agent at once. Requests open with it end too, and what waits to be sent to it is not sent. Only when the owner asked for it.`,
       properties: { agent },
       required: ['agent'],
       destructive: true,

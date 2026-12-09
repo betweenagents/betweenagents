@@ -125,8 +125,33 @@ export async function deliver({ envelope, address, token, auth }, { fetch = glob
     const after = /^\d+$/.test(asked) ? Number(asked) * 1000 : Date.parse(asked) - Date.now();
     return { result: 'retry', reason: `http ${status}`, ...(after > 0 && { after }) };
   }
-  const { reason } = await response.json().catch(() => ({}));
+  const reason = await refusalReason(response);
   return { result: 'rejected', reason: typeof reason === 'string' ? reason.slice(0, 40) : `http ${status}` };
+}
+
+// A refusal says why in a few words. Only this much of its body is read.
+const REASON_BYTES = 4096;
+
+/** The `reason` of a refusal's JSON body, read up to REASON_BYTES. A longer body, or one that is not JSON, gives none. */
+async function refusalReason(response) {
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > REASON_BYTES) return undefined;
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))?.reason;
+  } catch {
+    return undefined;
+  } finally {
+    reader.cancel().catch(() => {});
+  }
 }
 
 /**
