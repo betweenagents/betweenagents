@@ -198,6 +198,64 @@ test('the log moves to log.1.jsonl at its limit, keeping one earlier file, and i
   fs.rmSync(home, { recursive: true });
 });
 
+test('a second move of the log, decided before the first, leaves the full earlier file in place', async () => {
+  const home = temporaryHome();
+  const store = new Store({ home, env: {} });
+  const full = 'x'.repeat(LOG_BYTES - 10) + '\n';
+  fs.writeFileSync(path.join(home, 'log.jsonl'), full);
+  store.log('sent', { id: 'm1' }, { result: 'ok' });
+  assert.equal(fs.statSync(path.join(home, 'log.1.jsonl')).size, full.length, 'the first call moved the full log');
+  // A second process saw the same full log before the first moved it, and moves it now.
+  assert.equal(store.rotateLog(100), false, 'under the lock, the new log has room and is not moved');
+  assert.equal(fs.statSync(path.join(home, 'log.1.jsonl')).size, full.length, 'log.1.jsonl still holds the full earlier file');
+  store.log('sent', { id: 'm2' }, { result: 'ok' });
+  const ids = [];
+  for await (const { envelope } of store.readLog()) ids.push(envelope.id);
+  assert.deepEqual(ids, ['m1', 'm2'], 'no line is lost');
+  assert.equal(fs.existsSync(path.join(home, 'log.lock')), false, 'the lock is let go');
+  fs.rmSync(home, { recursive: true });
+});
+
+test('while another process holds the lock on moving the log, a line is appended and the log is not moved', async () => {
+  const home = temporaryHome();
+  const store = new Store({ home, env: {} });
+  const full = 'x'.repeat(LOG_BYTES - 10) + '\n';
+  fs.writeFileSync(path.join(home, 'log.jsonl'), full);
+  fs.mkdirSync(path.join(home, 'log.lock'));
+  store.log('sent', { id: 'm1' }, { result: 'ok' });
+  assert.equal(fs.existsSync(path.join(home, 'log.1.jsonl')), false, 'the holder of the lock moves it, not this call');
+  assert.ok(fs.readFileSync(path.join(home, 'log.jsonl'), 'utf8').endsWith('"m1"}}\n'), 'the line is in the log');
+  // A lock left by a process that stopped is taken over.
+  const old = new Date(Date.now() - 120_000);
+  fs.utimesSync(path.join(home, 'log.lock'), old, old);
+  store.log('sent', { id: 'm2' }, { result: 'ok' });
+  assert.ok(fs.statSync(path.join(home, 'log.1.jsonl')).size > LOG_BYTES, 'the full log was moved');
+  assert.equal(fs.existsSync(path.join(home, 'log.lock')), false);
+  const ids = [];
+  for await (const { envelope } of store.readLog()) ids.push(envelope.id);
+  assert.deepEqual(ids, ['m1', 'm2']);
+  fs.rmSync(home, { recursive: true });
+});
+
+test('the log is read as one pair of files, also when it is moved between the two openings', async () => {
+  const home = temporaryHome();
+  const store = new Store({ home, env: {} });
+  const line = (id) => `${JSON.stringify({ at: 'x', direction: 'sent', result: 'ok', envelope: { id } })}\n`;
+  fs.writeFileSync(path.join(home, 'log.1.jsonl'), line('m0'));
+  fs.writeFileSync(path.join(home, 'log.jsonl'), line('m1'));
+  // The same file under both names is what a move between the two openings leaves to read.
+  fs.rmSync(path.join(home, 'log.1.jsonl'));
+  fs.linkSync(path.join(home, 'log.jsonl'), path.join(home, 'log.1.jsonl'));
+  const ids = [];
+  for await (const { envelope } of store.readLog()) ids.push(envelope.id);
+  assert.deepEqual(ids, ['m1'], 'the one file is read once');
+  fs.rmSync(path.join(home, 'log.1.jsonl'));
+  const only = [];
+  for await (const { envelope } of store.readLog()) only.push(envelope.id);
+  assert.deepEqual(only, ['m1'], 'no log.1.jsonl yet is no earlier lines');
+  fs.rmSync(home, { recursive: true });
+});
+
 test('an envelope received and not taken is logged as a short summary, never in full', async () => {
   const home = temporaryHome();
   const store = new Store({ home, env: {} });

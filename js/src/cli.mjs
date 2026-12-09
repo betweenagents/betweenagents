@@ -137,9 +137,10 @@ the agent gave one linked agent.
 --receipts says whether this agent sends a receipt when it has read a message or a file.
 Receipts are on unless the owner turned them off with "set --receipts off".
 --inbox-items and --inbox-mb limit what one linked agent may leave unread in the inbox: 1000
-messages and files, and 20 MB, unless the owner set others. Past either, what that agent sends
-next is not taken: the other side keeps it and tries again, for 7 days. The owner is told once,
-and reading the inbox makes room.
+messages and files, and 20 MB, unless the owner set others. What that agent sends past either
+is not taken for now. A sender that receives that answer keeps it and tries again until it is
+7 days old; where the platform answered the sender before "receive" ran, it is not delivered.
+The owner is told once, and reading the inbox makes room.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -359,7 +360,7 @@ const NOTICES = {
   'relink-expired': ({ label }) =>
     `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
   'inbox-full': ({ label, items, bytes }) =>
-    `${called(label)} has ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, which is the limit for one linked agent. What it sends now is not taken: its side keeps it and tries again, for 7 days. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
+    `${called(label)} has ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, and what it sent last would have passed the limit for one linked agent. What it sends past the limit is not taken for now. A sender that receives that answer keeps it and tries again until it is 7 days old; where the platform answered the sender before "bwa receive" ran, it is not delivered, and this notice is all that says so. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -951,7 +952,7 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   const deliverQueued = async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within, halted }) : { lines: [], later: [] });
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
   if (outcome.result === 'retry') {
-    return { outcome, notices, queued, deliverQueued, line: `NOT TAKEN YET ${outcome.reason}: the sender keeps it and tries again` };
+    return { outcome, notices, queued, deliverQueued, line: `NOT TAKEN YET ${outcome.reason}: not taken for now. A sender that receives this answer keeps it and tries again; where the platform answered the sender first, it is not delivered` };
   }
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
@@ -1251,7 +1252,7 @@ const commands = {
     }
     if (limits.inboxItems || limits.inboxMb) {
       const { maxItems, maxBytes } = await inTransaction(context.store, (agent) => agent.inboxLimits(), { readOnly: true });
-      out(`Inbox limit for each linked agent: ${maxItems} unread messages and files, ${maxBytes / 1_048_576} MB. Past it, what that agent sends is kept on its side and tried again.`);
+      out(`Inbox limit for each linked agent: ${maxItems} unread messages and files, ${maxBytes / 1_048_576} MB. What that agent sends past it is not taken for now.`);
     }
     if (releaseCheck === 'off') out('Release check: off. The tool no longer looks for a newer release. "bwa update" still does, when the owner asks for it.');
     if (releaseCheck === 'on') out('Release check: on. At most once every 7 days, a command looks whether a newer release is published, and says so in a "Tell your owner:" line. It installs nothing.');

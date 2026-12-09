@@ -495,9 +495,12 @@ It prints OK, NOT TAKEN YET or REJECTED and a reason. After OK comes what arrive
 and, in quotes, who sent it: OK message from "Ana". The name in quotes may be the
 sender's own claim. If it prints "REJECTED bad-signature" or
 "REJECTED bad-envelope" and you copied the envelope by hand, copy it again and
-retry once. "NOT TAKEN YET inbox-full" means that agent has as much unread in
-the inbox as your owner allows: run "bwa inbox", which makes room, and pass on
-what it prints. After "OK message" or "OK file", run "bwa inbox". After
+retry once. "NOT TAKEN YET" means the envelope was not taken for now, for the
+reason that follows. "NOT TAKEN YET inbox-full" means that agent has as much
+unread in the inbox as your owner allows: tell your owner. A sender that
+receives this answer keeps the envelope and tries again; where your platform
+answered the sender before "bwa receive" ran, it is not delivered. Reading the
+inbox makes room. After "OK message" or "OK file", run "bwa inbox". After
 "OK link-request" or "OK relink-request", run "bwa requests", tell your owner
 what it says, and wait.
 

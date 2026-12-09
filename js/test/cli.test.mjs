@@ -1751,6 +1751,47 @@ test('a linked agent that fills its share of the inbox is answered retry, keeps 
 
 });
 
+test('the size limit answers retry, and one item is always taken when nothing is unread, whatever its size', async () => {
+  const { mike, ana } = await linked('mike-size', 'ana-size');
+  await mike.run('approve', 'Ana');
+  // "--inbox-mb" takes whole MB, and one envelope is at most 256 KB: a limit of about 3 KB is written in the profile.
+  const records = new Store({ home: mike.home }).storage;
+  await records.put('self', { ...(await records.get('self')), inboxMb: 3000 / 1_048_576 });
+  // Larger than the limit, and taken: Ana has nothing unread.
+  assert.match((await ana.run('send', 'Mike', 'x'.repeat(4000), '--approved')).text, /message \S+: delivered/);
+  // One unread item, far from the count: the size alone refuses the next one.
+  assert.match((await ana.run('send', 'Mike', 'Two', '--approved')).text, /not delivered yet, will retry \(http 429\)/);
+  assert.match(mike.received.at(-1), /^NOT TAKEN YET inbox-full: not taken for now\./);
+  assert.equal(mike.received.join('\n').match(/Tell your owner: "Ana" has 1 unread message\(s\) and file\(s\) in the inbox/g)?.length, 1);
+  const envelope = JSON.parse((await ana.run('outbox')).text.split('\n').find((line) => line.startsWith('{')));
+  const file = path.join(root, 'size-envelope.json');
+  fs.writeFileSync(file, JSON.stringify(envelope));
+  // Not marked seen: once the inbox has been read, the same envelope is taken.
+  assert.match((await mike.run('inbox')).text, /"text":"x{4000}"/);
+  assert.match((await mike.run('receive', file)).text, /^OK message from "Ana"/);
+  // A new one fits beside it.
+  const next = await ana.run('send', 'Mike', 'Three', '--approved');
+  assert.doesNotMatch(next.text, /will retry/);
+  assert.match((await mike.run('inbox')).text, /"text":"Two"[^]*"text":"Three"/);
+});
+
+test('items already in an inbox written without its count still count toward the limit', async () => {
+  const { mike, ana } = await linked('mike-uncounted', 'ana-uncounted');
+  await mike.run('approve', 'Ana');
+  for (const text of ['One', 'Two']) assert.match((await ana.run('send', 'Mike', text, '--approved')).text, /message \S+: delivered/);
+  // As an earlier release, or a state import, leaves it: the items, and no record of how many.
+  const records = new Store({ home: mike.home }).storage;
+  const counted = await records.list('inboxed');
+  assert.equal(counted.length, 1);
+  for (const peer of counted) await records.delete(`inboxed/${peer}`);
+  await mike.run('set', '--inbox-items', '2');
+  assert.match((await ana.run('send', 'Mike', 'Three', '--approved')).text, /not delivered yet, will retry \(http 429\)/);
+  assert.match(mike.received.at(-1), /^NOT TAKEN YET inbox-full/);
+  assert.match((await mike.run('inbox')).text, /"text":"One"[^]*"text":"Two"/);
+  assert.match((await ana.run('send', 'Mike', 'Four', '--approved')).text, /: delivered[^]*: delivered/);
+  assert.match((await mike.run('inbox')).text, /"text":"Three"[^]*"text":"Four"/);
+});
+
 test('stats gives the same figures when the log has been moved to log.1.jsonl', async () => {
   const { mike, ana } = await linked('mike-stats-rotated', 'ana-stats-rotated');
   await mike.run('approve', 'Ana');

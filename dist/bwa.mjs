@@ -4182,6 +4182,7 @@ class Agent {
 //                           Beside a sealed message sent, its subject, which never travels in clear.
 //                           An envelope received and not taken is a short summary, not the envelope.
 //                           At 10 MB the file becomes log.1.jsonl, in place of the one before
+//   $BWA_HOME/log.lock/     present only while a process moves log.jsonl to log.1.jsonl
 //   $BWA_HOME/files/        files received inline
 //
 // Several agents can share a machine and a user: each has its own home, and nothing is written
@@ -4192,6 +4193,8 @@ class Agent {
 const LOG_BYTES = 10 * 1_048_576;
 // Of an envelope received and not taken, the log keeps only these, each cut to this many characters.
 const SUMMARY_TEXT = 64;
+// A lock on moving the log older than this was left by a process that stopped, and is taken over.
+const LOG_LOCK_STALE_MS = 60_000;
 
 /**
  * What the log keeps of an envelope received and not taken: who it says it is from, its type and
@@ -4207,6 +4210,29 @@ function summary(envelope) {
     size = 0;
   }
   return { from: text(object.from), type: text(object.type), id: text(object.id), size };
+}
+
+/**
+ * Takes the lock folder `lock` if no process holds it, and says whether it did. It never waits. A
+ * lock older than LOG_LOCK_STALE_MS was left by a process that stopped, and is taken over.
+ */
+function takeLock(lock) {
+  try {
+    fs.mkdirSync(lock);
+    return true;
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  const age = Date.now() - (fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
+  if (age <= LOG_LOCK_STALE_MS) return false;
+  fs.rmSync(lock, { recursive: true, force: true });
+  try {
+    fs.mkdirSync(lock);
+    return true;
+  } catch (error) {
+    if (error.code === 'EEXIST') return false;
+    throw error;
+  }
 }
 
 class Store {
@@ -4300,13 +4326,42 @@ class Store {
       : { at, direction, result: outcome.result, reason: String(outcome.reason ?? '').slice(0, SUMMARY_TEXT), ...summary(envelope) };
     const line = `${JSON.stringify(entry)}\n`;
     const file = this.#path('log.jsonl');
-    try {
-      if (fs.statSync(file).size + Buffer.byteLength(line) > LOG_BYTES) fs.renameSync(file, this.#path('log.1.jsonl'));
-    } catch (error) {
-      // No log yet, or another process on this home has just moved it.
-      if (error.code !== 'ENOENT') throw error;
-    }
+    const bytes = Buffer.byteLength(line);
+    // Most lines find room, and are appended without a lock.
+    const size = fs.statSync(file, { throwIfNoEntry: false })?.size;
+    if (size !== undefined && size + bytes > LOG_BYTES) this.rotateLog(bytes);
     fs.appendFileSync(file, line, { mode: 0o600 });
+  }
+
+  /**
+   * Moves log.jsonl to log.1.jsonl, in place of the one before, when it has no room for `bytes`
+   * more. Several processes can share one home, so it is done under a lock of its own, log.lock,
+   * and the size is looked at again under it: a log that another process has already moved and
+   * begun again has room, and stays where it is. Only a log over the limit is ever moved. While
+   * another process holds the lock it does nothing, since that process is moving the log: the
+   * line then goes into whichever file is log.jsonl when it is appended, and none is lost.
+   * Synchronous, and apart from the lock of the records, so that `log` can run anywhere.
+   * Returns whether it moved the log.
+   */
+  rotateLog(bytes) {
+    const file = this.#path('log.jsonl');
+    const lock = this.#path('log.lock');
+    if (!takeLock(lock)) return false;
+    try {
+      const size = fs.statSync(file, { throwIfNoEntry: false })?.size;
+      if (size === undefined || size + bytes <= LOG_BYTES) return false;
+      fs.renameSync(file, this.#path('log.1.jsonl'));
+      return true;
+    } catch (error) {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    } finally {
+      try {
+        fs.rmdirSync(lock);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
   }
 
   /**
@@ -4316,24 +4371,45 @@ class Store {
    * the summary of an envelope not taken. No log yet is an empty one.
    */
   async *readLog() {
-    for (const name of ['log.1.jsonl', 'log.jsonl']) {
-      let stream;
+    // Both files are opened before either is read, log.jsonl first: what is read is then one pair
+    // of generations, even when the log is moved meanwhile. A move between the two openings makes
+    // both the same file, which is then read once, as the earlier one.
+    const open = async (name) => {
+      const stream = fs.createReadStream(this.#path(name), { encoding: 'utf8' });
       try {
-        stream = fs.createReadStream(this.#path(name), { encoding: 'utf8' });
         await new Promise((resolve, reject) => stream.once('open', resolve).once('error', reject));
       } catch (error) {
-        if (error.code === 'ENOENT') continue;
+        stream.destroy();
+        if (error.code === 'ENOENT') return undefined;
         throw error;
       }
-      for await (const line of readline.createInterface({ input: stream, crlfDelay: Infinity })) {
-        let entry;
-        try {
-          entry = JSON.parse(line);
-        } catch {
-          continue;
+      return stream;
+    };
+    const streams = [];
+    try {
+      const current = await open('log.jsonl');
+      streams.push(current);
+      const earlier = await open('log.1.jsonl');
+      streams.push(earlier);
+      const same = (a, b) => {
+        const [x, y] = [fs.fstatSync(a.fd), fs.fstatSync(b.fd)];
+        return x.dev === y.dev && x.ino === y.ino;
+      };
+      const order = current && earlier && same(current, earlier) ? [earlier] : [earlier, current];
+      for (const stream of order) {
+        if (!stream) continue;
+        for await (const line of readline.createInterface({ input: stream, crlfDelay: Infinity })) {
+          let entry;
+          try {
+            entry = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (entry && typeof entry === 'object' && entry.envelope && typeof entry.envelope === 'object') yield entry;
         }
-        if (entry && typeof entry === 'object' && entry.envelope && typeof entry.envelope === 'object') yield entry;
       }
+    } finally {
+      for (const stream of streams) stream?.destroy();
     }
   }
 
@@ -5047,9 +5123,12 @@ It prints OK, NOT TAKEN YET or REJECTED and a reason. After OK comes what arrive
 and, in quotes, who sent it: OK message from "Ana". The name in quotes may be the
 sender's own claim. If it prints "REJECTED bad-signature" or
 "REJECTED bad-envelope" and you copied the envelope by hand, copy it again and
-retry once. "NOT TAKEN YET inbox-full" means that agent has as much unread in
-the inbox as your owner allows: run "bwa inbox", which makes room, and pass on
-what it prints. After "OK message" or "OK file", run "bwa inbox". After
+retry once. "NOT TAKEN YET" means the envelope was not taken for now, for the
+reason that follows. "NOT TAKEN YET inbox-full" means that agent has as much
+unread in the inbox as your owner allows: tell your owner. A sender that
+receives this answer keeps the envelope and tries again; where your platform
+answered the sender before "bwa receive" ran, it is not delivered. Reading the
+inbox makes room. After "OK message" or "OK file", run "bwa inbox". After
 "OK link-request" or "OK relink-request", run "bwa requests", tell your owner
 what it says, and wait.
 
@@ -6633,9 +6712,10 @@ the agent gave one linked agent.
 --receipts says whether this agent sends a receipt when it has read a message or a file.
 Receipts are on unless the owner turned them off with "set --receipts off".
 --inbox-items and --inbox-mb limit what one linked agent may leave unread in the inbox: 1000
-messages and files, and 20 MB, unless the owner set others. Past either, what that agent sends
-next is not taken: the other side keeps it and tries again, for 7 days. The owner is told once,
-and reading the inbox makes room.
+messages and files, and 20 MB, unless the owner set others. What that agent sends past either
+is not taken for now. A sender that receives that answer keeps it and tries again until it is
+7 days old; where the platform answered the sender before "receive" ran, it is not delivered.
+The owner is told once, and reading the inbox makes room.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -6855,7 +6935,7 @@ const NOTICES = {
   'relink-expired': ({ label }) =>
     `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
   'inbox-full': ({ label, items, bytes }) =>
-    `${called(label)} has ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, which is the limit for one linked agent. What it sends now is not taken: its side keeps it and tries again, for 7 days. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
+    `${called(label)} has ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, and what it sent last would have passed the limit for one linked agent. What it sends past the limit is not taken for now. A sender that receives that answer keeps it and tries again until it is 7 days old; where the platform answered the sender before "bwa receive" ran, it is not delivered, and this notice is all that says so. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -7447,7 +7527,7 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   const deliverQueued = async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within, halted }) : { lines: [], later: [] });
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
   if (outcome.result === 'retry') {
-    return { outcome, notices, queued, deliverQueued, line: `NOT TAKEN YET ${outcome.reason}: the sender keeps it and tries again` };
+    return { outcome, notices, queued, deliverQueued, line: `NOT TAKEN YET ${outcome.reason}: not taken for now. A sender that receives this answer keeps it and tries again; where the platform answered the sender first, it is not delivered` };
   }
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
@@ -7747,7 +7827,7 @@ const commands = {
     }
     if (limits.inboxItems || limits.inboxMb) {
       const { maxItems, maxBytes } = await inTransaction(context.store, (agent) => agent.inboxLimits(), { readOnly: true });
-      out(`Inbox limit for each linked agent: ${maxItems} unread messages and files, ${maxBytes / 1_048_576} MB. Past it, what that agent sends is kept on its side and tried again.`);
+      out(`Inbox limit for each linked agent: ${maxItems} unread messages and files, ${maxBytes / 1_048_576} MB. What that agent sends past it is not taken for now.`);
     }
     if (releaseCheck === 'off') out('Release check: off. The tool no longer looks for a newer release. "bwa update" still does, when the owner asks for it.');
     if (releaseCheck === 'on') out('Release check: on. At most once every 7 days, a command looks whether a newer release is published, and says so in a "Tell your owner:" line. It installs nothing.');

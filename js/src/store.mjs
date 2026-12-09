@@ -13,6 +13,7 @@
 //                           Beside a sealed message sent, its subject, which never travels in clear.
 //                           An envelope received and not taken is a short summary, not the envelope.
 //                           At 10 MB the file becomes log.1.jsonl, in place of the one before
+//   $BWA_HOME/log.lock/     present only while a process moves log.jsonl to log.1.jsonl
 //   $BWA_HOME/files/        files received inline
 //
 // Several agents can share a machine and a user: each has its own home, and nothing is written
@@ -30,6 +31,8 @@ import { FileStorage, MemoryStorage } from './storage.mjs';
 export const LOG_BYTES = 10 * 1_048_576;
 // Of an envelope received and not taken, the log keeps only these, each cut to this many characters.
 const SUMMARY_TEXT = 64;
+// A lock on moving the log older than this was left by a process that stopped, and is taken over.
+const LOG_LOCK_STALE_MS = 60_000;
 
 /**
  * What the log keeps of an envelope received and not taken: who it says it is from, its type and
@@ -45,6 +48,29 @@ function summary(envelope) {
     size = 0;
   }
   return { from: text(object.from), type: text(object.type), id: text(object.id), size };
+}
+
+/**
+ * Takes the lock folder `lock` if no process holds it, and says whether it did. It never waits. A
+ * lock older than LOG_LOCK_STALE_MS was left by a process that stopped, and is taken over.
+ */
+function takeLock(lock) {
+  try {
+    fs.mkdirSync(lock);
+    return true;
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  const age = Date.now() - (fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
+  if (age <= LOG_LOCK_STALE_MS) return false;
+  fs.rmSync(lock, { recursive: true, force: true });
+  try {
+    fs.mkdirSync(lock);
+    return true;
+  } catch (error) {
+    if (error.code === 'EEXIST') return false;
+    throw error;
+  }
 }
 
 export class Store {
@@ -138,13 +164,42 @@ export class Store {
       : { at, direction, result: outcome.result, reason: String(outcome.reason ?? '').slice(0, SUMMARY_TEXT), ...summary(envelope) };
     const line = `${JSON.stringify(entry)}\n`;
     const file = this.#path('log.jsonl');
-    try {
-      if (fs.statSync(file).size + Buffer.byteLength(line) > LOG_BYTES) fs.renameSync(file, this.#path('log.1.jsonl'));
-    } catch (error) {
-      // No log yet, or another process on this home has just moved it.
-      if (error.code !== 'ENOENT') throw error;
-    }
+    const bytes = Buffer.byteLength(line);
+    // Most lines find room, and are appended without a lock.
+    const size = fs.statSync(file, { throwIfNoEntry: false })?.size;
+    if (size !== undefined && size + bytes > LOG_BYTES) this.rotateLog(bytes);
     fs.appendFileSync(file, line, { mode: 0o600 });
+  }
+
+  /**
+   * Moves log.jsonl to log.1.jsonl, in place of the one before, when it has no room for `bytes`
+   * more. Several processes can share one home, so it is done under a lock of its own, log.lock,
+   * and the size is looked at again under it: a log that another process has already moved and
+   * begun again has room, and stays where it is. Only a log over the limit is ever moved. While
+   * another process holds the lock it does nothing, since that process is moving the log: the
+   * line then goes into whichever file is log.jsonl when it is appended, and none is lost.
+   * Synchronous, and apart from the lock of the records, so that `log` can run anywhere.
+   * Returns whether it moved the log.
+   */
+  rotateLog(bytes) {
+    const file = this.#path('log.jsonl');
+    const lock = this.#path('log.lock');
+    if (!takeLock(lock)) return false;
+    try {
+      const size = fs.statSync(file, { throwIfNoEntry: false })?.size;
+      if (size === undefined || size + bytes <= LOG_BYTES) return false;
+      fs.renameSync(file, this.#path('log.1.jsonl'));
+      return true;
+    } catch (error) {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    } finally {
+      try {
+        fs.rmdirSync(lock);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
   }
 
   /**
@@ -154,24 +209,45 @@ export class Store {
    * the summary of an envelope not taken. No log yet is an empty one.
    */
   async *readLog() {
-    for (const name of ['log.1.jsonl', 'log.jsonl']) {
-      let stream;
+    // Both files are opened before either is read, log.jsonl first: what is read is then one pair
+    // of generations, even when the log is moved meanwhile. A move between the two openings makes
+    // both the same file, which is then read once, as the earlier one.
+    const open = async (name) => {
+      const stream = fs.createReadStream(this.#path(name), { encoding: 'utf8' });
       try {
-        stream = fs.createReadStream(this.#path(name), { encoding: 'utf8' });
         await new Promise((resolve, reject) => stream.once('open', resolve).once('error', reject));
       } catch (error) {
-        if (error.code === 'ENOENT') continue;
+        stream.destroy();
+        if (error.code === 'ENOENT') return undefined;
         throw error;
       }
-      for await (const line of readline.createInterface({ input: stream, crlfDelay: Infinity })) {
-        let entry;
-        try {
-          entry = JSON.parse(line);
-        } catch {
-          continue;
+      return stream;
+    };
+    const streams = [];
+    try {
+      const current = await open('log.jsonl');
+      streams.push(current);
+      const earlier = await open('log.1.jsonl');
+      streams.push(earlier);
+      const same = (a, b) => {
+        const [x, y] = [fs.fstatSync(a.fd), fs.fstatSync(b.fd)];
+        return x.dev === y.dev && x.ino === y.ino;
+      };
+      const order = current && earlier && same(current, earlier) ? [earlier] : [earlier, current];
+      for (const stream of order) {
+        if (!stream) continue;
+        for await (const line of readline.createInterface({ input: stream, crlfDelay: Infinity })) {
+          let entry;
+          try {
+            entry = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (entry && typeof entry === 'object' && entry.envelope && typeof entry.envelope === 'object') yield entry;
         }
-        if (entry && typeof entry === 'object' && entry.envelope && typeof entry.envelope === 'object') yield entry;
       }
+    } finally {
+      for (const stream of streams) stream?.destroy();
     }
   }
 
