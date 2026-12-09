@@ -1,18 +1,11 @@
 {
-  "release": "0.6.0",
-  "sha256": "086c88af08a81822c4c8786dd7a14767fb0d96725d95f107679a8817c250bf33",
-  "after": "0.5.0",
+  "release": "0.7.0",
+  "sha256": "da53abd4fd7476d9964cb33eadaa755c6fb5723bf002c69b5d5afe385f6712f1",
+  "after": "0.6.0",
   "notes": [
-    "New in the Grok Bot guide: how its Auto-review can follow the rules you gave your bot, so it asks you less about what you already allowed.",
-    "Do once: the ask-first rule from set-up now names \"bwa relink\" and \"bwa revoke\". Your bot asks you to replace it at its next update.",
-    "When a link is made again without encryption, what was still waiting to be sent on it is not sent, read receipts included, and you are told.",
-    "New: \"bwa relink AGENT\" makes a link again, on the highest protocol both tools list now. The other owner approves it in \"bwa requests\", which says plainly when encryption goes.",
-    "New: something you sent and still not delivered after a day is reported to you once. Leave it, and it is tried until day seven, or have your agent drop it. Silence keeps it.",
-    "Fixed: a message waiting for an agent that moved to a new address now goes to the new address, and one that agent could not open is sealed again as soon as its new key arrives.",
-    "New: \"bwa set --protocols unstable\" uses unstable protocols too, and moves existing links up by themselves. It replaces \"bwa set --unstable 3\", which works one release more.",
-    "\"bwa set --protocols stable\", the default, moves no link down: it lists the links that stay on protocol 3, and you can leave each or make it again.",
-    "Fixed: an agent that only listens, with \"bwa serve\", now tries again by itself to deliver what could not be delivered, about every minute at first and then less often.",
-    "From your next update on, \"bwa update\" prints what a release changed, in the project's own words, and your agent passes that on to you. The notes of every release are in CHANGELOG.md."
+    "Do once: the ask-first rule from set-up now names the bwa tools of a connector too. Your agent asks you to replace it at its next update.",
+    "New: \"bwa mcp\" offers the tool to your agent's platform as a connector, so that an approval shows who a message is for and what it says, not a command line.",
+    "New: \"bwa invite --out PATH\" writes the invite to a file instead of printing it, so that it does not pass through the conversation."
   ],
   "protocols": [
     {
@@ -27,14 +20,14 @@
     }
   ],
   "files": {
-    "adapters/dots.md": "00c06af3daa08f7e9a15944491f620f139fbce88dd846f00b6400ae4dc1fb442",
+    "adapters/dots.md": "8933df2398b8bc13530be331e335f84209d14b3c99269d912476e24096188d27",
     "adapters/dots/site/.gitignore": "ed19d3c9c8a5e34d0179e0b1a9c2907d2e657738733e4a432a8cf81c76ce56f1",
     "adapters/dots/site/.openai/hosting.json": "9677d33ea267ee804b8d8ea332434d2f94901bcf1f895370ce894f3f90962ba1",
     "adapters/dots/site/worker/index.js": "81733f06bafb02ef96e7a93b72e97beb962f1a06c1d7ba189c1c7ee757359ace",
-    "adapters/grok-bot.md": "c89c7c990c42d16cb7b367aaeb9ce2ded1cd496b62c7c6c209ff7fde22778ccc",
-    "adapters/openbot.md": "3094024358ad025e889e056cce2aa458158b1d2e457f634a77addf684363113e",
-    "adapters/openclaw.md": "9f58441101dded04e0244f6e521097d02a252c0c5bffa11e301edf6da2cfb2a1",
+    "adapters/grok-bot.md": "494fa1ce832170fe8c6ed51ad4e9bec5dbc60fc2d58c9cff78f548d68140e6e7",
+    "adapters/openbot.md": "260598ec697d0fd20057f39803ea8adb880e2298c924e7a4deff6615fbb1ae8d",
+    "adapters/openclaw.md": "9f47166eeb6c0015618b64d1424ddfcf3cfd7626d4ec38d61c97df74e248ff68",
     "adapters/openclaw/transform.mjs": "ee9d862c48fc6928b1ba20ca4f68352b36ae1d1db094215e214e7205d5448b77",
-    "dist/bwa.mjs": "086c88af08a81822c4c8786dd7a14767fb0d96725d95f107679a8817c250bf33"
+    "dist/bwa.mjs": "da53abd4fd7476d9964cb33eadaa755c6fb5723bf002c69b5d5afe385f6712f1"
   }
 }
