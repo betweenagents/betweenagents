@@ -1231,7 +1231,7 @@ const commands = {
     if (link.relinked) {
       return void context.out(`Agreed to make the link with ${called(link.label)} again, on ${protocolText(link.relinked)}. It carries on as it is, on ${protocolText(link)}, until the other agent confirms.`);
     }
-    context.out(`Linked with "${plain(link.label)}", on ${protocolText(link)}.`);
+    context.out(`Linked with ${called(link.label)}, on ${protocolText(link)}.`);
     if (link.own) printRules(context.out, `Rules for ${called(link.label)} only:`, link.own);
     printLifted(context.out, link.label, link.lifted);
   },

@@ -2295,15 +2295,15 @@ class Agent {
     await this.#db.put(KEY.invite(request.invite), { ...invite, used: true, requests: [] });
     // For the inviter the link rests on the accept, or on what the acceptor said after it.
     const link = await this.#activate(peer, { ...request, mine: request.mine ?? invite.mine, began: request.updated });
+    const changed = rules.length || lift.length
+      ? changedRules(link.rules, { add: rules, lift }, { every: (await this.#db.get('rules')) ?? noRules(), lifted: link.lifted, approving: true })
+      : undefined;
     // In the protocol the peer accepted in. Only after it does the link look for a higher one.
     // A peer whose side of the link began before the tool kept the `ts` of the invite compares
     // an update with the moment the link became active, which is the second of this envelope.
     const { ts } = await this.#send('link.confirm', peer, { re: request.accept }, { record: link, fixed: true });
     // In place of a link on another protocol, the confirm may be lost on the way. While the peer still
     // writes on the old link, it is sent again, less often each time (`#reconfirm`).
-    const changed = rules.length || lift.length
-      ? changedRules(link.rules, { add: rules, lift }, { every: (await this.#db.get('rules')) ?? noRules(), lifted: link.lifted, approving: true })
-      : undefined;
     await this.#db.put(KEY.link(peer), {
       ...(changed ? defined({ ...link, lifted: undefined }) : link), after: ts, ...(changed && { rules: changed.rules }), ...(changed?.lifted.length && { lifted: changed.lifted }),
       ...(link.crossing && { reconfirm: { re: request.accept, sent: ts, n: 0 } }),
@@ -7286,7 +7286,7 @@ const commands = {
     if (link.relinked) {
       return void context.out(`Agreed to make the link with ${called(link.label)} again, on ${protocolText(link.relinked)}. It carries on as it is, on ${protocolText(link)}, until the other agent confirms.`);
     }
-    context.out(`Linked with "${plain(link.label)}", on ${protocolText(link)}.`);
+    context.out(`Linked with ${called(link.label)}, on ${protocolText(link)}.`);
     if (link.own) printRules(context.out, `Rules for ${called(link.label)} only:`, link.own);
     printLifted(context.out, link.label, link.lifted);
   },
