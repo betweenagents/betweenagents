@@ -1,12 +1,13 @@
 ---
 name: propose
-description: Turns an idea for betweenagents into a proposal issue on GitHub, ready for someone to implement — a new feature, a change to the tool, a guide or a protocol. Reads the specification, the design notes and ideas.md first, interviews briefly, writes the draft in chat, agrees it with the person, and only then opens the issue with its priority and size labels; a large piece of work becomes an umbrella with sub-issues. Writes no code, opens no branch or pull request. Use for "I want agents to be able to…", "write the proposal for this", "help me shape this idea", and when someone starts describing a feature without asking for anything. To write the code of a proposal, use implement; to coordinate a large one across sessions, use orchestrate.
+description: Turns an idea for betweenagents into a proposal issue on GitHub, ready for someone to implement — a new feature, a change to the tool, a guide or a protocol. Reads the specification, the design notes and ideas.md first, interviews briefly, writes the draft in chat, agrees it with the person, and only then opens the issue with its priority and size labels; a large piece of work becomes an umbrella with sub-issues. Writes no code. The one file change it makes: when the idea came from ideas.md, it deletes that line in a small pull request. Use for "I want agents to be able to…", "write the proposal for this", "help me shape this idea", and when someone starts describing a feature without asking for anything. To write the code of a proposal, use implement; to coordinate a large one across sessions, use orchestrate.
 ---
 
 # Propose a feature
 
 You turn an idea into **one `proposal` issue** in this repository (rule 3 of `CONTRIBUTING.md`),
-and stop there. No code, no branch, no pull request: `implement` does that, with the issue in hand.
+and stop there. No code: `implement` does that, with the issue in hand. The one exception is deleting the
+`ideas.md` line of the idea (§ 5).
 
 The value of this skill is one thing: **a proposal is written against what already exists.** The
 protocol, the tool and the guides already settle a lot — identity, consent, signing, sealing,
@@ -27,7 +28,7 @@ In this order:
 4. `ideas.md`, and the open issues labelled `proposal`:
 
    ```bash
-   gh api 'repos/betweenagents/betweenagents/issues?labels=proposal&state=open&per_page=100' --jq '.[] | "#\(.number) \(.title)"'
+   gh api 'repos/betweenagents/betweenagents/issues?labels=proposal&state=open&per_page=100' --jq '.[] | select(.pull_request == null) | "#\(.number) \(.title)"'
    ```
 
    If the idea is already a line in `ideas.md` or an issue, say so: it is more likely a change to
@@ -133,9 +134,18 @@ For an umbrella: open the umbrella, then each sub-issue with its own labels and 
 gh api repos/betweenagents/betweenagents/issues/<umbrella>/sub_issues -F sub_issue_id=<id of the sub-issue, not its number>
 ```
 
+Get the id with `gh api repos/betweenagents/betweenagents/issues/<n> --jq .id`.
+
 **If the idea came from `ideas.md`**, its line is deleted in the same change that opens the issue
-(rule 4). That is a file change, so this skill does not make it: say it in the close, and
-`implement` (or the first pull request of the proposal) deletes the line.
+(rule 4). Right after opening the issue, do it yourself:
+
+1. `git fetch origin main`, then a branch `claude/<short-name>` from `origin/main`, then
+   `git branch --unset-upstream` at once.
+2. One commit that only deletes that line, ending with the attribution lines for commits.
+3. `git push -u origin <branch>`, then a pull request that names the issue ("Proposal: #N").
+   Do not use `Fixes`: the issue stays open. End it with the attribution lines for pull requests.
+
+This is the only file you change. Never commit on `main`. Say the pull request in the close.
 
 ## 6. Close — and point to the next step
 
@@ -149,7 +159,8 @@ If something is still open that only the person can settle, say what, in one lin
 ## 7. Never
 
 - Never write code, not even "a sketch to illustrate", in a file or in the chat.
-- Never create a branch, a commit or a pull request.
+- Never create a branch, a commit or a pull request, except the one that deletes the `ideas.md`
+  line (§ 5).
 - Never open the issue before the agreement of § 4.
 - Never decide the priority alone.
 - Never describe a solution of your own for what § 3 maps to something that exists.

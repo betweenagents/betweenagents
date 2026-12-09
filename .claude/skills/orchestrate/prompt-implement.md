@@ -10,15 +10,16 @@ else", followed by the same block.
 
 ---
 
-Invoke the skill `implement` (Skill tool) with the arguments `#<n>`.
+Invoke the skill `implement` (Skill tool) with the arguments `#<n><, #<m> — one pull request for both: they collide>`.
 
 You are an implementation session of a piece of work coordinated by another session (the
 coordinator). Your task is **<phase N — name>** in `betweenagents/betweenagents`: implement it and
 open the pull request. Do not review, do not merge, do not make a release.
 
 **What to implement:** issue #<n> (read the whole body and its comments: it is the spec of this
-phase)<, together with #<m>, which collides with it and so goes in the same pull request>. The
-umbrella #<u> is context only; the scope is the issues above.
+phase)<, together with #<m>, which collides with it: this pull request covers both issues, and
+that overrides the skill's rule of one sub-issue per pull request>. The umbrella #<u> is context
+only; the scope is the issues above.
 
 **Decisions already taken** (do not reopen them; if one looks wrong, say so in the report and go
 on):
@@ -30,7 +31,9 @@ on):
 report.
 
 **How to work**, on top of the skill:
-- Branch `claude/<short-name>` from `origin/main`; at once `git branch --unset-upstream`. Push
+- `git fetch origin main` first: a merge made through the API does not move your local
+  `origin/main`. Then branch `claude/<short-name>` from `origin/main`; at once
+  `git branch --unset-upstream`. Push
   always with `git push -u origin claude/<short-name>`. Never commit on `main`.
 - The four checks of rule 6 green before you push.
 - The pull request's description lists what was done, item by item, in the order of the issues,

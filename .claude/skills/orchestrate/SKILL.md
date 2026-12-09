@@ -103,13 +103,16 @@ release is theirs (rule 7).
 ## 3. Issues
 
 - **The umbrella**: a `proposal` issue (rule 3) with the design, the two axes of § 2.2, the
-  outline of phases and what it leaves out, with one priority and one size label (rule 5). If the
-  work was a line in `ideas.md`, say so: the first phase's pull request deletes the line (rule 4).
+  outline of phases and what it leaves out, with one priority and one size label (rule 5).
+- **A line in `ideas.md`** that this work came from is deleted in the same change that opens the
+  issue (rule 4), not in a later phase. As soon as the umbrella is open, have a child or a subagent
+  open a pull request that only deletes that line and names the umbrella. You do not edit it.
 - **One sub-issue per phase**, labelled `proposal` with its own priority and size, linked to the
-  umbrella:
+  umbrella. The link takes the issue's id, not its number:
 
   ```bash
-  gh api repos/betweenagents/betweenagents/issues/<umbrella>/sub_issues -F sub_issue_id=<id, not number>
+  gh api repos/betweenagents/betweenagents/issues/<n> --jq .id
+  gh api repos/betweenagents/betweenagents/issues/<umbrella>/sub_issues -F sub_issue_id=<id>
   ```
 
   Its body stands alone: the child reads **the sub-issue**, not this conversation. Write in it the
@@ -237,21 +240,33 @@ Only if the owner allowed merging (§ 2.4), and **all** of these hold at once:
 - **the `base:` in the report is the current `main`**: the head reported contains the head of
   `main` now. If not, the report no longer holds: tell the review to bring in `main` and report
   again, and wait;
-- `mergeable_state` is `clean` (`behind` and `dirty` need a new report; `unstable` is a check
-  pending or red: wait, or look at why);
+- `mergeable_state` is `clean`. `behind` and `dirty` need a new report. `unstable` is a check
+  pending or red: wait, or look at why. `unknown`: read it again shortly. `blocked` or `draft`: do
+  not merge, look at why;
 - the description has `Fixes #N` for each issue it closes.
 
+Only `gh api` (REST) works here. CI on the head:
+`gh api repos/betweenagents/betweenagents/commits/<sha>/check-runs`.
+
 Any difference: do not merge. You check that the review reported its gate; you do not redo it.
-Then squash merge through the API (`PUT repos/{owner}/{repo}/pulls/<n>/merge` with
-`merge_method=squash` and `sha` set to the final head reported), and **check that each issue
-closed**. If not, close it and say why.
+Then squash merge, with the final head reported:
+
+```bash
+gh api -X PUT repos/betweenagents/betweenagents/pulls/<n>/merge -f merge_method=squash -f sha=<sha>
+```
+
+Then **check that each issue closed**. If not, close it and say why.
 
 If the owner chose to review themselves: no merge of yours. Tell them the pull request is ready,
-with the final head and the gate item by item.
+with the final head and the gate item by item. If they ask for changes, start a new
+implementation child with their review comments linked, then a new review (§ 6.1).
 
 **After every merge, tell every live review** by `send_message`: "`main` moved to `<sha>` (merge of
-PR #<n>); bring `main` into the branch, review the delta and report again with the new head." That
-turns a head left behind into a new report, instead of a merge of an old head.
+PR #<n>); bring `main` into the branch, review the delta and report again with the new head." The
+review brings it in with `git fetch origin main` and `git merge --no-edit origin/main`; that delta
+round does not count against the rounds asked, and runs even after its cycle ended. On a conflict
+it aborts the merge and reports the files: send that back to an implementation child. That turns a
+head left behind into a new report, instead of a merge of an old head.
 
 ### 6.3 When the cycle does not converge
 
@@ -259,26 +274,37 @@ turns a head left behind into a new report, instead of a merge of an old head.
   useful floor.
 - **The same point coming back three times is a wrong design**, not a badly made fix. Decide it
   **on the reviewer's recommendation**, write the decision in the checklist as one the owner may
-  veto, tell them, and start a new review cycle with **the decision written in the prompt**. Without
-  it written, the new cycle reopens the same discussion. A small decision may go to the same review
-  session by `send_message` if it is alive: it runs one more round and reports.
+  veto, and tell them. If the code must change for it, send it first to an implementation child
+  (a new one, with the decision in its prompt); then start a new review cycle with **the decision
+  written in the prompt** and the line saying this is a new review cycle. Without it written, the
+  new cycle reopens the same discussion. A small decision may go to the same review session by
+  `send_message` if it is alive: it runs one more round and reports.
+- **One contract sentence written in two documents** is fixed by keeping one source and linking to
+  it from the other, not by editing both.
 - **A defect that was already on `main`** before the phase, and that the review asks of the pull
-  request, becomes a **new sub-issue** with a phase of its own and leaves the pull request. It is in
-  scope only if the go-ahead covers the whole work; otherwise it waits for the owner.
+  request, becomes a **`bug` issue** (rule 2) with one priority and one size label, linked to the
+  umbrella as a sub-issue if you like, and leaves the pull request. It is in scope only if the
+  go-ahead covers the whole work; otherwise it waits for the owner.
 
 ### 6.4 What the review leaves behind
 
-A note dismissed in the closing pass becomes **an issue at once** (with priority and size), citing
-the pull request and the round, in the same check-in you read the verdict. Later, no one remembers.
-An idea that is not ready for an issue is one line in `ideas.md`, in a later pull request.
+A note dismissed in the closing pass that is **worth doing later** becomes an issue at once: `bug`
+or `proposal`, as fits, with one priority and one size label, citing the pull request and the
+round, in the same check-in you read the verdict. Later, no one remembers. A matter of taste
+becomes nothing. An idea that is not ready for an issue is one line in `ideas.md`, in a later pull
+request. Notes a cycle that did not succeed left "still open" are listed to the owner.
 
 ## 7. Delivery
 
 When every phase the owner allowed is merged: the checklist says so, the umbrella closes with the
 last pull request (or by hand, with a line saying which pull requests delivered it), and you tell
 the owner in a few lines what was merged, what was left out, which issues were opened on the way,
-and that **the release is theirs** — "Coming release" in `CHANGELOG.md` shows what owners will be
-told.
+and that **the release is theirs**.
+
+Before saying it is ready to release, check that "Coming release" in `CHANGELOG.md` on `main` holds
+at least one note: it is what owners will be told, and a release with none stops. If it holds none,
+tell the owner a pull request must first add one line saying that nothing an owner notices changed
+(rule 1).
 
 ## 8. Context — the memory file and compaction
 

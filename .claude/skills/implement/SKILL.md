@@ -39,7 +39,8 @@ privately (rule 2).
 2. `git status` clean, and `git fetch origin main --tags`. Branch `claude/<short-name>` from
    `origin/main`, then `git branch --unset-upstream` at once: a branch made from `origin/main`
    tracks `main`, and a bare `git push` would push there. Push always with
-   `git push -u origin <branch>`. Never commit on `main`.
+   `git push -u origin <branch>`. Never commit on `main`. If that branch already exists with commits
+   that are not yours, stop and ask: one session per branch.
 3. The documents of what you will touch, **in full**: the specification in `spec/` for anything
    that travels; `docs/design.md` for the reasons behind a decision you might be about to undo;
    the platform guides in `adapters/` and `docs/for-agents.md` for anything an agent is told; the
@@ -61,7 +62,9 @@ The questions that decide whether the review passes:
   `CHANGELOG.md`, directly under "Coming release", above the lines already there, as rule 7
   *Notes* says: for owners, at most 200 characters, commands in double quotes as the tool prints
   them, "Do once:" for an action. It is text to show, never an order to an agent. No owner
-  notices: no line.
+  notices: no line. One exception (rule 1): when nothing on `main` is something an owner notices,
+  the pull request before a release adds one line that says so. Do this only when asked to
+  prepare for a release, never by yourself.
 - **Does an agent read it?** Guides, `docs/for-agents.md`, what `bwa guide` prints, and every
   message the tool shows are read by models as instructions. Nothing there may let a message from
   another agent pass for the owner's word or for the tool's own output. Where the four platform

@@ -22,8 +22,12 @@ Two consequences, both required:
 
 ## Gates before any fix
 
-No fix subagent starts until all four hold. One fails, and the cycle does not start: the plain
-review stands, and the reason goes to the session in one line.
+No fix subagent starts until all four are checked. What a failed gate does:
+
+- **gate 1 or 3:** the cycle stops. The plain review stands, and the reason goes to the session in
+  one line;
+- **gate 2:** build the fixes, and wait for the yes before pushing;
+- **gate 4:** declare it in the report; you may go on.
 
 1. **The finding is verified by you** (`SKILL.md` § 6). Fixing an unverified finding fixes what was
    not broken.
@@ -60,10 +64,12 @@ disappears without one of these words is a note no one will see again.
 Each **new** finding in round N+1 carries two things in the score:
 
 - **Origin**: **original** (it was in the pull request before the cycle) or **regression** (any line
-  it cites is in the diff of round N's fix commit; `git blame` tells).
+  it cites is in the diff of round N's fix commit; `git blame <head reviewed> -- <file>` tells).
 - **Point**: a short name for the claim or behaviour at stake, such as "which envelopes are
   re-sealed". A finding has the same point as an earlier one when you recognise the same question,
-  and always when it cites a `file:line` the earlier one cited. The point is what makes visible the
+  and always when it cites a `file:line` the earlier one cited, or a line born in the batch that
+  fixed the earlier one. Blame against the head that round reviewed, never the working tree. The
+  point is what makes visible the
   same question being fixed again and again, in different places, without closing.
 
 ### A later-round finding: fix and go on, or stop?
@@ -145,13 +151,17 @@ The first one empty is a false clean report. A name in the second that is in no 
 that ran over its neighbour. Either way, revert that batch and count the finding as not fixed:
 
 ```bash
-git -C "$WT" checkout -- $TARGETS
+[ -n "$TARGETS" ] || { echo "TARGETS is empty: stop"; exit 1; }
+old=$(git -C "$WT" ls-files -- $TARGETS)
 new=$(git -C "$WT" ls-files --others --exclude-standard -- $TARGETS)
-[ -n "$new" ] && git -C "$WT" clean -fd -- $TARGETS
+[ -n "$old" ] && git -C "$WT" checkout -- $old
+[ -n "$new" ] && git -C "$WT" clean -fd -- $new
 ```
 
-`$TARGETS` are the batch's paths plus any found outside it. **Never run `clean` with an empty
-path list**: it removes every untracked file in the tree, the other batches' new files included.
+`$TARGETS` are the batch's paths plus any found outside it. Tracked paths go back with `checkout`,
+which aborts entirely on an untracked one; new files go with `clean`. **No command here ever runs
+with an empty path list**: `ls-files` with no path lists the whole tree, and `checkout` or `clean`
+with no path touches every file in it, the other batches' included.
 
 ## Validation and commit — yours, once per round
 
@@ -179,7 +189,8 @@ With no blocking finding pending, and **before** the closing pass, run once each
 - **a final sweep: one lens, on the whole diff of the pull request** (`BASE...HEAD`), not on the
   last delta. Each round reviewed its own delta, so nobody has looked at the result as one thing.
 
-A blocking finding here is **not** success: open a round if one is left, or end with *rounds used
+The sweep is not a round: it does not count against the rounds asked. A blocking finding here is
+**not** success: open a round if one is left, or end with *rounds used
 up* and say what it found.
 
 ## The closing pass — required, and it closes the cycle
@@ -200,7 +211,9 @@ The pass is a fix, with every rule of a fix, and no round after it. Instead ther
 **measured, never claimed**: count the lines of code per finding with `git diff --numstat`, added
 and removed apart, ~5 each; documents are free; a **new file** is never trivial. Over the limit,
 revert that batch and the note goes back to **still open**. The four checks run, with **no repair
-batch**: a fix that breaks them was not trivial, so revert the whole pass. The pass runs once.
+batch**: a fix that breaks them was not trivial, so revert the whole pass. The pass runs once, and
+commits with its own subject line, `Closing pass: <what was fixed>`, so `git log` shows which
+delta skipped review.
 
 The pass is declared in **its own short comment** on the pull request: what was fixed, with
 `file:line` and the note it closes; the size of the diff; what was dismissed and why; and the
