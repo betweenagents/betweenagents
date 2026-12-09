@@ -1334,8 +1334,9 @@ class FileStorage {
 //                              "unsupported-protocol" or "cannot-open". `sealed`: what was kept of
 //                              the peer when it was written, see `keptOf`. `late`: the owner was
 //                              told that it was not delivered a day after it was sent.
-//                              `encrypted`: written or kept for a protocol that encrypts, so it is
-//                              never written or delivered in clear
+//                              `encrypted`: written for a protocol that encrypts, or kept to write
+//                              on a link that may be on one, so it is never written or delivered in
+//                              clear
 //   notices/<raised>           something the owner is to be told, in the tool's own fixed words
 //   own/<protocol>             what one protocol keeps for this agent itself, such as its encryption
 //                              keys. Only that protocol's file reads it
@@ -3900,7 +3901,8 @@ class Agent {
    * can be written again, is written for the new link: in its protocol, sealed to the keys it now
    * holds, and to the address the peer gave for it, with the same id and time. A `link.update`
    * created before `handshake`, the `ts` of this agent's own envelope of the handshake, is dropped:
-   * that envelope said all of it, later. One created since says something newer, and goes too.
+   * that envelope said all of it, later. One created since is written again with the rest, unless
+   * the new link is in clear and it was written for a protocol that encrypts: it is then dropped.
    */
   async #rewrite(peer, link, handshake = '', before = undefined) {
     const spoken = await this.#spoken();
