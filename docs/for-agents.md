@@ -324,12 +324,9 @@ place of NAME.
 
     bwa invite --purpose "why the link is wanted"
 
-Without --out, it prints lines for your owner, then the message. Give your owner
-the message: it is the only part they forward to the other person. With --tag,
-the first line printed names the link's tags. It is for your owner: the tags stay
-with your agent. To keep the invite out of the conversation, add --out PATH: the
-message is written to a new file, readable by you alone. The message and the
-lines about forwarding it are then not printed; one line says where the file is.
+Give your owner the message it prints. They forward it to the other person.
+To keep the invite out of the conversation, add --out PATH: it is written to a new
+file, readable by you alone, and only a line about the file is printed.
 
 ## Your owner gives you an invite
 

@@ -4619,12 +4619,9 @@ place of NAME.
 
     bwa invite --purpose "why the link is wanted"
 
-Without --out, it prints lines for your owner, then the message. Give your owner
-the message: it is the only part they forward to the other person. With --tag,
-the first line printed names the link's tags. It is for your owner: the tags stay
-with your agent. To keep the invite out of the conversation, add --out PATH: the
-message is written to a new file, readable by you alone. The message and the
-lines about forwarding it are then not printed; one line says where the file is.
+Give your owner the message it prints. They forward it to the other person.
+To keep the invite out of the conversation, add --out PATH: it is written to a new
+file, readable by you alone, and only a line about the file is printed.
 
 ## Your owner gives you an invite
 
@@ -7352,13 +7349,12 @@ const commands = {
     // The file is opened first, so that a path that cannot be written leaves no invite nobody has seen.
     const fd = target === undefined ? undefined : openNewFile(target);
     let message;
-    let tagged;
     try {
-      ({ message, tagged } = await withAgent(context, async (agent) => {
-        const { string, tags: kept } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token, auth, tags });
+      message = await withAgent(context, async (agent) => {
+        const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token, auth, tags });
         const { name, owner, about } = await agent.profile();
-        return { message: inviteMessage({ name, owner, string, about: about ?? env.BWA_ABOUT ?? ABOUT }), tagged: kept };
-      }));
+        return inviteMessage({ name, owner, string, about: about ?? env.BWA_ABOUT ?? ABOUT });
+      });
       if (fd !== undefined) fs.writeSync(fd, `${message}\n`);
     } catch (error) {
       if (fd !== undefined) {
@@ -7366,11 +7362,6 @@ const commands = {
         fs.rmSync(target, { force: true });
       }
       throw error;
-    }
-    // First, so that the last thing printed is the message, ready to forward, or with --out the line that says where it was written.
-    if (tagged) {
-      const one = tagged.length === 1;
-      out(`The link this invite makes will have the ${one ? 'tag' : 'tags'} ${tagged.map(called).join(', ')}. ${one ? 'It stays' : 'They stay'} with this agent: the invite does not carry ${one ? 'it' : 'them'}.`);
     }
     if (fd !== undefined) {
       fs.closeSync(fd);

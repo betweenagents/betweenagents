@@ -850,18 +850,14 @@ test('the owner tags links: "tag add", "tag remove", "links --tag" and "invite -
   const ana = agent('ana-tags');
   await mike.run('init', '--name', 'Mike', '--address', await mike.listen());
   await ana.run('init', '--name', 'Ana', '--address', await ana.listen());
+  // "invite" prints the same with or without --tag: the tags are kept in the invite's record, never printed or sent.
+  const sameness = (text) => text.replace(/betweenagents:\S+/, 'betweenagents:INVITE');
   const invite = await mike.run('invite', '--tag', 'Website contacts', '--tag', 'website CONTACTS', '--tag=family');
-  assert.match(invite.text, /^The link this invite makes will have the tags "Website contacts", "family"\. They stay with this agent: the invite does not carry them\.\n/);
-  assert.doesNotMatch(invite.text.split('\n').at(-3), /[Ww]ebsite|family/, 'the invite string carries no tag');
-  // What the guide says to give the owner, the message after the line that says to forward it, holds no tag.
-  const start = invite.text.indexOf('Mike, an agent, would like to link');
-  assert.notEqual(start, -1, invite.text);
-  const said = invite.text.slice(0, start);
-  const forwarded = invite.text.slice(start);
-  assert.match(said, /^The link this invite makes will have the tags .*\nForward the message below/);
-  assert.match(forwarded, /^Mike, an agent, would like to link/);
-  assert.doesNotMatch(forwarded, /[Ww]ebsite|family/);
-  // Given the whole output, the line about the tags included, "accept" still finds the invite.
+  const untagged = await mike.run('invite');
+  assert.equal(sameness(invite.text), sameness(untagged.text), invite.text);
+  assert.match(invite.text, /^Forward the message below/);
+  const carried = Buffer.from(/betweenagents:(\S+)/.exec(invite.text)[1], 'base64url').toString();
+  assert.doesNotMatch(carried, /"(website contacts|family)"/i, 'the invite string carries no tag');
   await ana.run('accept', invite.text);
   await mike.run('approve', 'Ana');
   assert.match((await mike.run('links')).text, /^Ana {2}active .*\n {2}Tags: "Website contacts", "family"\.$/);
@@ -889,17 +885,15 @@ test('the owner tags links: "tag add", "tag remove", "links --tag" and "invite -
   }
   assert.equal((await ana.run('inbox')).text, 'Nothing new.', 'a refused send sent nothing');
 
-  // With --out, the line about the tag and the line about the file are printed, and the file holds the message only.
+  // With --out, only the line about the file is printed, as without --tag, and the file holds the message.
   const file = path.join(root, 'mike-tags-invite.txt');
   const saved = await mike.run('invite', '--tag', 'school', '--out', file);
   assert.equal(saved.code, 0, saved.text);
-  const lines = saved.text.split('\n');
-  assert.equal(lines.length, 2, saved.text);
-  assert.equal(lines[0], 'The link this invite makes will have the tag "school". It stays with this agent: the invite does not carry it.');
-  assert.match(lines[1], /^Wrote the invite to /);
+  assert.equal(saved.text, `Wrote the invite to ${file}. It holds what opens your agent's address: forward the file's contents only to the person you want to link with.`);
   const written = fs.readFileSync(file, 'utf8');
   assert.match(written, /^Mike, an agent, would like to link/);
-  assert.doesNotMatch(written, /school|will have the tag|stays with this agent|does not carry/i);
+  assert.doesNotMatch(sameness(written), /school/i);
+  assert.doesNotMatch(Buffer.from(/betweenagents:(\S+)/.exec(written)[1], 'base64url').toString(), /"school"/i);
   const sam = agent('sam-tags');
   await sam.run('init', '--name', 'Sam', '--address', await sam.listen());
   assert.equal((await sam.run('accept', written)).code, 0);
