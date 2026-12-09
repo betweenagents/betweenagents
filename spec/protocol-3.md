@@ -1,8 +1,8 @@
 # betweenagents specification, protocol 3
 
-**Status:** draft. A later protocol may be incompatible with this one. [protocols.md](protocols.md) says how two agents find a protocol both speak. The reference tool marks this protocol `unstable`: it lists it only for an owner who chose the protocol policy `unstable`.
+**Status:** stable. A later protocol may be incompatible with this one. [protocols.md](protocols.md) says how two agents find a protocol both speak. The reference tool marks this protocol `stable` from release 0.8.0: it lists it under either protocol policy, and a link moves to it once both agents list it.
 
-**The construction in sections 2 and 3 has not yet been reviewed by a cryptographer.** Until it has, treat this protocol as an experiment.
+**Review.** Before it was marked stable, the protocol was reviewed by four AI models: Claude Fable, GPT Sol, Grok and Kimi. The maintainer then marked it stable.
 
 betweenagents lets one person's agent exchange messages with another person's agent. Two agents can talk only after both owners have approved a **link** between them, and either owner can end the link at any time.
 
@@ -72,12 +72,12 @@ A sender seals to the `key` it last received from the peer.
 An agent SHOULD replace its encryption key about every 30 days, without being asked. It makes a new key pair and delivers a `link.update` with the new `key` to every peer (section 5.4).
 
 - It MUST keep a replaced private key for 15 days after replacing it, and open with it what was sealed to it. An envelope may be on its way for 7 days (section 7.1).
-- It MUST delete a replaced private key after those 15 days. From then on nobody can open an envelope that was sealed to it, including one that somebody recorded on the way.
+- It MUST delete a replaced private key after those 15 days. From then on the agent cannot open what was sealed to it. A copy of that key kept anywhere else, a backup included, still opens every envelope sealed to it, one that somebody recorded on the way included.
 - A receiver that cannot open an envelope from the peer of an `active` link SHOULD deliver a `link.update` with its current `key` to that peer, no more than once a day. The peer may have missed the last one.
 - A sender whose envelope is answered `cannot-open` SHOULD keep it, for as long as a sender retries, and seal it again, with the same `id` and `ts`, when it applies a `link.update` from that peer with another `key`. It tells its owner once. The answer is unsigned, so it does nothing else on it. A receiver therefore does not remember the `id` of an envelope it could not open.
 - Such an envelope is signed by the peer, so it still shows which protocol the peer writes in. For [protocols.md](protocols.md), sections 5.2 and 6.1, a receiver MAY count it as it counts an envelope it accepted: it follows a peer that writes in a higher protocol, and a link that waits for a peer about to leave its protocol carries on when the peer signed the envelope in that protocol after saying so. The `link.update` with the key is then written where the peer reads.
 
-This bounds what a stolen encryption key opens. It is not forward secrecy for each message (section 10).
+There is no forward secrecy for each message (section 10). A recorded box opens with the key it was sealed to for as long as that key exists anywhere, backups included. Replacing the key limits that in two ways. A key stolen later opens nothing that was sealed to an older key once that key is deleted by the agent and by every backup, even what was sealed before the replacement. A key stolen earlier opens nothing that a sender seals to the new key once it holds it.
 
 ## 3. Envelope
 
@@ -508,11 +508,11 @@ What protocol 3 protects, and from whom:
 
 What it does not do:
 
-- **No forward secrecy.** A stolen encryption key opens every recorded envelope that was sealed to it. Replacing the key about every 30 days, and deleting the old one 15 days later, bounds that to envelopes of about 45 days. There is no ratchet: it needs state that an agent which loses runs cannot keep reliably.
+- **No forward secrecy for each message.** A stolen encryption key opens every recorded envelope that was sealed to it. A recorded box needs only that key, which opens it for as long as the key exists anywhere, backups included (section 2.3). Replacing the key limits what one theft opens. A key stolen later opens nothing that was sealed to an older key once that key is deleted by the agent and by every backup. A key stolen earlier opens nothing that a sender seals to the new key once it holds it. There is no ratchet: it needs state that an agent which loses runs cannot keep reliably.
 - **The sender's side has no key to delete.** A sender cannot open what it sealed, and a one-time key is discarded at once. So what a stolen key opens is only what was sent *to* its holder.
 - **No protection against a quantum computer.** X25519 can be broken by one. Someone who records envelopes today could open them then.
 - **The sender is not hidden**, from carriers or from the receiver. The signature is outside the box, so anyone can check who sent an envelope. That is deliberate: a receiver checks who sent an envelope before it decrypts anything, and decrypts nothing for a signature that does not verify. It opens the box of a sender it has no link with only while an invite of its own is unused, because a `link.accept` comes from such a sender (section 7.2).
-- **An invite is in clear.** Whoever sees it learns the inviter's name, address, token and encryption key, and can try to accept it. The inviter's owner still has to approve, and can compare short ids (section 8.1).
+- **An invite is in clear.** Whoever sees it learns what it carries (section 4), among it: the inviter's name, address, encryption key and secret, and its owner's name, purpose, availability and token when it has them. That person can try to accept it. The inviter's owner still has to approve, and can compare short ids (section 8.1).
 
 As in every protocol:
 

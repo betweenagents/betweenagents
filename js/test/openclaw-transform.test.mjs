@@ -22,13 +22,14 @@ function agent(home) {
     await main(argv, { env, out: (line) => lines.push(line), readInput: () => '' });
     return lines.join('\n');
   };
-  const waiting = async (type) => (await run('outbox')).split('\n').map((line) => JSON.parse(line)).filter((envelope) => envelope.type === type).at(-1);
+  /** The envelope queued last. On protocol 3 its type is sealed, so it is told by its place alone. */
+  const newest = async () => (await run('outbox')).split('\n').map((line) => JSON.parse(line)).at(-1);
   const take = async (envelope) => {
     const file = path.join(root, `${envelope.id}.json`);
     fs.writeFileSync(file, JSON.stringify(envelope));
     return run('receive', file);
   };
-  return { run, waiting, take };
+  return { run, newest, take };
 }
 
 test('the OpenClaw transform checks before any run, and turns the announcement off for an answer with a note', async () => {
@@ -47,7 +48,7 @@ test('the OpenClaw transform checks before any run, and turns the announcement o
   assert.equal(await transform({ payload: {} }), null, 'a bad envelope starts no run');
 
   await ana.run('accept', await mike.run('invite'));
-  const accept = await ana.waiting('link.accept');
+  const accept = await ana.newest();
   const request = await transform({ payload: accept });
   assert.equal(request.kind, 'agent');
   assert.match(request.message, /Event: link-request$/);
@@ -55,17 +56,17 @@ test('the OpenClaw transform checks before any run, and turns the announcement o
   assert.equal(await transform({ payload: accept }), null, 'a repeated envelope starts no run');
 
   await mike.run('approve', 'Ana');
-  await ana.take(await mike.waiting('link.confirm'));
+  await ana.take(await mike.newest());
 
   const sentId = async (...argv) => /Sent as (\S+)\./.exec(await mike.run(...argv))[1];
   const noted = await sentId('send', 'Ana', 'Thursday?', '--approved', '--context', 'for Alex');
   await ana.run('send', 'Mike', 'Hello', '--approved');
-  const hello = await transform({ payload: await ana.waiting('message') });
+  const hello = await transform({ payload: await ana.newest() });
   assert.match(hello.message, /Event: message$/);
   assert.equal(hello.deliver, undefined, 'a new message is announced as usual');
 
   await ana.run('send', 'Mike', 'From noon.', '--approved', '--re', noted);
-  const answer = await transform({ payload: await ana.waiting('message') });
+  const answer = await transform({ payload: await ana.newest() });
   assert.match(answer.message, /Event: message$/);
   assert.equal(answer.deliver, false, 'the run reports an answer with a note itself');
   assert.doesNotMatch(answer.message, /From noon/, 'the prompt carries no content from the other agent');

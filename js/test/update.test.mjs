@@ -6,6 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { main } from '../src/cli.mjs';
+import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
+import { PROTOCOL_3 } from '../src/protocol-3.mjs';
 import { NEWEST_RELEASE_URL, RELEASE, compareReleases, notesToShow, notesUrl, readNotes, releaseUrl, sha256Hex, singleFile } from '../src/update.mjs';
 
 // Nothing here touches the network: "update" is given a fetch that answers from a table.
@@ -24,6 +26,12 @@ const published = (release, tool = NEW_TOOL) => {
   return JSON.stringify({ release, sha256, files: { 'dist/bwa.mjs': sha256, 'adapters/openclaw.md': sha256Hex(Buffer.from('a guide')) } });
 };
 
+/**
+ * The list of a release that marked protocol 3 unstable: its agents link on protocol 0.2. The
+ * tests of what "update" does to a link on a protocol the next release drops run on it.
+ */
+const TRYING = [{ wire: PROTOCOL_0_2, mark: 'stable' }, { wire: PROTOCOL_3, mark: 'unstable' }];
+
 let count = 0;
 /** An installed single file, and a run of "bwa update" against the given pages. */
 function installed(pages) {
@@ -41,7 +49,7 @@ function installed(pages) {
   };
   const run = async (...argv) => {
     const lines = [];
-    const code = await main(argv, { env: { BWA_HOME: path.join(directory, 'home') }, out: (line) => void lines.push(line), fetch, tool });
+    const code = await main(argv, { env: { BWA_HOME: path.join(directory, 'home') }, out: (line) => void lines.push(line), fetch, tool, protocols: TRYING });
     return { code, text: lines.join('\n') };
   };
   const unchanged = () => {
@@ -427,7 +435,7 @@ test('nobody is told when the tool plainly cannot be replaced', async (t) => {
   const { mike, net } = await linkedPair(t, pages);
   const lines = [];
   const missing = path.join(mike.directory, 'gone', 'bwa.mjs');
-  const code = await main(['update', '--let-links-wait'], { env: { BWA_HOME: path.join(mike.directory, 'home') }, out: (line) => void lines.push(line), fetch: async (url) => new Response(pages[url]), tool: missing });
+  const code = await main(['update', '--let-links-wait'], { env: { BWA_HOME: path.join(mike.directory, 'home') }, out: (line) => void lines.push(line), fetch: async (url) => new Response(pages[url]), tool: missing, protocols: TRYING });
   assert.equal(code, 1);
   assert.match(lines[0], /^Not updated: could not write .*\(ENOENT\)\. The tool is unchanged/);
   assert.equal(lines.length, 1);
@@ -447,7 +455,7 @@ test('an agent whose key is not at hand is still updated when no link would wait
   const dropped = installed({ [NEWEST_RELEASE_URL]: withProtocols(NEXT, ONLY_3), [releaseUrl(NEXT)]: NEW_TOOL });
   const run = async (...argv) => {
     const lines = [];
-    const code = await main(argv, { env: { BWA_HOME: path.join(mike.directory, 'home') }, out: (line) => void lines.push(line), fetch: async (url) => new Response({ [NEWEST_RELEASE_URL]: withProtocols(NEXT, ONLY_3), [releaseUrl(NEXT)]: NEW_TOOL }[url]), tool: dropped.tool });
+    const code = await main(argv, { env: { BWA_HOME: path.join(mike.directory, 'home') }, out: (line) => void lines.push(line), fetch: async (url) => new Response({ [NEWEST_RELEASE_URL]: withProtocols(NEXT, ONLY_3), [releaseUrl(NEXT)]: NEW_TOOL }[url]), tool: dropped.tool, protocols: TRYING });
     return { code, text: lines.join('\n') };
   };
   assert.match((await run('update')).text, /^Not updated yet: .*\n {2}"Ana" {2}on protocol 0\.2/, 'the links are listed without the key');

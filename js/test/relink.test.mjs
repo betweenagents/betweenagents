@@ -18,7 +18,7 @@ import { main, noticeLine, relinkText } from '../src/cli.mjs';
 import { serve } from '../src/http.mjs';
 import { b64u, idOf, proofFor, timestamp } from '../src/envelope.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
-import { PROTOCOLS } from '../src/protocols.mjs';
+import { PROTOCOL_3 } from '../src/protocol-3.mjs';
 import { MemoryStorage } from '../src/storage.mjs';
 
 const START = Date.parse('2026-12-01T12:00:00Z');
@@ -27,6 +27,12 @@ const DAY = 86_400_000;
 const APPROVED = { basis: 'approved' };
 const SEED = (name) => crypto.createHash('sha256').update(`relink test ${name}`).digest();
 const repo = fileURLToPath(new URL('../..', import.meta.url));
+/**
+ * The list of a release that marked protocol 3 unstable. A link is made again on a lower protocol
+ * only when the owner's policy no longer lists the one it is on, so these tests run on it.
+ */
+const TRYING = [{ wire: PROTOCOL_0_2, mark: 'stable' }, { wire: PROTOCOL_3, mark: 'unstable' }];
+
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-relink-'));
 const servers = [];
 after(() => {
@@ -42,7 +48,7 @@ async function world(names = ['mike', 'ana']) {
   for (const name of names) {
     storages[name] = new MemoryStorage();
     await setUp(storages[name], { name: name[0].toUpperCase() + name.slice(1), address: `https://${name}.example/bwa` }, noRules());
-    agents[name] = new Agent({ seed: SEED(name), storage: storages[name], now: () => new Date(clock.now), wait: async (ms) => { clock.now += ms; }, protocols: PROTOCOLS });
+    agents[name] = new Agent({ seed: SEED(name), storage: storages[name], now: () => new Date(clock.now), wait: async (ms) => { clock.now += ms; }, protocols: TRYING });
     byAddress[`https://${name}.example/bwa`] = name;
     byAddress[`https://${name}.example/moved`] = name;
     byAddress[`https://${name}.example/away`] = name;
@@ -334,7 +340,7 @@ async function onCommandLine(name) {
   const env = { BWA_HOME: path.join(root, name), BWA_ALLOW_PRIVATE: '1' };
   const run = async (...argv) => {
     const lines = [];
-    const code = await main(argv, { env, out: (line) => lines.push(line), readInput: () => '' });
+    const code = await main(argv, { env, out: (line) => lines.push(line), readInput: () => '', protocols: TRYING });
     return { code, text: lines.join('\n') };
   };
   const server = await serve({
@@ -413,7 +419,7 @@ test('a released tool that does not know the request refuses it unharmed, and th
   const env = { BWA_HOME: path.join(directory, 'mike') };
   const mike = async (...argv) => {
     const lines = [];
-    await main(argv, { env, out: (line) => lines.push(line), readInput: () => '' });
+    await main(argv, { env, out: (line) => lines.push(line), readInput: () => '', protocols: TRYING });
     return lines.join('\n');
   };
 
@@ -806,7 +812,7 @@ test('an answered request that is never confirmed ends, and its owner is told', 
 test('a request that cannot go on the link\'s own protocol is sent in clear only with the owner\'s word, and the text says what that may cost', async () => {
   const { clock, agents, storages, recordOf } = await onThree();
   // Mike's tool no longer speaks protocol 3.
-  const mike = new Agent({ seed: SEED('mike'), storage: storages.mike, now: () => new Date(clock.now), wait: async () => {}, protocols: [PROTOCOLS[0]] });
+  const mike = new Agent({ seed: SEED('mike'), storage: storages.mike, now: () => new Date(clock.now), wait: async () => {}, protocols: [TRYING[0]] });
   await assert.rejects(mike.relink('Ana'), /would travel in protocol 0\.2, in clear, with this agent's address and delivery token.*Nothing was sent\. Only if the owner agrees, run "bwa relink AGENT --in-clear"/);
   assert.deepEqual(await mike.outbox(), []);
   const asked = await mike.relink('Ana', { inClear: true });

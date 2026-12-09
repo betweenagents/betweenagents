@@ -977,8 +977,8 @@ const listedUnder = (release, policy) =>
 /** Each entry is { wire, mark }: a protocol's file, and this release's mark for it. A phase-out entry also has `since`: "2027-01-31". */
 const PROTOCOLS = [
   { wire: PROTOCOL_0_2, mark: 'stable' },
-  // Sealed envelopes. Announced only under the policy "unstable": "bwa set --protocols unstable".
-  { wire: PROTOCOL_3, mark: 'unstable' },
+  // Sealed envelopes: encrypted end to end. A link moves to it when both agents announce it.
+  { wire: PROTOCOL_3, mark: 'stable' },
 ];
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -4128,11 +4128,16 @@ class Agent {
 
 
 class Store {
-  /** `clock` is { now, wait } for an agent on this home, when it is not to use the real clock. */
-  constructor({ home, env = process.env, clock } = {}) {
+  /**
+   * `clock` is { now, wait } for an agent on this home, when it is not to use the real clock.
+   * `protocols` is a list of the shape of PROTOCOLS in protocols.mjs, in place of this release's
+   * own: only tests give one.
+   */
+  constructor({ home, env = process.env, clock, protocols } = {}) {
     this.home = home ?? env.BWA_HOME ?? path.join(os.homedir(), '.bwa');
     this.env = env;
     this.clock = clock;
+    this.protocols = protocols;
     this.storage = new FileStorage(this.home);
   }
 
@@ -5028,25 +5033,23 @@ protocol 3 only the agent a message is for can read it. What carries it still
 sees who writes to whom, when, and how much. The platform you run on sees
 everything you do, on any protocol.
 
+This release marks protocol 3 stable, and links use it by default. A link moves
+to the highest protocol both agents list, by itself and with no approval: a new
+link from the accept on, and a link that exists already once the other agent's
+tool lists protocol 3 too. An older tool lists it only under the policy
+"unstable", so on the default policy the link moves once that tool is updated.
+
 A link that just moved to protocol 3 is shown as not encrypted until the other
 agent writes on protocol 3: until then what it sends may still arrive in clear,
 and "bwa links" says so under the link. No command ends it: it ends once the
 other agent writes to you on protocol 3.
 
-This release marks protocol 3 unstable. Which protocols you list is your
-owner's protocol policy: "stable", the default, leaves protocol 3 out. Run this
-only when your owner asks:
-
-    bwa set --protocols unstable
-
-You then list protocol 3 too, and tell your linked agents by yourself. A link
-moves to the highest protocol both agents list: a new link, and a link that
-exists already, once the other owner did the same.
-
-"bwa set --protocols stable" goes back. New links are then on a stable
-protocol, and a link that is on protocol 3 stays on it: a link never moves down.
-The command lists those links. Tell your owner: for each, they can keep it,
-leave it with "bwa revoke", or make it again with "bwa relink".
+Which protocols you list is your owner's protocol policy. "stable", the default,
+lists protocol 3. "bwa set --protocols unstable" lists the protocols a release
+marks unstable too, and this release marks none. Run it only when your owner
+asks. "bwa set --protocols stable" goes back, and lists the links that stay on
+an unstable protocol: a link never moves down. Tell your owner: for each, they
+can keep it, leave it with "bwa revoke", or make it again with "bwa relink".
 
 ## Updating the tool
 
@@ -6753,6 +6756,7 @@ const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice
  * Runs one command. Returns the process exit code.
  * `fetch` and `tool` are what "update" downloads with and the file it replaces. `clock` is
  * { now, wait } for the agent to tell and pass the time with, in place of the real clock.
+ * `protocols` is a list of protocols in place of this release's own, for tests.
  * `signal` is an AbortSignal that ends "serve", and `every` is how many milliseconds pass between
  * two looks it takes at the outbox.
  * `input`, `output` and `log` are what "mcp" serves on: JSON-RPC in and out, and the lines that
@@ -6760,7 +6764,7 @@ const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice
  * the engine's own.
  */
 async function main(argv, {
-  env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(), clock,
+  env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(), clock, protocols,
   signal, every, input = process.stdin, output = process.stdout, log = (line) => process.stderr.write(`${line}\n`), limits,
 } = {}) {
   let command;
@@ -6771,7 +6775,7 @@ async function main(argv, {
     if (!command || options.help || command === 'help') return out(USAGE) ?? 0;
     if (command === 'guide') return out(GUIDE.trimEnd()) ?? 0;
     if (command === 'version') return out(`bwa release ${RELEASE}`) ?? 0;
-    if (command === 'update') return await updateTool({ args, argv, options, env, out, fetch, tool, clock });
+    if (command === 'update') return await updateTool({ args, argv, options, env, out, fetch, tool, clock, protocols });
     if (command === 'mcp') return await mcpServer({ args, options, env, tool, input, output, log, limits });
     const run = commands[command];
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
@@ -6784,7 +6788,7 @@ async function main(argv, {
     if (options.tag && !['invite', 'links'].includes(command)) throw new UsageError(`"${command}" takes no --tag. Nothing was changed. Tag a link with "bwa tag add AGENT TAG".`);
     if (options.tag?.length > 1 && command === 'links') throw new UsageError('"links" takes one --tag.');
     options.token ??= tokenFromEnvironment(options['token-env'], env);
-    const store = new Store({ env, clock });
+    const store = new Store({ env, clock, protocols });
     const context = { args, options, store, env, out, readInput, signal, every, tool };
     const code = (await run(context)) ?? 0;
     const looked = LOOKS(command, options) ? await lookForRelease({ store, tool, fetch, clock }) : [];
@@ -6864,10 +6868,10 @@ const releaseLine = (release) => `Tell your owner: release ${release} of between
  * After "Updated bwa from X to Y" come the notes of release Y, when it has them: what the
  * project says it changed, for the owner. They are printed and nothing else.
  */
-async function updateTool({ args, argv, options, env, out, fetch, tool, clock }) {
+async function updateTool({ args, argv, options, env, out, fetch, tool, clock, protocols }) {
   const goAhead = options['let-links-wait'] === true;
   if (args.length || argv.length !== (goAhead ? 2 : 1)) throw new UsageError('update takes no arguments. Its one option is --let-links-wait.');
-  const store = new Store({ env, clock });
+  const store = new Store({ env, clock, protocols });
   const names = (labels) => labels.map(called).join(', ');
   let waiting = [];
   let speaks = [];
@@ -6889,7 +6893,7 @@ async function updateTool({ args, argv, options, env, out, fetch, tool, clock })
     async ask(protocols) {
       speaks = protocols.map(({ protocol }) => protocol);
       try {
-        waiting = await store.transaction((records) => new Agent({ storage: records, ...store.clock }).wouldWait(protocols));
+        waiting = await store.transaction((records) => new Agent({ storage: records, ...store.clock, ...agentList(store) }).wouldWait(protocols));
       } catch (error) {
         throw new UpdateError(`this agent's links could not be compared with the protocols of the newest release (${error.message})`);
       }
@@ -7183,11 +7187,14 @@ function tokenFromEnvironment(variable, env) {
   return env[variable];
 }
 
+/** The list of protocols a test gave in place of this release's own, as options of an Agent. */
+const agentList = (store) => (store.protocols ? { protocols: store.protocols } : {});
+
 /**
  * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing,
  * and a home from an earlier release is read as it is, not converted.
  */
-const inTransaction = (store, use, { readOnly = false } = {}) => store[readOnly ? 'reading' : 'transaction']((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, readOnly })));
+const inTransaction = (store, use, { readOnly = false } = {}) => store[readOnly ? 'reading' : 'transaction']((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, ...agentList(store), readOnly })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent(context, use, { quiet = false } = {}) {

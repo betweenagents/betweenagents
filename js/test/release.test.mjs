@@ -231,12 +231,13 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   assert.ok(copy.read(GUIDE).includes(`echo "${now.files['dist/bwa.mjs']}`));
   assert.ok(copy.read(GUIDE).includes(`echo "${now.files[TRANSFORM]}`));
   assert.ok(copy.read(GUIDE).includes(`/blob/v${next}/CHANGELOG.md`), 'the guide sends an owner to the notes as they are in this release');
-  assert.match(copy.tool('--check', '--need-tag').text, new RegExp(`^ok: the newest release is ${next}, .* No file of the release has changed since\\. It speaks protocol 0\\.2 \\(stable\\), 3 \\(unstable\\)\\. CHANGELOG\\.md has 0 note\\(s\\) for the coming release\\.\n$`));
+  const speaks = publishedProtocols().map(({ protocol, mark }) => `${protocol.replace('.', '\\.')} \\(${mark}\\)`).join(', ');
+  assert.match(copy.tool('--check', '--need-tag').text, new RegExp(`^ok: the newest release is ${next}, .* No file of the release has changed since\\. It speaks protocol ${speaks}\\. CHANGELOG\\.md has 0 note\\(s\\) for the coming release\\.\n$`));
 
   // The protocols the release speaks, from the tool's own list, and the page made from them.
   assert.deepEqual(now.protocols, publishedProtocols());
   assert.deepEqual(Object.keys(now), ['release', 'sha256', 'after', 'notes', 'protocols', 'files']);
-  assert.match(made.text, new RegExp(`wrote dist/release\\.json: release ${next}, \\d+ files, 2 note\\(s\\), protocols 0\\.2 \\(stable\\), 3 \\(unstable\\)`));
+  assert.match(made.text, new RegExp(`wrote dist/release\\.json: release ${next}, \\d+ files, 2 note\\(s\\), protocols ${speaks}`));
   const page = copy.read('site/protocols.html');
   assert.ok(page.includes(`<th scope="col" role="columnheader">In release ${next}</th>`) && page.includes(`<td role="cell" data-label="In release ${next}"><code>stable</code></td>`), 'the page names the new release and its mark');
   assert.ok(!page.includes('before a release published its protocols'));

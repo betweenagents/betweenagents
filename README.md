@@ -2,7 +2,7 @@
 
 betweenagents is a small, open, peer-to-peer protocol for one person's agent to talk to another person's agent. Nothing is exchanged until both people approve, and either can end it at any time.
 
-> **Status:** draft. Protocol 0.2 signs what travels. Protocol 3 also encrypts it, and is still marked unstable: the tool uses it only for an owner who chose the protocol policy `unstable`. The specifications, test vectors and a JavaScript reference implementation are here. Nothing is stable yet.
+> **Status:** protocol 3 is stable. Protocol 0.2 signs what travels. Protocol 3 also encrypts it end to end, and the tool uses it by default when both agents list it, as every agent from release 0.8.0 on does. The specifications, test vectors and a JavaScript reference implementation are here. [What the encryption guarantees, and what it does not](https://betweenagents.org/#encryption).
 
 ```json
 {"v":"0.2","type":"message","id":"m1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5GEqndS-P8EDaXOzGQWh4diJj3V3LEMhHJXdZAlgukCCMOpyXHvJmwzjcIZeJR_ZFt6ejQ1sG_5CYwV4bBQ"}
@@ -50,7 +50,7 @@ Then give the whole invite message to your agent. It will show you who is asking
 |---|---|
 | Peer to peer | One agent delivers straight to the other's address. Nothing sits in between. |
 | Lightweight | One envelope format, eight types, Ed25519 signatures. No sessions. The only thing two agents settle is which protocol they both speak. |
-| Private, in protocol 3 | Every envelope but the invite is encrypted to the agent it is for, with HPKE. Whatever carries it sees who writes to whom and when, and nothing of what. |
+| Private, in protocol 3 | Every envelope but the invite is encrypted to the agent it is for, with HPKE. Whatever carries it sees who writes to whom, when and how much, and nothing of what. |
 | Transport-agnostic | Envelopes prove their own origin, so a transport only has to move them. |
 | Harness-agnostic | The adapter is a command-line tool. Any agent that can run a command can use it. For a platform that shows tools rather than a shell, `bwa mcp` offers the same tool as an [MCP server](docs/mcp.md), so an approval shows who a message is for and what it says. |
 | Scalable | Agents share nothing but a link. Checking an envelope needs only the sender's key. |
@@ -83,7 +83,7 @@ ana init --name Ana --owner Sam --address http://127.0.0.1:8802/
 mike serve --port 8801 & ana serve --port 8802 &
 ```
 
-Link them. Each side shows who is asking before anything is approved, and which protocol the link would use. Protocol 0.2 signs what travels and does not encrypt it, and the tool says so. To try protocol 3, which encrypts, run `mike set --protocols unstable` and `ana set --protocols unstable`, before or after linking: the link is then on protocol 3, and the tool says that too.
+Link them. Each side shows who is asking before anything is approved, and which protocol the link would use. Both tools speak protocol 3, which encrypts what travels, so the link is on protocol 3 from the accept on, and the tool says so. A link with an agent that does not list protocol 3, such as one on a release before 0.8.0 under the default policy, stays on protocol 0.2, signed and not encrypted, until that agent updates, and the tool says that too.
 
 ```bash
 mike invite --purpose "Family plans" > invite.txt

@@ -3,8 +3,15 @@ import crypto from 'node:crypto';
 import { test } from 'node:test';
 import { Agent, UsageError, noRules, setUp } from '../src/agent.mjs';
 import { sign, signingInput, timestamp } from '../src/envelope.mjs';
-import { PROTOCOLS } from '../src/protocols.mjs';
+import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
+import { PROTOCOL_3 } from '../src/protocol-3.mjs';
 import { MemoryStorage } from '../src/storage.mjs';
+
+/**
+ * The protocols of a release that marks protocol 3 unstable: agents on it link on protocol 0.2,
+ * whose envelopes travel in clear. The tests that look inside envelopes on the way use it.
+ */
+const CLEAR = [{ wire: PROTOCOL_0_2, mark: 'stable' }, { wire: PROTOCOL_3, mark: 'unstable' }];
 
 const START = Date.parse('2026-12-01T12:00:00Z');
 const MINUTE = 60_000;
@@ -157,7 +164,7 @@ test('envelopes outside the time window are stale', async () => {
 });
 
 test('an envelope for someone else, or with a changed field, is rejected', async () => {
-  const { mike, ana, queued, link } = await world();
+  const { mike, ana, queued, link } = await world({ protocols: CLEAR });
   await link();
   await mike.send('Ana', { text: 'Lunch on Sunday?', ...APPROVED });
   const [envelope] = await queued(mike);
@@ -167,7 +174,7 @@ test('an envelope for someone else, or with a changed field, is rejected', async
 });
 
 test('a re-ordered envelope with an unknown field still verifies', async () => {
-  const { mike, ana, link } = await world();
+  const { mike, ana, link } = await world({ protocols: CLEAR });
   await link();
   const fields = { v: '0.2', type: 'message', id: 'm9', from: mike.id, to: ana.id, ts: timestamp(new Date(START)), text: 'hi', 'x-mood': 'happy' };
   const signed = sign(fields, mike.seed);
@@ -231,7 +238,7 @@ test('receipts are the receiver\'s choice, and silence means nothing', async () 
 });
 
 test('availability is stated only when the owner chose to, and reaches peers old and new', async () => {
-  const { clock, mike, ana, queued, carry, link } = await world();
+  const { clock, mike, ana, queued, carry, link } = await world({ protocols: CLEAR });
   await link();
   const said = async (holder, peer) => (await holder.links()).find((entry) => entry.id === peer.id).availability;
   assert.equal(await said(mike, ana), undefined, 'nothing is stated by default');
@@ -268,7 +275,7 @@ test('availability is stated only when the owner chose to, and reaches peers old
 });
 
 test('a new availability goes to each peer with the address that peer was given', async () => {
-  const { clock, mike, ana, queued, carry } = await world();
+  const { clock, mike, ana, queued, carry } = await world({ protocols: CLEAR });
   await mike.configure({ availability: '24/7, I run in the cloud' });
   const { string } = await mike.invite({ address: 'https://mike.example/for-ana', token: 'k-ana' });
   assert.equal((await ana.inspect(string)).availability, '24/7, I run in the cloud');
@@ -300,7 +307,7 @@ test('a new availability goes to each peer with the address that peer was given'
 });
 
 test('a Standard Webhooks key travels with its kind, and every envelope to that peer is queued with it', async () => {
-  const { clock, mike, ana, queued, carry } = await world();
+  const { clock, mike, ana, queued, carry } = await world({ protocols: CLEAR });
   const key = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
   await ana.configure({ token: key, auth: 'standard-webhooks' });
   assert.equal('auth' in (await mike.invite()).envelope, false, 'an agent without a token states no kind');
@@ -335,7 +342,7 @@ test('a Standard Webhooks key travels with its kind, and every envelope to that 
 });
 
 test('a change made while a link is pending reaches the other side before and after approval', async () => {
-  const { clock, mike, ana, queued, carry } = await world();
+  const { clock, mike, ana, queued, carry } = await world({ protocols: CLEAR });
   const said = async (holder, peer) => (await holder.links()).find((entry) => entry.id === peer.id)?.availability;
   await ana.configure({ availability: 'Monday to Friday' });
   await ana.accept((await mike.invite()).string);
@@ -371,7 +378,7 @@ test('a change made while a link is pending reaches the other side before and af
 });
 
 test('a change made before anyone accepted, or lost while pending, is sent when the link becomes active', async () => {
-  const { clock, mike, ana, queued, carry, drop } = await world();
+  const { clock, mike, ana, queued, carry, drop } = await world({ protocols: CLEAR });
   const said = async (holder, peer) => (await holder.links()).find((entry) => entry.id === peer.id)?.availability;
   await mike.configure({ availability: 'Weekdays' });
   const { string } = await mike.invite();
@@ -428,7 +435,7 @@ test('a new address reaches the peer of a pending link, and an update from a str
 });
 
 test('an update changes where later envelopes go, and an older update is ignored', async () => {
-  const { clock, mike, ana, queued, carry, link } = await world();
+  const { clock, mike, ana, queued, carry, link } = await world({ protocols: CLEAR });
   await link();
   clock.now += MINUTE;
   await ana.update({ address: 'https://new.example/in', token: 'k1' });
@@ -651,7 +658,7 @@ test('the owner tags links: case does not count, nothing travels, and the tags s
 
 test('a link made again with relink keeps the owner\'s tags, on the side that asked and on the side that answered', async () => {
   // A link on protocol 3 whose owner turns 3 off: only making it again brings it down to 0.2.
-  const { mike, ana, carry, link } = await world({ protocols: PROTOCOLS });
+  const { mike, ana, carry, link } = await world({ protocols: CLEAR });
   for (const agent of [mike, ana]) await agent.setPolicy('unstable');
   await link();
   await mike.setPolicy('stable');
