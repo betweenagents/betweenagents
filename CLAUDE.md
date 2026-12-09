@@ -11,6 +11,8 @@ The ones that are easiest to forget:
 - After changing anything in `js/src`, run `node tools/bundle.mjs` and commit the generated files.
 - Never raise the release number, edit `dist/release.json`, or change the tag or a checksum in a pointer or a guide. A release is made only by the maintainer, by running the `release` workflow. Do not run it, and do not create tags.
 
+Skills for the usual loop — propose, implement, review-pr, orchestrate — are in [.claude/skills/](.claude/skills/README.md).
+
 Before every commit:
 
 ```bash
