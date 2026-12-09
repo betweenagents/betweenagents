@@ -879,18 +879,24 @@ async function flush({ store, env, only, tell = true, within, halted }) {
       continue;
     }
     const outcome = await deliver(item, { allowPrivate: env.BWA_ALLOW_PRIVATE === '1', ...(until && { timeout: until - Date.now() }) });
-    // The log holds what travelled. Of a sealed envelope that is the box, so its type is noted beside it,
-    // and of a message its subject, or null for none, so that "stats" counts it. That stays in this
-    // agent's own log: what travels does not change.
-    const sealed = type !== item.envelope.type;
-    const subject = sealed && type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
-    store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...subject });
     // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
     // reason is unsigned text from whoever answered at the address. See transports/http.md.
     const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
     // And one more, for an envelope that can be written again: the other side may hold a new key,
     // and tells it on this very envelope. It is kept, and sealed again when the key arrives.
     const sealedOut = outcome.result === 'rejected' && outcome.reason === 'cannot-open' && Boolean(item.content);
+    // The log holds what travelled, in full once, on the attempt that ends the send: so the line of
+    // a delivery has its envelope, and "stats" counts it from that one line. An attempt that leaves
+    // the envelope queued, such as one answered "retry", is a line of a fixed size, so how the
+    // other side answers cannot fill the log. Of a sealed envelope the log holds the box, so its
+    // type is noted beside it, and of a message its subject, or null for none, so that "stats"
+    // counts it. That stays in this agent's own log: what travels does not change.
+    if (unspoken || sealedOut || outcome.result === 'retry') store.logAttempt(item.envelope, outcome);
+    else {
+      const sealed = type !== item.envelope.type;
+      const subject = sealed && type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
+      store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...subject });
+    }
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v, key, address: item.address });
     else if (sealedOut) unopened.push({ key, sig: item.envelope.sig, address: item.address });
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok', sig: item.envelope.sig, address: item.address });

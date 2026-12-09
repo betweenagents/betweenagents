@@ -1757,6 +1757,37 @@ test('a linked agent that fills its share of the inbox is answered retry, keeps 
 
 });
 
+test('a send answered 429 many times adds one full line to sent.jsonl and a short line per further attempt, and stats count it once', async () => {
+  const { mike, ana } = await linked('mike-tries', 'ana-tries');
+  await mike.run('approve', 'Ana');
+  await mike.run('set', '--inbox-items', '1');
+  assert.match((await ana.run('send', 'Mike', 'One', '--approved')).text, /message \S+: delivered/);
+  const sentFile = path.join(ana.home, 'sent.jsonl');
+  const before = fs.statSync(sentFile).size;
+  assert.match((await ana.run('send', 'Mike', 'Two', '--approved')).text, /not delivered yet, will retry \(http 429\)/);
+  const TRIES = 25;
+  for (let i = 0; i < TRIES; i += 1) assert.match((await ana.run('flush')).text, /will retry \(http 429\)/);
+  const lines = () => fs.readFileSync(sentFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const short = lines().filter((line) => !line.envelope);
+  assert.equal(short.length, TRIES + 1, 'one short line for each attempt answered retry');
+  for (const line of short) {
+    assert.deepEqual(Object.keys(line).sort(), ['at', 'direction', 'id', 'reason', 'result']);
+    assert.deepEqual([line.direction, line.result, line.reason], ['sent', 'retry', 'http 429']);
+  }
+  const { id } = short[0];
+  assert.ok(short.every((line) => line.id === id), 'each names the send by its id');
+  assert.equal(lines().filter((line) => line.envelope?.id === id).length, 0, 'no envelope while the send has not ended');
+  assert.ok(fs.statSync(sentFile).size - before < (TRIES + 1) * 200, 'the attempts add lines of a fixed size');
+  // Once there is room, the attempt that delivers it writes the envelope, once.
+  await mike.run('inbox');
+  assert.match((await ana.run('flush')).text, /message \S+: delivered/);
+  const full = lines().filter((line) => line.envelope?.id === id);
+  assert.equal(full.length, 1);
+  assert.equal(full[0].result, 'ok');
+  assert.equal(lines().filter((line) => !line.envelope).length, TRIES + 1, 'the delivery is not also a short line');
+  assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: 2 messages, the last at \S+; no file\.\n {2}Of these 2: 2 approved by the owner/);
+});
+
 test('the size limit answers retry, and one item is always taken when nothing is unread, whatever its size', async () => {
   const { mike, ana } = await linked('mike-size', 'ana-size');
   await mike.run('approve', 'Ana');

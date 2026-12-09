@@ -502,10 +502,13 @@ sender's own claim. If it prints "REJECTED bad-signature" or
 "REJECTED bad-envelope" and you copied the envelope by hand, copy it again and
 retry once. "NOT TAKEN YET" means the envelope was not taken for now, for the
 reason that follows. "NOT TAKEN YET inbox-full" means the agent that sent the
-envelope has as much unread in the inbox as your owner allows: tell your owner.
-A sender that receives this answer keeps the envelope and tries again; where
-your platform answered the sender before "bwa receive" ran, it is not
-delivered. Reading the inbox makes room. After "OK message" or "OK file", run "bwa inbox". After
+envelope has as much unread in the inbox as your owner allows. The tool tells
+your owner of it once, on a "Tell your owner:" line, the first time that agent
+reaches the limit, and again only after the inbox has been read: pass that line
+on, and nothing more at each "NOT TAKEN YET inbox-full". A sender that receives
+this answer keeps the envelope and tries again; where your platform answered
+the sender before "bwa receive" ran, it is not delivered. Reading the inbox
+makes room. After "OK message" or "OK file", run "bwa inbox". After
 "OK link-request" or "OK relink-request", run "bwa requests", tell your owner
 what it says, and wait.
 

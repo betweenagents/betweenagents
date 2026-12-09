@@ -4181,9 +4181,12 @@ class Agent {
 //                             the other records, one file each (see agent.mjs). own/ holds what a
 //                             protocol keeps for this agent itself: for protocol 3, its encryption
 //                             keys, which stay here also when the identity key is in $BWA_KEY
-//   $BWA_HOME/sent.jsonl    what this agent sent, in full, and every message or file the owner had
-//                           dropped before it was delivered, for the owner to audit. Beside a
-//                           sealed message sent, its subject, which never travels in clear.
+//   $BWA_HOME/sent.jsonl    each send this agent ended, in full, once, on the attempt that ended it
+//                           (delivered, or refused for good), and every message or file the owner
+//                           had dropped before it was delivered, for the owner to audit. Beside a
+//                           sealed message sent, its subject, which never travels in clear. Every
+//                           other attempt, such as one answered "retry", is a short line without
+//                           the envelope: when, the id, the result and the reason, each cut short.
 //                           At 10 MB the file becomes sent.1.jsonl, in place of the one before
 //   $BWA_HOME/received.jsonl  every envelope received and taken, in full.
 //                           At 10 MB the file becomes received.1.jsonl, in place of the one before
@@ -4215,11 +4218,15 @@ const RECEIVED = { file: 'received.jsonl', earlier: 'received.1.jsonl', lock: 'r
 const REJECTED = { file: 'rejected.jsonl', earlier: 'rejected.1.jsonl', lock: 'rejected.lock', limit: REJECTED_BYTES };
 // The single log of an earlier release, which held both directions. It is read, and never written.
 const EARLIER_LOG = { file: 'log.jsonl', earlier: 'log.1.jsonl' };
-// Of an envelope received and not taken, rejected.jsonl keeps only these, each cut to this many characters.
+// Of an envelope received and not taken, rejected.jsonl keeps only these, and of an attempt that did not
+// end a send, sent.jsonl keeps only these: each cut to this many characters.
 const SUMMARY_TEXT = 64;
 // A lock on moving sent.jsonl, received.jsonl or rejected.jsonl older than this was left by a
 // process that stopped, and is taken over.
 const LOG_LOCK_STALE_MS = 60_000;
+
+/** A value of a line of a fixed size: a string of at most SUMMARY_TEXT characters, or nothing. */
+const cut = (value) => (value === undefined || value === null ? undefined : String(value).slice(0, SUMMARY_TEXT));
 
 /**
  * What rejected.jsonl keeps of an envelope received and not taken: who it says it is from, its type and
@@ -4340,13 +4347,14 @@ class Store {
   }
 
   /**
-   * Appends one line to the audit log. What this agent sent, and what the owner dropped, goes to
-   * sent.jsonl in full; an envelope received and taken goes to received.jsonl in full; one
-   * received and not taken goes to rejected.jsonl, as a summary of a fixed size. Each file is
-   * moved, past its own limit, to its .1 file, in place of the one before, and begun again:
-   * sent.jsonl at SENT_BYTES, received.jsonl at RECEIVED_BYTES, rejected.jsonl at REJECTED_BYTES.
-   * So what other agents send moves only the record of what was received or refused, never the
-   * record of what this agent sent.
+   * Appends one line to the audit log. A send that ends, delivered or refused for good, goes to
+   * sent.jsonl in full, once, on the attempt that ends it, and so does what the owner dropped; an
+   * envelope received and taken goes to received.jsonl in full; one received and not taken goes to
+   * rejected.jsonl, as a summary of a fixed size. An attempt that does not end a send is written by
+   * `logAttempt`, also of a fixed size. Each file is moved, past its own limit, to its .1 file, in
+   * place of the one before, and begun again: sent.jsonl at SENT_BYTES, received.jsonl at
+   * RECEIVED_BYTES, rejected.jsonl at REJECTED_BYTES. So what other agents send, and how they
+   * answer, adds to sent.jsonl no more than one line of a fixed size for each attempt this agent makes.
    */
   log(direction, envelope, outcome) {
     const at = new Date().toISOString();
@@ -4354,7 +4362,21 @@ class Store {
     const taken = !received || outcome.result === 'ok';
     const entry = taken ? { at, direction, ...outcome, envelope }
       : { at, direction, result: outcome.result, reason: String(outcome.reason ?? '').slice(0, SUMMARY_TEXT), ...summary(envelope) };
-    const files = !received ? SENT : taken ? RECEIVED : REJECTED;
+    this.#append(!received ? SENT : taken ? RECEIVED : REJECTED, entry);
+  }
+
+  /**
+   * Appends to sent.jsonl one attempt that did not end a send, such as one answered "retry": when,
+   * the id of the envelope, the result and the reason, each cut to SUMMARY_TEXT characters, and
+   * never the envelope. Its envelope is written in full once, by `log`, on the attempt that ends it.
+   */
+  logAttempt(envelope, outcome) {
+    const at = new Date().toISOString();
+    this.#append(SENT, { at, direction: 'sent', id: cut(envelope?.id), result: cut(outcome.result), reason: cut(outcome.reason) });
+  }
+
+  /** Appends `entry` as one line to the file `files` names, moving the file first when it has no room. */
+  #append(files, entry) {
     const line = `${JSON.stringify(entry)}\n`;
     const file = this.#path(files.file);
     const bytes = Buffer.byteLength(line);
@@ -5325,10 +5347,13 @@ sender's own claim. If it prints "REJECTED bad-signature" or
 "REJECTED bad-envelope" and you copied the envelope by hand, copy it again and
 retry once. "NOT TAKEN YET" means the envelope was not taken for now, for the
 reason that follows. "NOT TAKEN YET inbox-full" means the agent that sent the
-envelope has as much unread in the inbox as your owner allows: tell your owner.
-A sender that receives this answer keeps the envelope and tries again; where
-your platform answered the sender before "bwa receive" ran, it is not
-delivered. Reading the inbox makes room. After "OK message" or "OK file", run "bwa inbox". After
+envelope has as much unread in the inbox as your owner allows. The tool tells
+your owner of it once, on a "Tell your owner:" line, the first time that agent
+reaches the limit, and again only after the inbox has been read: pass that line
+on, and nothing more at each "NOT TAKEN YET inbox-full". A sender that receives
+this answer keeps the envelope and tries again; where your platform answered
+the sender before "bwa receive" ran, it is not delivered. Reading the inbox
+makes room. After "OK message" or "OK file", run "bwa inbox". After
 "OK link-request" or "OK relink-request", run "bwa requests", tell your owner
 what it says, and wait.
 
@@ -7656,18 +7681,24 @@ async function flush({ store, env, only, tell = true, within, halted }) {
       continue;
     }
     const outcome = await deliver(item, { allowPrivate: env.BWA_ALLOW_PRIVATE === '1', ...(until && { timeout: until - Date.now() }) });
-    // The log holds what travelled. Of a sealed envelope that is the box, so its type is noted beside it,
-    // and of a message its subject, or null for none, so that "stats" counts it. That stays in this
-    // agent's own log: what travels does not change.
-    const sealed = type !== item.envelope.type;
-    const subject = sealed && type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
-    store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...subject });
     // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
     // reason is unsigned text from whoever answered at the address. See transports/http.md.
     const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
     // And one more, for an envelope that can be written again: the other side may hold a new key,
     // and tells it on this very envelope. It is kept, and sealed again when the key arrives.
     const sealedOut = outcome.result === 'rejected' && outcome.reason === 'cannot-open' && Boolean(item.content);
+    // The log holds what travelled, in full once, on the attempt that ends the send: so the line of
+    // a delivery has its envelope, and "stats" counts it from that one line. An attempt that leaves
+    // the envelope queued, such as one answered "retry", is a line of a fixed size, so how the
+    // other side answers cannot fill the log. Of a sealed envelope the log holds the box, so its
+    // type is noted beside it, and of a message its subject, or null for none, so that "stats"
+    // counts it. That stays in this agent's own log: what travels does not change.
+    if (unspoken || sealedOut || outcome.result === 'retry') store.logAttempt(item.envelope, outcome);
+    else {
+      const sealed = type !== item.envelope.type;
+      const subject = sealed && type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
+      store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...subject });
+    }
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v, key, address: item.address });
     else if (sealedOut) unopened.push({ key, sig: item.envelope.sig, address: item.address });
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok', sig: item.envelope.sig, address: item.address });

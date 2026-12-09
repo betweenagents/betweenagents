@@ -277,6 +277,23 @@ test('an envelope received and not taken is summarised in rejected.jsonl, never 
   fs.rmSync(home, { recursive: true });
 });
 
+test('an attempt that does not end a send is a line of a fixed size in sent.jsonl, without the envelope, and readLog leaves it out', async () => {
+  const home = temporaryHome();
+  const store = new Store({ home, env: {} });
+  const envelope = { v: '0.2', type: 'message', id: 'i'.repeat(500), to: 'agent', text: 'x'.repeat(100_000) };
+  store.logAttempt(envelope, { result: 'retry', reason: 'r'.repeat(10_000), after: 120_000 });
+  store.logAttempt({ id: 'm2' }, { result: 'retry' });
+  const [long, bare] = fs.readFileSync(path.join(home, 'sent.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(Object.keys(long).sort(), ['at', 'direction', 'id', 'reason', 'result']);
+  assert.deepEqual([long.direction, long.result, long.id.length, long.reason.length], ['sent', 'retry', 64, 64]);
+  assert.ok(JSON.stringify(long).length < 250);
+  assert.deepEqual([bare.id, bare.reason], ['m2', undefined]);
+  const read = [];
+  for await (const entry of store.readLog()) read.push(entry);
+  assert.deepEqual(read, [], 'stats read only the lines with an envelope');
+  fs.rmSync(home, { recursive: true });
+});
+
 test('rejected.jsonl moves to rejected.1.jsonl at its own limit, and the log is not touched', async () => {
   const home = temporaryHome();
   const store = new Store({ home, env: {} });
