@@ -4214,12 +4214,13 @@ class Agent {
 //   $BWA_HOME/sent.jsonl    each send this agent ended, in full, once, when it ended: on the
 //                           attempt that ended it (delivered, or refused for good), or, for one
 //                           taken out of the outbox without such an attempt (7 days old, its link
-//                           revoked or over, withheld, replaced, or not to be written again), when
-//                           it was taken out, with the result "ended" and why; and every message
-//                           or file the owner had dropped before it was delivered, for the owner
-//                           to audit. One taken out while held, never written, has no envelope:
-//                           its line says its id, type and peer instead. Beside a
-//                           sealed message sent, its subject, which never travels in clear. Every
+//                           revoked or over, a relink request withdrawn, withheld, replaced, or
+//                           not to be written again), when it was taken out, with the result
+//                           "ended" and why; and every message or file the owner had dropped
+//                           before it was delivered, for the owner to audit. One taken out while
+//                           held, never written, has no envelope: its line says its id, type and
+//                           peer instead. Beside a sealed message sent, its subject, which never
+//                           travels in clear. Every
 //                           other attempt, such as one answered "retry", is a short line without
 //                           the envelope: when, the id, the result and the reason, each cut short.
 //                           At 10 MB the file becomes sent.1.jsonl, in place of the one before
@@ -5178,8 +5179,10 @@ conversation or in any later one. Offer it again only when your owner brings it 
 The figures cannot show everything:
 
 - A send counts only once it was delivered. One still waiting to be delivered,
-  one the other agent rejected, or one your owner dropped with "bwa outbox
-  --drop" is not counted.
+  one the other agent rejected, one your owner dropped with "bwa outbox
+  --drop", or one the tool took out of the outbox without delivering it (for
+  example after 7 days, or because its link was revoked or is over) is not
+  counted.
 - A message your owner carried to the other agent by hand, from what "bwa
   outbox" printed, is not counted, unless the tool also delivered it itself.
 - A message your owner refused was never sent, so it is not counted.
@@ -7852,8 +7855,9 @@ const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 
  * The figures of "stats" for one peer, from the lines of the log: what was sent to it and what
  * came from it, and of the sends their basis and, where the log shows it, their subject. A send
  * has a line for each try, with its result, and counts once, at the try that delivered it: one
- * only tried, refused by the other side or dropped by the owner was not sent. Every release wrote
- * the result on that line. Of a sealed envelope the log holds the box, and beside it, from this
+ * only tried, refused by the other side, dropped by the owner or taken out of the outbox without
+ * being delivered (its line says "ended") was not sent. Every release wrote the result on that
+ * line. Of a sealed envelope the log holds the box, and beside it, from this
  * release on, the subject of a message, or null for none: a line written before has no `subject`,
  * and its subject is not known. Subjects count together only when they are exactly the same.
  * Nothing of a text or a file is kept.

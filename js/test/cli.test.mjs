@@ -1908,6 +1908,37 @@ test('what waits for a link the owner revokes is written to sent.jsonl in full o
   assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: no message; no file\./);
 });
 
+test('a send held for a link that waits for a common protocol, then revoked, is written to sent.jsonl once, without an envelope', async () => {
+  const { mike } = await linked('mike-held-ended', 'ana-held-ended');
+  await mike.run('approve', 'Ana');
+  // As in the test of a link on a protocol the tool does not speak: what is sent on it is held, never written.
+  const records = new Store({ home: mike.home }).storage;
+  const [peer] = await records.list('links');
+  const key = `links/${peer}/link`;
+  await records.put(key, { ...(await records.get(key)), protocol: '4', heard: '4' });
+  const id = /^Kept as (\S+),/.exec((await mike.run('send', 'Ana', 'hello', '--approved')).text)[1];
+  assert.equal(sentLines(mike.home).filter((line) => line.id === id).length, 0, 'not while it is held');
+  await mike.run('revoke', 'Ana');
+  const lines = sentLines(mike.home).filter((line) => line.id === id || line.envelope?.id === id);
+  assert.equal(lines.length, 1, 'once');
+  assert.equal(lines[0].envelope, undefined);
+  assert.deepEqual([lines[0].result, lines[0].reason, lines[0].id, lines[0].type, lines[0].to], ['ended', 'link-revoked', id, 'message', peer]);
+  assert.doesNotMatch((await mike.run('outbox')).text, new RegExp(id));
+});
+
+test('of two messages on one link, one delivered and one that ends when the link is revoked, stats counts one', async () => {
+  let answer = () => undefined;
+  const { ana, door } = await behindDoor('one-of-two', () => answer());
+  await ana.run('send', 'Mike', 'delivered', '--approved');
+  assert.equal(door.taken.length, 1);
+  answer = () => { throw new Error('not now'); };
+  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'not delivered', '--approved')).text)[1];
+  await ana.run('revoke', 'Mike');
+  const full = sentLines(ana.home).filter((line) => line.envelope?.id === id);
+  assert.deepEqual(full.map(({ result, reason }) => [result, reason]), [['ended', 'link-revoked']]);
+  assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: 1 message, the last at \S+; no file\./);
+});
+
 test('an envelope the other side could not open, on a link that is over by then, is written to sent.jsonl in full once, and stats does not count it', async () => {
   const { ana } = await behindDoor('unopened-ended', () => undefined);
   const records = new Store({ home: ana.home }).storage;

@@ -297,8 +297,10 @@ conversation or in any later one. Offer it again only when your owner brings it 
 The figures cannot show everything:
 
 - A send counts only once it was delivered. One still waiting to be delivered,
-  one the other agent rejected, or one your owner dropped with "bwa outbox
-  --drop" is not counted.
+  one the other agent rejected, one your owner dropped with "bwa outbox
+  --drop", or one the tool took out of the outbox without delivering it (for
+  example after 7 days, or because its link was revoked or is over) is not
+  counted.
 - A message your owner carried to the other agent by hand, from what "bwa
   outbox" printed, is not counted, unless the tool also delivered it itself.
 - A message your owner refused was never sent, so it is not counted.

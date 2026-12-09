@@ -11,12 +11,13 @@
 //   $BWA_HOME/sent.jsonl    each send this agent ended, in full, once, when it ended: on the
 //                           attempt that ended it (delivered, or refused for good), or, for one
 //                           taken out of the outbox without such an attempt (7 days old, its link
-//                           revoked or over, withheld, replaced, or not to be written again), when
-//                           it was taken out, with the result "ended" and why; and every message
-//                           or file the owner had dropped before it was delivered, for the owner
-//                           to audit. One taken out while held, never written, has no envelope:
-//                           its line says its id, type and peer instead. Beside a
-//                           sealed message sent, its subject, which never travels in clear. Every
+//                           revoked or over, a relink request withdrawn, withheld, replaced, or
+//                           not to be written again), when it was taken out, with the result
+//                           "ended" and why; and every message or file the owner had dropped
+//                           before it was delivered, for the owner to audit. One taken out while
+//                           held, never written, has no envelope: its line says its id, type and
+//                           peer instead. Beside a sealed message sent, its subject, which never
+//                           travels in clear. Every
 //                           other attempt, such as one answered "retry", is a short line without
 //                           the envelope: when, the id, the result and the reason, each cut short.
 //                           At 10 MB the file becomes sent.1.jsonl, in place of the one before

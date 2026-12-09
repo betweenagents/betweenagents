@@ -1012,8 +1012,9 @@ const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 
  * The figures of "stats" for one peer, from the lines of the log: what was sent to it and what
  * came from it, and of the sends their basis and, where the log shows it, their subject. A send
  * has a line for each try, with its result, and counts once, at the try that delivered it: one
- * only tried, refused by the other side or dropped by the owner was not sent. Every release wrote
- * the result on that line. Of a sealed envelope the log holds the box, and beside it, from this
+ * only tried, refused by the other side, dropped by the owner or taken out of the outbox without
+ * being delivered (its line says "ended") was not sent. Every release wrote the result on that
+ * line. Of a sealed envelope the log holds the box, and beside it, from this
  * release on, the subject of a message, or null for none: a line written before has no `subject`,
  * and its subject is not known. Subjects count together only when they are exactly the same.
  * Nothing of a text or a file is kept.
