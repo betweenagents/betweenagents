@@ -654,7 +654,7 @@ test('stats counts what was sent and received for a link, its bases and subjects
   const { mike, ana } = await linked('mike-stats', 'ana-stats');
   assert.equal((await mike.run('stats')).text, 'No links yet.', 'a request is not a link');
   await mike.run('approve', 'Ana');
-  assert.match((await mike.run('stats', 'Ana')).text, /^From the log, which begins at \S+:\nAna {2}active\n {2}Sent: no message; no file\.\n {2}Received: no message; no file\.\nThese count what was delivered and what arrived\. A message the owner refused, one not delivered yet, and one dropped before it was delivered are not counted\./);
+  assert.match((await mike.run('stats', 'Ana')).text, /^From the log, which begins at \S+:\nAna {2}active\n {2}Sent: no message; no file\.\n {2}Received: no message; no file\.\nThese count what was delivered and what arrived\. A message the owner refused, one not delivered yet, one the other agent rejected, and one dropped before it was delivered are not counted\. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key\.$/);
 
   await mike.run('rule', 'add', 'Ana', 'do-freely', 'Propose', 'meeting', 'times.');
   await mike.run('send', 'Ana', 'Thursday at noon?', '--freely', '--subject', 'Meeting');
@@ -759,6 +759,66 @@ test('stats lists 20 subjects at most, the most frequent first and alphabeticall
   assert.equal(text[from + 21], '    and 3 other subjects, each less frequent');
   assert.equal(text[3], '  Of these 27: 26 approved by the owner (--approved), 0 under a "do freely" rule (--freely), 1 with no basis in the log, from a release before every send stated one.');
   assert.doesNotMatch(text.join('\n'), /Retried only|Once 18/);
+});
+
+test('stats does not count a send the other agent rejected', async () => {
+  const { mike, ana } = await linked('mike-stats-rej', 'ana-stats-rej');
+  await mike.run('approve', 'Ana');
+  await mike.run('send', 'Ana', 'Counted', '--approved', '--subject', 'Kept');
+  // Ana's agent is gone: its home answers every envelope with a rejection.
+  fs.rmSync(ana.home, { recursive: true });
+  assert.match((await mike.run('send', 'Ana', 'Not counted', '--approved', '--subject', 'Rejected')).text, /message \S+: rejected/);
+  const log = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(log.some(({ direction, result }) => direction === 'sent' && result === 'rejected'), 'the rejection is in the log');
+  const text = (await mike.run('stats', 'Ana')).text;
+  assert.match(text, /\n {2}Sent: 1 message, the last at \S+; no file\.\n {2}Of these 1: 1 approved/);
+  assert.match(text, /\n {4}1 {2}"Kept"\n/);
+  assert.doesNotMatch(text, /"Rejected"/);
+});
+
+test('stats prints a subject exactly as it was sent, and counts only identical ones together', async () => {
+  const { mike } = await linked('mike-stats-exact', 'ana-stats-exact');
+  await mike.run('approve', 'Ana');
+  for (const subject of ['Say "hi"', 'Say "hi"', ' Say "hi"', 'Back\\slash', 'Hi\u{E0041}', 'Hi\u{E0042}']) await mike.run('send', 'Ana', 'text', '--approved', '--subject', subject);
+  const text = (await mike.run('stats', 'Ana')).text.split('\n');
+  const from = text.indexOf('  Subjects of the messages sent with --approved, with how many had each:');
+  assert.deepEqual(text.slice(from + 1, from + 4), ['    2  "Say \\"hi\\""', '    1  " Say \\"hi\\""', '    1  "Back\\\\slash"']);
+  for (const line of text.slice(from + 1, from + 4)) assert.ok(JSON.parse(line.replace(/^ {4}\d+ {2}/, '')), 'each reads back as JSON');
+  const tags = text.filter((line) => line.includes('"Hi')).map((line) => JSON.parse(line.replace(/^ {4}\d+ {2}/, '')));
+  assert.deepEqual(tags.sort(), ['Hi\u{E0041}', 'Hi\u{E0042}']);
+});
+
+test('stats on an encrypted link counts the subjects kept beside the sealed box, and says how many sends from before have none', async () => {
+  const { mike } = await linked('mike-stats-sealed', 'ana-stats-sealed');
+  await mike.run('approve', 'Ana');
+  const peer = (await new Store({ home: mike.home }).storage.list('links'))[0];
+  const line = (extra) => JSON.stringify({
+    at: '2026-01-01T00:00:00.000Z', direction: 'sent', result: 'ok', basis: 'approved', type: 'message', ...extra,
+    envelope: { id: crypto.randomUUID(), type: 'sealed', to: peer, box: 'x' },
+  });
+  fs.appendFileSync(path.join(mike.home, 'log.jsonl'), `${[line({ subject: 'Dinner' }), line({ subject: 'Dinner' }), line({ subject: null }), line({}), line({})].join('\n')}\n`);
+  const text = (await mike.run('stats', 'Ana')).text;
+  assert.match(text, /\n {4}2 {2}"Dinner"\n {2}Of the messages sent with --approved, 1 had no subject, and 2 were encrypted and sent before the log kept the subject of an encrypted message, so it does not show theirs\.\n/);
+});
+
+test('stats reads a home from an earlier release without converting it', async () => {
+  const home = path.join(root, 'old-stats');
+  fs.mkdirSync(home, { recursive: true });
+  const seed = crypto.createHash('sha256').update('old stats').digest();
+  const peer = idOf(crypto.createHash('sha256').update('old stats peer').digest());
+  fs.writeFileSync(path.join(home, 'key'), `${b64u(seed)}\n`, { mode: 0o600 });
+  const now = new Date().toISOString();
+  fs.writeFileSync(path.join(home, 'state.json'), JSON.stringify({
+    self: { name: 'Mike', owner: 'Alex', address: 'https://mike.example/in' },
+    links: { [peer]: { state: 'active', label: 'Ana', name: 'Ana', address: 'https://ana.example/in', since: now, updated: now } },
+  }));
+  const before = filesOf(home);
+  const lines = [];
+  assert.equal(await main(['stats'], { env: { BWA_HOME: home }, out: (out) => lines.push(out) }), 0);
+  assert.match(lines.join('\n'), /^The log is empty: nothing was sent or received yet\.\nAna {2}active\n/);
+  assert.deepEqual(filesOf(home), before, 'nothing written, not converted');
+  await main(['links'], { env: { BWA_HOME: home }, out: () => {} });
+  assert.ok(fs.existsSync(path.join(home, 'self.json')), 'another command converts it');
 });
 
 test('stats on an empty log, with no links, and with a line the log could not finish', async () => {
@@ -1325,7 +1385,7 @@ test('what the tool has to tell the owner about protocols is printed once, in fi
   const { text } = await mike.run('links');
   assert.deepEqual(text.split('\n').slice(1), [
     'Tell your owner: the link with "Ana" moved from protocol 0.2 to 3, which is encrypted. Both tools speak it, the keys are the same, and no approval is needed.',
-    'Tell your owner: "Ana" speaks protocol 4, 5, which this tool does not. This tool speaks 0.2. A newer release of this tool may exist. This tool never looks for one by itself: "bwa update" does, when the owner asks for it.',
+    'Tell your owner: "Ana" speaks protocol 4, 5, which this tool does not. This tool speaks 0.2. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.',
     'Tell your owner: the link with "Ana" is on protocol 0.2, which a coming release of this tool can remove. It keeps working until then. It moves up by itself once the other agent\'s tool speaks a newer protocol too.',
     'Tell your owner: this tool no longer speaks protocol 0.2, which the link with "Ana" is on. The other agent\'s tool has to be updated to one that speaks protocol 3 or 4. If both tools are up to date and the link still waits, link again with a new invite. What you send on that link is kept meanwhile.',
   ]);
@@ -1374,7 +1434,7 @@ test('an invite that needs a protocol this tool does not speak is refused in the
   assert.equal(inspected.text, [
     `Invite from the agent with id ${idOf(seed)}.`,
     'It needs protocol 4 or 5. This tool speaks 0.2.',
-    'No link is possible until one of the two tools is updated. This tool never looks for a newer release by itself: "bwa update" does, when the owner asks for it.',
+    'No link is possible until one of the two tools is updated. "bwa update" installs a newer release of this tool, when the owner asks for it.',
   ].join('\n'));
   assert.deepEqual(await ana.run('accept', inviteString(invite)), {
     code: 2,
@@ -1392,7 +1452,7 @@ test('an invite that needs a protocol this tool does not speak is refused in the
 });
 
 test('a notice goes to whoever reads the output, and waits for the next command when a program does', async () => {
-  const newer = 'Tell your owner: "Ana" speaks protocol 4, which this tool does not. This tool speaks 0.2, 3. A newer release of this tool may exist. This tool never looks for one by itself: "bwa update" does, when the owner asks for it.';
+  const newer = 'Tell your owner: "Ana" speaks protocol 4, which this tool does not. This tool speaks 0.2, 3. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.';
   for (const [name, options, expected] of [['mike-r', [], [newer]], ['mike-j', ['--json'], []]]) {
     const mike = agent(name);
     await mike.run('init', '--name', 'Mike', '--address', 'https://mike.example/in');

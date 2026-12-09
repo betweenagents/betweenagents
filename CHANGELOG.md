@@ -7,6 +7,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 ## Coming release
 
 - "bwa links" shows a link that moved to protocol 3 as encrypted only once the other agent writes on protocol 3; until then what it sends may still arrive in clear.
+- "bwa stats" now counts subjects on encrypted links too: your agent keeps each subject in its own log, never sent in clear. Messages sent on those links before this update still show no subject.
+- New: once a week at most, the tool looks for a newer release and tells you its number. It installs nothing. It is on after this update; "bwa set --release-check off" turns it off.
 - New: tag your links, such as "website contacts" or "family", with "bwa tag add NAME TAG", see one tag's links with "bwa links --tag TAG", and tag an invite's link with "bwa invite --tag TAG".
 
 ## 0.7.1

@@ -13,7 +13,7 @@ import { serveMcp } from './mcp.mjs';
 import { mcpTools } from './mcp-tools.mjs';
 import { Spoken, reasonNow } from './protocols.mjs';
 import { Store } from './store.mjs';
-import { RELEASE, UpdateError, notesToShow, singleFile, update } from './update.mjs';
+import { LOOK_EVERY_MS, RELEASE, UpdateError, newerRelease, notesToShow, singleFile, update } from './update.mjs';
 
 const USAGE = `betweenagents: one person's agent talking to another's, with both owners' consent.
 
@@ -21,7 +21,7 @@ Set-up
   init --name NAME --address URL [--owner NAME] [--token T | --token-env V] [--auth KIND]
        [--availability TEXT]
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
-       [--token T | --token-env V | --no-token] [--auth KIND]
+       [--token T | --token-env V | --no-token] [--auth KIND] [--release-check on|off]
        [--availability TEXT | --no-availability]
        [--protocols stable|unstable]                     (owner approval required)
   protocols                       the protocols this tool speaks, and the protocol policy
@@ -160,7 +160,17 @@ dropped with "outbox --drop ID --approved". Without an answer it is kept. "serve
 --on-receive command with BWA_EVENT=notice when it has raised such a notice, which "sent",
 "inbox" and most other commands then print. "receive --json" and "outbox" print no notices.
 State lives in $BWA_HOME (default ~/.bwa). The key may be given in $BWA_KEY instead.
-The tool never looks for a newer release by itself. Only "update" contacts the project.
+--release-check says whether the tool looks for a newer release. It is on unless the owner
+turned it off with "set --release-check off". Then, at most once every 7 days, a command reads
+the file of the newest release from the project's fixed address on GitHub, and when a newer
+release exists it ends with one "Tell your owner:" line that says so. That is one request a
+week, which shows GitHub, not the project, that a machine at this network address runs the
+tool. A look that fails is not tried again before a week has passed. There is no timer: no
+command, no look. "serve", "mcp", "outbox", "receive --json", "update" and the commands that
+change nothing ("help", "guide", "version", "id", "inspect", "stats") do not look, nor does
+a copy in a clone of the repository. Nothing a linked agent sends starts a look, skips one or
+says where to look.
+Looking installs nothing. Only "update" does, and only on the owner's word.
 When the newest release no longer speaks the protocol a link is on, "update" installs
 nothing and lists those links: each would wait until the other agent's tool is updated too.
 "update --let-links-wait" is the owner's word to go ahead. It first tells each of those
@@ -175,7 +185,7 @@ const OPTIONS = {
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
-  short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
+  'release-check': { type: 'string' }, short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
   protocols: { type: 'string' }, unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, 'in-clear': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, drop: { type: 'string' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   agent: { type: 'string' }, help: { type: 'boolean', short: 'h' }, tag: { type: 'string', multiple: true },
   'do-freely': { type: 'string', multiple: true }, 'ask-first': { type: 'string', multiple: true }, 'never-do': { type: 'string', multiple: true },
@@ -304,7 +314,7 @@ const NOTICES = {
   moved: ({ label, from, to, encrypted, clear }) =>
     `the link with ${called(label)} moved from protocol ${from} to ${to}, which is ${encrypted ? 'encrypted' : 'not encrypted'}. Both tools speak it, the keys are the same, and no approval is needed.${clear ? ` It is encrypted once ${called(label)} writes on protocol ${to}; until then what it sends arrives in clear, on protocol ${clear}.` : ''}`,
   newer: ({ label, protocols, speaks }) =>
-    `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist. This tool never looks for one by itself: "bwa update" does, when the owner asks for it.`,
+    `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.`,
   refused: ({ label, protocol }) =>
     `what you sent to ${called(label)} was refused with the answer that the other side does not speak protocol ${protocol}. It is kept and tried again for 7 days. One of the two tools may need an update: "bwa update" updates this one, when the owner asks for it.`,
   'phase-out': ({ label, protocol }) =>
@@ -401,8 +411,9 @@ export async function main(argv, {
     const store = new Store({ env, clock });
     const context = { args, options, store, env, out, readInput, signal, every, tool };
     const code = (await run(context)) ?? 0;
+    const looked = LOOKS(command, options) ? await lookForRelease({ store, tool, fetch, clock }) : [];
     // Last, so that a command's own answer keeps its first line.
-    for (const line of context.later ?? []) out(line);
+    for (const line of [...(context.later ?? []), ...looked]) out(line);
     return code;
   } catch (error) {
     const expected = error instanceof UsageError || error instanceof EnvelopeError
@@ -415,6 +426,52 @@ export async function main(argv, {
     return 2;
   }
 }
+
+/**
+ * Whether a command looks for a newer release. Not "outbox" and "receive --json", which print no
+ * notices; not "serve", which runs for long and answers other agents; and not "id", "inspect" and
+ * "stats", which change nothing and are offered by "bwa mcp" as read-only tools. "help", "guide",
+ * "version", "update" and "mcp" never come here.
+ */
+const LOOKS = (command, options) => !['serve', 'outbox', 'id', 'inspect', 'stats'].includes(command) && !(command === 'receive' && options.json);
+
+/**
+ * At most once every LOOK_EVERY_MS, and unless the owner turned it off, looks whether a newer
+ * release is published. Returns the lines for the owner: one when there is a newer release, and
+ * none otherwise.
+ *
+ * The date of the look is recorded first, in the home, and kept whatever the look gives: a look
+ * that fails is not tried again before the week is out. No date yet means it is due. Nothing of
+ * the look comes from an envelope, an option or the environment: the address is fixed in
+ * update.mjs, and only the published number is read, as a number. Nothing is installed.
+ *
+ * A copy that is not a downloaded single file does not look: "bwa update" refuses to replace it.
+ * The tests that run the sources therefore never look. The tests that run a copy of dist/bwa.mjs
+ * do, and are kept off the network by a fetch they preload through NODE_OPTIONS.
+ */
+async function lookForRelease({ store, tool, fetch, clock }) {
+  if (!tool || !store.exists()) return [];
+  try {
+    const now = clock?.now?.() ?? new Date();
+    const due = await store.transaction(async (records) => {
+      const self = await records.get('self');
+      if (!self || self.releaseCheck === false) return false;
+      const last = Date.parse(self.releaseLooked ?? '');
+      if (Number.isFinite(last) && now.getTime() - last < LOOK_EVERY_MS && last <= now.getTime()) return false;
+      await records.put('self', { ...self, releaseLooked: timestamp(now) });
+      return true;
+    });
+    if (!due) return [];
+    const release = await newerRelease({ fetch });
+    return release ? [releaseLine(release)] : [];
+  } catch {
+    // A look never fails a command.
+    return [];
+  }
+}
+
+/** The tool's own words when a newer release is published. Only the number comes from the answer, checked as a number. */
+export const releaseLine = (release) => `Tell your owner: release ${release} of betweenagents is published, and this agent runs release ${RELEASE}. Nothing was installed. If they want it, they can ask for the update with the message "Update betweenagents by following ${SET_UP}". They can turn this weekly look off with "bwa set --release-check off".`;
 
 /**
  * "bwa update". It takes no arguments at all, so that nothing can tell it where to download
@@ -750,8 +807,11 @@ function tokenFromEnvironment(variable, env) {
   return env[variable];
 }
 
-/** Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing. */
-const inTransaction = (store, use, { readOnly = false } = {}) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, readOnly })));
+/**
+ * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing,
+ * and a home from an earlier release is read as it is, not converted.
+ */
+const inTransaction = (store, use, { readOnly = false } = {}) => store[readOnly ? 'reading' : 'transaction']((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, readOnly })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent(context, use, { quiet = false } = {}) {
@@ -803,8 +863,12 @@ async function flush({ store, env, only, tell = true, within, halted }) {
       continue;
     }
     const outcome = await deliver(item, { allowPrivate: env.BWA_ALLOW_PRIVATE === '1', ...(until && { timeout: until - Date.now() }) });
-    // The log holds what travelled. Of a sealed envelope that is the box, so its type is noted beside it.
-    store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(type !== item.envelope.type && { type }) });
+    // The log holds what travelled. Of a sealed envelope that is the box, so its type is noted beside it,
+    // and of a message its subject, or null for none, so that "stats" counts it. That stays in this
+    // agent's own log: what travels does not change.
+    const sealed = type !== item.envelope.type;
+    const subject = sealed && type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
+    store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...subject });
     // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
     // reason is unsigned text from whoever answered at the address. See transports/http.md.
     const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
@@ -896,8 +960,10 @@ const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 
  * came from it, and of the sends their basis and, where the log shows it, their subject. A send
  * has a line for each try, with its result, and counts once, at the try that delivered it: one
  * only tried, refused by the other side or dropped by the owner was not sent. Every release wrote
- * the result on that line. Of a sealed envelope the log holds only the box, so its subject is not
- * known. Nothing of a text or a file is kept.
+ * the result on that line. Of a sealed envelope the log holds the box, and beside it, from this
+ * release on, the subject of a message, or null for none: a line written before has no `subject`,
+ * and its subject is not known. Subjects count together only when they are exactly the same.
+ * Nothing of a text or a file is kept.
  */
 function figuresOf(log, peer) {
   const kinds = ['message', 'file'];
@@ -908,8 +974,10 @@ function figuresOf(log, peer) {
     if (direction === 'sent' && entry.result === 'ok' && envelope.to === peer) {
       const kind = entry.type ?? envelope.type;
       if (!kinds.includes(kind) || sent.has(envelope.id)) continue;
-      const shown = envelope.type === kind;
-      sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: shown && typeof envelope.subject === 'string' ? envelope.subject : undefined });
+      // Shown: the envelope says what it is, or the line beside the sealed box says its subject.
+      const shown = envelope.type === kind || entry.subject !== undefined;
+      const subject = envelope.type === kind ? envelope.subject : entry.subject;
+      sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: typeof subject === 'string' && subject.trim() ? subject : undefined });
     } else if (direction === 'received' && entry.result === 'ok' && kinds.includes(entry.event) && (entry.peer ?? envelope.from) === peer) {
       received[entry.event].count += 1;
       received[entry.event].last = entry.at;
@@ -922,7 +990,7 @@ function figuresOf(log, peer) {
   };
   const approved = sends.filter(({ basis }) => basis === 'approved');
   const subjects = new Map();
-  for (const { subject } of approved) if (subject?.trim()) subjects.set(subject.trim(), (subjects.get(subject.trim()) ?? 0) + 1);
+  for (const { subject } of approved) if (subject) subjects.set(subject, (subjects.get(subject) ?? 0) + 1);
   const approvedMessages = approved.filter(({ kind }) => kind === 'message');
   return {
     sent: { message: ofKind('message'), file: ofKind('file') },
@@ -931,10 +999,17 @@ function figuresOf(log, peer) {
     freely: sends.filter(({ basis }) => basis === 'freely').length,
     unstated: sends.filter(({ basis }) => basis !== 'approved' && basis !== 'freely').length,
     subjects: [...subjects].sort(([a, one], [b, other]) => other - one || a.localeCompare(b)),
-    unsubjected: approvedMessages.filter(({ shown, subject }) => shown && !subject?.trim()).length,
+    unsubjected: approvedMessages.filter(({ shown, subject }) => shown && !subject).length,
     sealed: approvedMessages.filter(({ shown }) => !shown).length,
   };
 }
+
+/**
+ * A subject as "stats" prints it: exactly as it was sent, written as a JSON string, so that a
+ * quotation mark in it is escaped and cannot end it, and an agent can match it letter for letter.
+ * Characters that would change how the line looks are escaped too.
+ */
+const exactly = (subject) => JSON.stringify(subject).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (char) => Array.from({ length: char.length }, (_, i) => `\\u${char.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''));
 
 /** How many subjects "stats" prints for one link, the most frequent first. */
 const STATS_SUBJECTS = 20;
@@ -956,12 +1031,12 @@ function statsLines(link, figures) {
   lines.push(`  Received: ${both(received)}.`);
   if (subjects.length) {
     lines.push('  Subjects of the messages sent with --approved, with how many had each:');
-    for (const [subject, count] of subjects.slice(0, STATS_SUBJECTS)) lines.push(`    ${count}  ${quoted(subject)}`);
+    for (const [subject, count] of subjects.slice(0, STATS_SUBJECTS)) lines.push(`    ${count}  ${exactly(subject)}`);
     if (subjects.length > STATS_SUBJECTS) lines.push(`    and ${subjects.length - STATS_SUBJECTS} other subjects, each less frequent`);
   }
   const unknown = [];
   if (unsubjected) unknown.push(`${unsubjected} had no subject`);
-  if (sealed) unknown.push(`${sealed} ${sealed === 1 ? 'was' : 'were'} encrypted, and the log does not show ${sealed === 1 ? 'its subject' : 'their subjects'}`);
+  if (sealed) unknown.push(`${sealed} ${sealed === 1 ? 'was' : 'were'} encrypted and sent before the log kept the subject of an encrypted message, so it does not show ${sealed === 1 ? 'its subject' : 'theirs'}`);
   if (unknown.length) lines.push(`  Of the messages sent with --approved, ${unknown.join(', and ')}.`);
   return lines;
 }
@@ -1089,7 +1164,7 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable }, out } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck }, out } = context;
     // The options of releases 0.4.0 and 0.5.0, kept for one release: any unstable protocol turned on is the policy "unstable".
     const old = unstable !== undefined ? '--unstable' : noUnstable !== undefined ? '--no-unstable' : undefined;
     if (unstable !== undefined && noUnstable !== undefined) throw new UsageError('Give --unstable or --no-unstable, not both. Both are replaced by --protocols stable|unstable.');
@@ -1099,6 +1174,7 @@ const commands = {
     // The links that stay on an unstable protocol, when the policy goes back to "stable".
     let onUnstable = [];
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
+    if (releaseCheck !== undefined && !['on', 'off'].includes(releaseCheck)) throw new UsageError('--release-check takes "on" or "off".');
     if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
     if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
@@ -1110,7 +1186,7 @@ const commands = {
       return stated || moved ? { ...result, later: await agent.owed() } : result;
     });
     async function change(agent) {
-      const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on' });
+      const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on', releaseCheck: releaseCheck && releaseCheck === 'on' });
       // The old options named a protocol that this release marks unstable, and are refused as before for any other.
       const named = unstable ?? noUnstable;
       if (old) {
@@ -1142,6 +1218,8 @@ const commands = {
     if (later.length) {
       out(`Not told yet: ${later.map((label) => `"${plain(label)}"`).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
     }
+    if (releaseCheck === 'off') out('Release check: off. The tool no longer looks for a newer release. "bwa update" still does, when the owner asks for it.');
+    if (releaseCheck === 'on') out('Release check: on. At most once every 7 days, a command looks whether a newer release is published, and says so in a "Tell your owner:" line. It installs nothing.');
     if (old) out(`"${old}" is replaced by "--protocols ${policy}", which this command did. A coming release no longer has it.`);
     if (policy === 'unstable') {
       out('Protocol policy: unstable. This agent lists the protocols this release marks unstable too, and tells linked agents when its list changes. A link moves to the highest protocol both agents list, also an unstable one.');
@@ -1200,7 +1278,7 @@ const commands = {
     if (card.needs) {
       out(`Invite from the agent with id ${card.id}.`);
       out(`It needs protocol ${card.needs.join(' or ')}. This tool speaks ${card.speaks.join(', ')}.`);
-      out('No link is possible until one of the two tools is updated. This tool never looks for a newer release by itself: "bwa update" does, when the owner asks for it.');
+      out('No link is possible until one of the two tools is updated. "bwa update" installs a newer release of this tool, when the owner asks for it.');
       return 1;
     }
     out(`Invite from an agent that ${claims(card)}.`);
@@ -1422,7 +1500,7 @@ const commands = {
     const log = store.readLog();
     out(log.length ? `From the log, which begins at ${log[0].at}:` : 'The log is empty: nothing was sent or received yet.');
     for (const link of links) for (const line of statsLines(link, figuresOf(log, link.id))) out(line);
-    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, and one dropped before it was delivered are not counted. No message text, file name or key is shown: of the messages, only the subjects of those sent with --approved.');
+    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, one the other agent rejected, and one dropped before it was delivered are not counted. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key.');
   },
 
   async receive(context) {

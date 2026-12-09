@@ -1,8 +1,8 @@
 // Releases of the tool, and "bwa update". See "Releases" in the project README.
 //
-// The tool contacts the project only here, and only when its owner has "bwa update" run. The
-// addresses below are fixed: nothing in an envelope, an option or the environment can change
-// them. A release is trusted because GitHub serves it and its SHA-256 matches the published
+// The tool contacts the project only here: when its owner has "bwa update" run, and when it looks
+// whether a newer release exists, at most once a week (see newerRelease). The addresses below are
+// fixed: nothing in an envelope, an option or the environment can change them. A release is trusted because GitHub serves it and its SHA-256 matches the published
 // one. That catches a damaged or swapped download. It does not catch a taken-over repository,
 // which could publish a matching checksum for a file of its own.
 
@@ -45,6 +45,10 @@ const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
 const RELEASE_NUMBER = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const DOWNLOAD_TIMEOUT_MS = 30_000;
+/** How long a look for a newer release may take, so that the command it follows is not held up. */
+const LOOK_TIMEOUT_MS = 5_000;
+/** A look for a newer release is taken at most this often. */
+export const LOOK_EVERY_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_RELEASE_NOTE_BYTES = 65_536;
 const MAX_TOOL_BYTES = 4_194_304;
 
@@ -131,11 +135,11 @@ export function notesToShow({ from, release, notes, after }) {
   return said;
 }
 
-async function download(url, limit, fetch) {
+async function download(url, limit, fetch, timeout = DOWNLOAD_TIMEOUT_MS) {
   const { host } = new URL(url);
   try {
     // A redirect is an error: the file comes from the fixed address or not at all.
-    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(timeout) });
     if (response.status !== 200) throw new UpdateError(`${url} answered ${response.status}`);
     const chunks = [];
     let size = 0;
@@ -148,6 +152,23 @@ async function download(url, limit, fetch) {
   } catch (error) {
     if (error instanceof UpdateError) throw error;
     throw new UpdateError(`could not download from ${host} (${error.cause?.code ?? error.name})`);
+  }
+}
+
+/**
+ * The number of the newest published release when it is newer than `current`, otherwise null.
+ *
+ * It reads the same file, from the same fixed address, that "bwa update" reads, with a short time
+ * limit. It downloads no tool and installs nothing. It never throws: a network that is down, an
+ * address that cannot be reached or an answer that is not what it expects is the same as no
+ * newer release. Only the release number is read from the answer, and only as a number.
+ */
+export async function newerRelease({ current = RELEASE, fetch = globalThis.fetch } = {}) {
+  try {
+    const { release } = JSON.parse((await download(NEWEST_RELEASE_URL, MAX_RELEASE_NOTE_BYTES, fetch, LOOK_TIMEOUT_MS)).toString('utf8')) ?? {};
+    return isReleaseNumber(release) && compareReleases(release, current) > 0 ? release : null;
+  } catch {
+    return null;
   }
 }
 

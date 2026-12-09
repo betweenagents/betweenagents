@@ -532,7 +532,7 @@ export function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_set',
       title: `Change ${NAME}'s settings`,
-      description: 'Change this agent\'s name, address, delivery token, read receipts, availability or protocol policy. Linked agents are told a new address or token. Only when the owner said so.',
+      description: 'Change this agent\'s name, address, delivery token, read receipts, availability, protocol policy or weekly look for a newer release. Linked agents are told a new address or token. Only when the owner said so.',
       properties: {
         name: mcpString('A new name for this agent.', { minLength: 1 }),
         owner: mcpString('The owner\'s name, as linked agents see it.'),
@@ -545,11 +545,12 @@ export function mcpTools({ agentName }) {
         availability: mcpString('When the agent is usually available, in the owner\'s words. Linked agents are told.', { minLength: 1 }),
         remove_availability: mcpFlag('Say no availability any more.'),
         protocols: mcpString('The owner\'s protocol policy.', { enum: ['stable', 'unstable'] }),
+        release_check: mcpString('Whether the tool looks, at most once a week, for a newer release and tells the owner. It installs nothing.', { enum: ['on', 'off'] }),
       },
       command: ['set'],
       options: {
         name: 'name', owner: 'owner', address: 'address', about: 'about', receipts: 'receipts', token_env: 'token-env', remove_token: 'no-token',
-        auth: 'auth', availability: 'availability', remove_availability: 'no-availability', protocols: 'protocols',
+        auth: 'auth', availability: 'availability', remove_availability: 'no-availability', protocols: 'protocols', release_check: 'release-check',
       },
     }),
     mcpTool({
