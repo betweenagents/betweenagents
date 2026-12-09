@@ -101,9 +101,10 @@ const listName = (list) => list.replaceAll('_', '-');
  * `remove` is [{ list, number }], and each number counts from 1 in its list as it was before the
  * changes. Removals happen first, and each addition goes at the end of its list. Returns
  * { rules, removed }, a new set and the text of each rule removed, or throws, saying which change
- * is wrong, and nothing is changed. Every kind of change is one more array here.
+ * is wrong, and nothing is changed. Every kind of change is one more array here. `full` says what
+ * the owner can do when a list would hold too many rules.
  */
-export function changedRules(current, { add = [], remove = [] }) {
+export function changedRules(current, { add = [], remove = [] }, { full = 'Remove some in the same call.' } = {}) {
   const before = layered(noRules(), current);
   const wrong = (part, why) => {
     throw new UsageError(`Nothing was changed. ${part}: ${why}`);
@@ -133,7 +134,7 @@ export function changedRules(current, { add = [], remove = [] }) {
   });
   for (const list of RULE_LISTS) {
     if (rules[list].length > MAX_RULES_PER_LIST) {
-      wrong(`The ${listName(list)} list`, `it would hold ${rules[list].length} rules, and a list holds at most ${MAX_RULES_PER_LIST}. Remove some in the same call.`);
+      wrong(`The ${listName(list)} list`, `it would hold ${rules[list].length} rules, and a list holds at most ${MAX_RULES_PER_LIST}. ${full}`);
     }
   }
   return { rules, removed };
@@ -875,8 +876,14 @@ export class Agent {
       if (request.role === 'relink' || (await this.#db.get(KEY.invite(request.invite)))?.relink) {
         throw new UsageError('Nothing was changed. This request makes a link again, and the link keeps its rules: approve it without rules, and change them with "bwa rule".');
       }
-      // Checked before anything happens: a rule that is wrong leaves the request waiting.
-      changedRules(noRules(), { add: rules });
+      // Checked before anything happens, against the rules the link will start from: linking again
+      // with the same agent keeps the owner's rules for it (`#activate`), and these are added to them.
+      // A rule that is wrong leaves the request waiting.
+      const kept = (await this.#db.get(KEY.link(peer)))?.rules;
+      const counted = RULE_LISTS.some((list) => kept?.[list]?.length) ? 'The rules kept from the earlier link with this agent count too. ' : '';
+      changedRules(kept, { add: rules }, {
+        full: `${counted}Approve with fewer rules, or without them, and change the rules with "bwa rule" once the link is made.`,
+      });
     }
     if (request.role === 'relink') return this.#answerRelink(peer, request);
     return this.#confirm(peer, request, { rules });
@@ -884,7 +891,8 @@ export class Agent {
 
   /**
    * Confirms a link request this agent's owner approved: by `approve`, or by asking for the link to
-   * be made again. `rules` are the owner's rules for the new link, given with `approve`.
+   * be made again. `rules` are the owner's rules given with `approve`, added to those the link starts
+   * from: none for a new link, and the rules it had for an agent linked with before.
    */
   async #confirm(peer, request, { rules = [] } = {}) {
     const invite = await this.#db.get(KEY.invite(request.invite));

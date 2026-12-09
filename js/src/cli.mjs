@@ -39,8 +39,9 @@ Linking
                                                          (owner approval required)
   requests                        link requests waiting for the owner
   approve AGENT [--do-freely TEXT]... [--ask-first TEXT]... [--never-do TEXT]...
-                                  with rules: the new link's own rules, recorded only
-                                  if the link is made             (owner approval required)
+                                  with rules: recorded only if the link is made, after any
+                                  rules kept from an earlier link with the agent
+                                                         (owner approval required)
   refuse AGENT
   links                           linked agents, with each link's protocol
   relink AGENT [--in-clear]       ask to make a link again, on the highest protocol both
@@ -362,7 +363,7 @@ export async function main(argv, {
     // A rule given to a command that does not record it would be lost without a word.
     const { add, remove } = ruleChanges(options);
     if ((add.length && !['rule', 'approve'].includes(command)) || (remove.length && command !== 'rule')) {
-      throw new UsageError(`"${command}" takes no rules${command === 'approve' ? ' to remove: a new link has none' : ''}. Nothing was changed. Record rules with "bwa rule".`);
+      throw new UsageError(`"${command}" takes no rules${command === 'approve' ? ' to remove' : ''}. Nothing was changed. ${command === 'approve' ? 'Remove rules with "bwa rule" once the link is made.' : 'Record rules with "bwa rule".'}`);
     }
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env, clock });

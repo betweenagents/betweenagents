@@ -307,7 +307,7 @@ export function mcpTools({ agentName }) {
           minItems: 1,
           maxItems: MCP_MOST_CHANGES,
           items: newRule,
-          description: 'The new link\'s own rules, each in the owner\'s words, recorded only if the link is made. Only rules the owner chose, as they read them.',
+          description: 'Rules for this agent, each in the owner\'s words, recorded only if the link is made, after any kept from an earlier link with it. Not for a request to make a link again. Only rules the owner chose, as they read them.',
         },
       },
       required: ['agent'],

@@ -94,15 +94,18 @@ Before the call, show your owner the whole change in one message: each rule to
 add, in full, and each rule to remove, with its text. Where your platform asks
 your owner to confirm a rule change, on a card or a prompt, tell them to allow it
 once, not always. Tell them too that "bwa rules NAME" shows the rules for an
-agent, and that "bwa rule NAME --remove-LIST N" takes one back.
+agent, and that "bwa rule NAME --remove-do-freely N" takes one back, as do
+--remove-ask-first and --remove-never-do.
 
 ## Settling the rules for a new link
 
 A new link starts with nothing your owner lets you do freely, so you would ask
-them about every message. Settle that with them when they approve the link, or
-as soon as it is active: when your owner says yes to a request in "bwa requests",
-when "bwa receive" prints "OK link-active", or the next time you talk with them
-if they are not there. Open with something like "Let us settle what I may do with
+them about every message. A link with an agent your owner was linked with before
+keeps the rules it had. Settle the rules with your owner, never with the other
+agent, when your owner approves the link, or as soon as it is active: when your
+owner says yes to a request for a new link in "bwa requests", when "bwa receive"
+prints "OK link-active", or the next time you talk with your owner if they are
+not there. Open with something like "Let us settle what I may do with
 NAME without asking you." Then ask about three things:
 
 - who this is, and what the link is for;
@@ -119,9 +122,9 @@ are ordinary choices, and so is nothing. Then, in this order:
    the wording below, or, when your owner gives their own words, rules made from
    their words.
 2. Wait until your owner says yes to that exact text.
-3. Then record all of them in one call. When your owner is approving the link
-   now, give them with the approval, and they are recorded only if the link is
-   made:
+3. Then record all of them in one call. When your owner is approving a request
+   for a new link now, give them with the approval. They are recorded only if
+   the link is made, after any rules kept from an earlier link with that agent:
 
        bwa approve NAME --do-freely "..." --never-do "..."
 
@@ -212,16 +215,18 @@ shown before them. Then, as they decide:
     bwa approve NAME
     bwa refuse NAME
 
-If they approve, settle the new link's rules with them first, as "Settling the
-rules for a new link" says, and give the rules with the approval, so that your
-owner decides both at once. If they do not want to settle them now, approve
-without rules.
+If your owner approves a request for a new link, first settle its rules with
+your owner, not with the agent that asked, as "Settling the rules for a new
+link" says. Give the rules with the approval, so that your owner decides both at
+once. If your owner does not want to settle them now, approve without rules.
 
 A request can also come from an agent you are linked with already, asking to make
 the link again. Its line says so, and shows the link today and as it would be:
 the protocol, and whether it is encrypted. When it says that encryption goes,
 tell your owner that in those words. Nothing changes unless they approve, and
-the link carries on as it is until the other agent confirms.
+the link carries on as it is until the other agent confirms. Approve such a
+request without rules: the link keeps its rules, and your owner changes them
+with "bwa rule NAME" if they want to.
 
 ## Making a link again
 
@@ -480,8 +485,8 @@ on. Every rule of this page holds for them.
   approved, as it will be sent, subject included, as "Sending" says.
 - bwa_rule_add takes the changes of one "bwa rule" call as changes, a list of
   items with action "add", list and text, or action "remove", list and number.
-  bwa_approve takes the new link's rules as rules, a list of items with list and
-  text.
+  bwa_approve takes the rules given with the approval as rules, a list of items
+  with list and text.
 - No tool takes a token. Where a command takes "--token-env V", the tool takes
   token_env, the name of an environment variable that starts with BWA_.
 - bwa_invite with save_to writes the invite to a new file, as "bwa invite --out"

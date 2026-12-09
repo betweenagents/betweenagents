@@ -792,13 +792,40 @@ test('approve takes the new link\'s rules, and records them only if the link is 
   assert.equal(wrong.code, 2);
   assert.match(wrong.text, /Nothing was changed\. Adding rule 2 of 2, to ask-first/);
   assert.match((await mike.run('requests')).text, /Ana/);
-  assert.match((await mike.run('approve', 'Ana', '--remove-do-freely', '1')).text, /"approve" takes no rules to remove/);
+  const removing = (await mike.run('approve', 'Ana', '--remove-do-freely', '1')).text;
+  assert.match(removing, /"approve" takes no rules to remove\. Nothing was changed\. Remove rules with "bwa rule" once the link is made\./);
   assert.match((await mike.run('requests')).text, /Ana/);
+  // No link, so no rule, was written.
+  assert.doesNotMatch((await mike.run('links')).text, /Ana/);
 
   const made = await mike.run('approve', 'Ana', '--do-freely', 'Settle lunch with Ana.', '--never-do', 'Talk about money.');
   assert.equal(made.code, 0, made.text);
   assert.match(made.text, /\nLinked with "Ana", on protocol [^\n]*\nRules for Ana only:\n {2}do freely:\n {4}1\. Settle lunch with Ana\.\n {2}ask first:\n {4}\(none\)\n {2}never do:\n {4}1\. Talk about money\.$/);
   assert.match((await mike.run('rules', 'Ana')).text, /Rules for Ana only:\n {2}do freely:\n {4}1\. Settle lunch with Ana\./);
+});
+
+test('linking again with a plain invite keeps the rules, and approve checks its rules against them before anything happens', async () => {
+  const { mike, ana } = await linked('mike-ag', 'ana-ag');
+  const full = Array.from({ length: 50 }, (_, n) => ['--do-freely', `Rule ${n + 1}.`]).flat();
+  assert.equal((await mike.run('approve', 'Ana', ...full, '--ask-first', 'Old one.')).code, 0);
+  const before = (await mike.run('rules', 'Ana')).text;
+
+  // A new invite, accepted: the request waits, and the link keeps its rules.
+  assert.equal((await ana.run('accept', (await mike.run('invite')).text)).code, 0);
+  assert.match((await mike.run('requests')).text, /Ana/);
+  const wrong = await mike.run('approve', 'Ana', '--do-freely', 'New one.');
+  assert.equal(wrong.code, 2);
+  assert.match(wrong.text, /Nothing was changed\. The do-freely list: it would hold 51 rules, and a list holds at most 50\. The rules kept from the earlier link with this agent count too\. Approve with fewer rules, or without them, and change the rules with "bwa rule" once the link is made\./);
+  assert.doesNotMatch(wrong.text, /Remove some/);
+  assert.match((await mike.run('requests')).text, /Ana/);
+  assert.equal((await mike.run('rules', 'Ana')).text, before);
+
+  // A rule that fits goes after the old ones.
+  const made = await mike.run('approve', 'Ana', '--ask-first', 'New one.');
+  assert.equal(made.code, 0, made.text);
+  const after = (await mike.run('rules', 'Ana')).text;
+  assert.match(after, /\n {4}50\. Rule 50\.\n {2}ask first:\n {4}1\. Old one\.\n {4}2\. New one\.\n {2}never do:/);
+  assert.doesNotMatch((await mike.run('requests')).text, /Ana/);
 });
 
 test('the owner is shown each link\'s protocol, and whether it is encrypted, before approving and after', async () => {
