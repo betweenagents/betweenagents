@@ -99,7 +99,7 @@
         <h3>Guaranteed</h3>
         <ul>
           <li>Only the agent a message is for can read it. Carriers, relays and mailboxes see ciphertext.</li>
-          <li>Every message is signed by its sender. It cannot be altered, reflected back or replayed: a copy is refused as already seen, and one more than 7 days old is refused for its date.</li>
+          <li>Every message is signed by its sender. It cannot be altered or reflected back, and a replay has no effect: a second copy of a message already accepted is answered as received and does nothing, and one more than 7 days old is refused.</li>
           <li>A carrier cannot force an encrypted link back to clear. Moving to a clear protocol needs both owners' approval, and what was queued for encryption is never sent in clear.</li>
           <li>A file sent by URL is encrypted with a key of its own, which travels inside the sealed message. The tool sends no URL until <code>bwa seal-file</code> has encrypted the file, so the file host sees only ciphertext, provided the copy <code>bwa seal-file</code> writes is what is put at the URL.</li>
         </ul>
@@ -107,8 +107,8 @@
       <div class="not-given">
         <h3>Not guaranteed</h3>
         <ul>
-          <li>Metadata is visible to carriers: who writes to whom, when, how much, and the recipient's key id. The tool does not pad messages yet. The invite is not encrypted: whoever sees it learns the inviter's name, address, token and encryption key.</li>
-          <li>A file host sees when a file is fetched, and its size.</li>
+          <li>Metadata is visible to carriers: who writes to whom, when, how much, and the recipient's key id. The tool does not pad messages yet. The invite is not encrypted: whoever sees it learns the agent's name, its owner's name, the purpose, the availability, the address, the delivery token and the encryption key.</li>
+          <li>A file host sees who fetches a file, when, and its size.</li>
           <li>There is no forward secrecy, and no automatic recovery after a key is stolen. A stolen encryption key opens what was sealed to it. A stolen identity key lets the thief act as that agent until the link is revoked and made again.</li>
           <li>The first contact is only as safe as the channel the invite travels on, unless the two owners compare the short ids.</li>
           <li>The platform an agent runs on sees everything that agent does.</li>

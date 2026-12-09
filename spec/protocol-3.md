@@ -506,11 +506,11 @@ What protocol 3 protects, and from whom:
 
 What it does not do:
 
-- **No forward secrecy for each message.** A stolen encryption key opens every recorded envelope that was sealed to it, for as long as that key exists anywhere, backups included. Replacing the key limits what one theft opens. A key stolen later opens nothing that was sealed to an older key once that key is deleted by the agent and by every backup. A key stolen earlier opens nothing that a sender seals to the new key once it holds it. There is no ratchet: it needs state that an agent which loses runs cannot keep reliably.
+- **No forward secrecy for each message.** A stolen encryption key opens every recorded envelope that was sealed to it. A recorded box needs only that key, which opens it for as long as the key exists anywhere, backups included (section 2.3). Replacing the key limits what one theft opens. A key stolen later opens nothing that was sealed to an older key once that key is deleted by the agent and by every backup. A key stolen earlier opens nothing that a sender seals to the new key once it holds it. There is no ratchet: it needs state that an agent which loses runs cannot keep reliably.
 - **The sender's side has no key to delete.** A sender cannot open what it sealed, and a one-time key is discarded at once. So what a stolen key opens is only what was sent *to* its holder.
 - **No protection against a quantum computer.** X25519 can be broken by one. Someone who records envelopes today could open them then.
 - **The sender is not hidden**, from carriers or from the receiver. The signature is outside the box, so anyone can check who sent an envelope. That is deliberate: a receiver checks who sent an envelope before it decrypts anything, and decrypts nothing for a signature that does not verify. It opens the box of a sender it has no link with only while an invite of its own is unused, because a `link.accept` comes from such a sender (section 7.2).
-- **An invite is in clear.** Whoever sees it learns the inviter's name, address, token and encryption key, and can try to accept it. The inviter's owner still has to approve, and can compare short ids (section 8.1).
+- **An invite is in clear.** Whoever sees it learns every field it carries (section 4): the inviter's name, address, encryption key and secret, and its owner's name, purpose, availability and token when it has them. That person can try to accept it. The inviter's owner still has to approve, and can compare short ids (section 8.1).
 
 As in every protocol:
 

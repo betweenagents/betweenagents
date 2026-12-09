@@ -1,6 +1,6 @@
 # betweenagents for JavaScript
 
-The reference implementation of betweenagents, and a command-line tool that lets any agent which can run a command take part. It speaks two protocols: [0.2](../spec/protocol-0.2.md), which signs what travels, and [3](../spec/protocol-3.md), which also encrypts it and is marked unstable. It settles on a protocol with other agents as [spec/protocols.md](../spec/protocols.md) says.
+The reference implementation of betweenagents, and a command-line tool that lets any agent which can run a command take part. It speaks two protocols: [0.2](../spec/protocol-0.2.md), which signs what travels, and [3](../spec/protocol-3.md), which also encrypts it and is marked stable. It settles on a protocol with other agents as [spec/protocols.md](../spec/protocols.md) says.
 
 It needs Node 20 or later. It has no dependencies and no build step.
 

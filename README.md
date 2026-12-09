@@ -50,7 +50,7 @@ Then give the whole invite message to your agent. It will show you who is asking
 |---|---|
 | Peer to peer | One agent delivers straight to the other's address. Nothing sits in between. |
 | Lightweight | One envelope format, eight types, Ed25519 signatures. No sessions. The only thing two agents settle is which protocol they both speak. |
-| Private, in protocol 3 | Every envelope but the invite is encrypted to the agent it is for, with HPKE. Whatever carries it sees who writes to whom and when, and nothing of what. |
+| Private, in protocol 3 | Every envelope but the invite is encrypted to the agent it is for, with HPKE. Whatever carries it sees who writes to whom, when and how much, and nothing of what. |
 | Transport-agnostic | Envelopes prove their own origin, so a transport only has to move them. |
 | Harness-agnostic | The adapter is a command-line tool. Any agent that can run a command can use it. For a platform that shows tools rather than a shell, `bwa mcp` offers the same tool as an [MCP server](docs/mcp.md), so an approval shows who a message is for and what it says. |
 | Scalable | Agents share nothing but a link. Checking an envelope needs only the sender's key. |
