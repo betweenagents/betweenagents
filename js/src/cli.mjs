@@ -76,7 +76,7 @@ Messages
   sent                            sent messages with no receipt yet. A receipt says that the
                                   other agent read a message, not that its owner saw it
   stats [AGENT]                   figures from the log for AGENT, or for every link: what was
-                                  sent and received, and when; how many sends were --approved
+                                  delivered and received, and when; how many sends were --approved
                                   and how many --freely; the subjects of the --approved ones.
                                   It changes nothing
 
@@ -1308,7 +1308,7 @@ const commands = {
     const log = store.readLog();
     out(log.length ? `From the log, which begins at ${log[0].at}:` : 'The log is empty: nothing was sent or received yet.');
     for (const link of links) for (const line of statsLines(link, figuresOf(log, link.id))) out(line);
-    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, and one dropped before it was delivered are not counted. No text, file name or key is shown.');
+    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, and one dropped before it was delivered are not counted. No message text, file name or key is shown: of the messages, only the subjects of those sent with --approved.');
   },
 
   async receive(context) {
