@@ -14,6 +14,8 @@
 //   self                       this agent: name, owner, address, token, auth, availability, settings
 //   rules                      the owner's rules for every connection
 //   links/<id>/link            one link: state, label, the peer's card and address, its own rules,
+//                              `lifted`: the texts of the "never do" rules for every connection
+//                              that the owner lifted for this link,
 //                              `mine`: the address, token, auth and protocol list this agent gave
 //                              that peer, `after`: the `ts` a `link.update` to that peer has to
 //                              be later than, `protocol`: the protocol the link is on,
@@ -103,8 +105,17 @@ const listName = (list) => list.replaceAll('_', '-');
  * { rules, removed }, a new set and the text of each rule removed, or throws, saying which change
  * is wrong, and nothing is changed. Every kind of change is one more array here. `full` says what
  * the owner can do when a list would hold too many rules: a text, or a function of that list.
+ *
+ * `lift` and `restore` are texts of "never do" rules for every connection: the owner lifts such a
+ * rule for one link, or takes the exception back. They need `every`, the rules for every
+ * connection, and `lifted`, the texts lifted for that link so far; the result then has `lifted`,
+ * the texts lifted afterwards. An exception is tied to the rule's text: one whose rule is no longer
+ * among `every` is dropped. A text lifted afterwards is never also among the link's own "never do"
+ * rules afterwards: such a call is refused, since that own rule would stay in force. `approving`
+ * is true for the rules given with "bwa approve", which cannot remove or restore a rule: the reason
+ * then names what the owner can do instead.
  */
-export function changedRules(current, { add = [], remove = [] }, { full = 'Remove some in the same call.' } = {}) {
+export function changedRules(current, { add = [], remove = [], lift = [], restore = [] }, { full = 'Remove some in the same call.', every, lifted = [], approving = false } = {}) {
   const before = layered(noRules(), current);
   const wrong = (part, why) => {
     throw new UsageError(`Nothing was changed. ${part}: ${why}`);
@@ -112,7 +123,32 @@ export function changedRules(current, { add = [], remove = [] }, { full = 'Remov
   const known = (list, part) => {
     if (!RULE_LISTS.includes(list)) wrong(part, 'the list must be do-freely, ask-first or never-do.');
   };
-  if (!add.length && !remove.length) throw new UsageError('Nothing was changed: no rule to add or remove was given.');
+  if (!add.length && !remove.length && !lift.length && !restore.length) throw new UsageError('Nothing was changed: no rule to add or remove was given.');
+  const exceptions = liftedOf(every, lifted);
+  if ((lift.length || restore.length) && !every) {
+    wrong('Lifting a "never do" rule for every connection', 'that is done for one agent only, not for every connection. Name the agent.');
+  }
+  const named = new Set();
+  const exception = (text, part) => {
+    const rule = typeof text === 'string' ? text.trim() : '';
+    if (!rule) wrong(part, 'give the rule\'s text, as "bwa rules" prints it.');
+    if (named.has(rule)) wrong(part, 'that rule is named twice.');
+    named.add(rule);
+    return rule;
+  };
+  const lifting = lift.map((text, index) => {
+    const part = `Lifting rule ${index + 1} of ${lift.length}`;
+    const rule = exception(text, part);
+    if (!every.never_do.includes(rule)) wrong(part, 'no "never do" rule for every connection has that text. Copy it as "bwa rules" prints it under "Rules for every connection".');
+    if (exceptions.includes(rule)) wrong(part, 'that rule is lifted for this agent already.');
+    return rule;
+  });
+  const restoring = restore.map((text, index) => {
+    const part = `Restoring rule ${index + 1} of ${restore.length}`;
+    const rule = exception(text, part);
+    if (!exceptions.includes(rule)) wrong(part, 'that rule is not lifted for this agent.');
+    return rule;
+  });
   const gone = new Map(RULE_LISTS.map((list) => [list, new Set()]));
   const removed = remove.map(({ list, number }) => {
     const part = `Removing ${typeof list === 'string' ? listName(list) : 'a rule'} number ${number}`;
@@ -137,8 +173,57 @@ export function changedRules(current, { add = [], remove = [] }, { full = 'Remov
       wrong(`The ${listName(list)} list`, `it would hold ${rules[list].length} rules, and a list holds at most ${MAX_RULES_PER_LIST}. ${typeof full === 'function' ? full(list) : full}`);
     }
   }
-  return { rules, removed };
+  if (!every) return { rules, removed };
+  const after = [...exceptions.filter((rule) => !restoring.includes(rule)), ...lifting];
+  // One state is never read two ways: a text lifted for a link is never also one of its own
+  // "never do" rules, which would stay in force for it.
+  for (const rule of after) {
+    if (!rules.never_do.includes(rule)) continue;
+    const index = lift.findIndex((text) => typeof text === 'string' && text.trim() === rule);
+    const adding = add.findIndex(({ list, text }) => list === 'never_do' && typeof text === 'string' && text.trim() === rule);
+    if (index >= 0) wrong(`Lifting rule ${index + 1} of ${lift.length}`, adding >= 0 ? liftedAndAdded : ownNeverDo(approving));
+    wrong(adding >= 0 ? `Adding rule ${adding + 1} of ${add.length}, to ${listName('never_do')}` : `The rule "${rule}"`, liftedNeverDo(approving));
+  }
+  return { rules, removed, lifted: after };
 }
+
+/** Why a text cannot be lifted and added as a link's own "never do" rule in the same call. */
+const liftedAndAdded = 'that text is given in this call both with --lift-never-do and with --never-do. '
+  + 'It cannot be lifted for this agent and be this agent\'s own "never do" rule at once, so the call can give it with one of the two only.';
+
+/**
+ * Why a text that is a link's own "never do" rule cannot be lifted for it. "bwa approve" cannot
+ * remove a rule, so with `approving` the reason names "bwa rule", once the link is made.
+ */
+const ownNeverDo = (approving) => 'that text is also this agent\'s own "never do" rule, so it stays in force for this agent, lifted or not. '
+  + (approving
+    ? 'It can be lifted only once it is removed from this agent\'s own "never do" list, and "bwa approve" does not remove rules. '
+      + 'Once the link is made, "bwa rule AGENT --remove-never-do NUMBER --lift-never-do TEXT" does both in one call, NUMBER being its number in that list as "bwa rules AGENT" prints it.'
+    : 'It can be lifted only once it is removed from this agent\'s own "never do" list: with --remove-never-do NUMBER in the same call, or with "bwa rule remove AGENT never-do NUMBER" before.');
+
+/**
+ * Why a text lifted for a link cannot become one of its own "never do" rules. "bwa approve" cannot
+ * restore a rule, so with `approving` the reason names "bwa rule", once the link is made.
+ */
+const liftedNeverDo = (approving) => 'that text is a "never do" rule for every connection that is lifted for this agent, and it cannot be lifted and be this agent\'s own "never do" rule at once. '
+  + (approving
+    ? '"bwa approve" does not restore a lifted rule. Once the link is made, "bwa rule AGENT --restore-never-do TEXT" makes it apply to this agent again, and adding it is then not needed.'
+    : 'Restoring it with --restore-never-do and the same text makes it apply to this agent again, and adding it is then not needed.');
+
+/**
+ * Throws if one of a link's own "never do" rules, `own`, is a text lifted for that link: the
+ * single-change `addRule` keeps the same promise as `changedRules`.
+ */
+function notLifted(every, lifted, own) {
+  const exceptions = liftedOf(every, lifted);
+  if (own.some((rule) => exceptions.includes(rule))) throw new UsageError(`Nothing was changed. Adding a rule to ${listName('never_do')}: ${liftedNeverDo(false)}`);
+}
+
+/**
+ * The texts of the "never do" rules for every connection that the owner lifted for one link: those
+ * of `lifted` that are still such a rule. Removing or rewriting the rule ends its exception.
+ */
+export const liftedOf = (every, lifted = []) => (every ? [...new Set(lifted)].filter((rule) => every.never_do?.includes(rule)) : []);
 
 /** What a new agent starts with for every connection. The owner can change all of it. */
 export const BASELINE_RULES = {
@@ -229,9 +314,12 @@ export function cleanAuth(auth, token) {
   return auth;
 }
 
-/** The rules that apply to one connection: the rules for every connection, then its own. */
-const layered = (all = noRules(), own = noRules()) =>
-  Object.fromEntries(RULE_LISTS.map((list) => [list, [...(all[list] ?? []), ...(own[list] ?? [])]]));
+/**
+ * The rules that apply to one connection: the rules for every connection, then its own. A "never
+ * do" rule for every connection that the owner lifted for this connection, in `lifted`, is left out.
+ */
+const layered = (all = noRules(), own = noRules(), lifted = []) =>
+  Object.fromEntries(RULE_LISTS.map((list) => [list, [...(all[list] ?? []).filter((rule) => list !== 'never_do' || !lifted.includes(rule)), ...(own[list] ?? [])]]));
 
 // --- Records --------------------------------------------------------------------
 
@@ -880,10 +968,10 @@ export class Agent {
    * told. For a peer's request to make a link again, the answer goes out, and the link carries on
    * as it is until the peer confirms.
    */
-  async approve(reference, { rules = [] } = {}) {
+  async approve(reference, { rules = [], lift = [] } = {}) {
     const peer = this.#match(reference, await this.#waitingRequests());
     const request = await this.#db.get(KEY.request(peer));
-    if (rules.length) {
+    if (rules.length || lift.length) {
       // A request to make a link again keeps the link's rules: the owner changes those with "rule".
       if (request.role === 'relink' || (await this.#db.get(KEY.invite(request.invite)))?.relink) {
         throw new UsageError('Nothing was changed. This request makes a link again, and the link keeps its rules: approve it without rules, and change them with "bwa rule".');
@@ -891,21 +979,25 @@ export class Agent {
       // Checked before anything happens, against the rules the link will start from: linking again
       // with the same agent keeps the owner's rules for it (`#activate`), and these are added to them.
       // A rule that is wrong leaves the request waiting.
-      const kept = (await this.#db.get(KEY.link(peer)))?.rules;
-      changedRules(kept, { add: rules }, {
+      // So are the exceptions it keeps.
+      const before = await this.#db.get(KEY.link(peer));
+      const kept = before?.rules;
+      changedRules(kept, { add: rules, lift }, {
         full: (list) => `${kept?.[list]?.length ? 'The rules kept from the earlier link with this agent count too. ' : ''}Approve with fewer rules, or without them, and change the rules with "bwa rule" once the link is made.`,
+        every: (await this.#db.get('rules')) ?? noRules(), lifted: before?.lifted, approving: true,
       });
     }
     if (request.role === 'relink') return this.#answerRelink(peer, request);
-    return this.#confirm(peer, request, { rules });
+    return this.#confirm(peer, request, { rules, lift });
   }
 
   /**
    * Confirms a link request this agent's owner approved: by `approve`, or by asking for the link to
    * be made again. `rules` are the owner's rules given with `approve`, added to those the link starts
-   * from: none for a new link, and the rules it had for an agent linked with before.
+   * from: none for a new link, and the rules it had for an agent linked with before. `lift` are the
+   * "never do" rules for every connection that the owner lifted for it with `approve`.
    */
-  async #confirm(peer, request, { rules = [] } = {}) {
+  async #confirm(peer, request, { rules = [], lift = [] } = {}) {
     const invite = await this.#db.get(KEY.invite(request.invite));
     if (!invite || timestamp(this.#now()) > invite.exp) throw new UsageError('That invite has expired. Create a new one.');
     if (!(await this.#spoken()).wire(protocolOf(request))) {
@@ -924,6 +1016,9 @@ export class Agent {
     await this.#db.put(KEY.invite(request.invite), { ...invite, used: true, requests: [] });
     // For the inviter the link rests on the accept, or on what the acceptor said after it.
     const link = await this.#activate(peer, { ...request, mine: request.mine ?? invite.mine, began: request.updated });
+    const changed = rules.length || lift.length
+      ? changedRules(link.rules, { add: rules, lift }, { every: (await this.#db.get('rules')) ?? noRules(), lifted: link.lifted, approving: true })
+      : undefined;
     // In the protocol the peer accepted in. Only after it does the link look for a higher one.
     // A peer whose side of the link began before the tool kept the `ts` of the invite compares
     // an update with the moment the link became active, which is the second of this envelope.
@@ -931,7 +1026,7 @@ export class Agent {
     // In place of a link on another protocol, the confirm may be lost on the way. While the peer still
     // writes on the old link, it is sent again, less often each time (`#reconfirm`).
     await this.#db.put(KEY.link(peer), {
-      ...link, after: ts, ...(rules.length && { rules: changedRules(link.rules, { add: rules }).rules }),
+      ...(changed ? defined({ ...link, lifted: undefined }) : link), after: ts, ...(changed && { rules: changed.rules }), ...(changed?.lifted.length && { lifted: changed.lifted }),
       ...(link.crossing && { reconfirm: { re: request.accept, sent: ts, n: 0 } }),
     });
     await this.#catchUp(peer);
@@ -1391,12 +1486,19 @@ export class Agent {
     if (!reference) return { all };
     const peer = await this.#findLink(reference);
     const link = await this.#db.get(KEY.link(peer));
-    return { all, peer, label: link.label, own: link.rules ?? noRules(), applied: layered(all, link.rules) };
+    const lifted = liftedOf(all, link.lifted);
+    return { all, peer, label: link.label, own: link.rules ?? noRules(), lifted, applied: layered(all, link.rules, lifted) };
   }
 
-  /** The rules that apply to a peer, by its id. */
+  /**
+   * The rules that apply to a peer, by its id, and `lifted` when there are any: the "never do"
+   * rules for every connection that the owner lifted for it, which are not among them.
+   */
   async rulesFor(peer) {
-    return layered(await this.#db.get('rules'), (await this.#db.get(KEY.link(peer)))?.rules);
+    const all = (await this.#db.get('rules')) ?? noRules();
+    const link = await this.#db.get(KEY.link(peer));
+    const lifted = liftedOf(all, link?.lifted);
+    return { ...layered(all, link?.rules, lifted), ...(lifted.length && { lifted }) };
   }
 
   /** Adds one rule, for one connection or (with no reference) for every connection. */
@@ -1415,7 +1517,7 @@ export class Agent {
     return this.#changeRules(reference, list, (rules) => {
       const index = Number(number) - 1;
       if (!Number.isInteger(index) || !rules[index]) throw new UsageError(`There is no rule number ${number} in that list.`);
-      rules.splice(index, 1);
+      return rules.splice(index, 1)[0];
     });
   }
 
@@ -1423,27 +1525,49 @@ export class Agent {
    * Several changes to one set of rules, all or none: for one connection or (with no reference) for
    * every connection. `add` is [{ list, text }] and `remove` is [{ list, number }], each number
    * counting from 1 in its list as it was before this call. Removals happen first, and additions go
-   * at the end of their list. Returns the rules afterwards, as `rules` does, and `removed`, the
-   * text of each rule taken out, in the order asked.
+   * at the end of their list. For one connection, `lift` and `restore` are texts of "never do" rules
+   * for every connection, lifted for it or no longer. Returns the rules afterwards, as `rules`
+   * does, and `removed`, the text of each rule taken out, in the order asked.
    */
   async changeRules(reference, changes) {
+    const all = (await this.#db.get('rules')) ?? noRules();
     if (!reference) {
-      const { rules, removed } = changedRules((await this.#db.get('rules')) ?? noRules(), changes);
+      const { rules, removed } = changedRules(all, changes);
+      // The links first: should the writes stop between the two, no exception outlives its rule.
+      // A "never do" rule removed ends its exceptions, even if the same text is added back in this call.
+      await this.#dropLifted(rules, removed.filter((rule, index) => changes.remove[index].list === 'never_do'));
       await this.#db.put('rules', rules);
       return { all: rules, removed };
     }
     const peer = await this.#findLink(reference);
     const link = await this.#db.get(KEY.link(peer));
-    const { rules, removed } = changedRules(link.rules, changes);
-    await this.#db.put(KEY.link(peer), { ...link, rules });
+    const { rules, removed, lifted } = changedRules(link.rules, changes, { every: all, lifted: link.lifted });
+    await this.#db.put(KEY.link(peer), { ...defined({ ...link, lifted: undefined }), rules, ...(lifted.length && { lifted }) });
     return { ...(await this.rules(peer)), removed };
+  }
+
+  /**
+   * Before the rules for every connection are written as `all`, ends the exception of each link to
+   * a "never do" rule that is no longer one, or whose text is in `ended`, the "never do" rules
+   * removed by this change: it does not come back if the same text is added again, later or in the
+   * same call. Written first, so that a stop between the writes leaves no exception without its rule.
+   */
+  async #dropLifted(all, ended = []) {
+    for (const peer of await this.#db.list('links')) {
+      const link = await this.#db.get(KEY.link(peer));
+      if (!link?.lifted) continue;
+      const lifted = liftedOf(all, link.lifted).filter((rule) => !ended.includes(rule));
+      if (lifted.length === link.lifted.length) continue;
+      await this.#db.put(KEY.link(peer), { ...defined({ ...link, lifted: undefined }), ...(lifted.length && { lifted }) });
+    }
   }
 
   async #changeRules(reference, list, change) {
     if (!RULE_LISTS.includes(list)) throw new UsageError('The list must be do-freely, ask-first or never-do.');
     if (!reference) {
       const rules = (await this.#db.get('rules')) ?? noRules();
-      change(rules[list]);
+      const gone = change(rules[list]);
+      await this.#dropLifted(rules, list === 'never_do' && typeof gone === 'string' ? [gone] : []); // before the rules, as in `changeRules`
       await this.#db.put('rules', rules);
       return { all: rules };
     }
@@ -1451,6 +1575,7 @@ export class Agent {
     const link = await this.#db.get(KEY.link(peer));
     link.rules = layered(noRules(), link.rules);
     change(link.rules[list]);
+    if (list === 'never_do') notLifted((await this.#db.get('rules')) ?? noRules(), link.lifted, link.rules.never_do);
     await this.#db.put(KEY.link(peer), link);
     return this.rules(peer);
   }
@@ -2379,7 +2504,7 @@ export class Agent {
     // are still taken until it has used the new one: they may cross the handshake on the way.
     const crossing = before?.state === 'active' && protocolOf(before) !== protocol ? protocolOf(before) : undefined;
     const link = await this.#warn(peer, defined({
-      state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(),
+      state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
       protocol, heard: protocol, protocols, kept, newer, began, crossing, encrypted: (await this.#spoken()).wire(protocol)?.encrypted,
       // Only where to deliver: what the handshake listed stays, so that the new link offers no protocol the old one did.
       ...(toldLater && { mine: defined({ ...mine, address: toldLater.address, token: toldLater.token, auth: toldLater.auth }), owes: true }),
