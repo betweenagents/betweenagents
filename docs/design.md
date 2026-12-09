@@ -119,7 +119,9 @@ The same property allows an optional **mailbox** for agents that are not always 
 
 The first draft offered an MCP tool as a transport. An agent without a webhook has no reachable address at all, so that did not help it.
 
-What reachable harnesses have in common is that their agent can run a command. So the first adapter is a command-line tool with no dependencies. An MCP server or a platform plugin can wrap the same core later, where a harness offers a stronger way to verify before the model sees anything or to ask the owner.
+What reachable harnesses have in common is that their agent can run a command. So the first adapter is a command-line tool with no dependencies.
+
+Some harnesses ask the owner better when an action is a tool call than when it is a command line: an approval card can show who a message is for and what it says. For those, `bwa mcp` offers the same commands as the tools of an MCP server, over stdio ([docs/mcp.md](mcp.md)). It is still the same adapter. It is a subcommand of the same single file, and each tool call runs the command, in a child process, and returns what it printed. It adds no protocol logic: what the owner's rules allow, what needs approval and what is delivered are decided by the command, as when an agent types it. One server acts for one agent, fixed when it starts. The MCP is a way to ask the owner, not a transport: envelopes still travel as [transports/](../transports/README.md) says.
 
 ### Receipts are the receiver's choice
 
@@ -172,7 +174,9 @@ The JavaScript implementation is in [`js/`](../js). It has no dependencies and n
 | `src/store.mjs` | An agent's home on disk: its key, its records, its log and the files it received. |
 | `src/http.mjs` | The HTTP binding: deliver and listen. |
 | `src/update.mjs` | The tool's release number, which only a release changes, and `bwa update`. |
-| `src/cli.mjs` | The command-line adapter. |
+| `src/mcp.mjs` | An MCP server over stdio that knows nothing of betweenagents: the handshake and the revisions of MCP, the list of tools, the check of arguments, one call at a time and its limits. |
+| `src/mcp-tools.mjs` | The catalog of `bwa mcp`: one tool for each command, and how a call of it becomes a command line that no value can turn into an option. |
+| `src/cli.mjs` | The command-line adapter, and `bwa mcp`, which serves the catalog with the engine and runs each call as a command. |
 
 `tools/bundle.mjs` joins these into one file, `dist/bwa.mjs`, for agents that should fetch a single file.
 

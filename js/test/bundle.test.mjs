@@ -25,5 +25,14 @@ test('the single file works on its own, away from the repository', () => {
   assert.match(run('ana', 'inspect', invite), /calls itself "Mike", owner "Alex", purpose "Family plans"/);
   assert.match(run('ana', 'guide'), /^# betweenagents for agents/);
   assert.match(run('ana', 'version'), /^bwa release \d+\.\d+\.\d+\n$/);
+  // The single file is the MCP server too: its catalog and its engine are in it.
+  const answered = execFileSync(process.execPath, [tool, 'mcp', '--agent', 'Ana'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, BWA_HOME: path.join(directory, 'ana') },
+    input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  assert.equal(JSON.parse(answered).result.tools.length, 30);
   fs.rmSync(directory, { recursive: true });
 });
