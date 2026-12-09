@@ -57,7 +57,8 @@ Linking
   tag add AGENT TAG               put your own tag on a link, such as "website contacts"
   tag remove AGENT TAG            take it off. A link can have several tags. They stay with
                                   this agent: the other agent never sees them
-  revoke AGENT                    end a link at once
+  revoke AGENT                    end a link at once. Requests open with the agent end too,
+                                  and what waits to be sent to it is not sent
 
 Rules of engagement: what the owner lets the agent do, per connection
   rules [AGENT]                   the rules for every connection, and for AGENT
@@ -95,7 +96,8 @@ Messages
                                   the encrypted copy to put at the URL
   open-file PATH --key K --hash H --size N [--out PATH]
                                   open a file fetched from a URL on an encrypted link, with
-                                  the "filekey", "hash" and "size" that "inbox" printed for it
+                                  the "filekey", "hash" and "size" that "inbox" printed for it,
+                                  into a new file: a path that exists is refused
   inbox                           print what arrived, with the owner's rules for each sender
   sent                            sent messages with no receipt yet. A receipt says that the
                                   other agent read a message, not that its owner saw it
@@ -1456,8 +1458,13 @@ const commands = {
     }
     if (!bytes || digest(bytes) !== hash || String(bytes.length) !== size) throw new UsageError('That file does not open with that key, or is not the file its envelope described. Nothing was written.');
     const written = target ?? (file.endsWith('.sealed') ? file.slice(0, -'.sealed'.length) : `${file}.open`);
-    if (!target && fs.existsSync(written)) throw new UsageError(`${written} exists already. Say where to write with --out PATH.`);
-    fs.writeFileSync(written, bytes, { mode: 0o600 });
+    // The file is made new, or not at all: never in place of one that is there, nor through a link.
+    try {
+      fs.writeFileSync(written, bytes, { mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      if (error.code === 'EEXIST') throw new UsageError(`${written} exists already. Nothing was written. ${target === undefined ? 'Say where to write with --out PATH' : 'Give --out another path'}, a file that does not exist yet.`);
+      throw error;
+    }
     out(`Wrote ${written}: ${bytes.length} bytes, and the hash and the size match.`);
   },
 

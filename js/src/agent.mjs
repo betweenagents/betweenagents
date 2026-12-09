@@ -37,7 +37,8 @@
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side, or, with `relink`, one
 //                              that makes an active link again: role "relink" while the peer's
-//                              `link.relink` waits for this agent's owner
+//                              `link.relink` waits for this agent's owner. `replaces`: an accept of
+//                              a new invite from the peer of an active link, made only in its place
 //   invites/<env id>           an invite this agent created, with `tags`: the owner's tags for the
 //                              link it makes, which are not sent. Or, with `relink`: the peer's id,
 //                              what its `link.relink` said, which an accept answers as it does an invite
@@ -51,7 +52,10 @@
 //                              `why`: what the last attempt ended in, when it was kept: "unreachable",
 //                              "unsupported-protocol" or "cannot-open". `sealed`: what was kept of
 //                              the peer when it was written, see `keptOf`. `late`: the owner was
-//                              told that it was not delivered a day after it was sent
+//                              told that it was not delivered a day after it was sent.
+//                              `encrypted`: written for a protocol that encrypts, or kept to write
+//                              on a link that may be on one, so it is never written or delivered in
+//                              clear
 //   notices/<raised>           something the owner is to be told, in the tool's own fixed words
 //   own/<protocol>             what one protocol keeps for this agent itself, such as its encryption
 //                              keys. Only that protocol's file reads it
@@ -315,6 +319,14 @@ const toldAll = (mine, hello) => (mine?.protocols ?? FIRST_PROTOCOL) === hello.p
  * from before, held back on its way, says nothing about the link as it is now.
  */
 const current = (record, ts) => ts >= (record.began ?? '') && ts >= (record.updated ?? '');
+
+/**
+ * Whether a `link.update` created at `ts` is newer than everything a link or a request holds of
+ * the peer: later than `updated`, the `ts` of the newest envelope whose fields it holds, the last
+ * update applied or the envelope it rests on. An older one would put back a key or an address
+ * that a newer envelope replaced.
+ */
+const fresher = (record, ts) => ts > (record.updated ?? '');
 
 /** One short text for what is kept of a peer, such as its encryption key. */
 const keptOf = (record) => hashOf(JSON.stringify(Object.entries(record.kept ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))));
@@ -794,10 +806,12 @@ export class Agent {
       if (item?.peer !== peer || !item.content || (item.envelope?.v === protocol && !resealed)) continue;
       // Written anew after an attempt, it is due at once: what kept it from being taken may be over.
       const { held: _held, unopened: _unopened, tries, tried: _tried, after: _after, why: _why, ...kept } = item;
+      if (await this.#withhold(peer, link, key, item, wire)) continue;
       try {
         const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
         const { address, token, auth } = item.envelope ? item : link;
-        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth, sealed: keptOf(link), ...(tries !== undefined && { tries: 0 }) }));
+        // Once written for a protocol that encrypts, it stays marked so: see `outbox`.
+        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth, sealed: keptOf(link), encrypted: wire.encrypted || kept.encrypted || undefined, ...(tries !== undefined && { tries: 0 }) }));
         if (!item.envelope) this.#queued.add(key);
       } catch (error) {
         if (!(error instanceof EnvelopeError)) throw error;
@@ -1249,8 +1263,10 @@ export class Agent {
     const kept = await this.#kept(fields);
     const sent = await this.#send('link.accept', card.id, { re: invite.id, proof, ...self }, { record: { ...destination, kept }, protocol, fixed: true });
     const newer = await this.#newer(card.id, cleanLabel(card.name, card.id), theirs);
+    // Accepted from the peer of an active link, the request is made only in place of that link.
+    const replaces = (await this.#db.get(KEY.link(card.id)))?.state === 'active' || undefined;
     await this.#db.put(KEY.request(card.id), defined({
-      role: 'acceptor', accept: sent.id, exp: card.exp, ...destination,
+      role: 'acceptor', accept: sent.id, replaces, exp: card.exp, ...destination,
       name: card.name, owner: card.owner, purpose: card.purpose, availability: card.availability, mine: mineOf(self, hello),
       updated: invite.ts, after: sent.ts, protocol, protocols: theirs, kept, newer,
     }));
@@ -1326,12 +1342,16 @@ export class Agent {
     const protocols = link.peerLeaving && (await this.#spoken()).wire(protocolOf(link))
       ? [protocolOf(link), ...(await this.#usable(link)).filter((name) => higher(name, protocolOf(link)))]
       : await this.#reach(link);
+    // Nothing that waits for that peer is delivered now, and the owner is not told of it: messages,
+    // files, receipts, updates, and every envelope of a handshake, an accept still queued among them.
+    // No receipt can come for any of it either. A later link starts from what its handshake says.
+    // This comes first, so that the outbox then holds for that peer only the revokes written below.
+    for (const { content } of await this.#unqueue(peer, () => true)) if (content) await this.#db.delete(KEY.sent(peer, content.id));
     for (const protocol of protocols) await this.#send('link.revoke', peer, {}, { record: link, protocol, fixed: true });
-    // What was kept for the link will never be written now, so no receipt for it can come either.
-    for (const { content } of await this.#unqueue(peer, (item) => !item.envelope)) await this.#db.delete(KEY.sent(peer, content.id));
     // A link that ends is not made again: what either agent asked for that goes too.
+    // Every request open with that peer ends, whatever made it.
     await this.#withdraw(peer);
-    if ((await this.#db.get(KEY.request(peer)))?.relink) await this.#db.delete(KEY.request(peer));
+    await this.#db.delete(KEY.request(peer));
     const { relink: _relink, ...ended } = link;
     link = { ...ended, state: 'revoked' };
     await this.#db.put(KEY.link(peer), link);
@@ -1491,7 +1511,8 @@ export class Agent {
    * Creates one `link.update` for the peer of `held`, a link or a pending request, and returns its
    * `ts` for the caller to keep as `after`. Timestamps count whole seconds, and the peer ignores an
    * update whose `ts` is not later than the last one it applied, or than the envelope that told it
-   * this agent's address (spec section 5.4). So when the last of those this agent created carries
+   * this agent's address, or, in place of an active link, that established the new link if later
+   * (spec section 5.4). So when the last of those this agent created carries
    * the current second, it waits for the next second. A `ts` is always the true time: never set ahead.
    * Returns nothing when no update could be created, because this tool no longer speaks the protocol.
    */
@@ -1772,9 +1793,12 @@ export class Agent {
    */
   async outbox() {
     const items = [];
+    const spoken = await this.#spoken();
     for (const key of await this.#db.list('outbox')) {
       const item = await this.#db.get(`outbox/${key}`);
-      if (item?.envelope) items.push({ key, ...item });
+      // Last check before delivery: an item marked as written for an encrypted protocol goes only in
+      // one, and is held back while its envelope is in clear or in a protocol this tool no longer speaks.
+      if (item?.envelope && !(item.encrypted && !spoken.wire(item.envelope.v)?.encrypted)) items.push({ key, ...item });
     }
     return items;
   }
@@ -2231,8 +2255,8 @@ export class Agent {
     'link.confirm': async ({ from, re, ts }) => {
       const request = await this.#db.get(KEY.request(from));
       if (request?.role !== 'acceptor' || request.accept !== re) reject('no-link');
-      // A link made again only takes the place of one that is still there.
-      if (request.relink && (await this.#db.get(KEY.link(from)))?.state !== 'active') reject('no-link');
+      // A link made again, by `relink` or by a new invite, only takes the place of one that is still there.
+      if ((request.relink || request.replaces) && (await this.#db.get(KEY.link(from)))?.state !== 'active') reject('no-link');
       await this.#activate(from, { ...request, began: ts });
       await this.#catchUp(from);
       return request.relink ? 'link-relinked' : 'link-active';
@@ -2259,8 +2283,8 @@ export class Agent {
     // The peer of an active link asks to make it again. Nothing changes until this agent's owner
     // approves: the request is kept, in place of any earlier one, and `requests` shows it with
     // what would change. Answered `ok` and not kept: a request from before the link as it is now,
-    // one that has run out, and one no newer than the request this agent holds. See
-    // spec/protocols.md, section 4.1.
+    // one that has run out, and one no newer than the request this agent holds or than an update
+    // that request took. See spec/protocols.md, section 4.1.
     'link.relink': async ({ from, id, ts, v, exp, secret, name, owner, address, token, auth, availability }, fields) => {
       const link = await this.#db.get(KEY.link(from));
       if (link?.state !== 'active') reject('no-link');
@@ -2307,7 +2331,8 @@ export class Agent {
       const held = active ? link : (await this.#db.get(key)) ?? reject('no-link');
       const protocols = listOf(v, fields);
       const next = nextOf(fields);
-      if (ts <= (held.updated ?? '')) return 'link-updated';
+      // Not newer than what it would replace: one created before that, held back on its way, takes nothing back.
+      if (!fresher(held, ts)) return 'link-updated';
       const newer = await this.#newer(from, held.label ?? cleanLabel(held.name, from), protocols, held.newer);
       // `next` is replaced like the list: an update without it says that the peer leaves nothing.
       // It counts on an active link only, and only when it does not name the protocol the link is on.
@@ -2323,11 +2348,13 @@ export class Agent {
       // Two agents that link again have a pending link beside the active one, and the update comes
       // on the active one. The pending link begins with what was kept for it, and with where the peer
       // is now, so both are kept there too.
+      // Only an update newer than what the pending link holds, which then holds this update's time:
+      // one from before its handshake, or from before an update it took already, takes nothing back.
       const request = active ? await this.#db.get(KEY.request(from)) : undefined;
-      if (request) {
+      if (request && fresher(request, ts)) {
         // Only an address the peer changed: an update that repeats the old link's leaves the one given for the new link.
         const moved = address !== held.address || token !== held.token || auth !== held.auth;
-        await this.#db.put(KEY.request(from), defined({ ...request, ...(moved && { address, token, auth }), availability, kept: { ...request.kept, ...heard } }));
+        await this.#db.put(KEY.request(from), defined({ ...request, ...(moved && { address, token, auth }), availability, kept: { ...request.kept, ...heard }, updated: ts }));
       }
       const updated = { ...rest, address, token, auth, availability, protocols, kept, newer, updated: ts, peerLeaving: leaving(rest) };
       await this.#db.put(key, updated);
@@ -2478,7 +2505,8 @@ export class Agent {
     const taken = [];
     for (const key of await this.#db.list('outbox')) {
       const item = await this.#db.get(`outbox/${key}`);
-      if (item?.peer !== peer || !matches(item)) continue;
+      // An envelope queued before the outbox recorded its peer says whom it is for.
+      if ((item?.peer ?? item?.envelope?.to) !== peer || !matches(item)) continue;
       await this.#db.delete(`outbox/${key}`);
       taken.push(item);
     }
@@ -2526,7 +2554,8 @@ export class Agent {
       }
       if (refusal) throw refusal;
       // `type` as below: when the envelope is written at last, the agent still has a word for it.
-      await this.#db.put(key, defined({ held: protocol, peer, content, basis, type }));
+      // `encrypted`: written for a link that encrypts, it never goes out in clear.
+      await this.#db.put(key, defined({ held: protocol, peer, content, basis, type, encrypted: (wire ? wire.encrypted : record.encrypted !== false) || undefined }));
       return { id: content.id, ts: content.ts, held };
     }
     // A request or an invite in a protocol this tool has since stopped speaking: nothing can be said.
@@ -2534,7 +2563,7 @@ export class Agent {
     const envelope = await this.#write(wire, content, record.kept);
     const { address, token, auth } = record;
     // `type` is what the envelope is, for this agent's own words about it: a sealed one does not show it.
-    await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, type, ...(!fixed && { content, sealed: keptOf(record) }), ...(probe && { probe }) }));
+    await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, type, ...(!fixed && { content, sealed: keptOf(record), encrypted: wire.encrypted || undefined }), ...(probe && { probe }) }));
     this.#queued.add(key.slice('outbox/'.length));
     return { id: content.id, ts: content.ts, envelope };
   }
@@ -2566,12 +2595,17 @@ export class Agent {
     // In place of an active link on another protocol, the peer's envelopes in the old link's protocol
     // are still taken until it has used the new one: they may cross the handshake on the way.
     const crossing = before?.state === 'active' && protocolOf(before) !== protocol ? protocolOf(before) : undefined;
+    // `updated` is what an update must be later than: the newest envelope whose fields the new link
+    // holds. In place of an active link, a `link.update` from before the envelope that establishes
+    // the new link is not applied either (spec/protocols.md, section 4.1): what changed since the
+    // handshake, the peer tells again on the new link. A first link takes one from the time between.
+    const replaces = before?.state === 'active';
     // In place of an active link, what the peer wrote on that one is still accepted: it is written
     // again with its own `ts` (section 4.1). After a gap, nothing from before the new link is.
     // A link stored by a release that kept no `first` sets no bound, nor do the links that take its place.
-    const first = before?.state === 'active' ? before.first : began;
+    const first = replaces ? before.first : began;
     const link = await this.#warn(peer, defined({
-      state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
+      state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, mine, since, updated: replaces && began > (updated ?? '') ? began : updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
       protocol, heard: protocol, protocols, kept, newer, began, first, crossing, encrypted: (await this.#spoken()).wire(protocol)?.encrypted,
       // Only where to deliver: what the handshake listed stays, so that the new link offers no protocol the old one did.
       ...(toldLater && { mine: defined({ ...mine, address: toldLater.address, token: toldLater.token, auth: toldLater.auth }), owes: true }),
@@ -2590,11 +2624,35 @@ export class Agent {
   }
 
   /**
+   * What was written for an encrypted protocol is never written in clear. An item that would be,
+   * on the link as it is now, is dropped: the owner is told of a message, a file or a receipt,
+   * and a `link.update` is not needed, since the peer is told what holds now on the new link.
+   * Returns whether the item was dropped. A record from before items were marked is judged by
+   * the protocol it was written or held in.
+   */
+  async #withhold(peer, link, key, item, wire) {
+    if (wire.encrypted || !(await this.#confidential(item))) return false;
+    await this.#db.delete(`outbox/${key}`);
+    if (item.content.type === 'link.update') return true;
+    await this.#db.delete(KEY.sent(peer, item.content.id));
+    await this.#notify({ kind: 'withheld', peer, label: link.label, type: item.content.type, id: item.content.id, protocol: protocolOf(link) });
+    return true;
+  }
+
+  /** Whether an item of the outbox was written for a protocol that encrypts. */
+  async #confidential(item) {
+    if (item.encrypted) return true;
+    const spoken = await this.#spoken();
+    return Boolean(spoken.wire(item.envelope?.v ?? item.held)?.encrypted);
+  }
+
+  /**
    * A link was made again in place of an active one. What waits in the outbox for that peer, and
    * can be written again, is written for the new link: in its protocol, sealed to the keys it now
    * holds, and to the address the peer gave for it, with the same id and time. A `link.update`
    * created before `handshake`, the `ts` of this agent's own envelope of the handshake, is dropped:
-   * that envelope said all of it, later. One created since says something newer, and goes too.
+   * that envelope said all of it, later. One created since is written again with the rest, unless
+   * the new link is in clear and it was written for a protocol that encrypts: it is then dropped.
    */
   async #rewrite(peer, link, handshake = '', before = undefined) {
     const spoken = await this.#spoken();
@@ -2608,18 +2666,13 @@ export class Agent {
         await this.#db.delete(`outbox/${key}`);
         continue;
       }
-      if (exposed && item.content.type !== 'link.update') {
-        await this.#db.delete(`outbox/${key}`);
-        await this.#db.delete(KEY.sent(peer, item.content.id));
-        await this.#notify({ kind: 'withheld', peer, label: link.label, type: item.content.type, id: item.content.id, protocol: protocolOf(link) });
-        continue;
-      }
+      if (await this.#withhold(peer, link, key, exposed ? { ...item, encrypted: true } : item, wire)) continue;
       const {
         held: _held, unopened: _unopened, tries: _tries, tried: _tried, after: _after, probe: _probe, envelope: _envelope, address: _address, token: _token, auth: _auth, ...kept
       } = item;
       try {
         const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
-        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address: link.address, token: link.token, auth: link.auth }));
+        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address: link.address, token: link.token, auth: link.auth, encrypted: wire.encrypted || kept.encrypted || undefined }));
         this.#queued.add(key);
       } catch (error) {
         if (!(error instanceof EnvelopeError)) throw error;

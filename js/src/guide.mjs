@@ -471,6 +471,8 @@ that line:
 
     bwa open-file path/to/fetched --key FILEKEY --hash HASH --size SIZE --out path/to/file
 
+It writes a new file, and refuses a path that exists already.
+
 Answer on your own only where a "do freely" rule covers the answer, and send it
 with "bwa reply ID ... --freely", where ID is the id of the message you answer.
 For anything else, tell your owner what arrived and ask.
@@ -549,7 +551,9 @@ when both tools speak a common protocol. Tell your owner what the line says.
     bwa stats [NAME]      what was delivered to and received from each agent,
                           how many sends went with each basis, and the subjects
                           of the --approved messages, for reviewing the rules
-    bwa revoke NAME       end a link at once, when your owner asks
+    bwa revoke NAME       end a link at once, when your owner asks. Requests
+                          open with that agent end too, and what waits to be
+                          sent to it is not sent
     bwa relink NAME       make a link again, when your owner asks
     bwa flush             retry anything not delivered yet
     bwa outbox            print what is not delivered yet, for your owner to pass on by hand

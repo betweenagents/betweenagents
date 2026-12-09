@@ -51,6 +51,7 @@ async function world(names = ['mike', 'ana']) {
     agents[name] = new Agent({ seed: SEED(name), storage: storages[name], now: () => new Date(clock.now), wait: async (ms) => { clock.now += ms; }, protocols: TRYING });
     byAddress[`https://${name}.example/bwa`] = name;
     byAddress[`https://${name}.example/moved`] = name;
+    byAddress[`https://${name}.example/away`] = name;
   }
   /** Delivers what `name` has queued, a minute later. Returns [envelope, type, answer] for each, the answer being the event or the reason. */
   const carry = async (name, { only } = {}) => {
@@ -574,6 +575,114 @@ test('an address changed while the request waits is the one the new link starts 
   assert.equal((await two.recordOf('ana', 'mike')).mine.address, 'https://ana.example/moved');
 });
 
+/** Takes out of `name`'s outbox the one update it holds, without delivering it, and returns its envelope. */
+async function holdUpdate({ agents }, name) {
+  const held = [];
+  for (const { key, envelope, type } of await agents[name].outbox()) {
+    if (type !== 'link.update') continue;
+    held.push(envelope);
+    await agents[name].delivered(key, { ok: true });
+  }
+  assert.equal(held.length, 1, `${name} holds one update`);
+  return held[0];
+}
+
+test('an update that comes late does not take back the address a request to make the link again holds', async () => {
+  const { clock, agents, storages, carry, settle, recordOf } = await onThree();
+  // Mike moves and comes back before he asks. Both updates are on their way, and come late.
+  clock.now += MINUTE;
+  await agents.mike.update({ address: 'https://mike.example/moved' });
+  const moved = await holdUpdate({ agents }, 'mike');
+  clock.now += MINUTE;
+  await agents.mike.update({ address: 'https://mike.example/bwa' });
+  const back = await holdUpdate({ agents }, 'mike');
+  clock.now += MINUTE;
+  await agents.mike.relink('Ana');
+  assert.deepEqual((await carry('mike')).map(([, , answer]) => answer), ['relink-request']);
+  const request = () => storages.ana.get(`requests/${agents.mike.id}`);
+  assert.equal((await request()).address, 'https://mike.example/bwa');
+
+  // The first update is newer than the link as it is, and older than the request: the request keeps where Mike is now.
+  assert.ok((await recordOf('ana', 'mike')).updated < moved.ts && moved.ts < (await request()).updated);
+  assert.equal((await agents.ana.receive(moved)).event, 'link-updated');
+  assert.equal((await request()).address, 'https://mike.example/bwa', 'the request keeps the newer address');
+
+  clock.now += MINUTE;
+  await agents.ana.approve('Mike');
+  assert.equal((await agents.ana.outbox()).find(({ type }) => type === 'link.accept').address, 'https://mike.example/bwa');
+  await settle();
+  assert.deepEqual([(await recordOf('ana', 'mike')).protocol, (await recordOf('ana', 'mike')).address], ['0.2', 'https://mike.example/bwa']);
+  // The second, which names the address the new link holds, comes after it is made and changes nothing.
+  await agents.ana.receive(back);
+  assert.equal((await recordOf('ana', 'mike')).address, 'https://mike.example/bwa');
+  await settle();
+  assert.equal((await recordOf('ana', 'mike')).address, 'https://mike.example/bwa');
+});
+
+test('an update that comes late does not take back the address a link made again holds', async () => {
+  const { clock, agents, storages, carry, recordOf } = await onThree();
+  clock.now += MINUTE;
+  await agents.mike.relink('Ana');
+  assert.deepEqual((await carry('mike')).map(([, , answer]) => answer), ['relink-request']);
+  const request = () => storages.ana.get(`requests/${agents.mike.id}`);
+  const { updated: asked } = await request();
+  // While the request waits, Mike moves twice. The first update comes late, the second does not.
+  clock.now += MINUTE;
+  await agents.mike.update({ address: 'https://mike.example/away' });
+  const away = await holdUpdate({ agents }, 'mike');
+  clock.now += MINUTE;
+  await agents.mike.update({ address: 'https://mike.example/moved' });
+  assert.deepEqual((await carry('mike')).map(([, , answer]) => answer), ['link-updated']);
+  assert.equal((await request()).address, 'https://mike.example/moved', 'the request takes the move');
+  assert.ok(asked < away.ts, 'the first update is newer than the request');
+
+  // Ana's owner approves, and the new link is made with the move.
+  clock.now += MINUTE;
+  await agents.ana.approve('Mike');
+  assert.deepEqual((await carry('ana', { only: (type) => type === 'link.accept' })).map(([, , answer]) => answer), ['link-relinked']);
+  assert.ok((await carry('mike', { only: (type) => type === 'link.confirm' })).some(([, , answer]) => answer === 'link-relinked'));
+  const link = await recordOf('ana', 'mike');
+  assert.deepEqual([link.state, link.protocol, link.address], ['active', '0.2', 'https://mike.example/moved']);
+  // The first update comes now. It is newer than the request was, and older than the move the new link holds.
+  assert.equal((await agents.ana.receive(away)).event, 'link-updated');
+  assert.equal((await recordOf('ana', 'mike')).address, 'https://mike.example/moved', 'the link keeps the newer address');
+});
+
+test('an update a waiting request took is what an update must be newer than, also once the link is made', async () => {
+  const { clock, agents, storages, carry, settle, recordOf } = await onThree();
+  // Ana accepts a new invite of Mike's over their link. While it waits for Mike's owner, she states
+  // an availability twice, then moves. The two availabilities come late, the move does not.
+  await agents.ana.accept((await agents.mike.invite()).string);
+  assert.deepEqual((await carry('ana', { only: (type) => type === 'link.accept' })).map(([, , answer]) => answer), ['link-request']);
+  const request = () => storages.mike.get(`requests/${agents.ana.id}`);
+  const { updated: accepted } = await request();
+  clock.now += MINUTE;
+  await agents.ana.setAvailability('Weekdays');
+  const first = await holdUpdate({ agents }, 'ana');
+  clock.now += MINUTE;
+  await agents.ana.setAvailability('Weekends');
+  const second = await holdUpdate({ agents }, 'ana');
+  clock.now += MINUTE;
+  await agents.ana.update({ address: 'https://ana.example/moved' });
+  assert.deepEqual((await carry('ana')).map(([, , answer]) => answer), ['link-updated']);
+  const { address, updated } = await request();
+  assert.equal(address, 'https://ana.example/moved', 'the request takes the move');
+  assert.ok(accepted < first.ts && first.ts < second.ts && second.ts < updated, 'and holds its time');
+
+  // While the request waits, an update from before the move is older than what the old link took
+  // with the move, so it changes neither the link nor the request.
+  await agents.mike.receive(first);
+  assert.equal((await request()).address, 'https://ana.example/moved');
+  await agents.mike.approve('Ana');
+  const link = await recordOf('mike', 'ana');
+  assert.deepEqual([link.address, link.updated], ['https://ana.example/moved', updated]);
+  // Nor once the link is made.
+  await agents.mike.receive(second);
+  assert.equal((await recordOf('mike', 'ana')).address, 'https://ana.example/moved', 'the link keeps the newer address');
+  await settle();
+  assert.equal((await recordOf('mike', 'ana')).address, 'https://ana.example/moved');
+});
+
 test('a request that ran out stands in the way of no new one', async () => {
   const { clock, agents, carry } = await onThree();
   await agents.ana.setPolicy('stable');
@@ -756,4 +865,129 @@ test('an ordinary re-invite accepted and never confirmed ends with the same noti
   assert.equal(notice?.kind, 'relink-lapsed');
   // The words the owner reads name both ways of making a link again, the invite among them.
   assert.match(noticeLine(notice), /^Tell your owner: the link with "Mike" was not made again: you agreed to make it again, by approving its request or accepting its new invite, and that agent never confirmed\. The link stays as it was, on protocol 3\./);
+});
+
+test('a revoke ends a new invite accepted from the peer of an active link: its confirm is refused, and what was given for it is let in no more', async () => {
+  const { agents, carry, link, recordOf, storages } = await world();
+  await link();
+  // Ana's owner accepts a new invite of Mike's, giving a token of its own for the new link.
+  await agents.ana.accept((await agents.mike.invite()).string, { address: 'https://ana.example/bwa', token: 'new-link-token-0123456789' });
+  assert.ok((await agents.ana.handedOut()).tokens.includes('new-link-token-0123456789'));
+  await carry('ana', { only: (type) => type === 'link.accept' });
+  await agents.mike.approve('Ana');
+  // Ana's owner revokes the link before Mike's confirm arrives.
+  await agents.ana.revoke('Mike');
+  assert.equal(await storages.ana.get(`requests/${agents.mike.id}`), undefined, 'the request ends with the link');
+  assert.ok(!(await agents.ana.handedOut()).tokens.includes('new-link-token-0123456789'));
+  const carried = await carry('mike', { only: (type) => type === 'link.confirm' });
+  assert.deepEqual(carried.map(([, type, answer]) => [type, answer]), [['link.confirm', 'no-link']]);
+  assert.equal((await recordOf('ana', 'mike')).state, 'revoked');
+});
+
+test('a confirm of a new invite accepted over an active link is refused once that link is no longer active', async () => {
+  const { agents, carry, link, recordOf, storages } = await world();
+  await link();
+  await agents.ana.accept((await agents.mike.invite()).string);
+  assert.equal((await storages.ana.get(`requests/${agents.mike.id}`)).replaces, true);
+  await carry('ana', { only: (type) => type === 'link.accept' });
+  await agents.mike.approve('Ana');
+  // The link ends at Ana by some other way than her own revoke, and the request is still held.
+  const request = await storages.ana.get(`requests/${agents.mike.id}`);
+  await storages.ana.put(`links/${agents.mike.id}/link`, { ...(await recordOf('ana', 'mike')), state: 'revoked' });
+  await storages.ana.put(`requests/${agents.mike.id}`, request);
+  const carried = await carry('mike', { only: (type) => type === 'link.confirm' });
+  assert.deepEqual(carried.map(([, type, answer]) => [type, answer]), [['link.confirm', 'no-link']]);
+  assert.equal((await recordOf('ana', 'mike')).state, 'revoked');
+});
+
+/** Mike queues, on the encrypted link, a message and a file by URL. Returns their ids and the file's key, as they wait in his outbox. */
+async function queueOnThree(agents, storages) {
+  const bytes = Buffer.from('a file that goes by url');
+  await agents.mike.sealFile('Ana', bytes);
+  const message = await agents.mike.send('Ana', { text: 'Only on the encrypted link.', ...APPROVED });
+  const file = await agents.mike.sendFile('Ana', { filename: 'f.bin', bytes, url: 'https://files.example/f.bin.sealed', ...APPROVED });
+  let filekey;
+  for (const key of await storages.mike.list('outbox')) {
+    const item = await storages.mike.get(`outbox/${key}`);
+    if (item.content?.id === file.id) filekey = item.content.fields.filekey;
+    if (item.content) assert.equal(item.encrypted, true, `${item.type} is marked as written for an encrypted protocol`);
+  }
+  assert.ok(filekey);
+  return { ids: [message.id, file.id], filekey };
+}
+
+/** Every envelope that went out in clear and carries something written for the encrypted link. */
+const inClear = (carried, ids, secrets) => carried
+  .filter(([envelope]) => envelope.v === '0.2' && (ids.includes(envelope.id) || secrets.some((secret) => JSON.stringify(envelope).includes(secret))))
+  .map(([envelope, type]) => [type, envelope.id]);
+
+test('what was queued on an encrypted link is not sent in clear when the link is made again in clear, an update included', async () => {
+  const { agents, carry, settle, storages, noticesOf } = await onThree();
+  await agents.mike.relink('Ana');
+  await carry('mike', { only: (type) => type === 'link.relink' });
+  await agents.ana.approve('Mike');
+  // Before Ana's answer arrives, Mike queues on the old link a message, a file by URL, and a new address and token.
+  const { ids, filekey } = await queueOnThree(agents, storages);
+  await agents.mike.update({ address: 'https://mike.example/moved', token: 'token-for-the-old-link-0123' }, 'Ana');
+  const [sealedUpdate] = (await agents.mike.outbox()).filter(({ type }) => type === 'link.update');
+  assert.equal(sealedUpdate.envelope.v, '3');
+  const carried = [...(await carry('ana')), ...(await settle())];
+  assert.deepEqual(inClear(carried, [...ids, sealedUpdate.envelope.id], ['Only on the encrypted link', filekey]), []);
+  // The new link is told where Mike is now by an update written for it, which carries nothing of protocol 3.
+  const updates = carried.filter(([envelope, type]) => type === 'link.update' && envelope.v === '0.2').map(([envelope]) => envelope);
+  assert.equal(updates.length, 1);
+  assert.deepEqual([updates[0].address, 'key' in updates[0]], ['https://mike.example/moved', false]);
+  assert.deepEqual((await noticesOf('mike')).filter((kind) => kind === 'withheld'), ['withheld', 'withheld']);
+});
+
+test('what was queued on an encrypted link is not sent once the link is revoked, nor on a new link in clear', async () => {
+  const { agents, carry, settle, storages } = await onThree();
+  const { ids, filekey } = await queueOnThree(agents, storages);
+  await agents.mike.revoke('Ana');
+  assert.deepEqual((await agents.mike.outbox()).map(({ type }) => type), ['link.revoke'], 'the revoke cancels what waited for the link');
+  await agents.ana.accept((await agents.mike.invite()).string);
+  await carry('ana', { only: (type) => type === 'link.accept' });
+  await agents.mike.approve('Ana');
+  const carried = [...(await carry('mike')), ...(await settle())];
+  assert.ok(!carried.some(([envelope]) => ids.includes(envelope.id)), 'neither the message nor the file goes, in any protocol');
+  assert.deepEqual(inClear(carried, ids, ['Only on the encrypted link', filekey]), []);
+});
+
+test('an item written for an encrypted protocol is never handed out for delivery in clear', async () => {
+  const { agents, storages } = await onThree();
+  const { ids: [id] } = await queueOnThree(agents, storages);
+  // An item marked for an encrypted protocol, whose envelope is somehow in clear, is not delivered.
+  const [key] = (await agents.mike.outbox()).filter(({ content }) => content?.id === id).map(({ key }) => key);
+  const item = await storages.mike.get(`outbox/${key}`);
+  const clear = PROTOCOL_0_2.write(item.content, { seed: SEED('mike'), from: agents.mike.id });
+  await storages.mike.put(`outbox/${key}`, { ...item, envelope: clear });
+  assert.ok(!(await agents.mike.outbox()).some((queued) => queued.key === key));
+  assert.ok(!(await agents.mike.due()).includes(key));
+});
+
+test('a revoke leaves in the outbox, for that peer, only the revoke itself: an update fixed to its protocol and an accept not yet carried go too', async () => {
+  const { agents, carry } = await onThree();
+  // An update fixed to the link's protocol: Mike's tool is about to stop speaking it.
+  assert.deepEqual((await agents.mike.leave([{ protocol: '0.2', mark: 'stable' }])).told, ['Ana']);
+  // A new invite of Ana's, accepted by Mike's owner, whose accept is not carried yet.
+  await agents.mike.accept((await agents.ana.invite()).string);
+  assert.deepEqual((await agents.mike.outbox()).map(({ type }) => type).sort(), ['link.accept', 'link.update']);
+  assert.ok((await agents.mike.outbox()).find(({ type }) => type === 'link.update').content === undefined, 'the update is fixed to its protocol');
+  await agents.mike.revoke('Ana');
+  assert.deepEqual((await agents.mike.outbox()).map(({ type }) => type), ['link.revoke']);
+  assert.deepEqual((await carry('mike')).map(([, type]) => type), ['link.revoke']);
+  assert.deepEqual(await carry('mike'), [], 'the accept is never delivered');
+});
+
+test('a revoke takes out of the outbox what waits for that peer from before the outbox recorded the peer', async () => {
+  const { agents, storages } = await onThree();
+  const { ids: [id] } = await queueOnThree(agents, storages);
+  // A record queued before the outbox recorded its peer: only its envelope says whom it is for.
+  const [key] = (await agents.mike.outbox()).filter(({ content }) => content?.id === id).map(({ key }) => key);
+  const { peer, ...item } = await storages.mike.get(`outbox/${key}`);
+  assert.equal(item.envelope.to, peer);
+  await storages.mike.put(`outbox/${key}`, item);
+  await agents.mike.revoke('Ana');
+  assert.equal(await storages.mike.get(`outbox/${key}`), undefined);
+  assert.deepEqual((await agents.mike.outbox()).map(({ type }) => type), ['link.revoke']);
 });
