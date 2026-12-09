@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { main } from '../src/cli.mjs';
 import { b64u, idOf, sign, timestamp } from '../src/envelope.mjs';
 import { FileStorage, MemoryStorage } from '../src/storage.mjs';
-import { LOG_BYTES, Store } from '../src/store.mjs';
+import { LOG_BYTES, REJECTED_BYTES, Store } from '../src/store.mjs';
 
 const temporaryHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-store-'));
 
@@ -256,18 +256,50 @@ test('the log is read as one pair of files, also when both names are one file', 
   fs.rmSync(home, { recursive: true });
 });
 
-test('an envelope received and not taken is logged as a short summary, never in full', async () => {
+test('an envelope received and not taken is summarised in rejected.jsonl, never in full and never in log.jsonl', async () => {
   const home = temporaryHome();
   const store = new Store({ home, env: {} });
   const envelope = { v: '0.2', type: 'message'.repeat(20), id: 'i'.repeat(500), from: 'f'.repeat(500), text: 'x'.repeat(100_000) };
   store.log('received', envelope, { result: 'rejected', reason: 'no-link' });
   store.log('received', 'not an object', { result: 'rejected', reason: 'bad-envelope' });
   store.log('received', { ...envelope, type: 'message' }, { result: 'ok', event: 'message' });
-  const [refused, odd, taken] = fs.readFileSync(path.join(home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const read = (name) => fs.readFileSync(path.join(home, name), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const [refused, odd] = read('rejected.jsonl');
+  const logged = read('log.jsonl');
+  assert.equal(logged.length, 1, 'log.jsonl holds only what was taken');
+  const [taken] = logged;
+  assert.equal(read('rejected.jsonl').length, 2, 'rejected.jsonl holds only what was not taken');
   assert.deepEqual(Object.keys(refused).sort(), ['at', 'direction', 'from', 'id', 'reason', 'result', 'size', 'type']);
   assert.deepEqual([refused.from.length, refused.id.length, refused.type.length, refused.size], [64, 64, 64, Buffer.byteLength(JSON.stringify(envelope))]);
   assert.equal(JSON.stringify(refused).length < 400, true);
   assert.deepEqual([odd.result, odd.from, odd.size], ['rejected', undefined, 15]);
   assert.equal(taken.envelope.text.length, 100_000, 'what was taken is logged as it was');
+  fs.rmSync(home, { recursive: true });
+});
+
+test('rejected.jsonl moves to rejected.1.jsonl at its own limit, and log.jsonl is not touched', async () => {
+  const home = temporaryHome();
+  const store = new Store({ home, env: {} });
+  store.log('sent', { id: 'm1' }, { result: 'ok' });
+  const log = fs.readFileSync(path.join(home, 'log.jsonl'), 'utf8');
+  assert.ok(REJECTED_BYTES < LOG_BYTES);
+  const full = 'x'.repeat(REJECTED_BYTES - 10) + '\n';
+  fs.writeFileSync(path.join(home, 'rejected.1.jsonl'), 'older\n');
+  fs.writeFileSync(path.join(home, 'rejected.jsonl'), full);
+  store.log('received', { from: 'someone', type: 'message', id: 'r1' }, { result: 'rejected', reason: 'no-link' });
+  assert.equal(fs.statSync(path.join(home, 'rejected.1.jsonl')).size, full.length, 'the full file became rejected.1.jsonl, in place of the one before');
+  const fresh = fs.readFileSync(path.join(home, 'rejected.jsonl'), 'utf8').trim().split('\n');
+  assert.deepEqual(fresh.map((line) => JSON.parse(line).id), ['r1'], 'a new rejected.jsonl holds the new summary alone');
+  assert.equal(fs.readFileSync(path.join(home, 'log.jsonl'), 'utf8'), log, 'log.jsonl is as it was');
+  assert.equal(fs.existsSync(path.join(home, 'log.1.jsonl')), false, 'and was not moved');
+  assert.equal(fs.existsSync(path.join(home, 'rejected.lock')), false, 'the lock is let go');
+  // A lock held on moving the log does not hold up moving rejected.jsonl.
+  fs.mkdirSync(path.join(home, 'log.lock'));
+  fs.writeFileSync(path.join(home, 'rejected.jsonl'), full);
+  store.log('received', { id: 'r2' }, { result: 'retry', reason: 'inbox-full' });
+  assert.equal(fs.statSync(path.join(home, 'rejected.1.jsonl')).size, full.length, 'moved again under its own lock');
+  const ids = [];
+  for await (const { envelope } of store.readLog()) ids.push(envelope.id);
+  assert.deepEqual(ids, ['m1'], 'the log is read without the summaries');
   fs.rmSync(home, { recursive: true });
 });

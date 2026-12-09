@@ -11,9 +11,12 @@
 //   $BWA_HOME/log.jsonl     every envelope accepted or sent, and every message or file the owner
 //                           had dropped before it was delivered, for the owner to audit
 //                           Beside a sealed message sent, its subject, which never travels in clear.
-//                           An envelope received and not taken is a short summary, not the envelope.
 //                           At 10 MB the file becomes log.1.jsonl, in place of the one before
 //   $BWA_HOME/log.lock/     present only while a process moves log.jsonl to log.1.jsonl
+//   $BWA_HOME/rejected.jsonl  a short summary of each envelope received and not taken (rejected,
+//                           or not taken yet), never the envelope, and never in log.jsonl.
+//                           At 1 MB the file becomes rejected.1.jsonl, in place of the one before
+//   $BWA_HOME/rejected.lock/  present only while a process moves rejected.jsonl to rejected.1.jsonl
 //   $BWA_HOME/files/        files received inline
 //
 // Several agents can share a machine and a user: each has its own home, and nothing is written
@@ -29,13 +32,19 @@ import { FileStorage, MemoryStorage } from './storage.mjs';
 
 // The size at which log.jsonl is moved to log.1.jsonl and a new one begun. One earlier file is kept.
 export const LOG_BYTES = 10 * 1_048_576;
-// Of an envelope received and not taken, the log keeps only these, each cut to this many characters.
+// The size at which rejected.jsonl is moved to rejected.1.jsonl and a new one begun. One earlier
+// file is kept. It is apart from the log, so the summaries never take the place of what was taken.
+export const REJECTED_BYTES = 1_048_576;
+// The two files of a home that are appended to and moved at a limit: each with its own lock.
+const LOG = { file: 'log.jsonl', earlier: 'log.1.jsonl', lock: 'log.lock', limit: LOG_BYTES };
+const REJECTED = { file: 'rejected.jsonl', earlier: 'rejected.1.jsonl', lock: 'rejected.lock', limit: REJECTED_BYTES };
+// Of an envelope received and not taken, rejected.jsonl keeps only these, each cut to this many characters.
 const SUMMARY_TEXT = 64;
 // A lock on moving the log older than this was left by a process that stopped, and is taken over.
 const LOG_LOCK_STALE_MS = 60_000;
 
 /**
- * What the log keeps of an envelope received and not taken: who it says it is from, its type and
+ * What rejected.jsonl keeps of an envelope received and not taken: who it says it is from, its type and
  * id, and its size. Nothing it says has been checked, so none of it is more than a few characters.
  */
 function summary(envelope) {
@@ -153,42 +162,48 @@ export class Store {
   }
 
   /**
-   * Appends one line to the audit log. An envelope received and not taken is logged as a summary
-   * of a fixed size: whoever sends it, it adds little to the log. The rest is logged in full.
-   * Past LOG_BYTES the log is moved to log.1.jsonl, in place of the one before, and begun again.
+   * Appends one line to the audit log, log.jsonl, in full: an envelope taken or sent, or one the
+   * owner dropped. An envelope received and not taken goes instead to rejected.jsonl, as a summary
+   * of a fixed size, and never to log.jsonl. Each file is moved, past its own limit, to its .1
+   * file, in place of the one before, and begun again: log.jsonl at LOG_BYTES, rejected.jsonl at
+   * REJECTED_BYTES. So however many envelopes are refused, they never move what was exchanged.
    */
   log(direction, envelope, outcome) {
     const at = new Date().toISOString();
     const taken = direction !== 'received' || outcome.result === 'ok';
     const entry = taken ? { at, direction, ...outcome, envelope }
       : { at, direction, result: outcome.result, reason: String(outcome.reason ?? '').slice(0, SUMMARY_TEXT), ...summary(envelope) };
+    const files = taken ? LOG : REJECTED;
     const line = `${JSON.stringify(entry)}\n`;
-    const file = this.#path('log.jsonl');
+    const file = this.#path(files.file);
     const bytes = Buffer.byteLength(line);
     // Most lines find room, and are appended without a lock.
     const size = fs.statSync(file, { throwIfNoEntry: false })?.size;
-    if (size !== undefined && size + bytes > LOG_BYTES) this.rotateLog(bytes);
+    if (size !== undefined && size + bytes > files.limit) this.rotateLog(bytes, files);
     fs.appendFileSync(file, line, { mode: 0o600 });
   }
 
   /**
-   * Moves log.jsonl to log.1.jsonl, in place of the one before, when it has no room for `bytes`
-   * more. Several processes can share one home, so it is done under a lock of its own, log.lock,
-   * and the size is looked at again under it: a log that another process has already moved and
-   * begun again has room, and stays where it is. Only a log over the limit is ever moved. While
-   * another process holds the lock it does nothing, since that process is moving the log: the
-   * line then goes into whichever file is log.jsonl when it is appended, and none is lost.
-   * Synchronous, and apart from the lock of the records, so that `log` can run anywhere.
-   * Returns whether it moved the log.
+   * Moves a file that is appended to, log.jsonl by default, to its earlier file, log.1.jsonl, in
+   * place of the one before, when it has no room for `bytes` more within its limit. `files` names
+   * the file, its earlier file, its lock and its limit: LOG, or REJECTED for rejected.jsonl, which
+   * is moved to rejected.1.jsonl at REJECTED_BYTES. Several processes can share one home, so it is
+   * done under a lock of that file's own, log.lock or rejected.lock, and the size is looked at
+   * again under it: a file that another process has already moved and begun again has room, and
+   * stays where it is. Only a file over its limit is ever moved. While another process holds the
+   * lock it does nothing and never waits, since that process is moving the file: the line then
+   * goes into whichever file has the name when it is appended, and none is lost. The two files
+   * have two locks, so moving one never holds up the other. Synchronous, and apart from the lock
+   * of the records, so that `log` can run anywhere. Returns whether it moved the file.
    */
-  rotateLog(bytes) {
-    const file = this.#path('log.jsonl');
-    const lock = this.#path('log.lock');
+  rotateLog(bytes, files = LOG) {
+    const file = this.#path(files.file);
+    const lock = this.#path(files.lock);
     if (!takeLock(lock)) return false;
     try {
       const size = fs.statSync(file, { throwIfNoEntry: false })?.size;
-      if (size === undefined || size + bytes <= LOG_BYTES) return false;
-      fs.renameSync(file, this.#path('log.1.jsonl'));
+      if (size === undefined || size + bytes <= files.limit) return false;
+      fs.renameSync(file, this.#path(files.earlier));
       return true;
     } catch (error) {
       if (error.code === 'ENOENT') return false;
@@ -206,7 +221,8 @@ export class Store {
    * Every line of the audit log that holds an envelope, oldest first, as written: those of
    * log.1.jsonl, then those of log.jsonl. It reads one line at a time and never a whole file. A
    * line that cannot be read, such as one cut short when the disk was full, is left out, and so is
-   * the summary of an envelope not taken. No log yet is an empty one.
+   * a line without an envelope, such as the summary of an envelope not taken that an earlier
+   * release wrote here. rejected.jsonl is not read. No log yet is an empty one.
    */
   async *readLog() {
     // Both files are opened before either is read, log.jsonl first: what is read is then one pair

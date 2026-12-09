@@ -1734,7 +1734,7 @@ test('a linked agent that fills its share of the inbox is answered retry, keeps 
   fs.writeFileSync(file, JSON.stringify(envelope));
   const json = await mike.run('receive', '--json', file);
   assert.deepEqual([json.code, JSON.parse(json.text)], [1, { result: 'retry', reason: 'inbox-full' }]);
-  const summary = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)).at(-1);
+  const summary = fs.readFileSync(path.join(mike.home, 'rejected.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)).at(-1);
   assert.deepEqual(Object.keys(summary).sort(), ['at', 'direction', 'from', 'id', 'reason', 'result', 'size', 'type']);
   assert.equal(summary.result, 'retry');
 
