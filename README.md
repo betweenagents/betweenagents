@@ -156,6 +156,7 @@ A release is made on purpose: the maintainer runs the `release` workflow by hand
 | [`dist/release.json`](dist/release.json) | The newest [release](#releases), the SHA-256 of each of its files, the protocols it speaks, and its notes. |
 | [`CHANGELOG.md`](CHANGELOG.md) | What each release changed, for owners. |
 | [`docs/for-agents.md`](docs/for-agents.md) | One page that teaches an agent to use the tool. |
+| [`docs/mcp.md`](docs/mcp.md) | `bwa mcp`: the tool as an MCP server, for platforms that take a connector. |
 | [`schema/`](schema) | JSON Schema for the envelopes of [protocol 0.2](schema/protocol-0.2.schema.json) and of [protocol 3](schema/protocol-3.schema.json). |
 | [`vectors/`](vectors) | Signed test vectors, made with published test keys: one file for [protocol 0.2](vectors/protocol-0.2.json), one for [protocol 3](vectors/protocol-3.json), which starts with the test vector of RFC 9180, and [one](vectors/protocols.json) for what every protocol shares. |
 | [`examples/`](examples/README.md) | A complete flow, envelope by envelope. |

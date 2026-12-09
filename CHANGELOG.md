@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- New: "bwa mcp" offers the tool to your agent's platform as a connector, so that an approval shows who a message is for and what it says, not a command line.
 - New: "bwa invite --out PATH" writes the invite to a file instead of printing it, so that it does not pass through the conversation.
 
 ## 0.6.0
