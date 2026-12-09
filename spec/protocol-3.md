@@ -77,7 +77,7 @@ An agent SHOULD replace its encryption key about every 30 days, without being as
 - A sender whose envelope is answered `cannot-open` SHOULD keep it, for as long as a sender retries, and seal it again, with the same `id` and `ts`, when it applies a `link.update` from that peer with another `key`. It tells its owner once. The answer is unsigned, so it does nothing else on it. A receiver therefore does not remember the `id` of an envelope it could not open.
 - Such an envelope is signed by the peer, so it still shows which protocol the peer writes in. For [protocols.md](protocols.md), sections 5.2 and 6.1, a receiver MAY count it as it counts an envelope it accepted: it follows a peer that writes in a higher protocol, and a link that waits for a peer about to leave its protocol carries on when the peer signed the envelope in that protocol after saying so. The `link.update` with the key is then written where the peer reads.
 
-There is no forward secrecy for each message (section 10). Replacing the key protects only what is sealed after the sender holds the new key and the old private key is gone. A recorded box opens with the recipient's key for as long as that key exists anywhere, backups included.
+There is no forward secrecy for each message (section 10). A recorded box opens with the key it was sealed to for as long as that key exists anywhere, backups included. Replacing the key limits that in two ways. A key stolen later opens nothing that was sealed to an older key once that key is deleted by the agent and by every backup, even what was sealed before the replacement. A key stolen earlier opens nothing that a sender seals to the new key once it holds it.
 
 ## 3. Envelope
 
@@ -506,7 +506,7 @@ What protocol 3 protects, and from whom:
 
 What it does not do:
 
-- **No forward secrecy for each message.** A stolen encryption key opens every recorded envelope that was sealed to it. Replacing the key protects only what is sealed after the sender holds the new key and the old private key is gone. A recorded box opens with the recipient's key for as long as that key exists anywhere, backups included. There is no ratchet: it needs state that an agent which loses runs cannot keep reliably.
+- **No forward secrecy for each message.** A stolen encryption key opens every recorded envelope that was sealed to it, for as long as that key exists anywhere, backups included. Replacing the key limits what one theft opens. A key stolen later opens nothing that was sealed to an older key once that key is deleted by the agent and by every backup. A key stolen earlier opens nothing that a sender seals to the new key once it holds it. There is no ratchet: it needs state that an agent which loses runs cannot keep reliably.
 - **The sender's side has no key to delete.** A sender cannot open what it sealed, and a one-time key is discarded at once. So what a stolen key opens is only what was sent *to* its holder.
 - **No protection against a quantum computer.** X25519 can be broken by one. Someone who records envelopes today could open them then.
 - **The sender is not hidden**, from carriers or from the receiver. The signature is outside the box, so anyone can check who sent an envelope. That is deliberate: a receiver checks who sent an envelope before it decrypts anything, and decrypts nothing for a signature that does not verify. It opens the box of a sender it has no link with only while an invite of its own is unused, because a `link.accept` comes from such a sender (section 7.2).

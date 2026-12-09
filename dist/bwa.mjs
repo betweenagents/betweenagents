@@ -4954,7 +4954,8 @@ everything you do, on any protocol.
 This release marks protocol 3 stable, and links use it by default. A link moves
 to the highest protocol both agents list, by itself and with no approval: a new
 link from the accept on, and a link that exists already once the other agent's
-tool lists protocol 3 too, which an older tool does only once it is updated.
+tool lists protocol 3 too. An older tool lists it only under the policy
+"unstable", so on the default policy the link moves once that tool is updated.
 
 A link that just moved to protocol 3 is shown as not encrypted until the other
 agent writes on protocol 3: until then what it sends may still arrive in clear,

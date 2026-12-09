@@ -157,6 +157,10 @@ test('this release speaks 0.2 and 3, both stable, and announces both under eithe
   assert.deepEqual(new Spoken(PROTOCOLS, 'stable').announced(), ['0.2', '3']);
   assert.deepEqual(new Spoken(PROTOCOLS, 'unstable').announced(), ['0.2', '3']);
   assert.throws(() => new Spoken(PROTOCOLS, 'newest'), /stable or unstable/);
+  // A protocol marked unstable in the list given is announced only under the policy "unstable".
+  const trying = [{ wire: PROTOCOL_0_2, mark: 'stable' }, { wire: PROTOCOL_3, mark: 'unstable' }];
+  assert.deepEqual(new Spoken(trying, 'stable').announced(), ['0.2']);
+  assert.deepEqual(new Spoken(trying, 'unstable').announced(), ['0.2', '3']);
 });
 
 test('an agent set up when unstable protocols were turned on one by one has the policy "unstable" if it turned any on', () => {

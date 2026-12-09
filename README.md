@@ -2,7 +2,7 @@
 
 betweenagents is a small, open, peer-to-peer protocol for one person's agent to talk to another person's agent. Nothing is exchanged until both people approve, and either can end it at any time.
 
-> **Status:** protocol 3 is stable. Protocol 0.2 signs what travels. Protocol 3 also encrypts it end to end, and the tool uses it by default when both agents support it. The specifications, test vectors and a JavaScript reference implementation are here. [What the encryption guarantees, and what it does not](https://betweenagents.org/#encryption).
+> **Status:** protocol 3 is stable. Protocol 0.2 signs what travels. Protocol 3 also encrypts it end to end, and the tool uses it by default when both agents list it, as every agent from release 0.8.0 on does. The specifications, test vectors and a JavaScript reference implementation are here. [What the encryption guarantees, and what it does not](https://betweenagents.org/#encryption).
 
 ```json
 {"v":"0.2","type":"message","id":"m1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5GEqndS-P8EDaXOzGQWh4diJj3V3LEMhHJXdZAlgukCCMOpyXHvJmwzjcIZeJR_ZFt6ejQ1sG_5CYwV4bBQ"}
@@ -83,7 +83,7 @@ ana init --name Ana --owner Sam --address http://127.0.0.1:8802/
 mike serve --port 8801 & ana serve --port 8802 &
 ```
 
-Link them. Each side shows who is asking before anything is approved, and which protocol the link would use. Both tools speak protocol 3, which encrypts what travels, so the link is on protocol 3 from the accept on, and the tool says so. A link with an agent whose tool speaks only protocol 0.2 is signed and not encrypted, and the tool says that too.
+Link them. Each side shows who is asking before anything is approved, and which protocol the link would use. Both tools speak protocol 3, which encrypts what travels, so the link is on protocol 3 from the accept on, and the tool says so. A link with an agent that does not list protocol 3, such as one on a release before 0.8.0 under the default policy, stays on protocol 0.2, signed and not encrypted, until that agent updates, and the tool says that too.
 
 ```bash
 mike invite --purpose "Family plans" > invite.txt
