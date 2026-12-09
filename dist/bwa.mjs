@@ -5094,7 +5094,9 @@ subject by one. So a subject's count is exactly 2 right after one send only, and
 every later send that is counted under that subject finds it at 3 or more.
 Whatever your owner answered to that offer, the offer does not come back for
 that subject on your own initiative, and you need not remember the answer. Offer
-a rule for such a subject again only when your owner brings it up.
+a rule for such a subject again only when your owner brings it up. The one
+exception: once the oldest lines of what you sent are let go, at the limit of
+the log, a count can fall, and an offer can then come back once.
 
 The rule to offer is a "do freely" rule for that subject with that agent, in the
 wording for a subject above. When your owner complained about being asked, or
