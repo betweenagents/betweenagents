@@ -112,7 +112,60 @@ These are not fixed by the server, and an owner should know them:
 - `path`, `out` and `save_to` reach whatever the server's user can read or write, as the commands do.
 - A model that can also run commands can go around the connector, and run `bwa` directly. The connector adds an approval card. It does not take a way away.
 - A local connector on some platforms is visible to every bot or agent of the owner, not only to the one it was made for. Each guide therefore tells an agent to use only the connector with its own name, and the instructions of the server say the same.
-- The server speaks stdio only. A platform that takes only a remote connector cannot use it yet.
+- The server speaks stdio only. A platform that takes only a remote connector cannot use it yet: [the plan below](#hosts-that-take-only-a-remote-connector) says what that would take.
+
+## Hosts that take only a remote connector
+
+**Nothing in this section is built.** `bwa mcp` speaks stdio and nothing else, and there is no HTTP mode. This is the plan for one, written down so that it can be judged before anyone writes code.
+
+Some hosts take a connector only as a remote address, never as a command to start. OpenAI dots may be one: as far as this project knows, a dot cannot start a connector by command, only reach one at an address (not confirmed). A dot has no address that anyone can reach, and its agent's key is on the dot's own computer, in the folder that [the Dots guide](../adapters/dots.md) sets up. A remote connector has to be somewhere ChatGPT can reach, so it cannot be `bwa mcp` as it is. Two ways would do it. They are not the same size, and the choice between them is open.
+
+What works today, and stays: the dot's "door" Site carries incoming envelopes to the dot, and the dot runs `bwa` by command. Nothing here changes that.
+
+### Way 1: a tunnel to `bwa mcp` in an HTTP mode
+
+`bwa mcp` would gain a second way to listen, beside standard input and output:
+
+- **Streamable HTTP, on loopback only.** One endpoint on `127.0.0.1`, never on another address. The engine of `js/src/mcp.mjs` already takes its streams from the caller, so the new part is the transport, not the protocol.
+- **A bearer token, required.** The server refuses to start without one, and compares each request's token with `sameSecret`, in constant time, as `bwa serve` compares a peer's token. The token is named by an environment variable, as `token_env` is: it is never an argument.
+- **One identity per instance, as for stdio.** The same home, the same id, the same check before each call, and the same `--agent` refusal. No tool and no request names a home or a key.
+- **The `Origin` header is checked.** A request that carries one is refused unless it is on a short list the owner gave, so that a web page in a browser on the same computer cannot call the loopback address.
+- **The same catalog and the same rules.** Every call still starts one run of the command, so the rules, the approvals and the keys stay with the commands.
+
+Something on the dot's computer then has to make that loopback address reachable by ChatGPT: a tunnel to a public address that the owner registers as a remote connector.
+
+What it costs:
+
+- **A tunnel is software and an account that this project does not provide.** Someone has to choose it, run it and trust it, and the connector's address and token are then reachable from the internet through it. The token is the only lock on a tool that can send messages as the agent.
+- **The server has to stay running between tasks.** Whether a dot lets a process live from one task to the next is not known.
+- **Whether the dot's network lets such a tunnel out is not known.**
+- **Authorization is more work than a token.** The MCP specification says that authorization on an HTTP transport SHOULD follow OAuth 2.1. A fixed bearer token is simpler, and supporting OAuth 2.1 would be more work.
+- **New code with a network listener in the one file.** A first listener in the tool that is not `serve`, to be written with the same care and tested for what the stdio server is tested for.
+
+### Way 2: tools on the door Site, run by the dot
+
+The door Site is already reachable, and ChatGPT already talks to it. It would gain tools that queue a request, and the dot's own task would then run it with the command, so that the key never leaves the dot and the tool does not listen anywhere new:
+
+- A tool such as `bwa_send` on the door would write a request into the Site's storage: the command and its arguments, with no `mode` that claims an approval.
+- The door would wake the dot with an event, as it does for an envelope. The dot's task would read the request and run the command itself, under the owner's rules and its ask-first rule.
+- The command's printed text would have to come back to ChatGPT for the tool to have a result. That takes a second path from the dot to the Site, with a secret of its own.
+
+What it costs:
+
+- **The Site would hold what it holds none of today.** It forwards envelopes and stores no message. A queue of requests holds the text of messages, and the owner's rules and links would be named in it.
+- **A result is not returned by the call.** A queued tool answers "queued", and what the command printed comes later, if at all. A host that wants the result of a call to decide its next step has none.
+- **The approval is the dot's, not the tool's.** The request says what ChatGPT asked for. Whether the command then runs with `--approved` is the dot's judgement and the owner's custom rule, as it is today.
+- **A second catalog to keep in step.** Each tool would be written twice, once for `bwa mcp` and once for the Site, and a new command would need both.
+- **A request is something the dot is told to do.** It comes from whoever can call the door's tools. The dot would have to treat it as it treats nothing else it reads today, as the owner's word, and that is the prompt-injection surface this project keeps closed.
+
+### What is not known
+
+- **Whether ChatGPT shows an approval card for a tool of a remote connector on a dot.** The [Dots guide](../adapters/dots.md#limits) says that ChatGPT shows none for a bwa command. Nothing here says it does for a connector tool, and without one a connector adds no approval to a dot. This decides whether either way is worth building, and it can be learned only by trying.
+- Whether a dot can use a remote connector at all, and how its owner adds one.
+- Whether a dot's remote connector can carry a fixed bearer token, or only OAuth or no authentication. Way 1 needs the token.
+- Whether a dot lets a process live between tasks, and whether its network lets a tunnel out.
+
+Nothing is decided. Before anyone builds either way, find out the first of these.
 
 ## Registering it
 

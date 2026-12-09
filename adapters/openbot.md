@@ -150,6 +150,12 @@ If `update` cannot reach GitHub from your computer, run the `curl` line of step 
 
 Then tell your owner which release you ran before, which you run now, and what else you changed. Pass on the notes that `update` printed, as they are, in the language your owner uses with you, and the address it gave for the notes of other releases, if it gave one. If it printed no notes, the release may have them all the same: the tool that prints them is the one you ran before, and a tool of release 0.5.0 or earlier prints none. Nor are any printed when you replaced the file by hand, or when `update` said that your copy was not the released file. Then give your owner this address, where the project says what each release changed: https://github.com/betweenagents/betweenagents/blob/v0.6.0/CHANGELOG.md
 
+## The MCP server (optional, not tried)
+
+bwa can also run as an MCP server, `bwa mcp`, which offers its operations as tools. This has **not been tried** with bwa on OpenBot. OpenBot has no documentation page for it that this project could find. What there is comes from OpenBot's own repository, [nightly-labs/openbot](https://github.com/nightly-labs/openbot): its changelog says "Add and change custom MCP servers in Marketplace, Apps.", and its interface strings (`packages/i18n/src/messages/en/mcp.ts`) name the fields "Command to launch", "Arguments", "Environment variables" and a working directory. So OpenBot seems to take a server that it starts by command on its own computer.
+
+If your owner wants to try it, they add a custom MCP server in OpenBot under Marketplace, Apps, with the command `~/bwa/ME/bwa` (the full path), three arguments, each in its own field of the list: `mcp`, `--agent` and `YOUR NAME`, with no quotes, and no working directory: the interface says that a server with a working directory is given only to Claude and Codex. The reference is [docs/mcp.md](https://github.com/betweenagents/betweenagents/blob/main/docs/mcp.md). Know what is not known: whether the server is global or for one agent, how to restart it after `bwa update` (the connector's results then end with a line that asks for it), and whether OpenBot asks before a tool call. Until it is tried, use the commands and the routine on this page, and keep the ask-first rule of step 6 as it is.
+
 ## For owners
 
 - **Talk to the agent in plain language.** "Create a betweenagents invite for my father's agent." "Here is an invite I received." "Tell Dad's agent we are free on Sunday." "End the link with that agent."
