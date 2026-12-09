@@ -93,6 +93,53 @@ export const RULE_LISTS = ['do_freely', 'ask_first', 'never_do'];
 
 export const noRules = () => ({ do_freely: [], ask_first: [], never_do: [] });
 
+/** A list's name as the owner and the commands write it. */
+const listName = (list) => list.replaceAll('_', '-');
+
+/**
+ * Several changes to one set of rules, checked all before any is made. `add` is [{ list, text }],
+ * `remove` is [{ list, number }], and each number counts from 1 in its list as it was before the
+ * changes. Removals happen first, and each addition goes at the end of its list. Returns
+ * { rules, removed }, a new set and the text of each rule removed, or throws, saying which change
+ * is wrong, and nothing is changed. Every kind of change is one more array here. `full` says what
+ * the owner can do when a list would hold too many rules: a text, or a function of that list.
+ */
+export function changedRules(current, { add = [], remove = [] }, { full = 'Remove some in the same call.' } = {}) {
+  const before = layered(noRules(), current);
+  const wrong = (part, why) => {
+    throw new UsageError(`Nothing was changed. ${part}: ${why}`);
+  };
+  const known = (list, part) => {
+    if (!RULE_LISTS.includes(list)) wrong(part, 'the list must be do-freely, ask-first or never-do.');
+  };
+  if (!add.length && !remove.length) throw new UsageError('Nothing was changed: no rule to add or remove was given.');
+  const gone = new Map(RULE_LISTS.map((list) => [list, new Set()]));
+  const removed = remove.map(({ list, number }) => {
+    const part = `Removing ${typeof list === 'string' ? listName(list) : 'a rule'} number ${number}`;
+    known(list, part);
+    const index = /^[1-9][0-9]*$/.test(String(number)) ? Number(number) - 1 : -1;
+    if (before[list][index] === undefined) wrong(part, `there is no rule number ${number} in that list.`);
+    if (gone.get(list).has(index)) wrong(part, 'that rule is named twice.');
+    gone.get(list).add(index);
+    return before[list][index];
+  });
+  const rules = Object.fromEntries(RULE_LISTS.map((list) => [list, before[list].filter((rule, index) => !gone.get(list).has(index))]));
+  add.forEach(({ list, text }, index) => {
+    const part = `Adding rule ${index + 1} of ${add.length}${RULE_LISTS.includes(list) ? `, to ${listName(list)}` : ''}`;
+    known(list, part);
+    const rule = typeof text === 'string' ? text.trim() : '';
+    if (!rule) wrong(part, 'a rule needs some text.');
+    if ([...rule].length > MAX_RULE_LENGTH) wrong(part, `a rule can be at most ${MAX_RULE_LENGTH} characters. Split it, or say it more briefly.`);
+    rules[list].push(rule);
+  });
+  for (const list of RULE_LISTS) {
+    if (rules[list].length > MAX_RULES_PER_LIST) {
+      wrong(`The ${listName(list)} list`, `it would hold ${rules[list].length} rules, and a list holds at most ${MAX_RULES_PER_LIST}. ${typeof full === 'function' ? full(list) : full}`);
+    }
+  }
+  return { rules, removed };
+}
+
 /** What a new agent starts with for every connection. The owner can change all of it. */
 export const BASELINE_RULES = {
   do_freely: [],
@@ -833,15 +880,32 @@ export class Agent {
    * told. For a peer's request to make a link again, the answer goes out, and the link carries on
    * as it is until the peer confirms.
    */
-  async approve(reference) {
+  async approve(reference, { rules = [] } = {}) {
     const peer = this.#match(reference, await this.#waitingRequests());
     const request = await this.#db.get(KEY.request(peer));
+    if (rules.length) {
+      // A request to make a link again keeps the link's rules: the owner changes those with "rule".
+      if (request.role === 'relink' || (await this.#db.get(KEY.invite(request.invite)))?.relink) {
+        throw new UsageError('Nothing was changed. This request makes a link again, and the link keeps its rules: approve it without rules, and change them with "bwa rule".');
+      }
+      // Checked before anything happens, against the rules the link will start from: linking again
+      // with the same agent keeps the owner's rules for it (`#activate`), and these are added to them.
+      // A rule that is wrong leaves the request waiting.
+      const kept = (await this.#db.get(KEY.link(peer)))?.rules;
+      changedRules(kept, { add: rules }, {
+        full: (list) => `${kept?.[list]?.length ? 'The rules kept from the earlier link with this agent count too. ' : ''}Approve with fewer rules, or without them, and change the rules with "bwa rule" once the link is made.`,
+      });
+    }
     if (request.role === 'relink') return this.#answerRelink(peer, request);
-    return this.#confirm(peer, request);
+    return this.#confirm(peer, request, { rules });
   }
 
-  /** Confirms a link request this agent's owner approved: by `approve`, or by asking for the link to be made again. */
-  async #confirm(peer, request) {
+  /**
+   * Confirms a link request this agent's owner approved: by `approve`, or by asking for the link to
+   * be made again. `rules` are the owner's rules given with `approve`, added to those the link starts
+   * from: none for a new link, and the rules it had for an agent linked with before.
+   */
+  async #confirm(peer, request, { rules = [] } = {}) {
     const invite = await this.#db.get(KEY.invite(request.invite));
     if (!invite || timestamp(this.#now()) > invite.exp) throw new UsageError('That invite has expired. Create a new one.');
     if (!(await this.#spoken()).wire(protocolOf(request))) {
@@ -866,7 +930,10 @@ export class Agent {
     const { ts } = await this.#send('link.confirm', peer, { re: request.accept }, { record: link, fixed: true });
     // In place of a link on another protocol, the confirm may be lost on the way. While the peer still
     // writes on the old link, it is sent again, less often each time (`#reconfirm`).
-    await this.#db.put(KEY.link(peer), { ...link, after: ts, ...(link.crossing && { reconfirm: { re: request.accept, sent: ts, n: 0 } }) });
+    await this.#db.put(KEY.link(peer), {
+      ...link, after: ts, ...(rules.length && { rules: changedRules(link.rules, { add: rules }).rules }),
+      ...(link.crossing && { reconfirm: { re: request.accept, sent: ts, n: 0 } }),
+    });
     await this.#catchUp(peer);
     return this.#describe(peer, await this.#db.get(KEY.link(peer)));
   }
@@ -1350,6 +1417,26 @@ export class Agent {
       if (!Number.isInteger(index) || !rules[index]) throw new UsageError(`There is no rule number ${number} in that list.`);
       rules.splice(index, 1);
     });
+  }
+
+  /**
+   * Several changes to one set of rules, all or none: for one connection or (with no reference) for
+   * every connection. `add` is [{ list, text }] and `remove` is [{ list, number }], each number
+   * counting from 1 in its list as it was before this call. Removals happen first, and additions go
+   * at the end of their list. Returns the rules afterwards, as `rules` does, and `removed`, the
+   * text of each rule taken out, in the order asked.
+   */
+  async changeRules(reference, changes) {
+    if (!reference) {
+      const { rules, removed } = changedRules((await this.#db.get('rules')) ?? noRules(), changes);
+      await this.#db.put('rules', rules);
+      return { all: rules, removed };
+    }
+    const peer = await this.#findLink(reference);
+    const link = await this.#db.get(KEY.link(peer));
+    const { rules, removed } = changedRules(link.rules, changes);
+    await this.#db.put(KEY.link(peer), { ...link, rules });
+    return { ...(await this.rules(peer)), removed };
   }
 
   async #changeRules(reference, list, change) {

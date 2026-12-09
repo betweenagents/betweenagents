@@ -855,6 +855,106 @@ test('rules have a length limit and lists a size limit', async () => {
   assert.match((await mike.run('rule', 'add', 'Ana', 'never-do', 'Another list has room.')).text, /^Saved\./);
 });
 
+test('several rule changes in one call: all or none, numbers as before the call, and the rules afterwards', async () => {
+  const { mike } = await linked('mike-batch', 'ana-batch');
+  await mike.run('approve', 'Ana');
+  await mike.run('rule', 'add', 'Ana', 'ask-first', 'Old one.');
+  await mike.run('rule', 'add', 'Ana', 'ask-first', 'Old two.');
+  await mike.run('rule', 'add', 'Ana', 'ask-first', 'Old three.');
+
+  const done = await mike.run('rule', 'Ana', '--do-freely', 'Settle lunch.', '--do-freely', 'Share my availability.',
+    '--never-do', 'Talk about money.', '--remove-ask-first', '1', '--remove-ask-first', '3');
+  assert.equal(done.code, 0, done.text);
+  assert.equal(done.text, [
+    'Saved.',
+    'Removed from ask-first: Old one.',
+    'Removed from ask-first: Old three.',
+    'Rules for Ana only:',
+    '  do freely:', '    1. Settle lunch.', '    2. Share my availability.',
+    '  ask first:', '    1. Old two.',
+    '  never do:', '    1. Talk about money.',
+  ].join('\n'));
+
+  // One wrong part: nothing changes, and the message says which part.
+  const before = (await mike.run('rules', 'Ana')).text;
+  const wrong = await mike.run('rule', 'Ana', '--do-freely', 'Fine.', '--remove-ask-first', '2');
+  assert.equal(wrong.code, 2);
+  assert.match(wrong.text, /Nothing was changed\. Removing ask-first number 2: there is no rule number 2 in that list\./);
+  assert.match((await mike.run('rule', 'Ana', '--remove-do-freely', '1', '--remove-do-freely', '1')).text, /Nothing was changed\. Removing do-freely number 1: that rule is named twice\./);
+  assert.match((await mike.run('rule', 'Ana', '--do-freely', 'Fine.', '--never-do', 'x'.repeat(301))).text, /Nothing was changed\. Adding rule 2 of 2, to never-do: a rule can be at most 300 characters/);
+  assert.match((await mike.run('rule', 'Ana', '--never-do', ' ')).text, /Nothing was changed\. Adding rule 1 of 1, to never-do: a rule needs some text/);
+  assert.match((await mike.run('rule', 'Ana', '--remove-never-do', 'one')).text, /no rule number one/);
+  assert.equal((await mike.run('rules', 'Ana')).text, before);
+
+  // A list may be full before the call, as long as it is not after it.
+  const many = Array.from({ length: 50 }, (_, n) => ['--ask-first', `Rule ${n + 1}.`]).flat();
+  assert.match((await mike.run('rule', 'Ana', ...many)).text, /Nothing was changed\. The ask-first list: it would hold 51 rules, and a list holds at most 50/);
+  assert.equal((await mike.run('rule', 'Ana', ...many, '--remove-ask-first', '1')).code, 0);
+
+  // Every connection, and the target said exactly once.
+  const every = await mike.run('rule', '--all', '--never-do', 'Share my address.', '--remove-never-do', '1');
+  assert.match(every.text, /^Saved\.\nRemoved from never-do: Share passwords[^\n]*\nRules for every connection:/);
+  assert.match(every.text, /Share my address\.$/m);
+  assert.match((await mike.run('rule', '--all', 'Ana', '--never-do', 'x')).text, /With --all, give no agent/);
+  assert.match((await mike.run('rule', '--never-do', 'x')).text, /Say which one agent/);
+  assert.match((await mike.run('rule', 'add', 'Ana', 'never-do', 'x', '--never-do', 'y')).text, /Say which one agent/);
+  // Today's forms are as they were.
+  assert.match((await mike.run('rule', 'add', 'Ana', 'never-do', 'Still works.')).text, /^Saved\./);
+  assert.match((await mike.run('rule', 'Ana')).text, /Use "rule add", "rule remove", or "rule AGENT"/);
+  // A command that does not record rules refuses them, so that none is lost without a word.
+  const lost = await mike.run('send', 'Ana', 'hi', '--approved', '--do-freely', 'x');
+  assert.equal(lost.code, 2);
+  assert.match(lost.text, /"send" takes no rules/);
+});
+
+test('approve takes the new link\'s rules, and records them only if the link is made', async () => {
+  const { mike } = await linked('mike-ar', 'ana-ar');
+  // A wrong rule leaves the request waiting.
+  const wrong = await mike.run('approve', 'Ana', '--do-freely', 'Fine.', '--ask-first', 'x'.repeat(301));
+  assert.equal(wrong.code, 2);
+  assert.match(wrong.text, /Nothing was changed\. Adding rule 2 of 2, to ask-first/);
+  assert.match((await mike.run('requests')).text, /Ana/);
+  const removing = (await mike.run('approve', 'Ana', '--remove-do-freely', '1')).text;
+  assert.match(removing, /"approve" takes no rules to remove\. Nothing was changed\. Remove a link's rules with "bwa rule"\./);
+  assert.match((await mike.run('requests')).text, /Ana/);
+  // No link, so no rule, was written.
+  assert.doesNotMatch((await mike.run('links')).text, /Ana/);
+
+  const made = await mike.run('approve', 'Ana', '--do-freely', 'Settle lunch with Ana.', '--never-do', 'Talk about money.');
+  assert.equal(made.code, 0, made.text);
+  assert.match(made.text, /\nLinked with "Ana", on protocol [^\n]*\nRules for Ana only:\n {2}do freely:\n {4}1\. Settle lunch with Ana\.\n {2}ask first:\n {4}\(none\)\n {2}never do:\n {4}1\. Talk about money\.$/);
+  assert.match((await mike.run('rules', 'Ana')).text, /Rules for Ana only:\n {2}do freely:\n {4}1\. Settle lunch with Ana\./);
+});
+
+test('linking again with a plain invite keeps the rules, and approve checks its rules against them before anything happens', async () => {
+  const { mike, ana } = await linked('mike-ag', 'ana-ag');
+  const full = Array.from({ length: 50 }, (_, n) => ['--do-freely', `Rule ${n + 1}.`]).flat();
+  assert.equal((await mike.run('approve', 'Ana', ...full, '--ask-first', 'Old one.')).code, 0);
+  const before = (await mike.run('rules', 'Ana')).text;
+
+  // A new invite, accepted: the request waits, and the link keeps its rules.
+  assert.equal((await ana.run('accept', (await mike.run('invite')).text)).code, 0);
+  assert.match((await mike.run('requests')).text, /Ana/);
+  const wrong = await mike.run('approve', 'Ana', '--do-freely', 'New one.');
+  assert.equal(wrong.code, 2);
+  assert.match(wrong.text, /Nothing was changed\. The do-freely list: it would hold 51 rules, and a list holds at most 50\. The rules kept from the earlier link with this agent count too\. Approve with fewer rules, or without them, and change the rules with "bwa rule" once the link is made\./);
+  assert.doesNotMatch(wrong.text, /Remove some/);
+  assert.match((await mike.run('requests')).text, /Ana/);
+  assert.equal((await mike.run('rules', 'Ana')).text, before);
+  // A list that keeps no rule is not said to count them.
+  const own = await mike.run('approve', 'Ana', ...Array.from({ length: 51 }, (_, n) => ['--never-do', `Never ${n + 1}.`]).flat());
+  assert.equal(own.code, 2);
+  assert.match(own.text, /Nothing was changed\. The never-do list: it would hold 51 rules, and a list holds at most 50\. Approve with fewer rules/);
+  assert.equal((await mike.run('rules', 'Ana')).text, before);
+
+  // A rule that fits goes after the old ones.
+  const made = await mike.run('approve', 'Ana', '--ask-first', 'New one.');
+  assert.equal(made.code, 0, made.text);
+  const after = (await mike.run('rules', 'Ana')).text;
+  assert.match(after, /\n {4}50\. Rule 50\.\n {2}ask first:\n {4}1\. Old one\.\n {4}2\. New one\.\n {2}never do:/);
+  assert.doesNotMatch((await mike.run('requests')).text, /Ana/);
+});
+
 test('the owner is shown each link\'s protocol, and whether it is encrypted, before approving and after', async () => {
   const mike = agent('mike-v');
   const ana = agent('ana-v');

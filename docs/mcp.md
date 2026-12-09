@@ -72,14 +72,14 @@ Every command except `init`, `serve` and `mcp` has a tool. A test compares the t
 | `bwa_inspect` | `invite`* | `inspect`, the invite on standard input |
 | `bwa_accept` | `invite`*, `address`, `token_env`, `auth` | `accept`, the invite on standard input |
 | `bwa_requests` | | `requests` |
-| `bwa_approve` | `agent`* | `approve` |
+| `bwa_approve` | `agent`*, `rules` | `approve`, each rule as `--do-freely`, `--ask-first` or `--never-do` |
 | `bwa_refuse` | `agent`* | `refuse` |
 | `bwa_links` | | `links` |
 | `bwa_relink` | `agent`*, `in_clear` | `relink` |
 | `bwa_name` | `agent`*, `label`* | `name` |
 | `bwa_revoke` | `agent`* | `revoke` |
 | `bwa_rules` | `agent` | `rules` |
-| `bwa_rule_add` | `agent` or `all_connections`, `list`*, `text`* | `rule add` |
+| `bwa_rule_add` | `agent` or `all_connections`, and `list` with `text`, or `changes` | `rule add`, or `rule` with one option for each change |
 | `bwa_rule_remove` | `agent` or `all_connections`, `list`*, `number`* | `rule remove` |
 | `bwa_receive` | `envelope`*, a string or an object | `receive`, the envelope on standard input |
 | `bwa_flush` | | `flush` |
@@ -96,7 +96,9 @@ Every command except `init`, `serve` and `mcp` has a tool. A test compares the t
 
 For `bwa_rule_add` and `bwa_rule_remove`, exactly one of `agent` and `all_connections: true` is given.
 
-`readOnlyHint` is true only for `bwa_inspect`, `bwa_id`, `bwa_guide`, `bwa_version`, `bwa_outbox` and `bwa_stats`. The other tools that list things also do the housekeeping of every command, and may deliver what waits. `destructiveHint` is true for `bwa_revoke`, `bwa_rule_remove`, `bwa_outbox_drop`, `bwa_relink` and `bwa_update`.
+`bwa_rule_add` takes one rule, with `list` and `text`, or several changes in one call, with `changes`, never both. `changes` is a list of objects: `{"action": "add", "list": ..., "text": ...}` or `{"action": "remove", "list": ..., "number": ...}`, at most 200. They are made all or none: if one is wrong, nothing changes and the error says which. A number counts in its list as it was before the call; removals happen first, and each new rule goes at the end of its list. The result names each rule removed, with its text, and prints the rules afterwards. `bwa_approve` takes `rules`, a list of `{"list": ..., "text": ...}`: rules for that agent, checked before the link is made and recorded only if it is. A link made with an agent the owner was linked with before keeps the rules it had, and these are added after them. A request to make a link again takes none, since that link keeps its rules. Every rule is an argument of the call, so a host that shows a card for it shows each rule in full.
+
+`readOnlyHint` is true only for `bwa_inspect`, `bwa_id`, `bwa_guide`, `bwa_version`, `bwa_outbox` and `bwa_stats`. The other tools that list things also do the housekeeping of every command, and may deliver what waits. `destructiveHint` is true for `bwa_revoke`, `bwa_rule_add`, which can remove rules with `changes`, `bwa_rule_remove`, `bwa_outbox_drop`, `bwa_relink` and `bwa_update`.
 
 No value can become an option or reach a shell. Each option is one word, `--name=value`, each positional comes after `--`, and the command is started with no shell. A value such as `--approved`, `-h`, an agent id that starts with `-`, or text with quotes and line breaks arrives as a value.
 
