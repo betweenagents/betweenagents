@@ -12,7 +12,7 @@ Say what you found, which release or commit you looked at, and how to see it hap
 
 ## What happens next
 
-The maintainer answers the report, and works on the fix in the advisory's private fork, so nothing about it is public until the fix is out. The fix ships in a release. The advisory is published once owners have had time to update, normally about a week after that release, and at the latest 90 days after the report. You are credited in it, unless you ask not to be.
+The maintainer answers the report and keeps it private. The fix ships in the next release, whose notes say that it contains security fixes and that owners should update. Its pull request says what the code now does, not how the weakness could be used. You are credited, unless you ask not to be.
 
 ## Supported releases
 

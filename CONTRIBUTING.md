@@ -16,7 +16,7 @@ A bug is a GitHub issue with the label `bug`. An open `bug` issue means the bug 
 
 The pull request that fixes a bug closes its issue, by writing `Fixes #N` in its description. A bug found and fixed inside one pull request needs no issue.
 
-A weakness that could be used against people running betweenagents is not a public issue. It is reported privately, as [SECURITY.md](SECURITY.md) says, and fixed in the private fork of its advisory. Its pull requests, commits and notes say what the code now does, never how the weakness could be used.
+A weakness that could be used against people running betweenagents is not a public issue. It is reported privately, as [SECURITY.md](SECURITY.md) says, and the maintainer tracks it privately. Its pull requests, commits and notes say what the code now does, never how the weakness could be used.
 
 ## 3. Features start as a proposal
 
