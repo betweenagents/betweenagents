@@ -33,6 +33,7 @@ const mcpMaxLineBytes = 1024 * 1024;
 const mcpDefaultTimeMs = 120_000;
 const mcpDefaultOutputBytes = 1024 * 1024;
 const mcpGraceMs = 10_000;
+const mcpReplyGraceMs = 2_000;
 const mcpNameShown = 64;
 
 const mcpError = {
@@ -150,8 +151,15 @@ const mcpWithLine = (text, line) => (text === '' || text.endsWith('\n') ? `${tex
  *   run             async ({ argv, stdin, signal, outputLimit }) => ({ code, text })
  *                   Runs one command. It ends the command when `signal` aborts, and when the
  *                   output passes `outputLimit` bytes, and then returns what it has.
+ *                   Past the time limit the engine aborts `signal`. If `run` then returns within
+ *                   replyMs, the result is its text, cut at the output limit, and a line that
+ *                   says the command was stopped. Otherwise the result is that line alone. Either
+ *                   way the next call waits until `run` returns, for at most queueMs after the abort.
+ *                   A bad argument, or a toCommand that throws, is a result with isError and one
+ *                   line; an unknown tool or malformed params are error -32602.
  *   log             (line) => void, for what is not JSON-RPC. Standard error, in practice.
- *   limits          optional { timeMs, outputBytes }: 120 seconds and 1 MB unless given
+ *   limits          optional { timeMs, outputBytes, replyMs, queueMs }: 120 seconds, 1 MB,
+ *                   2 seconds and 10 seconds unless given (the last two are the waits described above)
  *   stale           optional () => boolean: true once the program under the server has changed
  *
  * Calls run one at a time, in the order they arrive. Every message that arrived before the end
@@ -160,6 +168,8 @@ const mcpWithLine = (text, line) => (text === '' || text.endsWith('\n') ? `${tex
 export async function serveMcp({ input, output, info, instructions, tools, run, log = () => {}, limits = {}, stale = () => false }) {
   const timeMs = limits.timeMs ?? mcpDefaultTimeMs;
   const outputBytes = limits.outputBytes ?? mcpDefaultOutputBytes;
+  const replyMs = limits.replyMs ?? mcpReplyGraceMs;
+  const queueMs = Math.max(limits.queueMs ?? mcpGraceMs, replyMs);
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   const listed = tools.map(mcpListed);
   const capabilities = { tools: {} };
@@ -190,59 +200,77 @@ export async function serveMcp({ input, output, info, instructions, tools, run, 
     return { resultType: 'complete', ...result, ...extra, _meta: { [mcpServerInfoKey]: identity } };
   }
 
+  /** The result of a call, with the stale-layer line at its end once the program has changed. */
+  function toolResult(text, isError) {
+    if (stale()) text = mcpWithLine(text, mcpStaleLine);
+    return { content: [{ type: 'text', text }], isError };
+  }
+
+  /** A timer that holds the process until it fires or is cleared, so that no answer is lost at exit. */
+  function mcpWait(ms) {
+    let timer;
+    const promise = new Promise((resolve) => { timer = setTimeout(resolve, ms, 'waited'); });
+    return { promise, clear: () => clearTimeout(timer) };
+  }
+
+  /**
+   * Runs one call. Resolves to { result, settled }: the result to send now, and a promise that
+   * resolves when the next call may start.
+   */
   async function callTool(params) {
     if (!mcpIsObject(params) || typeof params.name !== 'string') throw new McpFault(mcpError.invalidParams, 'tools/call needs the name of a tool.');
     const tool = byName.get(params.name);
     if (!tool) throw new McpFault(mcpError.invalidParams, `Unknown tool ${mcpShowName(params.name)}.`);
     const args = params.arguments ?? {};
+    if (!mcpIsObject(args)) throw new McpFault(mcpError.invalidParams, 'The arguments must be an object.');
+    const done = Promise.resolve();
+    // A bad argument is an error of the tool, not of the protocol: the model reads it and can correct itself.
     const problem = mcpArgumentProblem(tool.inputSchema, args);
-    if (problem) throw new McpFault(mcpError.invalidParams, problem);
+    if (problem) return { result: toolResult(problem, true), settled: done };
     let command;
     try {
       command = tool.toCommand(args);
     } catch (error) {
-      throw new McpFault(mcpError.invalidParams, String(error?.message ?? error).split('\n')[0]);
+      return { result: toolResult(String(error?.message ?? error).split('\n')[0], true), settled: done };
     }
 
     const controller = new AbortController();
-    let timer;
-    const timedOut = new Promise((resolve) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        resolve('timeout');
-      }, timeMs);
-    });
+    const limit = mcpWait(timeMs);
     const running = Promise.resolve()
-      .then(() => run({ argv: command.argv, stdin: command.stdin, signal: controller.signal, outputLimit: outputBytes }));
-    let text;
-    let isError;
-    try {
-      const outcome = await Promise.race([running, timedOut]);
-      if (outcome === 'timeout') {
-        log(`mcp: ${tool.name} stopped after ${timeMs / 1000} seconds`);
-        text = `The command was stopped: it ran longer than ${timeMs / 1000} seconds.`;
-        isError = true;
-        // One call at a time: wait for the command to end, but not forever.
-        await Promise.race([running.catch(() => {}), new Promise((resolve) => setTimeout(resolve, mcpGraceMs).unref?.())]);
-      } else {
-        const { code, text: printed = '' } = outcome ?? {};
-        text = String(printed);
-        isError = code !== 0;
-        if (Buffer.byteLength(text, 'utf8') > outputBytes) {
-          log(`mcp: ${tool.name} passed the output limit`);
-          text = mcpWithLine(mcpCut(text, outputBytes), `The command was stopped: its output passed ${outputBytes} bytes.`);
-          isError = true;
-        }
+      .then(() => run({ argv: command.argv, stdin: command.stdin, signal: controller.signal, outputLimit: outputBytes }))
+      .then((value) => ({ value }), (error) => ({ error }));
+    let outcome = await Promise.race([running, limit.promise]);
+    limit.clear();
+    let settled = done;
+    let stopped = null;
+    if (outcome === 'waited') {
+      controller.abort();
+      log(`mcp: ${tool.name} stopped after ${timeMs / 1000} seconds`);
+      stopped = `The command was stopped: it ran longer than ${timeMs / 1000} seconds.`;
+      // Answer when the command has ended, or after a short wait, whichever comes first.
+      const reply = mcpWait(replyMs);
+      outcome = await Promise.race([running, reply.promise]);
+      reply.clear();
+      // One call at a time: the next one waits for this command to end, but not forever.
+      if (outcome === 'waited') {
+        const queue = mcpWait(queueMs - replyMs);
+        settled = Promise.race([running, queue.promise]).then(queue.clear);
       }
-    } catch (error) {
-      log(`mcp: ${tool.name} could not be run: ${error?.message ?? error}`);
-      text = 'The command could not be run.';
-      isError = true;
-    } finally {
-      clearTimeout(timer);
     }
-    if (stale()) text = mcpWithLine(text, mcpStaleLine);
-    return { content: [{ type: 'text', text }], isError };
+    if (outcome === 'waited' || outcome.error) {
+      if (outcome.error) log(`mcp: ${tool.name} could not be run: ${outcome.error?.message ?? outcome.error}`);
+      return { result: toolResult(stopped ?? 'The command could not be run.', true), settled };
+    }
+    const { code, text: printed = '' } = outcome.value ?? {};
+    let text = String(printed);
+    let isError = code !== 0 || stopped !== null;
+    if (Buffer.byteLength(text, 'utf8') > outputBytes) {
+      log(`mcp: ${tool.name} passed the output limit`);
+      text = mcpWithLine(mcpCut(text, outputBytes), `The command was stopped: its output passed ${outputBytes} bytes.`);
+      isError = true;
+    }
+    if (stopped) text = mcpWithLine(text, stopped);
+    return { result: toolResult(text, isError), settled };
   }
 
   async function answer(message) {
@@ -264,8 +292,9 @@ export async function serveMcp({ input, output, info, instructions, tools, run, 
         case 'tools/list':
           return send({ id, result: shaped({ tools: listed }, modern, true) });
         case 'tools/call': {
-          const result = await callTool(params);
-          return send({ id, result: shaped(result, modern) });
+          const { result, settled } = await callTool(params);
+          send({ id, result: shaped(result, modern) });
+          return await settled;
         }
       }
       throw new McpFault(mcpError.methodNotFound, `Method not found: ${mcpShowName(method)}.`);

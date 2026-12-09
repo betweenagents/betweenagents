@@ -168,7 +168,7 @@ test('an unknown tool is -32602, and nothing runs', async () => {
   assert.equal(ran, 0);
 });
 
-test('every kind of bad argument is -32602, and nothing runs', async () => {
+test('a bad argument is a result with isError that the model can read, malformed params are -32602, and nothing runs', async () => {
   let ran = 0;
   const bad = [
     { text: 'hi', approved: true }, // a property the schema does not name
@@ -189,9 +189,19 @@ test('every kind of bad argument is -32602, and nothing runs', async () => {
   lines.push(call('both', 'picky', { a: 'x', b: 'y' }));
   const { messages } = await exchange(lines, { run: async () => { ran += 1; return { code: 0, text: '' }; } });
   assert.equal(messages.length, lines.length);
-  for (const message of messages) assert.equal(message.error?.code, -32602, JSON.stringify(message));
-  assert.equal(messages.at(-1).error.message, 'Give exactly one of a and b.');
+  messages.sort((a, b) => lines.findIndex((line) => line.id === a.id) - lines.findIndex((line) => line.id === b.id));
+  for (const message of messages) {
+    if (message.id === 'array') assert.equal(message.error?.code, -32602, JSON.stringify(message));
+    else assert.equal(message.result?.isError, true, JSON.stringify(message));
+  }
+  assert.deepEqual(messages[0].result, { content: [{ type: 'text', text: 'Unknown argument "approved".' }], isError: true });
+  assert.deepEqual(messages.at(-1).result, { content: [{ type: 'text', text: 'Give exactly one of a and b.' }], isError: true });
   assert.equal(ran, 0);
+});
+
+test('a bad argument carries the stale-layer line too', async () => {
+  const { messages } = await exchange([call(1, 'echo', {})], { stale: () => true });
+  assert.deepEqual(messages[0].result, { content: [{ type: 'text', text: `Missing argument "text".\n${mcpStaleLine}` }], isError: true });
 });
 
 test('mcpArgumentProblem says in one line what is wrong, or null', () => {
@@ -270,8 +280,43 @@ test('a call past the time limit is stopped, and the next call waits for it to e
   });
   const { messages } = await exchange([call(1, 'echo', { text: 'a' }), call(2, 'echo', { text: 'b' })], { run, limits: { timeMs: 50 } });
   assert.deepEqual(events, ['aborted', 'first ended', 'second ran']);
-  assert.deepEqual(messages[0].result, { content: [{ type: 'text', text: 'The command was stopped: it ran longer than 0.05 seconds.' }], isError: true });
+  // It ended within the short wait after the abort: its own text comes first.
+  assert.deepEqual(messages[0].result, { content: [{ type: 'text', text: 'late\nThe command was stopped: it ran longer than 0.05 seconds.' }], isError: true });
   assert.deepEqual(messages[1].result, { content: [{ type: 'text', text: 'fast\n' }], isError: false });
+});
+
+test('a command that ignores the abort is answered after the short wait, and the process answers before it exits', async () => {
+  // A real process: a runner that never ends holds nothing open, and the answer must still come.
+  const { spawn } = await import('node:child_process');
+  const engine = new URL('../src/mcp.mjs', import.meta.url).href;
+  const script = `
+    import { serveMcp } from ${JSON.stringify(engine)};
+    const tools = [{ name: 't', inputSchema: { type: 'object' }, toCommand: () => ({ argv: [] }) }];
+    await serveMcp({ input: process.stdin, output: process.stdout, info: { name: 'x', version: '1' }, tools,
+      run: ({ signal }) => new Promise(() => {}), limits: { timeMs: 200, replyMs: 500, queueMs: 800 } });
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const started = Date.now();
+  let answeredAt = null;
+  let out = '';
+  child.stdout.on('data', (chunk) => { out += chunk; answeredAt ??= Date.now() - started; });
+  child.stdin.end(`${JSON.stringify(call(1, 't', {}))}\n`);
+  const code = await new Promise((resolve) => child.on('exit', resolve));
+  assert.equal(code, 0);
+  assert.deepEqual(JSON.parse(out).result, { content: [{ type: 'text', text: 'The command was stopped: it ran longer than 0.2 seconds.' }], isError: true });
+  assert.ok(answeredAt >= 650 && answeredAt < 3000, `answered after ${answeredAt} ms`);
+});
+
+test('with the default waits, a command that ignores the abort is answered about 2 seconds after the time limit', async () => {
+  const started = Date.now();
+  let answered;
+  const input = new PassThrough();
+  const output = new PassThrough();
+  output.on('data', () => { answered ??= Date.now() - started; });
+  const served = serveMcp({ input, output, info, instructions, tools, run: () => new Promise(() => {}), limits: { timeMs: 200, queueMs: 2_100 } });
+  input.end(`${JSON.stringify(call(1, 'echo', { text: 'hi' }))}\n`);
+  await served;
+  assert.ok(answered >= 2_150 && answered < 3_500, `answered after ${answered} ms`);
 });
 
 test('calls run one at a time and are answered in the order they arrive; other requests do not wait', async () => {
