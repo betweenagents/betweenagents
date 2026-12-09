@@ -190,7 +190,7 @@ export function serve({ port, host = '127.0.0.1', handle, admit }) {
       }
       const { result, reason } = await handle(envelope);
       if (result === 'ok') return reply(response, 200, { result });
-      // Not taken for now: the sender keeps the envelope and delivers it again later.
+      // Not taken for now: a sender that receives this answer keeps the envelope and delivers it again later.
       if (result === 'retry') return reply(response, 429, { reason }, { 'retry-after': String(RETRY_AFTER_S) });
       return reply(response, 400, { reason });
     } catch {

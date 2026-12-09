@@ -1969,7 +1969,7 @@ export class Agent {
   async receive(envelope) {
     try {
       const outcome = await this.#accept(envelope);
-      // Not taken for now, and not seen: the sender keeps it and delivers it again later.
+      // Not taken for now, and not seen: a sender that receives this answer keeps it and delivers it again later.
       if (outcome.event === 'inbox-full') return { result: 'retry', reason: 'inbox-full', peer: outcome.peer, label: outcome.label };
       return { result: 'ok', ...outcome };
     } catch (error) {

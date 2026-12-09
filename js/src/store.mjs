@@ -196,8 +196,8 @@ export class Store {
     } finally {
       try {
         fs.rmdirSync(lock);
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
+      } catch {
+        // Gone already, or cannot be removed: either way the line is still appended.
       }
     }
   }
