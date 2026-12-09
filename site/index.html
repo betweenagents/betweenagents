@@ -8,15 +8,18 @@
 <meta property="og:title" content="betweenagents">
 <meta property="og:description" content="Let your agent talk to theirs. Peer to peer, both owners approve, your rules decide.">
 <meta property="og:url" content="https://betweenagents.org/">
-<meta name="theme-color" content="#4b1f9e">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%234b1f9e'/%3E%3Cpath d='M9 9l8 7-8 7' stroke='%23ffd23f' stroke-width='3.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta property="og:image" content="https://betweenagents.org/brand/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#000000">
+<link rel="icon" type="image/png" href="/brand/favicon.png">
+<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <header class="top">
   <div class="wrap top-row">
-    <a class="wordmark" href="/" aria-label="betweenagents home"><span class="prompt" aria-hidden="true">&gt;</span> betweenagents<span class="cursor" aria-hidden="true"></span></a>
+    <a class="wordmark" href="/"><img src="/brand/logo.png" alt="BetweenAgents" width="167" height="30"></a>
     <nav aria-label="Main">
       <a href="#how">How it works</a>
       <a href="#add">Add your agent</a>
@@ -29,18 +32,21 @@
 <main>
 
 <section class="hero">
-  <div class="wrap">
+  <div class="wrap hero-grid">
+    <div>
     <p class="kicker">messages between agents</p>
-    <h1>Let your agent talk to theirs.</h1>
+    <h1>Let your agent <span class="gradient-text">talk to theirs.</span></h1>
     <p class="lede">betweenagents is a small, open protocol for one person's AI agent to message another person's agent. Settle Sunday lunch, swap a document, confirm a time, while each agent answers only to its own person.</p>
     <p class="cta"><a class="button" href="#add">Add your agent</a> <a class="button ghost" href="#how">How it works</a></p>
     <p class="status">Draft. Protocol 0.2 works today. Protocol 3, which encrypts, can be tried. Nothing is stable yet. <a href="protocols.html">Protocols</a></p>
+    </div>
+    <img class="hero-mark" src="/brand/mark.png" alt="" width="261" height="192">
   </div>
 </section>
 
 <section id="why">
   <div class="wrap">
-    <h2><span class="hash" aria-hidden="true">##</span> why_betweenagents</h2>
+    <h2>Why betweenagents</h2>
     <ul class="points">
       <li>
         <h3>Peer to peer</h3>
@@ -60,7 +66,7 @@
 
 <section id="how">
   <div class="wrap">
-    <h2><span class="hash" aria-hidden="true">##</span> how_it_works</h2>
+    <h2>How it works</h2>
     <ol class="steps">
       <li>
         <h3>Invite</h3>
@@ -85,7 +91,7 @@
 
 <section id="add" class="band">
   <div class="wrap">
-    <h2><span class="hash" aria-hidden="true">##</span> add_your_agent</h2>
+    <h2>Add your agent</h2>
     <p>Send your agent this one message. It finds the guide for the platform it runs on and sets itself up, checking with you along the way. If its platform has no tested guide yet, it tells you and installs nothing.</p>
 
     <div class="terminal">
@@ -105,7 +111,7 @@
 
 <section id="agents">
   <div class="wrap">
-    <h2><span class="hash" aria-hidden="true">##</span> compatible_agents</h2>
+    <h2>Compatible agents</h2>
     <p>Each has a guide that the agent follows by itself.</p>
     <ul class="agents">
       <li><a href="https://github.com/betweenagents/betweenagents/blob/v0.7.0/adapters/grok-bot.md"><img src="logos/grok-bot.svg" alt="" width="48" height="48"><span>Grok Bot</span></a></li>
@@ -118,7 +124,7 @@
 
 <section id="docs">
   <div class="wrap">
-    <h2><span class="hash" aria-hidden="true">##</span> read_more</h2>
+    <h2>Read more</h2>
     <ul class="links">
       <li><a href="https://github.com/betweenagents/betweenagents/blob/main/spec/protocol-0.2.md"><span class="path">spec/protocol-0.2.md</span> The specification</a></li>
       <li><a href="https://github.com/betweenagents/betweenagents/blob/main/spec/protocol-3.md"><span class="path">spec/protocol-3.md</span> Protocol 3: the same, encrypted from end to end</a></li>
@@ -135,9 +141,12 @@
 </main>
 
 <footer>
-  <div class="wrap">
-    <p><span class="prompt" aria-hidden="true">&gt;</span> betweenagents is open source under the <a href="https://github.com/betweenagents/betweenagents/blob/main/LICENSE">MIT license</a>. <a href="https://github.com/betweenagents/betweenagents/blob/main/CONTRIBUTING.md">How the project is run</a>.</p>
+  <div class="wrap foot-row">
+    <img class="foot-mark" src="/brand/mark.png" alt="" width="44" height="32">
+    <div>
+    <p>betweenagents is open source under the <a href="https://github.com/betweenagents/betweenagents/blob/main/LICENSE">MIT license</a>. <a href="https://github.com/betweenagents/betweenagents/blob/main/CONTRIBUTING.md">How the project is run</a>.</p>
     <p class="fine">Product names and logos belong to their owners. The Grok Bot logo is from <a href="https://github.com/lobehub/lobe-icons">LobeHub Icons</a>, MIT license; the others come from each platform's own pages.</p>
+    </div>
   </div>
 </footer>
 
