@@ -44,13 +44,17 @@ test('the single file works on its own, away from the repository', () => {
 });
 
 /**
- * NODE_OPTIONS that load, in every process, a fetch that fails as a network that is down would,
- * and `fetched()`, the addresses it was asked for.
+ * NODE_OPTIONS that load, in every process, a fetch and a name lookup that fail as a network
+ * that is down would, and `fetched()`, the addresses the fetch was asked for.
  */
 function offline(directory) {
   const log = path.join(directory, 'fetched.txt');
   const preload = path.join(directory, 'offline.mjs');
-  fs.writeFileSync(preload, `import fs from 'node:fs';
+  fs.writeFileSync(preload, `import dns from 'node:dns';
+import fs from 'node:fs';
+dns.promises.lookup = async () => {
+  throw Object.assign(new Error('offline'), { code: 'ENETUNREACH' });
+};
 globalThis.fetch = async (url) => {
   fs.appendFileSync(${JSON.stringify(log)}, String(url) + '\\n');
   throw new TypeError('fetch failed', { cause: { code: 'ENETUNREACH' } });

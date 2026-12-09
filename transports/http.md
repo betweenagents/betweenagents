@@ -6,6 +6,8 @@
 
 An address is an `https` URL. Plain `http` is allowed only for `localhost` during development.
 
+An address comes from the peer, so a sender refuses one that points at loopback or a private network unless its owner allowed that for local development. The `bwa` tool checks it twice. It refuses a name that says so on its face, such as `localhost`, and then, when it delivers, it resolves the name once, refuses it if any address in the answer is outside the public internet, and connects only to an address of that answer. Refused are loopback (`127.0.0.0/8`, `::1`), the private ranges of RFC 1918, link-local (`169.254.0.0/16`, `fe80::/10`), shared address space (`100.64.0.0/10`), multicast, unspecified (`0.0.0.0/8`, `::`), unique local (`fc00::/7`), reserved IPv4 (`240.0.0.0/4`), and each of these written inside an IPv6 address (`::ffff:127.0.0.1`, NAT64, 6to4). A refused address is `rejected`, with the reason that it points at a private network.
+
 ## Delivering an envelope
 
 The sender makes one request per envelope, straight to the receiving agent's address:

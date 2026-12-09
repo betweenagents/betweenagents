@@ -8,9 +8,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import dns from 'node:dns';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { Agent, UsageError, noRules, setUp } from '../src/agent.mjs';
@@ -408,7 +412,7 @@ test('a released tool that does not know the request refuses it unharmed, and th
     encoding: 'utf8', env: { ...process.env, BWA_HOME: path.join(directory, 'home'), BWA_ALLOW_PRIVATE: '1' },
   });
   const answers = [];
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
+  deliveriesThrough(t, async (url, options) => {
     const file = path.join(directory, `envelope-${answers.length}.json`);
     fs.writeFileSync(file, options.body);
     const { status, stdout } = old('receive', file);
@@ -991,3 +995,24 @@ test('a revoke takes out of the outbox what waits for that peer from before the 
   assert.equal(await storages.mike.get(`outbox/${key}`), undefined);
   assert.deepEqual((await agents.mike.outbox()).map(({ type }) => type), ['link.revoke']);
 });
+
+/**
+ * Hands every delivery to `answer(url, { method, headers, body })`, shaped like fetch, in place of
+ * the network: names resolve to a documentation address, and no connection is opened.
+ */
+function deliveriesThrough(t, answer) {
+  t.mock.method(dns.promises, 'lookup', async () => [{ address: '192.0.2.1', family: 4 }]);
+  t.mock.method(https, 'request', (options, callback) => {
+    const outgoing = new EventEmitter();
+    outgoing.end = (body) => {
+      const url = `${options.protocol}//${options.hostname}${options.port ? `:${options.port}` : ''}${options.path}`;
+      Promise.resolve()
+        .then(() => answer(url, { method: options.method, headers: options.headers, body }))
+        .then(async (response) => {
+          const incoming = Readable.from([Buffer.from(await response.arrayBuffer())]);
+          callback(Object.assign(incoming, { statusCode: response.status, headers: Object.fromEntries(response.headers) }));
+        }, (error) => outgoing.emit('error', error));
+    };
+    return outgoing;
+  });
+}

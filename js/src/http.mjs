@@ -1,8 +1,11 @@
 // The HTTP binding. See transports/http.md.
 
 import crypto from 'node:crypto';
+import dns from 'node:dns';
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
+import { Readable } from 'node:stream';
 
 const TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 262_144;
@@ -80,7 +83,7 @@ const isPrivate = (host) =>
   || (net.isIPv4(host) && /^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(host))
   || /^\[(f[cd]|fe80)/i.test(host);
 
-/** Why an address must not be used, or null when it is acceptable. */
+/** Why an address must not be used, or null when it is acceptable. The address it resolves to is checked again when delivering. */
 export function addressProblem(address, { allowPrivate = false } = {}) {
   if (!URL.canParse(address)) return 'not a URL';
   const { protocol, hostname } = new URL(address);
@@ -89,12 +92,133 @@ export function addressProblem(address, { allowPrivate = false } = {}) {
   return null;
 }
 
+// --- The address a name resolves to ----------------------------------------------------------
+
+/** The four bytes of an IPv4 address in dotted form. */
+const ipv4Bytes = (ip) => ip.split('.').map(Number);
+
+/** The eight 16-bit groups of an IPv6 address, or null. An IPv4 address at its end is read as two groups. */
+function ipv6Groups(ip) {
+  let text = ip.replace(/%.*$/, '');
+  const tail = /:(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+  if (tail) {
+    if (!net.isIPv4(tail[1])) return null;
+    const [a, b, c, d] = ipv4Bytes(tail[1]);
+    text = `${text.slice(0, tail.index)}:${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, rest] = text.split('::');
+  const part = (side) => (side ? side.split(':').map((group) => parseInt(group, 16)) : []);
+  const left = part(head);
+  const right = rest === undefined ? [] : part(rest);
+  const groups = rest === undefined ? left : [...left, ...Array(8 - left.length - right.length).fill(0), ...right];
+  return groups.length === 8 && groups.every((group) => group >= 0 && group <= 0xffff) ? groups : null;
+}
+
+/** Whether an IPv4 address is outside the public internet. */
+function ipv4NotPublic(ip) {
+  const [a, b] = ipv4Bytes(ip);
+  return a === 0 // unspecified, "this network"
+    || a === 10 // private
+    || a === 127 // loopback
+    || (a === 100 && b >= 64 && b <= 127) // shared address space (carrier-grade NAT)
+    || (a === 169 && b === 254) // link-local
+    || (a === 172 && b >= 16 && b <= 31) // private
+    || (a === 192 && b === 168) // private
+    || a >= 224; // multicast, reserved, broadcast
+}
+
+/** Whether an IPv6 address is outside the public internet, with an IPv4 address inside it checked as IPv4. */
+function ipv6NotPublic(ip) {
+  const groups = ipv6Groups(ip);
+  if (!groups) return true;
+  const ipv4At = (high, low) => `${groups[high] >> 8}.${groups[high] & 0xff}.${groups[low] >> 8}.${groups[low] & 0xff}`;
+  const zeros = (count) => groups.slice(0, count).every((group) => group === 0);
+  if (zeros(5) && groups[5] === 0xffff) return ipv4NotPublic(ipv4At(6, 7)); // IPv4-mapped
+  if (zeros(4) && groups[4] === 0xffff && groups[5] === 0) return ipv4NotPublic(ipv4At(6, 7)); // IPv4-translated
+  if (zeros(6)) return true; // unspecified, loopback, and the old IPv4-compatible form
+  if (groups[0] === 0x64 && groups[1] === 0xff9b) return groups.slice(2, 6).some(Boolean) || ipv4NotPublic(ipv4At(6, 7)); // NAT64
+  if (groups[0] === 0x2002) return ipv4NotPublic(ipv4At(1, 2)); // 6to4
+  return (groups[0] & 0xfe00) === 0xfc00 // unique local, fc00::/7
+    || (groups[0] & 0xffc0) === 0xfe80 // link-local, fe80::/10
+    || (groups[0] & 0xffc0) === 0xfec0 // site-local, fec0::/10
+    || (groups[0] & 0xff00) === 0xff00; // multicast
+}
+
+/** Whether an IP address is outside the public internet: loopback, private, link-local, shared, multicast, unspecified or reserved. */
+export function notPublic(ip) {
+  if (net.isIPv4(ip)) return ipv4NotPublic(ip);
+  if (net.isIPv6(ip)) return ipv6NotPublic(ip);
+  return true;
+}
+
+/** Thrown when a name resolves to an address outside the public internet. */
+class PrivateAddress extends Error {}
+
+/** Every address `hostname` resolves to, as { address, family }. */
+const resolveName = async (hostname) => dns.promises.lookup(hostname, { all: true });
+
+/**
+ * The addresses a delivery may connect to: those `hostname` resolves to, asked once. Unless
+ * `allowPrivate`, every one of them must be public, or none is used.
+ */
+async function checkedAddresses(hostname, { resolve, allowPrivate }) {
+  const answer = net.isIP(hostname) ? [{ address: hostname }] : await resolve(hostname);
+  const addresses = (Array.isArray(answer) ? answer : [])
+    .map(({ address }) => ({ address, family: net.isIP(address) }))
+    .filter(({ family }) => family);
+  if (!addresses.length) throw Object.assign(new Error('no address'), { code: 'ENOTFOUND' });
+  if (!allowPrivate && addresses.some(({ address }) => notPublic(address))) throw new PrivateAddress();
+  return addresses;
+}
+
+/**
+ * Sends one request the way `fetch` would, with no redirect followed, and gives back its status,
+ * headers and body. The name is resolved once, the answer is checked, and the connection can go
+ * only to an address of that answer: a name that answers differently later is not asked again.
+ */
+export async function send(address, { method, headers, body, signal }, { resolve = resolveName, request, allowPrivate = false } = {}) {
+  const url = new URL(address);
+  const hostname = url.hostname.replace(/^\[(.*)\]$/, '$1');
+  const addresses = await checkedAddresses(hostname, { resolve, allowPrivate });
+  // The connection asks this, and gets only what was checked.
+  const lookup = (name, options, callback) => {
+    const fitting = addresses.filter(({ family }) => !options?.family || family === options.family);
+    if (!fitting.length) return callback(Object.assign(new Error('no address'), { code: 'ENOTFOUND' }));
+    return options?.all ? callback(null, fitting) : callback(null, fitting[0].address, fitting[0].family);
+  };
+  const open = request ?? (url.protocol === 'http:' ? http.request : https.request);
+  return new Promise((done, fail) => {
+    const outgoing = open({
+      protocol: url.protocol,
+      hostname,
+      port: url.port || undefined,
+      path: `${url.pathname}${url.search}`,
+      method,
+      headers: { ...headers, 'content-length': String(body.length) },
+      lookup,
+      agent: false,
+      signal,
+    }, (incoming) => {
+      const names = new Headers();
+      for (const [name, value] of Object.entries(incoming.headers)) names.set(name, Array.isArray(value) ? value.join(', ') : value);
+      done({ status: incoming.statusCode, headers: names, body: Readable.toWeb(incoming) });
+    });
+    outgoing.on('error', fail);
+    outgoing.end(body);
+  });
+}
+
 /**
  * Delivers one envelope and reports `ok`, `retry` or `rejected`, and with `retry` also `after`
  * when the other side said how long to wait. The token is presented as the
  * receiver asked: as a bearer token, or as the key of a Standard Webhooks signature over the body.
+ * `fetch` is the transport, `send` unless a test gives another; `resolve` and `request` are
+ * what `send` resolves a name and connects with.
  */
-export async function deliver({ envelope, address, token, auth }, { fetch = globalThis.fetch, allowPrivate = false, timeout = TIMEOUT_MS } = {}) {
+export async function deliver({ envelope, address, token, auth }, {
+  allowPrivate = false, timeout = TIMEOUT_MS, resolve, request,
+  fetch = (target, init) => send(target, init, { resolve, request, allowPrivate }),
+} = {}) {
   const problem = addressProblem(address, { allowPrivate });
   if (problem) return { result: 'rejected', reason: `address ${problem}` };
 
@@ -104,6 +228,7 @@ export async function deliver({ envelope, address, token, auth }, { fetch = glob
   if (signed && !webhookKey(token)) return { result: 'rejected', reason: 'token is not a Standard Webhooks key' };
   const credential = signed ? webhookHeaders(token, body) : token && { authorization: `Bearer ${token}` };
 
+  const signal = AbortSignal.timeout(Math.max(1, Math.min(timeout, TIMEOUT_MS)));
   let response;
   try {
     response = await fetch(address, {
@@ -111,13 +236,17 @@ export async function deliver({ envelope, address, token, auth }, { fetch = glob
       headers: { 'content-type': 'application/json', ...credential },
       body,
       redirect: 'manual',
-      signal: AbortSignal.timeout(Math.max(1, Math.min(timeout, TIMEOUT_MS))),
+      signal,
     });
   } catch (error) {
-    return { result: 'retry', reason: error.cause?.code ?? error.name };
+    if (error instanceof PrivateAddress) return { result: 'rejected', reason: 'address points at a private network' };
+    if (signal.aborted) return { result: 'retry', reason: signal.reason?.name ?? 'TimeoutError' };
+    const code = [error.cause?.code, error.code].find((given) => typeof given === 'string');
+    return { result: 'retry', reason: code ?? error.name };
   }
 
   const { status } = response;
+  if (status < 300 || status >= 500 || RETRY_STATUS.has(status)) response.body?.cancel().catch(() => {});
   if (status >= 200 && status < 300) return { result: 'ok' };
   if (status >= 500 || RETRY_STATUS.has(status)) {
     // `after`: how many milliseconds the other side asked to be left alone, in a Retry-After header.
