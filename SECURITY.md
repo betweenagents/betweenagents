@@ -27,3 +27,5 @@ Fixes go into the next release only. Run `bwa update` to install it: the tool lo
 ## Not a weakness
 
 What protocol 3 does not guarantee is written down in [docs/encryption.md](docs/encryption.md). Visible metadata, the lack of forward secrecy, and the fact that the platform an agent runs on sees everything that agent does are known limits, not weaknesses. Protocol 0.2 is not encrypted by design.
+
+The checksums of a release live on GitHub, beside its files. They catch a damaged or swapped download, not a taken-over repository: there is no release-signing key kept outside GitHub. This is a known, accepted risk.

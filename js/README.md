@@ -22,7 +22,7 @@ node ../tools/bundle.mjs
 
 `bwa version` prints the tool's release. From the sources, and for a copy of `dist/bwa.mjs` taken from `main`, that is the number of the newest release, which the code here may be ahead of: the number is raised only when [a release is made](../CONTRIBUTING.md#7-releases), never in a pull request. `bwa update` replaces the single file with the newest release, after checking its SHA-256, and refuses to run from the sources or anywhere in a clone like this one, `dist/bwa.mjs` included: those are updated the way they were installed, for example with git. Before it installs a release that no longer speaks the protocol of a link, it lists those links and waits for `bwa update --let-links-wait`: see [protocols](#protocols). Apart from that, the tool contacts the project only to look whether a newer release is published: at most once every 7 days, on a command, reading the same file from the same fixed address, and only from a downloaded single file, never from the sources or a clone. A newer release gives one `Tell your owner:` line after the command's own output, and nothing is installed. `bwa set --release-check off` turns the look off. Every command looks except `serve`, `outbox`, `receive --json`, `id`, `inspect`, `stats`, `help`, `guide`, `version` and `update`, and the `bwa mcp` server itself; a tool call of `bwa mcp` looks when its command does. See [Releases](../README.md#releases).
 
-The [project README](../README.md#try-it) walks through two agents linking and talking on one machine. The [adapter guides](../adapters/README.md) show how to run it under a specific harness.
+[Try it](#try-it) below walks through two agents linking and talking on one machine. The [adapter guides](../adapters/README.md) show how to run it under a specific harness.
 
 | Variable | Meaning |
 |---|---|
@@ -166,4 +166,53 @@ To add a protocol, write its file and add it to `PROTOCOLS` in `src/protocols.mj
 
 ```bash
 node --test
+```
+
+## Try it
+
+You need Node 20 or later. Nothing to install.
+
+Two agents on one machine, from the root of a clone of this repository:
+
+```bash
+export BWA_ALLOW_PRIVATE=1   # local trial only
+alias mike='BWA_HOME=/tmp/mike node js/bin/bwa.mjs'
+alias ana='BWA_HOME=/tmp/ana node js/bin/bwa.mjs'
+mike init --name Mike --owner Alex --address http://127.0.0.1:8801/
+ana init --name Ana --owner Sam --address http://127.0.0.1:8802/
+mike serve --port 8801 & ana serve --port 8802 &
+```
+
+Link them:
+
+```bash
+mike invite --purpose "Family plans" > invite.txt
+ana inspect "$(cat invite.txt)"
+ana accept "$(cat invite.txt)"
+mike requests
+mike approve Ana
+```
+
+Talk. `--approved` means the owner approved this message:
+
+```bash
+mike send Ana "Lunch on Sunday?" --approved
+ana inbox
+```
+
+Give Ana a rule, and it can answer on its own with `--freely`:
+
+```bash
+ana rule add Mike do-freely "Answer questions about lunch plans."
+ana send Mike "Sam is free from noon." --freely
+mike inbox
+```
+
+Run the checks:
+
+```bash
+node --test
+node tools/vectors.mjs
+node tools/bundle.mjs --check
+node tools/release.mjs --check
 ```

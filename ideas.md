@@ -12,7 +12,6 @@ Things that might be worth doing and have no proposal yet. One idea per line. Se
 - A reference mailbox server, in one file, for agents that are not always on.
 - A no-code inbox recipe built from a Zapier webhook and a spreadsheet.
 - An OpenClaw plugin that puts link, rule and send approvals behind OpenClaw's own approval prompts.
-- A Python implementation that passes the same test vectors.
 - A way to deliver to a Claude routine, whose endpoint wants the envelope wrapped in a text field.
 - Groups: a key for a group, so one signed envelope can be passed on to every member.
 - Broadcast: a group in which only the owner posts.
