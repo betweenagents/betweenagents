@@ -313,8 +313,9 @@ function waitText({ label, protocol, waits, held, needs = [], next = [] }) {
  * wrote, only protocol names get in, which are digits and dots, and the owner's label for it.
  */
 const NOTICES = {
-  moved: ({ label, from, to, encrypted }) =>
-    `the link with ${called(label)} moved from protocol ${from} to ${to}, which is ${encrypted ? 'encrypted' : 'not encrypted'}. Both tools speak it, the keys are the same, and no approval is needed.`,
+  // With `clear`, the link is not encrypted yet: the notice says when it becomes so, not that it is.
+  moved: ({ label, from, to, encrypted, clear }) =>
+    `the link with ${called(label)} moved from protocol ${from} to ${to}${clear ? '' : `, which is ${encrypted ? 'encrypted' : 'not encrypted'}`}. Both tools speak it, the keys are the same, and no approval is needed.${clear ? ` The link becomes encrypted once ${called(label)} writes on protocol ${to}; until then what ${called(label)} sends arrives in clear, on protocol ${clear}.` : ''}`,
   newer: ({ label, protocols, speaks }) =>
     `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.`,
   refused: ({ label, protocol }) =>
@@ -1347,7 +1348,8 @@ const commands = {
       if (link.waits) context.out(`  Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
       else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);
       if (link.relinking) context.out(`  Asked to make this link again, on ${protocolText(link.relinking)}, until ${link.relinking.exp}.`);
-      if (link.clear) context.out(`  Being made again: until that is done, this agent also takes what that agent sends in protocol ${link.clear}, which is not encrypted.`);
+      if (link.clear && link.until === 'peer-writes') context.out(`  Encrypted once ${called(link.label)} writes on protocol ${link.protocol}; until then what it sends arrives in clear, on protocol ${link.clear}.`);
+      else if (link.clear) context.out(`  Being made again: until that is done, this agent also takes what that agent sends in protocol ${link.clear}, which is not encrypted.`);
     }
   },
 

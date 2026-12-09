@@ -68,8 +68,30 @@ function idOf(seed) {
   return b64u(spki.subarray(-32));
 }
 
+// The field of Ed25519: integers modulo P. A public key is the y coordinate of a point, little
+// endian, with the sign of x in its top bit.
+const P = 2n ** 255n - 19n;
+
+// The y coordinates of the eight points of small order: the neutral point (1), the point of order
+// two (P - 1), the two of order four (0), and the four of order eight (Y8 and P - Y8). None of them
+// is an agent id.
+const Y8 = 0x7a03ac9277fdc74ec6cc392cfa53202a0f67100d760b3cba4fd84d3d706a17c7n;
+const SMALL_ORDER_Y = new Set([0n, 1n, P - 1n, Y8, P - Y8]);
+
+/**
+ * True for a 32-byte key that is in canonical form (y below P) and is not one of the eight points
+ * of small order. See spec/protocols.md, section 2.1.
+ */
+function isUsableKey(bytes) {
+  let y = 0n;
+  for (let index = 31; index >= 0; index -= 1) y = (y << 8n) | BigInt(bytes[index]);
+  y &= (1n << 255n) - 1n;
+  return y < P && !SMALL_ORDER_Y.has(y);
+}
+
 const isAgentId = (value) =>
-  typeof value === 'string' && value.length === 43 && unb64u(value).length === 32 && b64u(unb64u(value)) === value;
+  typeof value === 'string' && value.length === 43 && unb64u(value).length === 32 && b64u(unb64u(value)) === value &&
+  isUsableKey(unb64u(value));
 
 /**
  * The short form of an id, for two owners to compare over another channel: the first 10 bytes of
@@ -1305,6 +1327,7 @@ class FileStorage {
 //                              `mine`: the address, token, auth and protocol list this agent gave
 //                              that peer, `after`: the `ts` a `link.update` to that peer has to
 //                              be later than, `protocol`: the protocol the link is on,
+//                              `heard`: the highest protocol the peer has written in on it,
 //                              `protocols`: the protocols the peer last said it speaks,
 //                              `peerLeaving`: { ts, next } while the peer has said that it is
 //                              about to stop speaking the link's protocol, and `toldLeaving`:
@@ -1312,7 +1335,10 @@ class FileStorage {
 //                              `relink`: { id, exp, protocol } while this agent asks that peer to
 //                              make the link again, by the `link.relink` with that id
 //                              `crossing`: on a link made again in place of one on another
-//                              protocol, that protocol, until the peer has written in the new one
+//                              protocol, that protocol, until the peer has written in the new one,
+//                              `first`: the `began` of the first of the links that took each
+//                              other's place with no gap, the time a message, file or receipt of
+//                              the peer may not be older than
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days.
 //                              `dropped`: when the owner had it taken out of the outbox
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
@@ -2034,7 +2060,10 @@ class Agent {
     // Nor does an old link that this one was made again in place of.
     const { refused: _refused, peerLeaving: _peerLeaving, toldLeaving: _toldLeaving, crossing: _crossing, reconfirm: _reconfirm, ...rest } = link;
     let moved = { ...rest, protocol, heard: link.heard ?? from, encrypted: spoken.wire(protocol).encrypted };
-    await this.#notify({ kind: 'moved', peer, label: link.label, from, to: protocol, encrypted: spoken.wire(protocol).encrypted });
+    // Moved by this agent's own doing: the peer has not written in the new protocol yet, and what it
+    // still writes in the old one is accepted until it does. When that one is in clear, the owner is told.
+    const clear = moved.heard !== protocol && moved.encrypted && spoken.wire(moved.heard)?.encrypted === false ? moved.heard : undefined;
+    await this.#notify({ kind: 'moved', peer, label: link.label, from, to: protocol, encrypted: moved.encrypted, ...(clear && { clear }) });
     moved = await this.#warn(peer, moved);
     // The peer follows when it sees an envelope in the new protocol, so it is owed one: a `link.update`.
     moved.owes = true;
@@ -2940,7 +2969,8 @@ class Agent {
       return await this.#track(peer, await this.#send('message', peer, { text, subject, re, priority: urgent ? 'urgent' : undefined }, { basis }), basis, { text, note: context });
     } catch (error) {
       if (error.reason !== 'too-large') throw error;
-      const { protocol, encrypted } = await this.#describe(peer, await this.#db.get(KEY.link(peer)));
+      const protocol = protocolOf(await this.#db.get(KEY.link(peer)));
+      const encrypted = (await this.#spoken()).wire(protocol)?.encrypted;
       throw new UsageError(`That message is too long for one envelope of protocol ${protocol}${encrypted ? ', which holds less because it is encrypted' : ''}. Send it in parts, or as a file by URL.`);
     }
   }
@@ -3648,13 +3678,13 @@ class Agent {
     },
 
     message: async ({ from, id, ts, text, subject, re, priority }) => {
-      await this.#activeLink(from);
+      await this.#linkOf(from, ts);
       await this.#arrived({ kind: 'message', peer: from, id, ts, re, subject, urgent: priority === 'urgent' || undefined, text });
       return 'message';
     },
 
     file: async ({ from, id, ts, re, filename, media, size, hash, data, url, filekey }) => {
-      await this.#activeLink(from);
+      await this.#linkOf(from, ts);
       if (data !== undefined) {
         const bytes = unb64u(data);
         if (String(bytes.length) !== size || digest(bytes) !== hash) reject('bad-envelope');
@@ -3665,7 +3695,7 @@ class Agent {
     },
 
     receipt: async ({ from, re, ts }) => {
-      await this.#activeLink(from);
+      await this.#linkOf(from, ts);
       const sent = await this.#db.get(KEY.sent(from, re));
       if (sent) await this.#db.put(KEY.sent(from, re), { ...sent, confirmed: ts });
       return 'receipt';
@@ -3854,9 +3884,13 @@ class Agent {
     // In place of an active link on another protocol, the peer's envelopes in the old link's protocol
     // are still taken until it has used the new one: they may cross the handshake on the way.
     const crossing = before?.state === 'active' && protocolOf(before) !== protocol ? protocolOf(before) : undefined;
+    // In place of an active link, what the peer wrote on that one is still accepted: it is written
+    // again with its own `ts` (section 4.1). After a gap, nothing from before the new link is.
+    // A link stored by a release that kept no `first` sets no bound, nor do the links that take its place.
+    const first = before?.state === 'active' ? before.first : began;
     const link = await this.#warn(peer, defined({
       state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
-      protocol, heard: protocol, protocols, kept, newer, began, crossing, encrypted: (await this.#spoken()).wire(protocol)?.encrypted,
+      protocol, heard: protocol, protocols, kept, newer, began, first, crossing, encrypted: (await this.#spoken()).wire(protocol)?.encrypted,
       // Only where to deliver: what the handshake listed stays, so that the new link offers no protocol the old one did.
       ...(toldLater && { mine: defined({ ...mine, address: toldLater.address, token: toldLater.token, auth: toldLater.auth }), owes: true }),
     }));
@@ -3938,6 +3972,18 @@ class Agent {
     return link?.state === 'active' ? link : reject('no-link');
   }
 
+  /**
+   * The active link a message, file or receipt of the peer, created at `ts`, comes on. One created
+   * before that link began was written for a link that is gone, and is refused as `no-link`: a link
+   * that was revoked and made again later does not take what was refused while there was none.
+   * What the peer wrote on a link that this one took the place of, with no gap, is still taken.
+   * A link stored by a release that kept no `first` takes any `ts`.
+   */
+  async #linkOf(peer, ts) {
+    const link = await this.#activeLink(peer);
+    return link.first === undefined || ts >= link.first ? link : reject('no-link');
+  }
+
   async #activePeer(reference) {
     const peer = await this.#findLink(reference);
     if ((await this.#db.get(KEY.link(peer))).state !== 'active') throw new UsageError('That link has been revoked.');
@@ -3993,10 +4039,15 @@ class Agent {
     // the one of its answer, before the confirm comes, or the old link's, before the peer has the confirm.
     const answered = state === 'active' ? await this.#db.get(KEY.request(id)) : undefined;
     const also = [answered?.role === 'acceptor' && answered.protocol, link.crossing].find((name) => name && spoken.wire(name)?.encrypted === false);
-    const clear = encrypted && also ? also : undefined;
+    // This agent moved the link up by itself, and the peer has not written in the link's protocol yet:
+    // until it does, what it writes in the protocol it used before is accepted, in clear when that one is.
+    const heard = state === 'active' && link.heard && link.heard !== protocol && spoken.wire(link.heard)?.encrypted === false ? link.heard : undefined;
+    const clear = encrypted && (also || heard) ? also || heard : undefined;
     if (clear) encrypted = false;
+    // Why: the link is being made again, or the peer has yet to write in the link's protocol.
+    const until = clear && (also ? 'relinked' : 'peer-writes');
     return {
-      id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear }),
+      id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear, until }),
       ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
       ...(next && { next }),
       ...(relink && { relinking: { protocol: relink.protocol, encrypted: spoken.wire(relink.protocol)?.encrypted, exp: relink.exp } }),
@@ -4954,11 +5005,16 @@ always on does not mean you were ignored. Send and retry as you always do.
 
 ## Encryption
 
-"bwa links" says for each link whether its protocol is encrypted. On protocol 0.2
+"bwa links" says for each link whether it is encrypted. On protocol 0.2
 it is not: whatever carries a message between the two agents can read it. On
 protocol 3 only the agent a message is for can read it. What carries it still
 sees who writes to whom, when, and how much. The platform you run on sees
 everything you do, on any protocol.
+
+A link that just moved to protocol 3 is shown as not encrypted until the other
+agent writes on protocol 3: until then what it sends may still arrive in clear,
+and "bwa links" says so under the link. No command ends it: it ends once the
+other agent writes to you on protocol 3.
 
 This release marks protocol 3 unstable. Which protocols you list is your
 owner's protocol policy: "stable", the default, leaves protocol 3 out. Run this
@@ -6613,8 +6669,9 @@ function waitText({ label, protocol, waits, held, needs = [], next = [] }) {
  * wrote, only protocol names get in, which are digits and dots, and the owner's label for it.
  */
 const NOTICES = {
-  moved: ({ label, from, to, encrypted }) =>
-    `the link with ${called(label)} moved from protocol ${from} to ${to}, which is ${encrypted ? 'encrypted' : 'not encrypted'}. Both tools speak it, the keys are the same, and no approval is needed.`,
+  // With `clear`, the link is not encrypted yet: the notice says when it becomes so, not that it is.
+  moved: ({ label, from, to, encrypted, clear }) =>
+    `the link with ${called(label)} moved from protocol ${from} to ${to}${clear ? '' : `, which is ${encrypted ? 'encrypted' : 'not encrypted'}`}. Both tools speak it, the keys are the same, and no approval is needed.${clear ? ` The link becomes encrypted once ${called(label)} writes on protocol ${to}; until then what ${called(label)} sends arrives in clear, on protocol ${clear}.` : ''}`,
   newer: ({ label, protocols, speaks }) =>
     `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.`,
   refused: ({ label, protocol }) =>
@@ -7647,7 +7704,8 @@ const commands = {
       if (link.waits) context.out(`  Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
       else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);
       if (link.relinking) context.out(`  Asked to make this link again, on ${protocolText(link.relinking)}, until ${link.relinking.exp}.`);
-      if (link.clear) context.out(`  Being made again: until that is done, this agent also takes what that agent sends in protocol ${link.clear}, which is not encrypted.`);
+      if (link.clear && link.until === 'peer-writes') context.out(`  Encrypted once ${called(link.label)} writes on protocol ${link.protocol}; until then what it sends arrives in clear, on protocol ${link.clear}.`);
+      else if (link.clear) context.out(`  Being made again: until that is done, this agent also takes what that agent sends in protocol ${link.clear}, which is not encrypted.`);
     }
   },
 

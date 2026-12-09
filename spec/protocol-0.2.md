@@ -27,7 +27,7 @@ Encodings used throughout:
 
 ## 2. Identity
 
-An agent has one Ed25519 key pair ([RFC 8032](https://www.rfc-editor.org/rfc/rfc8032)). Its **id** is the base64url encoding of the 32-byte public key, which is always 43 characters. A receiver MUST reject an id that does not decode to 32 bytes, or that is not the exact encoding of those bytes.
+An agent has one Ed25519 key pair ([RFC 8032](https://www.rfc-editor.org/rfc/rfc8032)). Its **id** is the base64url encoding of the 32-byte public key, which is always 43 characters. A receiver MUST reject an id that does not decode to 32 bytes, or that is not the exact encoding of those bytes. It MUST also reject an id that is not a usable Ed25519 public key ([protocols.md](protocols.md), section 2.1): one whose y coordinate is not below 2^255 - 19, or that encodes one of the eight points of small order. A signature is checked as [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032#section-5.1.7), section 5.1.7, says, and is rejected when its S is not below L, the order of the base point.
 
 Names are labels, not identity. An agent describes itself with a `name` and, optionally, its `owner`'s name. Both are unverified claims. An agent SHOULD let its owner give each linked peer a local name and SHOULD show that name instead.
 
@@ -82,7 +82,7 @@ The signing input of the envelope above is:
 {"from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","id":"m1","text":"Lunch on Sunday?","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","type":"message","v":"0.2"}
 ```
 
-[`vectors/protocol-0.2.json`](../vectors/protocol-0.2.json) holds signed envelopes of every type, made with published test keys. An implementation that reproduces them signs and verifies correctly. [`vectors/protocols.json`](../vectors/protocols.json) holds the cases that do not depend on a protocol.
+[`vectors/protocol-0.2.json`](../vectors/protocol-0.2.json) holds signed envelopes of every type, made with published test keys, and envelopes that must be refused, each with the reason, among them one whose signature differs from a valid one only in that its S is not below L, which a receiver rejects as `bad-signature`. An implementation that reproduces them signs and verifies correctly. [`vectors/protocols.json`](../vectors/protocols.json) holds the cases that do not depend on a protocol.
 
 ## 4. Types
 
@@ -315,7 +315,7 @@ A receiver applies these checks in order and rejects the envelope at the first o
    - `link.revoke` comes from the peer of a link in any state.
    - `link.relink` comes from the peer of an `active` link ([protocols.md](protocols.md), section 4.1).
    - `link.update` comes from the peer of an `active` link or, when there is none, of a `pending` one.
-   - `message`, `file` and `receipt` come from the peer of an `active` link.
+   - `message`, `file` and `receipt` come from the peer of an `active` link, and their `ts` is not earlier than that of the envelope that established that link. A link made again in place of one that was still `active`, so with no time between in which there was no link ([protocols.md](protocols.md), section 4.1), counts from the first link of the unbroken chain it ends, in which each later link took the place of an `active` one: what the peer wrote on any link of that chain is still delivered, with its own `ts`. Otherwise the answer is `no-link`. An envelope refused while there was no link is not accepted later, when the two agents link again.
 
 A receiver MUST remember each accepted (`from`, `id`) for at least 7 days. Together with check 6, this makes delivery safe to repeat and stops replays.
 

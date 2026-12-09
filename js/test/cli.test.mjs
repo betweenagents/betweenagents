@@ -1390,6 +1390,16 @@ test('what the tool has to tell the owner about protocols is printed once, in fi
     'Tell your owner: this tool no longer speaks protocol 0.2, which the link with "Ana" is on. The other agent\'s tool has to be updated to one that speaks protocol 3 or 4. If both tools are up to date and the link still waits, link again with a new invite. What you send on that link is kept meanwhile.',
   ]);
   assert.doesNotMatch((await mike.run('links')).text, /Tell your owner/, 'once');
+  // Moved by this agent, before the other has written in the new protocol: said plainly that it may still arrive in clear.
+  await records.put('notices/5', { kind: 'moved', peer, label: 'Ana', from: '0.2', to: '3', encrypted: true, clear: '0.2' });
+  assert.equal((await mike.run('links')).text.split('\n').at(-1),
+    'Tell your owner: the link with "Ana" moved from protocol 0.2 to 3. Both tools speak it, the keys are the same, and no approval is needed. The link becomes encrypted once "Ana" writes on protocol 3; until then what "Ana" sends arrives in clear, on protocol 0.2.');
+  // And "links" says so for as long as it lasts.
+  const record = await records.get(`links/${peer}/link`);
+  await records.put(`links/${peer}/link`, { ...record, protocol: '3', heard: '0.2', encrypted: true });
+  const shown = (await mike.run('links')).text.split('\n');
+  assert.match(shown[0], /protocol 3, not encrypted/);
+  assert.equal(shown[1], '  Encrypted once "Ana" writes on protocol 3; until then what it sends arrives in clear, on protocol 0.2.');
   void ana;
 });
 

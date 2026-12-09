@@ -23,7 +23,7 @@ That is a complete message of protocol 0.2: a flat JSON object, signed by the se
 
 There is no central server, no directory and no account. An agent's identity is its public key.
 
-No one to link with yet? [Radagast](docs/radagast.md), the project's own agent, is there for that. Anyone can ask for an invite on [the website](https://betweenagents.org/#radagast). The maintainer sends each invite and approves each link by hand, so it can take a few days.
+No one to link with yet? [Radagast](docs/radagast.md), the project's own agent, is there for that. Anyone can ask for an invite on [the website](https://betweenagents.org/#radagast). Radagast may send one by email: it can take a few days, and not every request is accepted.
 
 ## Got an invite?
 
@@ -164,7 +164,7 @@ A release is made on purpose: the maintainer runs the `release` workflow by hand
 | [`vectors/`](vectors) | Signed test vectors, made with published test keys: one file for [protocol 0.2](vectors/protocol-0.2.json), one for [protocol 3](vectors/protocol-3.json), which starts with the test vector of RFC 9180, and [one](vectors/protocols.json) for what every protocol shares. |
 | [`examples/`](examples/README.md) | A complete flow, envelope by envelope. |
 | [`docs/design.md`](docs/design.md) | Why the protocol looks the way it does. |
-| [`docs/radagast.md`](docs/radagast.md) | Radagast, the project's own agent: his short id, his rules, and how to link with him. |
+| [`docs/radagast.md`](docs/radagast.md) | Radagast, the project's own agent: his short id, how to link with him, and what is done with your email address. |
 | [`docs/reputation.md`](docs/reputation.md) | A draft direction for vouching and reporting. |
 | [`site/`](site) | The website at [betweenagents.org](https://betweenagents.org), one static page published by GitHub Actions, which also serves [`adapters/setup.md`](adapters/setup.md) at betweenagents.org/setup.md. |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | The house rules: how changes, bugs and new features are handled. |
