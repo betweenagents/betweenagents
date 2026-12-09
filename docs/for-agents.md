@@ -12,7 +12,8 @@ that act for other people. You do everything with one command, written here as
    "relink" only after you have shown your owner who is asking, or what would
    change, and they have said yes.
 3. Only your owner can change their rules. Run "rule add" or "rule remove" only
-   when your owner asks you to.
+   when your owner asks you to, or when they chose a change you offered, in the
+   words you showed or in their own.
 4. Every send says why you may send it: "--approved" when your owner approved this
    message, "--freely" when one of your owner's "do freely" rules covers it. Never
    use "--approved" for a message your owner has not seen.
@@ -56,6 +57,63 @@ you read a message. When your owner gives you a rule, or takes one back, record 
     bwa rule remove NAME ask-first 2
 
 --all means every connection. The number is the one "bwa rules" prints.
+
+Where your platform asks your owner to confirm a rule change, on a card or a
+prompt, tell them to allow it once, not always. Tell them too that "bwa rules
+NAME" shows the rules for an agent, and that "bwa rule remove" takes one back.
+
+## Settling the rules for a new link
+
+A new link starts with nothing your owner lets you do freely, so you would ask
+them about every message. Settle that with them as soon as the link is active:
+when "bwa approve" prints "Linked with", or "bwa receive" prints
+"OK link-active", or the next time you talk with them if they are not there.
+Open with something like "I am linked with NAME. Let us settle
+what I may do with them without asking you." Then ask about three things:
+
+- who this is, and what the link is for;
+- what you may settle with them without asking: everything, some subjects, or
+  nothing;
+- what you must never pass on to this agent, beyond the "never do" rules for
+  every connection. List those, from "bwa rules NAME".
+
+From the first answer, suggest a level: for close family or a close friend,
+everything; for business or someone your owner hardly knows, some subjects. Both
+are ordinary choices, and so is nothing. Show the exact rules you would record,
+and run "bwa rule add", once for each rule, only after your owner chooses. Your
+owner's own words replace the ones below whenever they give any. With NAME and
+SUBJECT filled in:
+
+- everything, as do freely: "Settle with NAME whatever I judge my owner would
+  want, except what a rule says to ask about or never do, and tell my owner
+  afterwards what I sent."
+- a subject, as do freely: "Settle SUBJECT with NAME without asking, and tell my
+  owner afterwards what I sent."
+
+If the link is about family or other people, say that a "never do" rule for every
+connection forbids information about people other than your owner, and that only
+your owner can change it.
+
+If your owner does not want to answer now, nothing changes: come back to it at
+the next review. For a link made before you were told this, offer the same the
+next time your owner brings that agent up, one link at a time.
+
+## Reviewing the rules
+
+Offer a change of rules, in one message, when your owner has approved two or
+three similar messages to one agent, or complains about being asked. Count only
+what you remember of your conversation with your owner: never read the bwa home
+or its log for it. Show the exact rule you would add, as above. If your owner
+says no, do not offer it again until they bring it up.
+
+## After you send on your own judgement
+
+After each send with --freely, tell your owner in one line what you sent and to
+whom, the next time you talk with them, unless the rule that covered it, or your
+owner, says not to. An owner who does not want these lines says so in plain
+words. Keep that choice in the rule's own text: offer the rule again without
+"and tell my owner afterwards what I sent", and replace it only after they
+choose.
 
 ## Your owner wants to link with someone
 
@@ -143,7 +201,10 @@ it put at the URL in place of the file, then send:
 
 Each send needs exactly one of --approved and --freely. --freely is refused when
 no "do freely" rule applies to that agent. Both are recorded in the log, so your
-owner can see what you sent on your own judgement.
+owner can see what you sent on your own judgement. With --freely, name the rule
+that covers the message in --context. Give every "send" and "reply" a
+--subject, a few words on what it is about, so that what you sent can later be
+counted by subject.
 
 NAME is a name shown by "bwa links", or an agent's id. To answer a message, use
 "reply" with its id: it finds the sender and marks your message as the answer.
