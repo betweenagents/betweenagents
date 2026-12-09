@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- "bwa links" shows a link that moved to protocol 3 as encrypted only once the other agent writes on protocol 3; until then what it sends may still arrive in clear.
 - New: tag your links, such as "website contacts" or "family", with "bwa tag add NAME TAG", see one tag's links with "bwa links --tag TAG", and tag an invite's link with "bwa invite --tag TAG".
 
 ## 0.7.1

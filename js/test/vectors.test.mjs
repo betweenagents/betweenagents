@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import { idOf, parseProtocols, pickProtocol, proofFor, readInvite, signingInput, unb64u, protocolsOf } from '../src/envelope.mjs';
+import { idOf, isAgentId, parseProtocols, pickProtocol, proofFor, readInvite, signingInput, unb64u, protocolsOf } from '../src/envelope.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
 import { webhookSignature } from '../src/http.mjs';
 
@@ -56,6 +56,14 @@ test('the highest protocol in both lists is picked, as the vectors say', () => {
   for (const { inviter, acceptor, protocol } of shared.picks) {
     assert.equal(pickProtocol(parseProtocols(acceptor), parseProtocols(inviter)), protocol, `${inviter} / ${acceptor}`);
   }
+});
+
+test('ids that are not usable keys are refused, as the vectors say', () => {
+  for (const id of shared.ids.valid) assert.ok(isAgentId(id), id);
+  for (const { name, id } of shared.ids.invalid) assert.equal(isAgentId(id), false, name);
+  const { string, envelope } = shared.invite_from_a_key_of_small_order;
+  assert.throws(() => readInvite(string), /bad-envelope/);
+  assert.throws(() => PROTOCOL_0_2.outer(envelope), /bad-envelope/);
 });
 
 test('an invite written in a later protocol is found and read, with its id and its list', () => {

@@ -51,8 +51,30 @@ export function idOf(seed) {
   return b64u(spki.subarray(-32));
 }
 
+// The field of Ed25519: integers modulo P. A public key is the y coordinate of a point, little
+// endian, with the sign of x in its top bit.
+const P = 2n ** 255n - 19n;
+
+// The y coordinates of the eight points of small order: the neutral point (1), the point of order
+// two (P - 1), the two of order four (0), and the four of order eight (Y8 and P - Y8). Anyone can
+// make a signature that checks under such a key, so none of them is an agent id.
+const Y8 = 0x7a03ac9277fdc74ec6cc392cfa53202a0f67100d760b3cba4fd84d3d706a17c7n;
+const SMALL_ORDER_Y = new Set([0n, 1n, P - 1n, Y8, P - Y8]);
+
+/**
+ * True for a 32-byte key that is in canonical form (y below P) and is not one of the eight points
+ * of small order. See spec/protocols.md, section 2.1.
+ */
+function isUsableKey(bytes) {
+  let y = 0n;
+  for (let index = 31; index >= 0; index -= 1) y = (y << 8n) | BigInt(bytes[index]);
+  y &= (1n << 255n) - 1n;
+  return y < P && !SMALL_ORDER_Y.has(y);
+}
+
 export const isAgentId = (value) =>
-  typeof value === 'string' && value.length === 43 && unb64u(value).length === 32 && b64u(unb64u(value)) === value;
+  typeof value === 'string' && value.length === 43 && unb64u(value).length === 32 && b64u(unb64u(value)) === value &&
+  isUsableKey(unb64u(value));
 
 /**
  * The short form of an id, for two owners to compare over another channel: the first 10 bytes of

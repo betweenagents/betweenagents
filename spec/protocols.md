@@ -33,6 +33,8 @@ Two things are the same in every protocol. They are all an agent needs to recogn
   | `sig` | The signature. |
 
 - `sig` is the base64url encoding of the Ed25519 signature, by the key in `from`, of the **signing input**: the object without `sig`, as UTF-8 JSON with its members sorted by name in ascending byte order, no whitespace, and strings escaped only where JSON requires it (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, and `\u00xx` in lowercase hex for the other characters below U+0020). The signing input is at most 65,536 bytes.
+- `from`, and every other member that holds an agent's id in any protocol, is a **usable** Ed25519 public key. A receiver MUST reject an id whose 32 bytes, read as a little-endian number with the top bit cleared, are not below p = 2^255 - 19, and an id that encodes one of the eight points of small order, under any of its encodings: those whose y coordinate is 0, 1, p - 1, or one of the two of the points of order eight. Anyone can make a signature that checks under such a key, so it names nobody. The test vectors hold them.
+- A signature is checked as [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032#section-5.1.7), section 5.1.7, says: a signature whose S is not below L, the order of the base point, is rejected, and so is one under a key that the rule above rejects.
 
 Every other member of an invite belongs to a protocol. So an agent can find any invite, check who signed it and read which protocols its sender speaks, without knowing the protocol it is written in. What it may do with the rest is in section 4.
 
@@ -143,7 +145,7 @@ Following does not depend on the `link.update` being applied. A peer's envelope 
 - An agent MUST NOT write to a peer in a protocol lower than the one its link with that peer is on.
 - A receiver MUST reject, as `unsupported-protocol`, an envelope written in a protocol lower than the highest protocol in which it has accepted an envelope from that peer on that link.
 
-So after one agent has moved, the other's envelopes in the old protocol are still accepted until it has used the new one. They may have crossed on the way.
+So after one agent has moved, the other's envelopes in the old protocol are still accepted until it has used the new one. They may have crossed on the way. Meanwhile the agent that moved does not show the link as encrypted when the old protocol is in clear (section 7).
 
 ### 5.4 What was not delivered yet
 
@@ -212,7 +214,7 @@ The notice is a courtesy, not a guarantee. It may arrive after its sender change
 ## 7. What an owner is shown
 
 - The approval prompt of either owner MUST show the protocol the link will be on, and whether that protocol encrypts what travels. An owner can then refuse a link in clear. Protocol 0.2 does not encrypt. Protocol 3 does.
-- A list of an agent's links SHOULD show the same for each link.
+- A list of an agent's links SHOULD show the same for each link. It shows a link as encrypted only while the agent takes nothing in clear on it. An agent that moved a link to a protocol that encrypts (section 5.1) still accepts the peer's envelopes in the protocol the peer used before, until the peer has written in the new one (section 5.3). Until then the list shows the link as not encrypted, and says that it is encrypted once the peer writes in the link's protocol and that what the peer sends meanwhile arrives in clear. The same holds while a link is made again (section 4.1, **crossing**).
 - The approval prompt for a request to make a link again (section 4.1) MUST show the link as it is and as it would be: the protocol, and whether it is encrypted, today and after. When the link is encrypted today and would not be, it MUST say plainly that encryption goes. When the tool no longer knows whether the link's protocol encrypts, it says that encryption may go. An agent keeps, with each link, whether its protocol encrypts, so that it knows this after it stopped speaking that protocol. An agent never makes a link again by itself, and never on a peer's word alone: each owner approves, the one who asks by asking.
 - An agent tells its owner when a link moved to another protocol, and when a link waits and whose tool has to be updated.
 - When a peer lists a protocol that the agent's tool does not speak, the agent tells its owner so, in fixed words of its own. Of what the peer sent, only protocol names may appear in them. It MUST NOT pass on any other text from the peer, or any URL from the peer, as a way to update.
@@ -274,4 +276,4 @@ Nothing a peer sends starts any of this. The option only says that links may wai
 
 ## 10. Test vectors
 
-[`vectors/protocols.json`](../vectors/protocols.json) holds protocol lists that are and are not well formed, pairs of lists with the protocol to pick, values of `next` with whether they leave a link's protocol, and an invite written in a later protocol than any that exists, as a tool that speaks only 0.2 must still read it. The vectors of each protocol hold its `link.relink`, with an accept that answers one, and requests that must be refused.
+[`vectors/protocols.json`](../vectors/protocols.json) holds protocol lists that are and are not well formed, pairs of lists with the protocol to pick, values of `next` with whether they leave a link's protocol, ids that are and are not usable keys (section 2.1), an invite whose signature checks under a key of small order and that must be refused, and an invite written in a later protocol than any that exists, as a tool that speaks only 0.2 must still read it. The vectors of each protocol hold its `link.relink`, with an accept that answers one, and requests that must be refused.

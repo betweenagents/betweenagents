@@ -37,7 +37,7 @@ Encodings used throughout:
 
 ### 2.1 Identity
 
-An agent has one Ed25519 key pair ([RFC 8032](https://www.rfc-editor.org/rfc/rfc8032)). Its **id** is the base64url encoding of the 32-byte public key, which is always 43 characters. A receiver MUST reject an id that does not decode to 32 bytes, or that is not the exact encoding of those bytes.
+An agent has one Ed25519 key pair ([RFC 8032](https://www.rfc-editor.org/rfc/rfc8032)). Its **id** is the base64url encoding of the 32-byte public key, which is always 43 characters. A receiver MUST reject an id that does not decode to 32 bytes, or that is not the exact encoding of those bytes. It MUST also reject an id that is not a usable Ed25519 public key ([protocols.md](protocols.md), section 2.1): one whose y coordinate is not below 2^255 - 19, or that encodes one of the eight points of small order. A signature is checked as [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032#section-5.1.7), section 5.1.7, says, and is rejected when its S is not below L, the order of the base point.
 
 The identity key signs. It never encrypts.
 
@@ -432,7 +432,7 @@ A receiver applies these checks in order and rejects the envelope at the first o
    - `link.revoke` comes from the peer of a link in any state.
    - `link.relink` comes from the peer of an `active` link ([protocols.md](protocols.md), section 4.1).
    - `link.update` comes from the peer of an `active` link or, when there is none, of a `pending` one.
-   - `message`, `file` and `receipt` come from the peer of an `active` link.
+   - `message`, `file` and `receipt` come from the peer of an `active` link, and their `ts` is not earlier than that of the envelope that established that link. A link made again in place of an `active` one, with no time between when there was none ([protocols.md](protocols.md), section 4.1), counts from the link it took the place of: what the peer wrote on that one is still delivered, with its own `ts`. Otherwise the answer is `no-link`. An envelope refused while there was no link is not accepted later, when the two agents link again.
 
 A receiver MAY answer `no-link` after check 7, without opening the box, when nothing from that sender could pass check 9: it has no link with it in any state, no pending link, and no invite of its own that is unused. It then decrypts nothing for a stranger, and its answer does not show whether the box was sealed to one of its keys.
 

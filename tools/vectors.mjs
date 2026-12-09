@@ -13,7 +13,7 @@
 import crypto from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
-  b64u, unb64u, digest, idOf, inviteString, nextOf, parseProtocols, pickProtocol, proofFor, readInvite, shortId, sign, signingInput, protocolsOf,
+  b64u, unb64u, digest, idOf, inviteString, isAgentId, nextOf, parseProtocols, pickProtocol, proofFor, readInvite, shortId, sign, signingInput, protocolsOf,
 } from '../js/src/envelope.mjs';
 import { PROTOCOL_0_2 } from '../js/src/protocol-0.2.mjs';
 import { PROTOCOL_3 } from '../js/src/protocol-3.mjs';
@@ -226,6 +226,29 @@ function names(count) {
   return ['0.2', ...Array.from({ length: count - 1 }, (_, index) => String(index + 3))].join(',');
 }
 
+// Ids every agent rejects (spec/protocols.md, section 2.1), as the hex of their 32 bytes, or as
+// the text itself when it is not 64 hex digits. FF is 30 bytes of 0xff.
+const FF = 'ff'.repeat(30);
+const INVALID_IDS = [
+  ['the neutral point', `01${'00'.repeat(31)}`],
+  ['the neutral point, with the sign bit of x set', `01${'00'.repeat(30)}80`],
+  ['the neutral point, y written as p + 1', `ee${FF}7f`],
+  ['the neutral point, y written as p + 1, with the sign bit set', `ee${FF}ff`],
+  ['the point of order two', `ec${FF}7f`],
+  ['the point of order two, with the sign bit set', `ec${FF}ff`],
+  ['a point of order four: y is zero', '00'.repeat(32)],
+  ['a point of order four: y is zero, with the sign bit set', `${'00'.repeat(31)}80`],
+  ['a point of order four: y written as p', `ed${FF}7f`],
+  ['a point of order four: y written as p, with the sign bit set', `ed${FF}ff`],
+  ['a point of order eight', 'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a'],
+  ['a point of order eight, with the sign bit set', 'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa'],
+  ['another point of order eight', '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05'],
+  ['another point of order eight, with the sign bit set', '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85'],
+  ['y not below p', `ef${FF}7f`],
+  ['31 bytes', 'GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJf'],
+  ['not the exact encoding of its bytes', 'GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfl'],
+];
+
 /** What every protocol shares: protocol lists, the choice of a protocol, and an invite read without knowing its protocol. */
 function generateShared() {
   const seed = seedOf('mike');
@@ -234,6 +257,11 @@ function generateShared() {
   const later = sign({
     v: '3', type: 'link.invite', id: 'i9', from: idOf(seed), ts: '2027-06-01T14:00:00Z', protocols: '3,4', shape: 'not known to a 0.2 tool',
   }, seed);
+  const neutral = b64u(Buffer.from(`01${'00'.repeat(31)}`, 'hex'));
+  const smallOrder = {
+    v: '0.2', type: 'link.invite', id: 'i8', from: neutral, ts: '2026-12-01T14:00:00Z', protocols: '0.2,3',
+    sig: b64u(Buffer.concat([Buffer.from(`01${'00'.repeat(31)}`, 'hex'), Buffer.alloc(32)])),
+  };
   return {
     about: 'Test vectors for what every betweenagents protocol shares. See spec/protocols.md. Check with: node tools/vectors.mjs',
     warning: 'The seed below is a public test key. Never use it outside tests.',
@@ -242,6 +270,15 @@ function generateShared() {
       valid: ['0.2', '3', '0.2,3', '0.2,3,4,12', '3,4,5,9999', '0.2,3,4,5,6', names(32)],
       invalid: ['', '3,0.2', '3,3', names(33), '0.2, 3', '0.2,', ',3', '0.3', '1', '2', '03', '3.0', 'v3', '10000', '0.2;3'],
     },
+    // Ids: the exact base64url of a 32-byte Ed25519 public key that is in canonical form and is
+    // not one of the eight points of small order, under any of its encodings.
+    ids: {
+      valid: [idOf(seed)],
+      invalid: INVALID_IDS.map(([name, hex]) => ({ name, id: hex.length === 64 ? b64u(Buffer.from(hex, 'hex')) : hex })),
+    },
+    // An invite "signed" by the neutral point, with R the neutral point and S zero. The equation of
+    // RFC 8032 holds for it with any message, so only the rule on ids refuses it.
+    invite_from_a_key_of_small_order: { string: inviteString(smallOrder), envelope: smallOrder },
     // `speaks` without a list: the sender is a tool from before lists, and speaks only `v`.
     announced: [
       { name: 'no list', envelope: { v: '0.2' }, speaks: ['0.2'] },
@@ -553,6 +590,15 @@ function checkShared(shared) {
     const actual = next === null ? null : next[0] !== null && !next[0].includes(link);
     expect(actual === leaves, `next "${name}"`);
   }
+  for (const id of shared.ids.valid) expect(isAgentId(id), `id ${id}: rejected`);
+  for (const { name, id } of shared.ids.invalid) expect(!isAgentId(id), `id "${name}": accepted`);
+  const forged = shared.invite_from_a_key_of_small_order;
+  expect(quiet(() => readInvite(forged.string)) === null, 'invite from a key of small order: accepted');
+  expect(crypto.verify(
+    null, Buffer.from(signingInput(forged.envelope)),
+    crypto.createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), unb64u(forged.envelope.from)]), format: 'der', type: 'spki' }),
+    unb64u(forged.envelope.sig),
+  ), 'invite from a key of small order: its signature does not check, so the vector shows nothing');
   const { string, envelope, signing_input, from, speaks } = shared.invite_in_a_later_protocol;
   const read = quiet(() => readInvite(`Hello! ${string} Bye`));
   expect(JSON.stringify(read) === JSON.stringify(envelope), 'later invite: not read');
@@ -613,6 +659,6 @@ console.log(
     ? `${failures.length} failure(s)`
     : `ok: ${vectors.valid.length} valid and ${vectors.invalid.length} invalid vectors, invite, proof and ${vectors.standard_webhooks.length} Standard Webhooks signatures; `
       + `protocol ${P3}: the vector of RFC 9180, ${sealedVectors.valid.length} valid and ${sealedVectors.invalid.length} invalid sealed envelopes, ${sealedVectors.invites.valid.length + sealedVectors.invites.invalid.length} invites and a file by url; `
-      + `${shared.lists.valid.length + shared.lists.invalid.length} protocol lists, ${shared.picks.length} picks, ${shared.next.length} cases of "next" and an invite in a later protocol`,
+      + `${shared.lists.valid.length + shared.lists.invalid.length} protocol lists, ${shared.picks.length} picks, ${shared.next.length} cases of "next", ${shared.ids.valid.length + shared.ids.invalid.length} ids, an invite from a key of small order and an invite in a later protocol`,
 );
 process.exit(failures.length ? 1 : 0);

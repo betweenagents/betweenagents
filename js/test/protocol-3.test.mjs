@@ -11,7 +11,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { Agent, noRules, setUp } from '../src/agent.mjs';
 import { main } from '../src/cli.mjs';
-import { b64u, idOf, inviteString, readInvite, shortId, sign, signingInput, timestamp, unb64u } from '../src/envelope.mjs';
+import { b64u, digest, idOf, inviteString, readInvite, shortId, sign, signingInput, timestamp, unb64u } from '../src/envelope.mjs';
 import { serve } from '../src/http.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
 import { PROTOCOL_3 } from '../src/protocol-3.mjs';
@@ -859,8 +859,8 @@ test('an envelope from before the link was made, or from before the last update,
   const [{ key: mikeKey }] = await keysOf('mike');
   const stranger = PROTOCOL_3.tend(undefined, { now: new Date() }).keys[0].key;
   const fromAna = (id, ts, key) => PROTOCOL_3.testing.seal({ type: 'message', id, to: mike.id, ts, fields: { text: 'Hello.' } }, { seed: SEED('ana'), from: ana.id, peer: { key } }, crypto.randomBytes(32));
-  // Ana signed these in protocol 3 before this link existed, and somebody kept them.
-  assert.equal((await mike.receive(fromAna('o1', old, mikeKey))).event, 'message');
+  // Ana signed these in protocol 3 before this link existed, and somebody kept them. A message from before the link is not taken.
+  assert.equal((await mike.receive(fromAna('o1', old, mikeKey))).reason, 'no-link');
   assert.equal((await mike.receive(fromAna('o2', old, stranger))).reason, 'cannot-open');
   assert.deepEqual([(await linkOf('mike')).protocol, (await recordOf('mike')).heard], ['0.2', '0.2'], 'the link stays, and Ana may still write in 0.2');
   // One she signs now is proof that she writes in protocol 3 now.
@@ -887,6 +887,32 @@ test('a revoke that was held back while two agents linked again does not end the
   await ana.revoke('Mike');
   assert.deepEqual((await carry('ana')).map(([, answer]) => answer), ['link-revoked']);
   assert.equal((await linkOf('mike')).state, 'revoked');
+});
+
+test('a message, a file or a receipt written while there was no link is not taken once the two agents link again', async () => {
+  const { agents: { mike, ana }, clock, carry, link, linkOf, now } = await world();
+  await link();
+  clock.now += MINUTE;
+  await mike.revoke('Ana');
+  await carry('mike');
+  // While there is no link, somebody holds what Ana signed. Mike refuses it, and keeps no trace of it.
+  clock.now += MINUTE;
+  const base = { v: '0.2', from: ana.id, to: mike.id, ts: now() };
+  const held = [
+    sign({ ...base, type: 'message', id: 'h1', text: 'Lunch on Sunday?' }, SEED('ana')),
+    sign({ ...base, type: 'file', id: 'h2', filename: 'a.txt', media: 'text/plain', size: '2', hash: digest(Buffer.from('hi')), data: b64u(Buffer.from('hi')) }, SEED('ana')),
+    sign({ ...base, type: 'receipt', id: 'h3', re: 'm1' }, SEED('ana')),
+  ];
+  for (const envelope of held) assert.equal((await mike.receive(envelope)).reason, 'no-link', envelope.type);
+  // The two owners link again, within the 7 days an envelope lives. What was refused is refused still.
+  clock.now += MINUTE;
+  await link();
+  assert.equal((await linkOf('mike')).state, 'active');
+  for (const envelope of held) assert.equal((await mike.receive(envelope)).reason, 'no-link', `${envelope.type}, after the new link`);
+  assert.deepEqual(await mike.read(), []);
+  // What Ana writes on the new link arrives, as ever.
+  await ana.send('Mike', { text: 'Hello again.', ...APPROVED });
+  assert.deepEqual((await carry('ana')).map(([, answer]) => answer), ['message']);
 });
 
 test('an envelope the other agent could not open is kept, and sealed again when its new key arrives', async () => {
