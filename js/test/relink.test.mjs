@@ -849,3 +849,17 @@ test('an item written for an encrypted protocol is never handed out for delivery
   assert.ok(!(await agents.mike.outbox()).some((queued) => queued.key === key));
   assert.ok(!(await agents.mike.due()).includes(key));
 });
+
+test('a revoke leaves in the outbox, for that peer, only the revoke itself: an update fixed to its protocol and an accept not yet carried go too', async () => {
+  const { agents, carry } = await onThree();
+  // An update fixed to the link's protocol: Mike's tool is about to stop speaking it.
+  assert.deepEqual((await agents.mike.leave([{ protocol: '0.2', mark: 'stable' }])).told, ['Ana']);
+  // A new invite of Ana's, accepted by Mike's owner, whose accept is not carried yet.
+  await agents.mike.accept((await agents.ana.invite()).string);
+  assert.deepEqual((await agents.mike.outbox()).map(({ type }) => type).sort(), ['link.accept', 'link.update']);
+  assert.ok((await agents.mike.outbox()).find(({ type }) => type === 'link.update').content === undefined, 'the update is fixed to its protocol');
+  await agents.mike.revoke('Ana');
+  assert.deepEqual((await agents.mike.outbox()).map(({ type }) => type), ['link.revoke']);
+  assert.deepEqual((await carry('mike')).map(([, type]) => type), ['link.revoke']);
+  assert.deepEqual(await carry('mike'), [], 'the accept is never delivered');
+});

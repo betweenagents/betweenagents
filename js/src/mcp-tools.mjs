@@ -420,7 +420,7 @@ export function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_revoke',
       title: 'End a link',
-      description: `End ${NAME}'s link with this agent at once. Only when the owner asked for it.`,
+      description: `End ${NAME}'s link with this agent at once. Requests open with it end too, and what waits to be sent to it is not sent. Only when the owner asked for it.`,
       properties: { agent },
       required: ['agent'],
       destructive: true,

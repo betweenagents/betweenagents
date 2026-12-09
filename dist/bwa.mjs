@@ -2073,7 +2073,8 @@ class Agent {
       try {
         const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
         const { address, token, auth } = item.envelope ? item : link;
-        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth, sealed: keptOf(link), ...(tries !== undefined && { tries: 0 }) }));
+        // Once written for a protocol that encrypts, it stays marked so: see `outbox`.
+        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth, sealed: keptOf(link), encrypted: wire.encrypted || kept.encrypted || undefined, ...(tries !== undefined && { tries: 0 }) }));
         if (!item.envelope) this.#queued.add(key);
       } catch (error) {
         if (!(error instanceof EnvelopeError)) throw error;
@@ -2604,15 +2605,16 @@ class Agent {
     const protocols = link.peerLeaving && (await this.#spoken()).wire(protocolOf(link))
       ? [protocolOf(link), ...(await this.#usable(link)).filter((name) => higher(name, protocolOf(link)))]
       : await this.#reach(link);
+    // Nothing that waits for that peer is delivered now, and the owner is not told of it: messages,
+    // files, receipts, updates, and every envelope of a handshake, an accept still queued among them.
+    // No receipt can come for any of it either. A later link starts from what its handshake says.
+    // This comes first, so that the outbox then holds for that peer only the revokes written below.
+    for (const { content } of await this.#unqueue(peer, () => true)) if (content) await this.#db.delete(KEY.sent(peer, content.id));
     for (const protocol of protocols) await this.#send('link.revoke', peer, {}, { record: link, protocol, fixed: true });
-    // What waits for the link, written or kept, is not delivered now, so no receipt for it can come
-    // either: messages, files, receipts and updates. A later link starts from what its handshake says.
-    for (const { content } of await this.#unqueue(peer, (item) => item.content)) await this.#db.delete(KEY.sent(peer, content.id));
     // A link that ends is not made again: what either agent asked for that goes too.
-    // Every request open with that peer ends, whatever made it, and an answer to one that is still queued is not sent.
+    // Every request open with that peer ends, whatever made it.
     await this.#withdraw(peer);
     await this.#db.delete(KEY.request(peer));
-    await this.#unqueue(peer, (item) => item.type === 'link.accept');
     const { relink: _relink, ...ended } = link;
     link = { ...ended, state: 'revoked' };
     await this.#db.put(KEY.link(peer), link);
@@ -3055,7 +3057,8 @@ class Agent {
     const spoken = await this.#spoken();
     for (const key of await this.#db.list('outbox')) {
       const item = await this.#db.get(`outbox/${key}`);
-      // Last check before delivery: what was written for an encrypted protocol goes only in one.
+      // Last check before delivery: an item marked as written for an encrypted protocol goes only in
+      // one, and is held back while its envelope is in clear or in a protocol this tool no longer speaks.
       if (item?.envelope && !(item.encrypted && !spoken.wire(item.envelope.v)?.encrypted)) items.push({ key, ...item });
     }
     return items;
@@ -3916,7 +3919,7 @@ class Agent {
       } = item;
       try {
         const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
-        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address: link.address, token: link.token, auth: link.auth }));
+        await this.#db.put(`outbox/${key}`, defined({ ...kept, envelope, address: link.address, token: link.token, auth: link.auth, encrypted: wire.encrypted || kept.encrypted || undefined }));
         this.#queued.add(key);
       } catch (error) {
         if (!(error instanceof EnvelopeError)) throw error;
@@ -4914,7 +4917,9 @@ when both tools speak a common protocol. Tell your owner what the line says.
     bwa stats [NAME]      what was delivered to and received from each agent,
                           how many sends went with each basis, and the subjects
                           of the --approved messages, for reviewing the rules
-    bwa revoke NAME       end a link at once, when your owner asks
+    bwa revoke NAME       end a link at once, when your owner asks. Requests
+                          open with that agent end too, and what waits to be
+                          sent to it is not sent
     bwa relink NAME       make a link again, when your owner asks
     bwa flush             retry anything not delivered yet
     bwa outbox            print what is not delivered yet, for your owner to pass on by hand
@@ -5750,7 +5755,7 @@ function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_revoke',
       title: 'End a link',
-      description: `End ${NAME}'s link with this agent at once. Only when the owner asked for it.`,
+      description: `End ${NAME}'s link with this agent at once. Requests open with it end too, and what waits to be sent to it is not sent. Only when the owner asked for it.`,
       properties: { agent },
       required: ['agent'],
       destructive: true,
@@ -6349,7 +6354,8 @@ Linking
   tag add AGENT TAG               put your own tag on a link, such as "website contacts"
   tag remove AGENT TAG            take it off. A link can have several tags. They stay with
                                   this agent: the other agent never sees them
-  revoke AGENT                    end a link at once
+  revoke AGENT                    end a link at once. Requests open with the agent end too,
+                                  and what waits to be sent to it is not sent
 
 Rules of engagement: what the owner lets the agent do, per connection
   rules [AGENT]                   the rules for every connection, and for AGENT
@@ -7747,7 +7753,7 @@ const commands = {
     try {
       fs.writeFileSync(written, bytes, { mode: 0o600, flag: 'wx' });
     } catch (error) {
-      if (error.code === 'EEXIST') throw new UsageError(`${written} exists already. Nothing was written. Say where to write with --out PATH, a file that does not exist yet.`);
+      if (error.code === 'EEXIST') throw new UsageError(`${written} exists already. Nothing was written. ${target === undefined ? 'Say where to write with --out PATH' : 'Give --out another path'}, a file that does not exist yet.`);
       throw error;
     }
     out(`Wrote ${written}: ${bytes.length} bytes, and the hash and the size match.`);

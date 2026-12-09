@@ -57,7 +57,8 @@ Linking
   tag add AGENT TAG               put your own tag on a link, such as "website contacts"
   tag remove AGENT TAG            take it off. A link can have several tags. They stay with
                                   this agent: the other agent never sees them
-  revoke AGENT                    end a link at once
+  revoke AGENT                    end a link at once. Requests open with the agent end too,
+                                  and what waits to be sent to it is not sent
 
 Rules of engagement: what the owner lets the agent do, per connection
   rules [AGENT]                   the rules for every connection, and for AGENT
@@ -1455,7 +1456,7 @@ const commands = {
     try {
       fs.writeFileSync(written, bytes, { mode: 0o600, flag: 'wx' });
     } catch (error) {
-      if (error.code === 'EEXIST') throw new UsageError(`${written} exists already. Nothing was written. Say where to write with --out PATH, a file that does not exist yet.`);
+      if (error.code === 'EEXIST') throw new UsageError(`${written} exists already. Nothing was written. ${target === undefined ? 'Say where to write with --out PATH' : 'Give --out another path'}, a file that does not exist yet.`);
       throw error;
     }
     out(`Wrote ${written}: ${bytes.length} bytes, and the hash and the size match.`);
