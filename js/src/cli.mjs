@@ -1186,7 +1186,7 @@ const commands = {
       }
       throw error;
     }
-    // Before the message, so that the message stays the last thing printed, ready to forward.
+    // First, so that the last thing printed is the message, ready to forward, or with --out the line that says where it was written.
     if (tagged) {
       const one = tagged.length === 1;
       out(`The link this invite makes will have the ${one ? 'tag' : 'tags'} ${tagged.map(called).join(', ')}. ${one ? 'It stays' : 'They stay'} with this agent: the invite does not carry ${one ? 'it' : 'them'}.`);
