@@ -353,6 +353,13 @@ test('toCommand refuses what the schema cannot say, and what it should never be 
   assert.throws(() => command('bwa_rule_add', { agent: 'ana', changes: [{ action: 'remove', list: 'do-freely', number: 0 }] }), /whole number from 1/);
   assert.throws(() => command('bwa_rule_add', { agent: 'ana', changes: [{ action: 'remove', list: 'do-freely', number: '1' }] }), /whole number from 1/);
   assert.throws(() => command('bwa_rule_add', { agent: 'ana', changes: [{ action: 'remove', list: 'do-freely', number: 1, text: 'x' }] }), /no field "text" with action "remove"/);
+  // The tags of an invite: from one to 20, each a non-empty string.
+  assert.deepEqual(command('bwa_invite', { tags: Array.from({ length: 20 }, (_, i) => `t${i}`) }).argv, ['invite', ...Array.from({ length: 20 }, (_, i) => `--tag=t${i}`)]);
+  assert.throws(() => command('bwa_invite', { tags: Array.from({ length: 21 }, (_, i) => `t${i}`) }), /at most 20 tags/);
+  assert.throws(() => command('bwa_invite', { tags: [] }), /at least one tag/);
+  assert.throws(() => command('bwa_invite', { tags: 'family' }), /at least one tag/);
+  assert.throws(() => command('bwa_invite', { tags: ['family', 7] }), /Item 2 .* is not a tag/);
+  assert.throws(() => command('bwa_invite', { tags: [''] }), /Item 1 .* is not a tag/);
   assert.throws(() => command('bwa_rule_add', { changes: [add] }), /Say which agent/);
   assert.throws(() => command('bwa_approve', { agent: 'ana', rules: [{ action: 'remove', list: 'do-freely', number: 1 }] }), /needs "action": "add" or "lift"/);
   assert.throws(() => command('bwa_approve', { agent: 'ana', rules: [{ action: 'restore', list: 'never-do', text: 'x' }] }), /needs "action": "add" or "lift"/);

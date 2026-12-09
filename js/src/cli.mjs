@@ -1187,7 +1187,10 @@ const commands = {
       throw error;
     }
     // Before the message, so that the message stays the last thing printed, ready to forward.
-    if (tagged) out(`The link this invite makes will have the tags ${tagged.map(called).join(', ')}. They stay with this agent: the invite does not carry them.`);
+    if (tagged) {
+      const one = tagged.length === 1;
+      out(`The link this invite makes will have the ${one ? 'tag' : 'tags'} ${tagged.map(called).join(', ')}. ${one ? 'It stays' : 'They stay'} with this agent: the invite does not carry ${one ? 'it' : 'them'}.`);
+    }
     if (fd !== undefined) {
       fs.closeSync(fd);
       out(`Wrote the invite to ${target}. It holds what opens your agent's address: forward the file's contents only to the person you want to link with.`);

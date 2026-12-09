@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { test } from 'node:test';
 import { Agent, UsageError, noRules, setUp } from '../src/agent.mjs';
 import { sign, signingInput, timestamp } from '../src/envelope.mjs';
+import { PROTOCOLS } from '../src/protocols.mjs';
 import { MemoryStorage } from '../src/storage.mjs';
 
 const START = Date.parse('2026-12-01T12:00:00Z');
@@ -13,7 +14,7 @@ const DAY = 86_400_000;
  * Two agents on in-memory storage, sharing one adjustable clock, with helpers to carry envelopes.
  * An agent that waits moves the clock, and `clock.waits` lists how long each wait was.
  */
-async function world() {
+async function world({ protocols } = {}) {
   const clock = { now: START, waits: [] };
   const wait = async (ms) => {
     clock.waits.push(ms);
@@ -23,7 +24,7 @@ async function world() {
     const seed = crypto.createHash('sha256').update(`test ${name}`).digest();
     const storage = new MemoryStorage();
     await setUp(storage, { name, owner, address: `https://${name.toLowerCase()}.example/bwa` }, noRules());
-    return Object.assign(new Agent({ seed, storage, now: () => new Date(clock.now), wait }), { seed, storage });
+    return Object.assign(new Agent({ seed, storage, now: () => new Date(clock.now), wait, ...(protocols && { protocols }) }), { seed, storage });
   };
   const mike = await make('Mike', 'Alex');
   const ana = await make('Ana', 'Sam');
@@ -646,6 +647,29 @@ test('the owner tags links: case does not count, nothing travels, and the tags s
   assert.deepEqual([removed.tag, removed.tags], ['Website contacts', ['family', 'school']]);
   await mike.removeTag('Ana', 'family');
   assert.equal((await mike.removeTag('Ana', 'school')).tags, undefined, 'no tags left');
+});
+
+test('a link made again with relink keeps the owner\'s tags, on the side that asked and on the side that answered', async () => {
+  // A link on protocol 3 whose owner turns 3 off: only making it again brings it down to 0.2.
+  const { mike, ana, carry, link } = await world({ protocols: PROTOCOLS });
+  for (const agent of [mike, ana]) await agent.setPolicy('unstable');
+  await link();
+  await mike.setPolicy('stable');
+  await mike.announce();
+  for (const agent of [mike, ana, mike, ana]) await carry(agent);
+  assert.equal((await mike.link('Ana')).protocol, '3', 'the link stays on 3');
+  await mike.addTag('Ana', 'family');
+  await ana.addTag('Mike', 'friends');
+  await mike.relink('Ana');
+  await carry(mike);
+  await ana.approve('Mike');
+  await carry(ana);
+  await carry(mike);
+  await carry(ana);
+  assert.equal((await mike.link('Ana')).protocol, '0.2', 'the link was made again');
+  assert.deepEqual((await mike.link('Ana')).tags, ['family'], 'the side that asked');
+  assert.deepEqual((await ana.link('Mike')).tags, ['friends'], 'the side that answered');
+  assert.deepEqual((await mike.links({ tag: 'family' })).map((each) => each.id), [ana.id]);
 });
 
 test('the tags of an invite are kept with it, are not in what is sent, and go on the link it makes', async () => {

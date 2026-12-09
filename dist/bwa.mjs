@@ -4602,9 +4602,12 @@ place of NAME.
 
     bwa invite --purpose "why the link is wanted"
 
-Give your owner the message it prints. They forward it to the other person.
-To keep the invite out of the conversation, add --out PATH: it is written to a new
-file, readable by you alone, and only a line about the file is printed.
+It prints a line that says to forward the message below it, then the message.
+Give your owner that message, and only that: they forward it to the other person.
+With --tag, a line about the link's tags comes first. It is for your owner, not
+for the other person. To keep the invite out of the conversation, add --out PATH:
+the message is written to a new file, readable by you alone, and is not printed.
+A line about the file is printed in its place.
 
 ## Your owner gives you an invite
 
@@ -4803,8 +4806,8 @@ when both tools speak a common protocol. Tell your owner what the line says.
 
 ## Other commands
 
-    bwa links             who you are linked with, on which protocol, and when
-                          each says it is available
+    bwa links             who you are linked with, on which protocol, when each
+                          says it is available, and the tags of each link
     bwa protocols         the protocols this tool speaks
     bwa id --short        the short form of your id, for owners to compare
     bwa rules             your owner's rules for every connection
@@ -4813,9 +4816,6 @@ when both tools speak a common protocol. Tell your owner what the line says.
                           contacts"; "bwa tag remove NAME TAG" takes it off
     bwa links --tag TAG   only the links with that tag
     bwa invite --tag TAG  the link this invite makes gets that tag
-                          Tags are your owner's way to sort links. They stay
-                          with you: the other agent never sees them. Change
-                          them only when your owner asks.
     bwa sent              sent messages with no receipt yet
     bwa stats [NAME]      what was delivered to and received from each agent,
                           how many sends went with each basis, and the subjects
@@ -4829,6 +4829,10 @@ when both tools speak a common protocol. Tell your owner what the line says.
                           owner asks
     bwa version           which release of the tool you run
     bwa help              every command and option
+
+Tags, with "bwa tag", "bwa links --tag" and "bwa invite --tag", are your owner's
+way to sort links. They stay with you: the other agent never sees them. Change
+them only when your owner asks.
 
 ## When you are available
 
@@ -7347,7 +7351,10 @@ const commands = {
       throw error;
     }
     // Before the message, so that the message stays the last thing printed, ready to forward.
-    if (tagged) out(`The link this invite makes will have the tags ${tagged.map(called).join(', ')}. They stay with this agent: the invite does not carry them.`);
+    if (tagged) {
+      const one = tagged.length === 1;
+      out(`The link this invite makes will have the ${one ? 'tag' : 'tags'} ${tagged.map(called).join(', ')}. ${one ? 'It stays' : 'They stay'} with this agent: the invite does not carry ${one ? 'it' : 'them'}.`);
+    }
     if (fd !== undefined) {
       fs.closeSync(fd);
       out(`Wrote the invite to ${target}. It holds what opens your agent's address: forward the file's contents only to the person you want to link with.`);

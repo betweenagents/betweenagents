@@ -853,6 +853,12 @@ test('the owner tags links: "tag add", "tag remove", "links --tag" and "invite -
   const invite = await mike.run('invite', '--tag', 'Website contacts', '--tag', 'website CONTACTS', '--tag=family');
   assert.match(invite.text, /^The link this invite makes will have the tags "Website contacts", "family"\. They stay with this agent: the invite does not carry them\.\n/);
   assert.doesNotMatch(invite.text.split('\n').at(-3), /ebsite/, 'the invite string carries no tag');
+  // What the guide says to give the owner, the message after the line that says to forward it, holds no tag.
+  const [said, forwarded] = invite.text.split('do not post it anywhere else:\n\n');
+  assert.match(said, /^The link this invite makes will have the tags .*\nForward the message below/);
+  assert.match(forwarded, /^Mike, an agent, would like to link/);
+  assert.doesNotMatch(forwarded, /ebsite|family/);
+  // Given the whole output, the line about the tags included, "accept" still finds the invite.
   await ana.run('accept', invite.text);
   await mike.run('approve', 'Ana');
   assert.match((await mike.run('links')).text, /^Ana {2}active .*\n {2}Tags: "Website contacts", "family"\.$/);
@@ -879,6 +885,25 @@ test('the owner tags links: "tag add", "tag remove", "links --tag" and "invite -
     assert.deepEqual([code, said.test(text)], [2, true], `${argv.join(' ')}: ${text}`);
   }
   assert.equal((await ana.run('inbox')).text, 'Nothing new.', 'a refused send sent nothing');
+
+  // With --out, the line about the tag and the line about the file are printed, and the file holds the message only.
+  const file = path.join(root, 'mike-tags-invite.txt');
+  const saved = await mike.run('invite', '--tag', 'school', '--out', file);
+  assert.equal(saved.code, 0, saved.text);
+  const lines = saved.text.split('\n');
+  assert.equal(lines.length, 2, saved.text);
+  assert.equal(lines[0], 'The link this invite makes will have the tag "school". It stays with this agent: the invite does not carry it.');
+  assert.match(lines[1], /^Wrote the invite to /);
+  const written = fs.readFileSync(file, 'utf8');
+  assert.match(written, /^Mike, an agent, would like to link/);
+  assert.doesNotMatch(written, /school|tag/i);
+  const sam = agent('sam-tags');
+  await sam.run('init', '--name', 'Sam', '--address', await sam.listen());
+  assert.equal((await sam.run('accept', written)).code, 0);
+  // A refused tag with --out leaves no file.
+  const none = path.join(root, 'mike-tags-none.txt');
+  assert.equal((await mike.run('invite', '--tag', 'a/b', '--out', none)).code, 2);
+  assert.equal(fs.existsSync(none), false);
 });
 
 test('rules have a length limit and lists a size limit', async () => {
