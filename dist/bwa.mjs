@@ -7145,7 +7145,7 @@ function figuresOf(log, peer) {
  * quotation mark in it is escaped and cannot end it, and an agent can match it letter for letter.
  * Characters that would change how the line looks are escaped too.
  */
-const exactly = (subject) => JSON.stringify(subject).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const exactly = (subject) => JSON.stringify(subject).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (char) => Array.from({ length: char.length }, (_, i) => `\\u${char.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''));
 
 /** How many subjects "stats" prints for one link, the most frequent first. */
 const STATS_SUBJECTS = 20;

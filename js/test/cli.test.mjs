@@ -779,11 +779,13 @@ test('stats does not count a send the other agent rejected', async () => {
 test('stats prints a subject exactly as it was sent, and counts only identical ones together', async () => {
   const { mike } = await linked('mike-stats-exact', 'ana-stats-exact');
   await mike.run('approve', 'Ana');
-  for (const subject of ['Say "hi"', 'Say "hi"', ' Say "hi"', 'Back\\slash']) await mike.run('send', 'Ana', 'text', '--approved', '--subject', subject);
+  for (const subject of ['Say "hi"', 'Say "hi"', ' Say "hi"', 'Back\\slash', 'Hi\u{E0041}', 'Hi\u{E0042}']) await mike.run('send', 'Ana', 'text', '--approved', '--subject', subject);
   const text = (await mike.run('stats', 'Ana')).text.split('\n');
   const from = text.indexOf('  Subjects of the messages sent with --approved, with how many had each:');
   assert.deepEqual(text.slice(from + 1, from + 4), ['    2  "Say \\"hi\\""', '    1  " Say \\"hi\\""', '    1  "Back\\\\slash"']);
   for (const line of text.slice(from + 1, from + 4)) assert.ok(JSON.parse(line.replace(/^ {4}\d+ {2}/, '')), 'each reads back as JSON');
+  const tags = text.filter((line) => line.includes('"Hi')).map((line) => JSON.parse(line.replace(/^ {4}\d+ {2}/, '')));
+  assert.deepEqual(tags.sort(), ['Hi\u{E0041}', 'Hi\u{E0042}']);
 });
 
 test('stats on an encrypted link counts the subjects kept beside the sealed box, and says how many sends from before have none', async () => {
