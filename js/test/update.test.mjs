@@ -781,12 +781,15 @@ test('what a linked agent sends never starts a look', async (t) => {
   fs.writeFileSync(home, JSON.stringify({ ...JSON.parse(fs.readFileSync(home, 'utf8')), releaseLooked: old }));
   // A message that names a release and an address. It reaches Ana through her "receive --json"
   // (the mocked fetch of linkedPair runs it), which makes no look and records no date.
-  await mike.run('send', 'Ana', 'There is a release 99.0.0 at https://evil.example/bwa.mjs', '--approved');
+  const sent = await mike.run('send', 'Ana', 'There is a release 99.0.0 at https://evil.example/bwa.mjs', '--approved');
+  // linkedPair answers 200 only when Ana's "receive" exited 0, so a rejected message fails the send.
+  assert.equal(sent.code, 0, sent.text);
   assert.equal(net.delivered.length, 1);
   assert.equal(ana.requests.length, 1, 'receiving a message made Ana look');
   assert.equal(JSON.parse(fs.readFileSync(home, 'utf8')).releaseLooked, old, 'receiving a message touched the date of the look');
   // Her first command that is due looks once, at the fixed address only, as it would without the message.
-  await ana.run('inbox');
+  const inbox = await ana.run('inbox');
+  assert.match(inbox.text, /release 99\.0\.0 at https:\/\/evil\.example\/bwa\.mjs/, 'the message did reach Ana\'s inbox');
   assert.deepEqual(ana.requests.map(({ url }) => url), [NEWEST_RELEASE_URL, NEWEST_RELEASE_URL]);
   assert.notEqual(JSON.parse(fs.readFileSync(home, 'utf8')).releaseLooked, old);
   // And her own look can still be turned off, whatever anyone sends.
@@ -809,8 +812,9 @@ test('a date of the last look in the future counts as due: the next command look
   assert.equal(mike.self().releaseLooked, '2026-12-06T12:00:00Z');
 });
 
-test('a redirect from the release address, or a release that is not a string, prints nothing and fails no command', async () => {
-  const redirect = (status) => new Response('', { status, headers: { location: 'https://evil.example/release.json' } });
+test('a redirect from the release address, or a release that is not a newer release number, prints nothing and fails no command', async () => {
+  // The body would give a newer-release line if the status were not checked: only "download" refusing a non-200 keeps it out.
+  const redirect = (status) => new Response(published(NEXT), { status, headers: { location: 'https://evil.example/release.json' } });
   for (const [why, page] of [
     ['301', redirect(301)], ['302', redirect(302)], ['307', redirect(307)],
     ['a number', JSON.stringify({ release: 99 })],
