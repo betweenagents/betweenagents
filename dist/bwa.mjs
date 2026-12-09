@@ -1389,7 +1389,8 @@ const listName = (list) => list.replaceAll('_', '-');
  * rule for one link, or takes the exception back. They need `every`, the rules for every
  * connection, and `lifted`, the texts lifted for that link so far; the result then has `lifted`,
  * the texts lifted afterwards. An exception is tied to the rule's text: one whose rule is no longer
- * among `every` is dropped.
+ * among `every` is dropped. A text lifted afterwards is never also among the link's own "never do"
+ * rules afterwards: such a call is refused, since that own rule would stay in force.
  */
 function changedRules(current, { add = [], remove = [], lift = [], restore = [] }, { full = 'Remove some in the same call.', every, lifted = [] } = {}) {
   const before = layered(noRules(), current);
@@ -1449,7 +1450,35 @@ function changedRules(current, { add = [], remove = [], lift = [], restore = [] 
       wrong(`The ${listName(list)} list`, `it would hold ${rules[list].length} rules, and a list holds at most ${MAX_RULES_PER_LIST}. ${typeof full === 'function' ? full(list) : full}`);
     }
   }
-  return { rules, removed, ...(every && { lifted: [...exceptions.filter((rule) => !restoring.includes(rule)), ...lifting] }) };
+  if (!every) return { rules, removed };
+  const after = [...exceptions.filter((rule) => !restoring.includes(rule)), ...lifting];
+  // One state is never read two ways: a text lifted for a link is never also one of its own
+  // "never do" rules, which would stay in force for it.
+  for (const rule of after) {
+    if (!rules.never_do.includes(rule)) continue;
+    const index = lift.findIndex((text) => typeof text === 'string' && text.trim() === rule);
+    if (index >= 0) wrong(`Lifting rule ${index + 1} of ${lift.length}`, ownNeverDo);
+    const adding = add.findIndex(({ list, text }) => list === 'never_do' && typeof text === 'string' && text.trim() === rule);
+    wrong(adding >= 0 ? `Adding rule ${adding + 1} of ${add.length}, to ${listName('never_do')}` : `The rule "${rule}"`, liftedNeverDo);
+  }
+  return { rules, removed, lifted: after };
+}
+
+/** Why a text that is a link's own "never do" rule cannot be lifted for it. */
+const ownNeverDo = 'that text is also this agent\'s own "never do" rule, so it stays in force for this agent, lifted or not. '
+  + 'To lift it, first remove it from this agent\'s own "never do" list: with --remove-never-do NUMBER in the same call, or with "bwa rule remove AGENT never-do NUMBER".';
+
+/** Why a text lifted for a link cannot become one of its own "never do" rules. */
+const liftedNeverDo = 'that text is a "never do" rule for every connection that is lifted for this agent, and it cannot be lifted and be this agent\'s own "never do" rule at once. '
+  + 'To have it apply to this agent again, restore it with --restore-never-do and the same text, in place of adding it.';
+
+/**
+ * Throws if one of a link's own "never do" rules, `own`, is a text lifted for that link: the
+ * single-change `addRule` keeps the same promise as `changedRules`.
+ */
+function notLifted(every, lifted, own) {
+  const exceptions = liftedOf(every, lifted);
+  if (own.some((rule) => exceptions.includes(rule))) throw new UsageError(`Nothing was changed. Adding a rule to ${listName('never_do')}: ${liftedNeverDo}`);
 }
 
 /**
@@ -2732,7 +2761,7 @@ class Agent {
     return this.#changeRules(reference, list, (rules) => {
       const index = Number(number) - 1;
       if (!Number.isInteger(index) || !rules[index]) throw new UsageError(`There is no rule number ${number} in that list.`);
-      rules.splice(index, 1);
+      return rules.splice(index, 1)[0];
     });
   }
 
@@ -2749,7 +2778,8 @@ class Agent {
     if (!reference) {
       const { rules, removed } = changedRules(all, changes);
       // The links first: should the writes stop between the two, no exception outlives its rule.
-      await this.#dropLifted(rules);
+      // A "never do" rule removed ends its exceptions, even if the same text is added back in this call.
+      await this.#dropLifted(rules, removed.filter((rule, index) => changes.remove[index].list === 'never_do'));
       await this.#db.put('rules', rules);
       return { all: rules, removed };
     }
@@ -2762,14 +2792,15 @@ class Agent {
 
   /**
    * Before the rules for every connection are written as `all`, ends the exception of each link to
-   * a "never do" rule that is no longer one: it does not come back if the same text is added again
-   * later. Written first, so that a stop between the writes leaves no exception without its rule.
+   * a "never do" rule that is no longer one, or whose text is in `ended`, the "never do" rules
+   * removed by this change: it does not come back if the same text is added again, later or in the
+   * same call. Written first, so that a stop between the writes leaves no exception without its rule.
    */
-  async #dropLifted(all) {
+  async #dropLifted(all, ended = []) {
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
       if (!link?.lifted) continue;
-      const lifted = liftedOf(all, link.lifted);
+      const lifted = liftedOf(all, link.lifted).filter((rule) => !ended.includes(rule));
       if (lifted.length === link.lifted.length) continue;
       await this.#db.put(KEY.link(peer), { ...defined({ ...link, lifted: undefined }), ...(lifted.length && { lifted }) });
     }
@@ -2779,8 +2810,8 @@ class Agent {
     if (!RULE_LISTS.includes(list)) throw new UsageError('The list must be do-freely, ask-first or never-do.');
     if (!reference) {
       const rules = (await this.#db.get('rules')) ?? noRules();
-      change(rules[list]);
-      await this.#dropLifted(rules); // before the rules, as in `changeRules`
+      const gone = change(rules[list]);
+      await this.#dropLifted(rules, list === 'never_do' && typeof gone === 'string' ? [gone] : []); // before the rules, as in `changeRules`
       await this.#db.put('rules', rules);
       return { all: rules };
     }
@@ -2788,6 +2819,7 @@ class Agent {
     const link = await this.#db.get(KEY.link(peer));
     link.rules = layered(noRules(), link.rules);
     change(link.rules[list]);
+    if (list === 'never_do') notLifted((await this.#db.get('rules')) ?? noRules(), link.lifted, link.rules.never_do);
     await this.#db.put(KEY.link(peer), link);
     return this.rules(peer);
   }
@@ -4255,7 +4287,11 @@ with its NAME, in a call of its own. --lift-never-do takes the exact text of a
 one agent: it no longer applies to that agent, and still applies to every other.
 --restore-never-do with the same text takes that back. Both are for one agent,
 never with --all. If your owner removes or rewrites the rule for every
-connection, the exception ends with it. The call makes all its changes or none: if
+connection, the exception ends with it, even if the same text is added back in
+the same call. A rule lifted for an agent is never also one of that agent's own
+"never do" rules: that own rule would stay in force, so such a call is refused.
+To lift it, your owner first removes it from that agent's own list; to have a
+lifted rule apply again, they restore it. The call makes all its changes or none: if
 one is wrong, it says which and changes nothing. It prints each rule it removed
 and the rules afterwards. One rule at a time works too:
 
@@ -4263,9 +4299,11 @@ and the rules afterwards. One rule at a time works too:
     bwa rule remove NAME ask-first 2
 
 Before the call, show your owner the whole change in one message: each rule to
-add, in full, each rule to remove, with its text, and each "never do" rule for
+add, in full, each rule to remove, with its text, each "never do" rule for
 every connection to lift, with its text, the agent it is lifted for, and that it
-still holds for every other agent. Where your platform asks
+still holds for every other agent, and each one to restore with
+--restore-never-do, with its text, and that it applies to that agent again.
+Where your platform asks
 your owner to confirm a rule change, on a card or a prompt, tell them to allow it
 once, not always. Tell them too that "bwa rules NAME" shows the rules for an
 agent, and that "bwa rule NAME --remove-do-freely N" takes one back, as do

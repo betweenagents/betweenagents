@@ -993,6 +993,68 @@ test('lifting is all or none, with "rule" and with "approve", and refuses a rule
   assert.match(one, /\nLifted for "Ana" only, by your owner: [^\n]*\n {4}- Share information about people other than your owner\.\n {4}- Share where [^\n]*right now\.$/);
 });
 
+test('a rule is never both lifted for an agent and one of its own "never do" rules: every way there is refused, all or none', async () => {
+  const { mike } = await linked('mike-liftown', 'ana-liftown');
+  const people = 'Share information about people other than your owner.';
+  const own = /that text is also this agent's own "never do" rule, so it stays in force for this agent, lifted or not\. To lift it, first remove it from this agent's own "never do" list/;
+  const lifted = /that text is a "never do" rule for every connection that is lifted for this agent, and it cannot be lifted and be this agent's own "never do" rule at once\. To have it apply to this agent again, restore it with --restore-never-do/;
+
+  // Given to "approve" as an own rule and lifted in the same call: the request waits, and nothing is recorded.
+  const both = await mike.run('approve', 'Ana', '--never-do', people, '--lift-never-do', people);
+  assert.equal(both.code, 2);
+  assert.match(both.text, /Nothing was changed\. Lifting rule 1 of 1: /);
+  assert.match(both.text, own);
+  assert.match((await mike.run('requests')).text, /Ana/);
+  assert.doesNotMatch((await mike.run('links')).text, /Ana/);
+  assert.equal((await mike.run('approve', 'Ana', '--never-do', people)).code, 0);
+
+  // Lifting a text that is already the link's own "never do" rule.
+  const before = (await mike.run('rules', 'Ana')).text;
+  const lift = await mike.run('rule', 'Ana', '--lift-never-do', people, '--do-freely', 'Settle lunch.');
+  assert.equal(lift.code, 2);
+  assert.match(lift.text, /Nothing was changed\. Lifting rule 1 of 1: /);
+  assert.match(lift.text, own);
+  assert.equal((await mike.run('rules', 'Ana')).text, before);
+
+  // Removed from the link's own list in the same call, it can be lifted.
+  const moved = await mike.run('rule', 'Ana', '--remove-never-do', '1', '--lift-never-do', people);
+  assert.equal(moved.code, 0, moved.text);
+  const now = (await mike.run('rules', 'Ana')).text;
+  assert.match(now, /people other than your owner\. {2}\[LIFTED/);
+  assert.doesNotMatch(now, /Rules for "Ana" only:\n[^]*\n {2}never do:\n {4}1\./);
+
+  // Adding a lifted text to the link's own list, in a call of several changes or alone.
+  const add = await mike.run('rule', 'Ana', '--do-freely', 'Settle lunch.', '--never-do', people);
+  assert.equal(add.code, 2);
+  assert.match(add.text, /Nothing was changed\. Adding rule 2 of 2, to never-do: /);
+  assert.match(add.text, lifted);
+  const single = await mike.run('rule', 'add', 'Ana', 'never-do', people);
+  assert.equal(single.code, 2);
+  assert.match(single.text, /Nothing was changed\. Adding a rule to never-do: /);
+  assert.match(single.text, lifted);
+  assert.equal((await mike.run('rules', 'Ana')).text, now);
+
+  // Restored in the same call, it can be the link's own rule: then it is shown in force only.
+  const back = await mike.run('rule', 'Ana', '--restore-never-do', people, '--never-do', people);
+  assert.equal(back.code, 0, back.text);
+  const after = (await mike.run('rules', 'Ana')).text;
+  assert.doesNotMatch(after, /LIFTED|Lifted/);
+  assert.match(after, /Rules for "Ana" only:\n[^]*\n {2}never do:\n {4}1\. Share information about people other than your owner\.\n/);
+});
+
+test('removing a "never do" rule for every connection and adding the same text back in one call ends its exceptions', async () => {
+  const { mike } = await linked('mike-liftback', 'ana-liftback');
+  const people = 'Share information about people other than your owner.';
+  assert.equal((await mike.run('approve', 'Ana', '--lift-never-do', people)).code, 0);
+  assert.match((await mike.run('rules', 'Ana')).text, /people other than your owner\. {2}\[LIFTED/);
+  const again = await mike.run('rule', '--all', '--remove-never-do', '5', '--never-do', people);
+  assert.equal(again.code, 0, again.text);
+  const ana = (await mike.run('rules', 'Ana')).text;
+  assert.match(ana, / {4}5\. Share information about people other than your owner\.\n/);
+  assert.doesNotMatch(ana, /LIFTED|Lifted/);
+  assert.match((await mike.run('rule', 'Ana', '--restore-never-do', people)).text, /Nothing was changed\. Restoring rule 1 of 1: that rule is not lifted for this agent\./);
+});
+
 test('the owner is shown each link\'s protocol, and whether it is encrypted, before approving and after', async () => {
   const mike = agent('mike-v');
   const ana = agent('ana-v');

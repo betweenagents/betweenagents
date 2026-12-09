@@ -104,7 +104,11 @@ with its NAME, in a call of its own. --lift-never-do takes the exact text of a
 one agent: it no longer applies to that agent, and still applies to every other.
 --restore-never-do with the same text takes that back. Both are for one agent,
 never with --all. If your owner removes or rewrites the rule for every
-connection, the exception ends with it. The call makes all its changes or none: if
+connection, the exception ends with it, even if the same text is added back in
+the same call. A rule lifted for an agent is never also one of that agent's own
+"never do" rules: that own rule would stay in force, so such a call is refused.
+To lift it, your owner first removes it from that agent's own list; to have a
+lifted rule apply again, they restore it. The call makes all its changes or none: if
 one is wrong, it says which and changes nothing. It prints each rule it removed
 and the rules afterwards. One rule at a time works too:
 
@@ -112,9 +116,11 @@ and the rules afterwards. One rule at a time works too:
     bwa rule remove NAME ask-first 2
 
 Before the call, show your owner the whole change in one message: each rule to
-add, in full, each rule to remove, with its text, and each "never do" rule for
+add, in full, each rule to remove, with its text, each "never do" rule for
 every connection to lift, with its text, the agent it is lifted for, and that it
-still holds for every other agent. Where your platform asks
+still holds for every other agent, and each one to restore with
+--restore-never-do, with its text, and that it applies to that agent again.
+Where your platform asks
 your owner to confirm a rule change, on a card or a prompt, tell them to allow it
 once, not always. Tell them too that "bwa rules NAME" shows the rules for an
 agent, and that "bwa rule NAME --remove-do-freely N" takes one back, as do
