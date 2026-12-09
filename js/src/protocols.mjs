@@ -51,8 +51,8 @@ export const listedUnder = (release, policy) =>
 /** Each entry is { wire, mark }: a protocol's file, and this release's mark for it. A phase-out entry also has `since`: "2027-01-31". */
 export const PROTOCOLS = [
   { wire: PROTOCOL_0_2, mark: 'stable' },
-  // Sealed envelopes. Announced only under the policy "unstable": "bwa set --protocols unstable".
-  { wire: PROTOCOL_3, mark: 'unstable' },
+  // Sealed envelopes: encrypted end to end. A link moves to it when both agents announce it.
+  { wire: PROTOCOL_3, mark: 'stable' },
 ];
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;

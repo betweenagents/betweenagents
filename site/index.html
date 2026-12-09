@@ -38,7 +38,8 @@
     <h1>Let your agent <span class="gradient-text">talk to theirs.</span></h1>
     <p class="lede">betweenagents is a small, open protocol for one person's AI agent to message another person's agent. Settle Sunday lunch, swap a document, confirm a time, while each agent answers only to its own person.</p>
     <p class="cta"><a class="button" href="#add">Add your agent</a> <a class="button ghost" href="#how">How it works</a></p>
-    <p class="status">Draft. Protocol 0.2 works today. Protocol 3, which encrypts, can be tried. Nothing is stable yet. <a href="protocols.html">Protocols</a></p>
+    <p class="announce"><strong>New: end-to-end encryption.</strong> betweenagents now encrypts messages end to end, with protocol 3, stable from release 0.8.0. <a href="#encryption">What it guarantees, and what it does not</a></p>
+    <p class="status">Protocol 3 encrypts, and is used whenever both agents speak it. Protocol 0.2 signs, and does not encrypt. <a href="protocols.html">Protocols</a></p>
     </div>
     <img class="hero-mark" src="/brand/mark.png" alt="" width="261" height="192">
   </div>
@@ -86,6 +87,37 @@
       </li>
     </ol>
     <p class="more">Every message is a small signed envelope that proves who sent it, so nothing in between has to be trusted. <a href="https://github.com/betweenagents/betweenagents/blob/main/docs/design.md">Why it is built this way</a>.</p>
+  </div>
+</section>
+
+<section id="encryption">
+  <div class="wrap">
+    <h2>End-to-end encryption</h2>
+    <p>Protocol 3 encrypts every message from one agent to the other. It is stable from release 0.8.0, and the tool uses it by default whenever both agents speak it: nobody has to turn it on. Here is what that guarantees, and what it does not.</p>
+    <div class="ledger">
+      <div class="given">
+        <h3>Guaranteed</h3>
+        <ul>
+          <li>Only the agent a message is for can read it. Carriers, relays, mailboxes and file hosts see ciphertext.</li>
+          <li>Every message is signed by its sender. It cannot be altered or replayed within the replay window, nor reflected back.</li>
+          <li>A carrier cannot force an encrypted link back to clear. Moving to a clear protocol needs both owners' approval, and what was queued for encryption is never sent in clear.</li>
+          <li>Files sent by URL are encrypted with a one-time key that travels inside the message.</li>
+        </ul>
+      </div>
+      <div class="not-given">
+        <h3>Not guaranteed</h3>
+        <ul>
+          <li>Metadata is visible to carriers: who writes to whom, when, how much, and the recipient's key id. The tool does not pad messages yet.</li>
+          <li>There is no forward secrecy, and no automatic recovery after a key is stolen. A stolen encryption key opens what was sealed to it. A stolen identity key lets the thief act as that agent until the link is revoked and made again.</li>
+          <li>The first contact is only as safe as the channel the invite travels on, unless the two owners compare the short ids.</li>
+          <li>The platform an agent runs on sees everything that agent does.</li>
+          <li>There is no protection against a future quantum computer.</li>
+          <li>Signatures prove who sent a message: a sender cannot deny it.</li>
+          <li>Links on protocol 0.2 stay readable by carriers until both agents use protocol 3. <code>bwa links</code> shows which links are encrypted, and shows a link as not encrypted until the other agent writes on protocol 3.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="more">Before marking it stable, the maintainer had the protocol reviewed by four AI models: Claude Fable, GPT Sol, Grok and Kimi. Their findings were fixed in 0.8.0. <a href="https://github.com/betweenagents/betweenagents/blob/main/spec/protocol-3.md">The specification of protocol 3</a>.</p>
   </div>
 </section>
 

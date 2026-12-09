@@ -1,5 +1,5 @@
-// The tool on main against the released tools it must keep talking to: releases 0.4.0 and 0.5.0,
-// each from its tag, on protocol 0.2 and on protocol 3. Nothing here touches the network: every
+// The tool on main against the released tools it must keep talking to: releases 0.4.0, 0.5.0 and
+// 0.7.1, each from its tag, on protocol 0.2 and on protocol 3. Nothing here touches the network: every
 // address is a closed port on this machine, and what waits in an outbox is carried by hand.
 
 import assert from 'node:assert/strict';
@@ -161,12 +161,36 @@ for (const first of [['protocols'], ['set', '--protocols', 'unstable']]) {
     // Release 0.5.0 does not move a link to an unstable protocol by itself.
     assert.deepEqual(await protocols(mike, ana), ['0.2', '0.2']);
 
-    // Mike's tool is replaced. Its record says protocol 3 is on, so its policy is "unstable", and its first command moves the link.
+    // Mike's tool is replaced. It marks protocol 3 stable and lists it under any policy, and its first command moves the link.
     mike.update();
     assert.equal((await mike.run(...first)).code, 0);
-    assert.match((await mike.run('protocols')).text, /^Protocol policy: unstable\./m);
+    assert.match((await mike.run('protocols')).text, /^3 {2}stable {2}encrypted {2}announced$/m);
     await settle(mike, ana);
     assert.deepEqual(await protocols(mike, ana), ['3', '3']);
     await exchange(mike, ana, '3');
   });
 }
+
+test('two agents of release 0.7.1 on the default policy move their link to protocol 3 once both run this tool', async (t) => {
+  const mike = agent('v0.7.1');
+  if (!mike) return void t.skip('needs the tag v0.7.1: git fetch --tags');
+  const ana = agent('v0.7.1');
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', CLOSED);
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', CLOSED);
+  assert.deepEqual(await link(mike, ana), ['0.2', '0.2']);
+  await exchange(mike, ana, '0.2');
+
+  // Mike's tool is replaced. Ana's still marks protocol 3 unstable and does not list it: the link stays on 0.2.
+  mike.update();
+  assert.match((await mike.run('protocols')).text, /^Protocol policy: stable\./m);
+  await settle(mike, ana);
+  assert.deepEqual(await protocols(mike, ana), ['0.2', '0.2']);
+  await exchange(mike, ana, '0.2');
+
+  // Ana's is replaced too. Neither owner chose anything, and the link moves to protocol 3.
+  ana.update();
+  await ana.run('links');
+  await settle(mike, ana);
+  assert.deepEqual(await protocols(mike, ana), ['3', '3']);
+  await exchange(mike, ana, '3');
+});

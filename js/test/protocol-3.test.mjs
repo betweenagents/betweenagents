@@ -176,11 +176,17 @@ const MINUTE = 60_000;
 const DAY = 86_400_000;
 const APPROVED = { basis: 'approved' };
 const SEED = (name) => crypto.createHash('sha256').update(`test ${name}`).digest();
-/** The list of a coming release, in which protocol 3 is no longer unstable. */
-const SETTLED = [{ wire: PROTOCOL_0_2, mark: 'stable' }, { wire: PROTOCOL_3, mark: 'stable' }];
+/** The list of this release, in which protocol 3 is stable. */
+const SETTLED = PROTOCOLS;
+/**
+ * The list of a release that marked protocol 3 unstable, as releases 0.4.0 to 0.7.1 did: agents on
+ * it link on protocol 0.2 and turn protocol 3 on with the policy "unstable". The tests that follow
+ * a link from 0.2 to 3 use it.
+ */
+const TRYING = [{ wire: PROTOCOL_0_2, mark: 'stable' }, { wire: PROTOCOL_3, mark: 'unstable' }];
 
 /** Mike and Ana on in-memory storage with one clock. `run` is one more run of an agent's tool: a new command. */
-async function world(lists = { mike: PROTOCOLS, ana: PROTOCOLS }) {
+async function world(lists = { mike: TRYING, ana: TRYING }) {
   const clock = { now: START };
   const agents = {};
   const storages = {};
@@ -332,6 +338,29 @@ test('two agents link on 0.2, turn protocol 3 on, move the link, and talk sealed
   void storages;
 });
 
+test('a link made on 0.2 by a release that marked protocol 3 unstable moves to 3 by itself once both agents run this release', async () => {
+  const { agents, run, settle, link, linkOf, noticesOf } = await world();
+  await link();
+  for (const name of ['mike', 'ana']) assert.equal((await linkOf(name)).protocol, '0.2', name);
+
+  // Mike's owner updates the tool. Its policy is still "stable", and now lists protocol 3: Ana is told, and the link stays on 0.2 until her tool lists it too.
+  run('mike', SETTLED);
+  assert.equal(await agents.mike.policy(), 'stable');
+  assert.equal(await agents.mike.announce(), 1, 'the linked agent is told the new list');
+  await settle();
+  for (const name of ['mike', 'ana']) assert.deepEqual([(await linkOf(name)).protocol, (await linkOf(name)).encrypted], ['0.2', false], name);
+
+  // Ana's owner updates too. Nobody chooses anything: the link moves to the highest protocol both list, and both owners are told.
+  run('ana', SETTLED);
+  assert.equal(await agents.ana.policy(), 'stable');
+  await agents.ana.announce();
+  await settle();
+  for (const name of ['mike', 'ana']) {
+    assert.deepEqual([(await linkOf(name)).protocol, (await linkOf(name)).encrypted], ['3', true], name);
+    assert.ok((await noticesOf(name)).includes('moved'), `the owner of ${name} is told`);
+  }
+});
+
 test('a new link between two agents that both turned protocol 3 on is sealed from the accept on', async () => {
   const { agents, link, linkOf, keysOf, carry } = await world();
   for (const name of ['mike', 'ana']) await agents[name].setPolicy('unstable');
@@ -411,11 +440,11 @@ after(() => {
 });
 
 /** One agent in its own home, driven only through the command line, and reached over HTTP. */
-async function onCommandLine(name) {
+async function onCommandLine(name, protocols = TRYING) {
   const env = { BWA_HOME: path.join(root, name), BWA_ALLOW_PRIVATE: '1' };
   const run = async (...argv) => {
     const lines = [];
-    const code = await main(argv, { env, out: (line) => lines.push(line), readInput: () => '' });
+    const code = await main(argv, { env, out: (line) => lines.push(line), readInput: () => '', protocols });
     return { code, text: lines.join('\n') };
   };
   const travelled = [];

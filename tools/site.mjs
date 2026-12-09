@@ -5,7 +5,8 @@
 //   dist/release.json    "protocols": what the newest release speaks, and its mark for each
 //   js/src/protocols.mjs the tool's own list on main, which may be ahead of that release
 //
-// So it changes when a release is made, and when a pull request adds or removes a protocol.
+// So it changes when a release is made, and when a pull request adds or removes a protocol, or
+// changes the mark of one.
 
 import { FIRST_PROTOCOL, compareProtocols } from '../js/src/envelope.mjs';
 
@@ -31,7 +32,10 @@ export function protocolsPage({ published, own, hasSpec }) {
 
   const markCell = (protocol) => {
     const entry = inRelease.get(protocol);
-    if (entry) return `<code>${entry.mark}</code>${entry.since ? ` since ${entry.since}` : ''}`;
+    // A mark the sources change is shown too: owners read this page to learn what the next release does.
+    const next = inSources.get(protocol);
+    const changed = entry && next && next.mark !== entry.mark ? `; the next release marks it <code>${next.mark}</code>` : '';
+    if (entry) return `<code>${entry.mark}</code>${entry.since ? ` since ${entry.since}` : ''}${changed}`;
     if (!listed && protocol === FIRST_PROTOCOL) return 'spoken';
     return inSources.has(protocol) ? 'not in this release: it is in the sources, for a coming one' : 'not in this release';
   };

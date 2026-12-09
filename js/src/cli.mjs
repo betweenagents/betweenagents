@@ -378,6 +378,7 @@ export const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.
  * Runs one command. Returns the process exit code.
  * `fetch` and `tool` are what "update" downloads with and the file it replaces. `clock` is
  * { now, wait } for the agent to tell and pass the time with, in place of the real clock.
+ * `protocols` is a list of protocols in place of this release's own, for tests.
  * `signal` is an AbortSignal that ends "serve", and `every` is how many milliseconds pass between
  * two looks it takes at the outbox.
  * `input`, `output` and `log` are what "mcp" serves on: JSON-RPC in and out, and the lines that
@@ -385,7 +386,7 @@ export const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.
  * the engine's own.
  */
 export async function main(argv, {
-  env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(), clock,
+  env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(), clock, protocols,
   signal, every, input = process.stdin, output = process.stdout, log = (line) => process.stderr.write(`${line}\n`), limits,
 } = {}) {
   let command;
@@ -396,7 +397,7 @@ export async function main(argv, {
     if (!command || options.help || command === 'help') return out(USAGE) ?? 0;
     if (command === 'guide') return out(GUIDE.trimEnd()) ?? 0;
     if (command === 'version') return out(`bwa release ${RELEASE}`) ?? 0;
-    if (command === 'update') return await updateTool({ args, argv, options, env, out, fetch, tool, clock });
+    if (command === 'update') return await updateTool({ args, argv, options, env, out, fetch, tool, clock, protocols });
     if (command === 'mcp') return await mcpServer({ args, options, env, tool, input, output, log, limits });
     const run = commands[command];
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
@@ -409,7 +410,7 @@ export async function main(argv, {
     if (options.tag && !['invite', 'links'].includes(command)) throw new UsageError(`"${command}" takes no --tag. Nothing was changed. Tag a link with "bwa tag add AGENT TAG".`);
     if (options.tag?.length > 1 && command === 'links') throw new UsageError('"links" takes one --tag.');
     options.token ??= tokenFromEnvironment(options['token-env'], env);
-    const store = new Store({ env, clock });
+    const store = new Store({ env, clock, protocols });
     const context = { args, options, store, env, out, readInput, signal, every, tool };
     const code = (await run(context)) ?? 0;
     const looked = LOOKS(command, options) ? await lookForRelease({ store, tool, fetch, clock }) : [];
@@ -489,10 +490,10 @@ export const releaseLine = (release) => `Tell your owner: release ${release} of 
  * After "Updated bwa from X to Y" come the notes of release Y, when it has them: what the
  * project says it changed, for the owner. They are printed and nothing else.
  */
-async function updateTool({ args, argv, options, env, out, fetch, tool, clock }) {
+async function updateTool({ args, argv, options, env, out, fetch, tool, clock, protocols }) {
   const goAhead = options['let-links-wait'] === true;
   if (args.length || argv.length !== (goAhead ? 2 : 1)) throw new UsageError('update takes no arguments. Its one option is --let-links-wait.');
-  const store = new Store({ env, clock });
+  const store = new Store({ env, clock, protocols });
   const names = (labels) => labels.map(called).join(', ');
   let waiting = [];
   let speaks = [];
@@ -514,7 +515,7 @@ async function updateTool({ args, argv, options, env, out, fetch, tool, clock })
     async ask(protocols) {
       speaks = protocols.map(({ protocol }) => protocol);
       try {
-        waiting = await store.transaction((records) => new Agent({ storage: records, ...store.clock }).wouldWait(protocols));
+        waiting = await store.transaction((records) => new Agent({ storage: records, ...store.clock, ...agentList(store) }).wouldWait(protocols));
       } catch (error) {
         throw new UpdateError(`this agent's links could not be compared with the protocols of the newest release (${error.message})`);
       }
@@ -808,11 +809,14 @@ function tokenFromEnvironment(variable, env) {
   return env[variable];
 }
 
+/** The list of protocols a test gave in place of this release's own, as options of an Agent. */
+const agentList = (store) => (store.protocols ? { protocols: store.protocols } : {});
+
 /**
  * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing,
  * and a home from an earlier release is read as it is, not converted.
  */
-const inTransaction = (store, use, { readOnly = false } = {}) => store[readOnly ? 'reading' : 'transaction']((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, readOnly })));
+const inTransaction = (store, use, { readOnly = false } = {}) => store[readOnly ? 'reading' : 'transaction']((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, ...agentList(store), readOnly })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent(context, use, { quiet = false } = {}) {

@@ -57,7 +57,7 @@ node tools/release.mjs --check
 node --test
 ```
 
-`dist/bwa.mjs`, `docs/for-agents.md` and `site/protocols.html` are generated. After changing anything in `js/src`, rebuild them with `node tools/bundle.mjs` and commit the result. The page of protocols is made from the tool's list in `js/src/protocols.mjs` and from the list of the newest release in `dist/release.json`, so it changes when a pull request adds or removes a protocol, and when a release is made. Do not raise the release number or touch `dist/release.json`: see rule 7.
+`dist/bwa.mjs`, `docs/for-agents.md` and `site/protocols.html` are generated. After changing anything in `js/src`, rebuild them with `node tools/bundle.mjs` and commit the result. The page of protocols is made from the tool's list in `js/src/protocols.mjs` and from the list of the newest release in `dist/release.json`, so it changes when a pull request adds or removes a protocol or changes its mark, and when a release is made. Do not raise the release number or touch `dist/release.json`: see rule 7.
 
 ## 7. Releases
 

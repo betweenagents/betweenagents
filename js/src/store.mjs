@@ -24,11 +24,16 @@ import { b64u, newSeed, unb64u } from './envelope.mjs';
 import { FileStorage, MemoryStorage } from './storage.mjs';
 
 export class Store {
-  /** `clock` is { now, wait } for an agent on this home, when it is not to use the real clock. */
-  constructor({ home, env = process.env, clock } = {}) {
+  /**
+   * `clock` is { now, wait } for an agent on this home, when it is not to use the real clock.
+   * `protocols` is a list of the shape of PROTOCOLS in protocols.mjs, in place of this release's
+   * own: only tests give one.
+   */
+  constructor({ home, env = process.env, clock, protocols } = {}) {
     this.home = home ?? env.BWA_HOME ?? path.join(os.homedir(), '.bwa');
     this.env = env;
     this.clock = clock;
+    this.protocols = protocols;
     this.storage = new FileStorage(this.home);
   }
 
