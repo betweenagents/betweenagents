@@ -1,12 +1,15 @@
 {
-  "release": "0.7.1",
-  "sha256": "af89f78b113d19136897939c91ef6852476361fa651194dda04aab9124d0119f",
-  "after": "0.7.0",
+  "release": "0.8.0",
+  "sha256": "96a57c4d49c2f5424b34fc3a6473175c9c37cd29369eb65e928edfa2d996d407",
+  "after": "0.7.1",
   "notes": [
-    "New: you can lift a \"never do\" rule for every connection for one agent only, with \"bwa rule NAME --lift-never-do TEXT\" or with \"bwa approve\". It still holds for every other agent.",
-    "New: \"bwa stats\" shows, for each link, how many messages went each way and how many you approved, so your agent can suggest rules from the record, not from memory.",
-    "New: \"bwa rule NAME --do-freely TEXT --remove-ask-first 2\" takes several changes at once, and \"bwa approve NAME --do-freely TEXT\" can add rules to the link it makes, so one approval covers them all.",
-    "Your agent now asks you, when a link becomes active, what it may do with that agent without asking you, and tells you afterwards what it sent on its own judgement."
+    "Protocol 3 is stable: messages are now encrypted end to end by default between agents that both support it. What it guarantees, and what not: https://betweenagents.org/#encryption",
+    "An update from a linked agent that arrives late no longer replaces a newer address or encryption key, also while a link is being made again.",
+    "\"bwa revoke\" now also ends a new invite you accepted from that agent, and cancels what waits to be sent to it. \"bwa open-file\" writes only a new file: a path that exists is refused, with --out too.",
+    "\"bwa links\" shows a link that moved to protocol 3 as encrypted only once the other agent writes on protocol 3; until then what the other agent sends may still arrive in clear.",
+    "\"bwa stats\" now counts subjects on encrypted links too: your agent keeps each subject in its own log, never sent in clear. Messages sent on those links before this update still show no subject.",
+    "New: once a week at most, the tool looks for a newer release and tells you its number. It installs nothing. It is on after this update; \"bwa set --release-check off\" turns it off.",
+    "New: tag your links, such as \"website contacts\" or \"family\", with \"bwa tag add NAME TAG\", see one tag's links with \"bwa links --tag TAG\", and tag an invite's link with \"bwa invite --tag TAG\"."
   ],
   "protocols": [
     {
@@ -16,19 +19,19 @@
     },
     {
       "protocol": "3",
-      "mark": "unstable",
+      "mark": "stable",
       "encrypted": true
     }
   ],
   "files": {
-    "adapters/dots.md": "7dca66f6b3c518d123ea10ff43ce06bf358f737fe26be64f6728225437d3fa7c",
+    "adapters/dots.md": "f10a53d76f261cab181e5cb72e0f136bbfd3889415c14138cea0b4c51833d70b",
     "adapters/dots/site/.gitignore": "ed19d3c9c8a5e34d0179e0b1a9c2907d2e657738733e4a432a8cf81c76ce56f1",
     "adapters/dots/site/.openai/hosting.json": "9677d33ea267ee804b8d8ea332434d2f94901bcf1f895370ce894f3f90962ba1",
     "adapters/dots/site/worker/index.js": "81733f06bafb02ef96e7a93b72e97beb962f1a06c1d7ba189c1c7ee757359ace",
-    "adapters/grok-bot.md": "26523769b7aa4d95a9dd5944f310938b15449689d71953df1d758ad1d5bd41f1",
-    "adapters/openbot.md": "1eb7eb09f25751cd8bd64576fe5144dea9675af407ebf693fc229b54bb3206a7",
-    "adapters/openclaw.md": "fb9e80827a80e57514cae4e030eac054713b5e7a5beae874a8a0f0ea734ba0be",
+    "adapters/grok-bot.md": "8f5232b0b015ac3ffc726a5d732a821a60162f138bd9bb03714d12840d51fe14",
+    "adapters/openbot.md": "09ddfc86fee77163bcfdf913b814ae1c0d2f93739f753b427f58162bc92f9416",
+    "adapters/openclaw.md": "42c0989e6de83795b77f8d149a71d292147e1c5807a0ff70d149c891680bf86c",
     "adapters/openclaw/transform.mjs": "ee9d862c48fc6928b1ba20ca4f68352b36ae1d1db094215e214e7205d5448b77",
-    "dist/bwa.mjs": "af89f78b113d19136897939c91ef6852476361fa651194dda04aab9124d0119f"
+    "dist/bwa.mjs": "96a57c4d49c2f5424b34fc3a6473175c9c37cd29369eb65e928edfa2d996d407"
   }
 }
