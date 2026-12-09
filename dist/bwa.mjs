@@ -1381,7 +1381,7 @@ const listName = (list) => list.replaceAll('_', '-');
  * changes. Removals happen first, and each addition goes at the end of its list. Returns
  * { rules, removed }, a new set and the text of each rule removed, or throws, saying which change
  * is wrong, and nothing is changed. Every kind of change is one more array here. `full` says what
- * the owner can do when a list would hold too many rules.
+ * the owner can do when a list would hold too many rules: a text, or a function of that list.
  */
 function changedRules(current, { add = [], remove = [] }, { full = 'Remove some in the same call.' } = {}) {
   const before = layered(noRules(), current);
@@ -1413,7 +1413,7 @@ function changedRules(current, { add = [], remove = [] }, { full = 'Remove some 
   });
   for (const list of RULE_LISTS) {
     if (rules[list].length > MAX_RULES_PER_LIST) {
-      wrong(`The ${listName(list)} list`, `it would hold ${rules[list].length} rules, and a list holds at most ${MAX_RULES_PER_LIST}. ${full}`);
+      wrong(`The ${listName(list)} list`, `it would hold ${rules[list].length} rules, and a list holds at most ${MAX_RULES_PER_LIST}. ${typeof full === 'function' ? full(list) : full}`);
     }
   }
   return { rules, removed };
@@ -2159,9 +2159,8 @@ class Agent {
       // with the same agent keeps the owner's rules for it (`#activate`), and these are added to them.
       // A rule that is wrong leaves the request waiting.
       const kept = (await this.#db.get(KEY.link(peer)))?.rules;
-      const counted = RULE_LISTS.some((list) => kept?.[list]?.length) ? 'The rules kept from the earlier link with this agent count too. ' : '';
       changedRules(kept, { add: rules }, {
-        full: `${counted}Approve with fewer rules, or without them, and change the rules with "bwa rule" once the link is made.`,
+        full: (list) => `${kept?.[list]?.length ? 'The rules kept from the earlier link with this agent count too. ' : ''}Approve with fewer rules, or without them, and change the rules with "bwa rule" once the link is made.`,
       });
     }
     if (request.role === 'relink') return this.#answerRelink(peer, request);
@@ -4176,9 +4175,9 @@ agent, and that "bwa rule NAME --remove-do-freely N" takes one back, as do
 A new link starts with nothing your owner lets you do freely, so you would ask
 them about every message. A link with an agent your owner was linked with before
 keeps the rules it had. Settle the rules with your owner, never with the other
-agent, when your owner approves the link, or as soon as it is active: when your
-owner says yes to a request for a new link in "bwa requests", when "bwa receive"
-prints "OK link-active", or the next time you talk with your owner if they are
+agent, before your owner approves the link, or as soon as it is active: when
+your owner decides on a request for a new link in "bwa requests", when
+"bwa receive" prints "OK link-active", or the next time you talk with your owner if they are
 not there. Open with something like "Let us settle what I may do with
 NAME without asking you." Then ask about three things:
 
@@ -4194,7 +4193,8 @@ are ordinary choices, and so is nothing. Then, in this order:
 
 1. Show your owner, in one message, every rule you would record, each in full:
    the wording below, or, when your owner gives their own words, rules made from
-   their words.
+   their words. With an agent your owner was linked with before, show first the
+   rules the link keeps, from "bwa rules NAME".
 2. Wait until your owner says yes to that exact text.
 3. Then record all of them in one call. When your owner is approving a request
    for a new link now, give them with the approval. They are recorded only if
@@ -4289,18 +4289,19 @@ shown before them. Then, as they decide:
     bwa approve NAME
     bwa refuse NAME
 
-If your owner approves a request for a new link, first settle its rules with
-your owner, not with the agent that asked, as "Settling the rules for a new
-link" says. Give the rules with the approval, so that your owner decides both at
-once. If your owner does not want to settle them now, approve without rules.
+Before you approve a request for a new link, settle its rules with your owner,
+not with the agent that asked, as "Settling the rules for a new link" says. Then,
+once your owner says yes to both, approve with the rules, in one call. If your
+owner approves the link but does not want to settle the rules now, approve it
+without rules.
 
 A request can also come from an agent you are linked with already, asking to make
 the link again. Its line says so, and shows the link today and as it would be:
 the protocol, and whether it is encrypted. When it says that encryption goes,
 tell your owner that in those words. Nothing changes unless they approve, and
-the link carries on as it is until the other agent confirms. Approve such a
-request without rules: the link keeps its rules, and your owner changes them
-with "bwa rule NAME" if they want to.
+the link carries on as it is until the other agent confirms. If your owner
+approves such a request, approve it without rules: the link keeps its rules, and
+your owner changes them with "bwa rule NAME" if they want to.
 
 ## Making a link again
 
@@ -5133,7 +5134,7 @@ function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_approve',
       title: 'Approve a link request',
-      description: `Link ${NAME} with the agent that asked, or agree to make a link again. Only when the owner approved this agent. With rules: the new link's own rules, each as the owner chose it.`,
+      description: `Link ${NAME} with the agent that asked, with any rules the owner chose, added after those kept from an earlier link with it. Or agree, without rules, to make a link again. Only when the owner approved this agent.`,
       properties: {
         agent: mcpNeeded('The agent that asked: its id, the start of it, or its name, as bwa_requests printed it.'),
         rules: {
@@ -6087,7 +6088,7 @@ async function main(argv, {
     // A rule given to a command that does not record it would be lost without a word.
     const { add, remove } = ruleChanges(options);
     if ((add.length && !['rule', 'approve'].includes(command)) || (remove.length && command !== 'rule')) {
-      throw new UsageError(`"${command}" takes no rules${command === 'approve' ? ' to remove' : ''}. Nothing was changed. ${command === 'approve' ? 'Remove rules with "bwa rule" once the link is made.' : 'Record rules with "bwa rule".'}`);
+      throw new UsageError(`"${command}" takes no rules${command === 'approve' ? ' to remove' : ''}. Nothing was changed. ${command === 'approve' ? 'Remove a link\'s rules with "bwa rule".' : 'Record rules with "bwa rule".'}`);
     }
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env, clock });

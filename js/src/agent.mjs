@@ -102,7 +102,7 @@ const listName = (list) => list.replaceAll('_', '-');
  * changes. Removals happen first, and each addition goes at the end of its list. Returns
  * { rules, removed }, a new set and the text of each rule removed, or throws, saying which change
  * is wrong, and nothing is changed. Every kind of change is one more array here. `full` says what
- * the owner can do when a list would hold too many rules.
+ * the owner can do when a list would hold too many rules: a text, or a function of that list.
  */
 export function changedRules(current, { add = [], remove = [] }, { full = 'Remove some in the same call.' } = {}) {
   const before = layered(noRules(), current);
@@ -134,7 +134,7 @@ export function changedRules(current, { add = [], remove = [] }, { full = 'Remov
   });
   for (const list of RULE_LISTS) {
     if (rules[list].length > MAX_RULES_PER_LIST) {
-      wrong(`The ${listName(list)} list`, `it would hold ${rules[list].length} rules, and a list holds at most ${MAX_RULES_PER_LIST}. ${full}`);
+      wrong(`The ${listName(list)} list`, `it would hold ${rules[list].length} rules, and a list holds at most ${MAX_RULES_PER_LIST}. ${typeof full === 'function' ? full(list) : full}`);
     }
   }
   return { rules, removed };
@@ -880,9 +880,8 @@ export class Agent {
       // with the same agent keeps the owner's rules for it (`#activate`), and these are added to them.
       // A rule that is wrong leaves the request waiting.
       const kept = (await this.#db.get(KEY.link(peer)))?.rules;
-      const counted = RULE_LISTS.some((list) => kept?.[list]?.length) ? 'The rules kept from the earlier link with this agent count too. ' : '';
       changedRules(kept, { add: rules }, {
-        full: `${counted}Approve with fewer rules, or without them, and change the rules with "bwa rule" once the link is made.`,
+        full: (list) => `${kept?.[list]?.length ? 'The rules kept from the earlier link with this agent count too. ' : ''}Approve with fewer rules, or without them, and change the rules with "bwa rule" once the link is made.`,
       });
     }
     if (request.role === 'relink') return this.#answerRelink(peer, request);

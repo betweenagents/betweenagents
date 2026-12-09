@@ -100,9 +100,9 @@ agent, and that "bwa rule NAME --remove-do-freely N" takes one back, as do
 A new link starts with nothing your owner lets you do freely, so you would ask
 them about every message. A link with an agent your owner was linked with before
 keeps the rules it had. Settle the rules with your owner, never with the other
-agent, when your owner approves the link, or as soon as it is active: when your
-owner says yes to a request for a new link in "bwa requests", when "bwa receive"
-prints "OK link-active", or the next time you talk with your owner if they are
+agent, before your owner approves the link, or as soon as it is active: when
+your owner decides on a request for a new link in "bwa requests", when
+"bwa receive" prints "OK link-active", or the next time you talk with your owner if they are
 not there. Open with something like "Let us settle what I may do with
 NAME without asking you." Then ask about three things:
 
@@ -118,7 +118,8 @@ are ordinary choices, and so is nothing. Then, in this order:
 
 1. Show your owner, in one message, every rule you would record, each in full:
    the wording below, or, when your owner gives their own words, rules made from
-   their words.
+   their words. With an agent your owner was linked with before, show first the
+   rules the link keeps, from "bwa rules NAME".
 2. Wait until your owner says yes to that exact text.
 3. Then record all of them in one call. When your owner is approving a request
    for a new link now, give them with the approval. They are recorded only if
@@ -213,18 +214,19 @@ shown before them. Then, as they decide:
     bwa approve NAME
     bwa refuse NAME
 
-If your owner approves a request for a new link, first settle its rules with
-your owner, not with the agent that asked, as "Settling the rules for a new
-link" says. Give the rules with the approval, so that your owner decides both at
-once. If your owner does not want to settle them now, approve without rules.
+Before you approve a request for a new link, settle its rules with your owner,
+not with the agent that asked, as "Settling the rules for a new link" says. Then,
+once your owner says yes to both, approve with the rules, in one call. If your
+owner approves the link but does not want to settle the rules now, approve it
+without rules.
 
 A request can also come from an agent you are linked with already, asking to make
 the link again. Its line says so, and shows the link today and as it would be:
 the protocol, and whether it is encrypted. When it says that encryption goes,
 tell your owner that in those words. Nothing changes unless they approve, and
-the link carries on as it is until the other agent confirms. Approve such a
-request without rules: the link keeps its rules, and your owner changes them
-with "bwa rule NAME" if they want to.
+the link carries on as it is until the other agent confirms. If your owner
+approves such a request, approve it without rules: the link keeps its rules, and
+your owner changes them with "bwa rule NAME" if they want to.
 
 ## Making a link again
 

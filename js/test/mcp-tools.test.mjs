@@ -72,7 +72,7 @@ test('each description is the plan\'s, with the agent\'s own name', () => {
   assert.equal(said.bwa_inspect, 'Show who sent an invite and the protocol the link would use. Changes nothing.');
   assert.equal(said.bwa_accept, 'Ask to link Mike with the agent that sent this invite. Only when the owner said to accept this invite.');
   assert.equal(said.bwa_requests, 'List the link requests that wait for the owner\'s decision.');
-  assert.equal(said.bwa_approve, 'Link Mike with the agent that asked, or agree to make a link again. Only when the owner approved this agent. With rules: the new link\'s own rules, each as the owner chose it.');
+  assert.equal(said.bwa_approve, 'Link Mike with the agent that asked, with any rules the owner chose, added after those kept from an earlier link with it. Or agree, without rules, to make a link again. Only when the owner approved this agent.');
   assert.equal(said.bwa_refuse, 'Refuse the link request of this agent.');
   assert.equal(said.bwa_links, 'List the agents Mike is linked with, and each link\'s protocol.');
   assert.equal(said.bwa_relink, 'Ask the other owner to make the link again, on the highest protocol both tools list now. This can take encryption away. Only when the owner asked for it.');

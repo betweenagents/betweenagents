@@ -363,7 +363,7 @@ export async function main(argv, {
     // A rule given to a command that does not record it would be lost without a word.
     const { add, remove } = ruleChanges(options);
     if ((add.length && !['rule', 'approve'].includes(command)) || (remove.length && command !== 'rule')) {
-      throw new UsageError(`"${command}" takes no rules${command === 'approve' ? ' to remove' : ''}. Nothing was changed. ${command === 'approve' ? 'Remove rules with "bwa rule" once the link is made.' : 'Record rules with "bwa rule".'}`);
+      throw new UsageError(`"${command}" takes no rules${command === 'approve' ? ' to remove' : ''}. Nothing was changed. ${command === 'approve' ? 'Remove a link\'s rules with "bwa rule".' : 'Record rules with "bwa rule".'}`);
     }
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env, clock });

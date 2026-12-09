@@ -299,7 +299,7 @@ export function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_approve',
       title: 'Approve a link request',
-      description: `Link ${NAME} with the agent that asked, or agree to make a link again. Only when the owner approved this agent. With rules: the new link's own rules, each as the owner chose it.`,
+      description: `Link ${NAME} with the agent that asked, with any rules the owner chose, added after those kept from an earlier link with it. Or agree, without rules, to make a link again. Only when the owner approved this agent.`,
       properties: {
         agent: mcpNeeded('The agent that asked: its id, the start of it, or its name, as bwa_requests printed it.'),
         rules: {

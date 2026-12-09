@@ -793,7 +793,7 @@ test('approve takes the new link\'s rules, and records them only if the link is 
   assert.match(wrong.text, /Nothing was changed\. Adding rule 2 of 2, to ask-first/);
   assert.match((await mike.run('requests')).text, /Ana/);
   const removing = (await mike.run('approve', 'Ana', '--remove-do-freely', '1')).text;
-  assert.match(removing, /"approve" takes no rules to remove\. Nothing was changed\. Remove rules with "bwa rule" once the link is made\./);
+  assert.match(removing, /"approve" takes no rules to remove\. Nothing was changed\. Remove a link's rules with "bwa rule"\./);
   assert.match((await mike.run('requests')).text, /Ana/);
   // No link, so no rule, was written.
   assert.doesNotMatch((await mike.run('links')).text, /Ana/);
@@ -818,6 +818,11 @@ test('linking again with a plain invite keeps the rules, and approve checks its 
   assert.match(wrong.text, /Nothing was changed\. The do-freely list: it would hold 51 rules, and a list holds at most 50\. The rules kept from the earlier link with this agent count too\. Approve with fewer rules, or without them, and change the rules with "bwa rule" once the link is made\./);
   assert.doesNotMatch(wrong.text, /Remove some/);
   assert.match((await mike.run('requests')).text, /Ana/);
+  assert.equal((await mike.run('rules', 'Ana')).text, before);
+  // A list that keeps no rule is not said to count them.
+  const own = await mike.run('approve', 'Ana', ...Array.from({ length: 51 }, (_, n) => ['--never-do', `Never ${n + 1}.`]).flat());
+  assert.equal(own.code, 2);
+  assert.match(own.text, /Nothing was changed\. The never-do list: it would hold 51 rules, and a list holds at most 50\. Approve with fewer rules/);
   assert.equal((await mike.run('rules', 'Ana')).text, before);
 
   // A rule that fits goes after the old ones.

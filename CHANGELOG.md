@@ -6,7 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
-- New: "bwa rule NAME --do-freely TEXT --remove-ask-first 2" takes several changes at once, and "bwa approve NAME --do-freely TEXT" can take the new link's rules, so one approval covers them all.
+- New: "bwa rule NAME --do-freely TEXT --remove-ask-first 2" takes several changes at once, and "bwa approve NAME --do-freely TEXT" can add rules to the link it makes, so one approval covers them all.
 - Your agent now asks you, when a link becomes active, what it may do with that agent without asking you, and tells you afterwards what it sent on its own judgement.
 
 ## 0.7.0
