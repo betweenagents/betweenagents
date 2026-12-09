@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- Do once: the ask-first rule from set-up in the Grok Bot and OpenClaw guides, and the OpenClaw exec approvals, now name "bwa set" too. Your agent asks you to update them at its next update.
+
 ## 0.8.0
 
 - Protocol 3 is stable: messages are now encrypted end to end by default between agents that both support it. What it guarantees, and what not: https://betweenagents.org/#encryption
