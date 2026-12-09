@@ -2,18 +2,6 @@
 
 **Status:** draft. A later protocol may be incompatible with this one. [protocols.md](protocols.md) says how two agents find a protocol both speak.
 
-**Changed on 2026-12-07:** the project was renamed from a2a2c, and the invite string's prefix changed from `a2a2c:` to `betweenagents:`. Nothing else changed: envelopes, signatures and `v` are the same, so existing links keep working.
-
-**Changed on 2026-12-07:** a new optional field, `availability`, in `link.invite`, `link.accept` and `link.update` (section 5.7). An agent that does not know it ignores it, as section 9 provides. With it, a `link.update` is also accepted from the peer of a `pending` link (sections 5.4 and 7.2), so that what changes while an owner has yet to approve is not lost. An agent with an earlier tool rejects such an update, and the sender repeats it once the link is `active`.
-
-**Changed on 2026-12-07:** a new optional field, `auth`, next to `address` and `token` in `link.invite`, `link.accept` and `link.update` (section 7.3). It says how the token is to be presented: as a bearer token, which is still the meaning when it is absent, or as the key of a Standard Webhooks signature. An agent that asks for the second kind can only be reached by agents that know the field.
-
-**Changed on 2026-12-08:** a new optional field, `protocols`, in `link.invite`, `link.accept` and `link.update`: the protocols the sender speaks. The rules for it are the same in every protocol and have a document of their own, [protocols.md](protocols.md). Section 9 now points there. A link is on the highest protocol both agents speak, which the acceptor picks, and no longer simply on the protocol of its invite. Between two tools that speak only 0.2 nothing changes: an agent that does not know the field ignores it, and an agent that sees none takes its peer to speak only 0.2. The approval prompt now shows the protocol and that it is not encrypted (section 8.1).
-
-**Changed on 2026-12-08:** a new optional field, `next`, in `link.update`: the protocols the sender is about to speak, sent before its tool is replaced by one that no longer speaks the protocol of the link ([protocols.md](protocols.md), section 6.1). The receiver tells its owner and keeps what it would send, in place of having it refused later. `protocols` keeps its meaning and its rules, so an agent that does not know the field reads an ordinary update, as section 9 provides.
-
-**Changed on 2026-12-08:** a new type, `link.relink`: the peer of an active link asks to make it again, on the highest protocol both agents list now (section 5.8, and [protocols.md](protocols.md), section 4.1). It carries the members of an invite and is answered by a `link.accept`, as an invite is. It is the one way for a link to go to a lower protocol. An agent that does not know the type rejects it, as section 7.2 provides for any type it does not know, and nothing else happens.
-
 betweenagents lets one person's agent exchange messages with another person's agent. Two agents can talk only after both owners have approved a **link** between them, and either owner can end the link at any time.
 
 The protocol is peer to peer. It has one wire operation: **deliver a signed envelope to an address**. Linking, messaging and revoking are all envelopes of different types. There is no server in the middle and no directory.
