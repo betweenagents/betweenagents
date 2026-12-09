@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import dns from 'node:dns';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { main } from '../src/cli.mjs';
@@ -202,11 +207,12 @@ test('update does not run from the sources or from a clone, and contacts nothing
 });
 
 test('no other command contacts the project, apart from the weekly look for a newer release', async (t) => {
-  // Other commands do not get the fetch that "update" is given: they use the global one. So
-  // the global one is watched here, with every delivery answered as a peer would.
+  // Other commands do not get the fetch that "update" is given: they deliver over the network.
+  // So every way to the network is watched here (the global fetch, http and https, the name
+  // lookup), with every delivery answered as a peer would, and any other way failing the test.
   const { run, requests } = installed({});
   const contacted = [];
-  t.mock.method(globalThis, 'fetch', async (url) => {
+  const { looked } = deliveriesThrough(t, async (url) => {
     contacted.push(String(url));
     return new Response('{"result":"ok"}');
   });
@@ -222,6 +228,7 @@ test('no other command contacts the project, apart from the weekly look for a ne
   }
   // The one request is the link request, delivered to the peer's own address.
   assert.deepEqual(contacted, ['https://ana.example/in']);
+  assert.deepEqual(looked, ['ana.example'], 'the only name looked up is the peer\'s');
   // And the look for a newer release, once, at the first command: the next is due in a week.
   assert.deepEqual(requests.map(({ url }) => url), [NEWEST_RELEASE_URL]);
 });
@@ -242,8 +249,8 @@ test('the published release is true to dist/bwa.mjs and to the guides', () => {
 //
 // The published release says which protocols it speaks. The tool under test speaks 0.2, so a
 // published list without 0.2 is a release that would leave every link of this agent waiting.
-// Envelopes travel between the two agents through a fetch that hands each one to the other
-// agent's "bwa receive": still no network.
+// Envelopes travel between the two agents through a stand-in for the network that hands each one
+// to the other agent's "bwa receive": still no network.
 
 const ONLY_3 = [{ protocol: '3', mark: 'stable', encrypted: true }];
 const withProtocols = (release, protocols, tool = NEW_TOOL) => JSON.stringify({ ...JSON.parse(published(release, tool)), protocols });
@@ -254,7 +261,7 @@ async function linkedPair(t, pages) {
   const ana = installed({});
   const at = { 'https://mike.example/in': mike, 'https://ana.example/in': ana };
   const net = { delivered: [], down: false, onDelivery: () => {} };
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
+  deliveriesThrough(t, async (url, options) => {
     const agent = at[String(url)];
     if (!agent || net.down) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
     const envelope = JSON.parse(options.body.toString());
@@ -494,7 +501,7 @@ test('a tool from before `next` reads the notice as an ordinary update and is un
   });
   const mike = installed({ [NEWEST_RELEASE_URL]: withProtocols(NEXT, ONLY_3), [releaseUrl(NEXT)]: NEW_TOOL });
   const answers = [];
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
+  deliveriesThrough(t, async (url, options) => {
     const file = path.join(directory, `envelope-${answers.length}.json`);
     fs.writeFileSync(file, options.body);
     const { status, stdout } = old('receive', file);
@@ -845,3 +852,43 @@ test('a redirect from the release address, or a release that is not a newer rele
   assert.equal(made.code, 0);
   assert.doesNotMatch(made.lines.join('\n'), /Tell your owner/);
 });
+
+/**
+ * Hands every delivery to `answer(url, { method, headers, body })`, shaped like fetch, in place of
+ * the network: names resolve to a documentation address, and no connection is opened. A delivery
+ * goes by https.request. The global fetch, http.request, http.get, https.get and the callback name
+ * lookup are refused, and the test fails at its end if any of them was tried. Gives back `looked`,
+ * the names resolved.
+ */
+function deliveriesThrough(t, answer) {
+  const looked = [];
+  const strays = [];
+  const refuse = (way) => (...args) => {
+    strays.push(`${way} ${String(args[0]?.href ?? args[0]?.hostname ?? args[0])}`);
+    throw Object.assign(new Error(`${way} is not a way the tool may reach the network`), { code: 'ENETUNREACH' });
+  };
+  t.mock.method(globalThis, 'fetch', async (...args) => refuse('fetch')(...args));
+  t.mock.method(http, 'request', refuse('http.request'));
+  t.mock.method(http, 'get', refuse('http.get'));
+  t.mock.method(https, 'get', refuse('https.get'));
+  t.mock.method(dns, 'lookup', refuse('dns.lookup'));
+  t.mock.method(dns.promises, 'lookup', async (name) => {
+    looked.push(name);
+    return [{ address: '192.0.2.1', family: 4 }];
+  });
+  t.mock.method(https, 'request', (options, callback) => {
+    const outgoing = new EventEmitter();
+    outgoing.end = (body) => {
+      const url = `${options.protocol}//${options.hostname}${options.port ? `:${options.port}` : ''}${options.path}`;
+      Promise.resolve()
+        .then(() => answer(url, { method: options.method, headers: options.headers, body }))
+        .then(async (response) => {
+          const incoming = Readable.from([Buffer.from(await response.arrayBuffer())]);
+          callback(Object.assign(incoming, { statusCode: response.status, headers: Object.fromEntries(response.headers) }));
+        }, (error) => outgoing.emit('error', error));
+    };
+    return outgoing;
+  });
+  t.after(() => assert.deepEqual(strays, [], 'the tool reached for the network another way'));
+  return { looked };
+}

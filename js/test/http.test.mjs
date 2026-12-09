@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import {
-  addressProblem, bearerOf, deliver, sameSecret, serve, webhookHeaders, webhookPlausible, webhookSignature, webhookVerifies,
+  addressProblem, bearerOf, deliver, notPublic, sameSecret, send, serve, webhookHeaders, webhookPlausible, webhookSignature, webhookVerifies,
 } from '../src/http.mjs';
 
 test('delivery presents the token and maps responses to results', async () => {
@@ -69,6 +71,195 @@ test('addresses on private networks are refused unless the owner allows them', (
     assert.equal(addressProblem(address), 'points at a private network');
     assert.equal(addressProblem(address, { allowPrivate: true }), null);
   }
+});
+
+/**
+ * A stand-in for `https.request` that opens no connection: it asks the `lookup` it was given, as a
+ * socket would, writes down the address it got, and answers `status`.
+ */
+function connecting(status = 200) {
+  const connected = [];
+  const request = (options, callback) => {
+    const outgoing = new EventEmitter();
+    outgoing.end = () => options.lookup(options.hostname, {}, (error, address) => {
+      if (error) return outgoing.emit('error', error);
+      connected.push({ hostname: options.hostname, address });
+      return callback(Object.assign(Readable.from([Buffer.from('{}')]), { statusCode: status, headers: {} }));
+    });
+    return outgoing;
+  };
+  return { request, connected };
+}
+
+/** A resolver that gives `answers` in turn, one per question, and counts the questions. */
+function answering(...answers) {
+  const asked = [];
+  const resolve = async (hostname) => {
+    asked.push(hostname);
+    return [answers[Math.min(asked.length - 1, answers.length - 1)]].flat().map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
+  };
+  return { resolve, asked };
+}
+
+const NOT_PUBLIC = [
+  '127.0.0.1', '127.8.9.10', '10.1.2.3', '172.16.0.1', '172.31.255.254', '192.168.1.2', '169.254.169.254', '100.64.0.1', '100.127.255.254',
+  '0.0.0.0', '0.1.2.3', '224.0.0.1', '239.255.255.250', '240.0.0.1', '255.255.255.255',
+  '::', '::1', 'fe80::1', 'febf::1', 'fc00::1', 'fd00::', 'fd12:3456::1', 'ff02::1', 'fec0::1',
+  '::ffff:127.0.0.1', '::ffff:7f00:1', '::ffff:10.0.0.1', '::ffff:169.254.169.254', '::ffff:100.64.0.1', '::ffff:0.0.0.0', '::ffff:c0a8:101',
+  '::127.0.0.1', '::ffff:0:127.0.0.1', '64:ff9b::7f00:1', '64:ff9b::10.0.0.1', '64:ff9b:1::1', '2002:7f00:1::1', '2002:a00:1::',
+  '192.0.0.0', '192.0.0.8', '192.0.0.170', '192.0.0.255', '::ffff:192.0.0.1', '64:ff9b::c000:a', '2002:c000:1::1',
+  '100::', '100::1', '100::ffff:ffff:ffff:ffff', '2001::', '2001:0:4136:e378:8000:63bf:3fff:fdd2', '2001:0:ffff:ffff::1',
+];
+const PUBLIC = ['93.184.216.34', '8.8.8.8', '100.63.255.255', '100.128.0.1', '172.15.0.1', '172.32.0.1', '192.0.2.1', '192.0.1.255', '192.1.0.1', '198.18.0.1', '198.19.255.254', '198.51.100.7', '203.0.113.9', '2001:db8::1', '2001:1::1', '2001:4860:4860::8888', '100:0:0:1::1', '101::1', '2606:4700::1111', '::ffff:8.8.8.8', '64:ff9b::808:808', '2002:808:808::1'];
+
+test('an address outside the public internet is told apart from a public one, in every form', () => {
+  for (const ip of NOT_PUBLIC) assert.equal(notPublic(ip), true, ip);
+  for (const ip of PUBLIC) assert.equal(notPublic(ip), false, ip);
+  assert.equal(notPublic('peer.example'), true, 'not an address at all');
+});
+
+test('delivery checks the address a name resolves to, not only the name', async () => {
+  const item = { envelope: { id: 'm1' }, address: 'https://peer.example/in' };
+  for (const address of ['127.0.0.1', '10.0.0.5', '169.254.169.254', '100.64.0.1', '::1', '::ffff:127.0.0.1', 'fd00::']) {
+    const { request, connected } = connecting();
+    assert.deepEqual(
+      await deliver(item, { resolve: answering(address).resolve, request }),
+      { result: 'rejected', reason: 'address points at a private network' },
+      address,
+    );
+    assert.deepEqual(connected, [], `nothing was sent to ${address}`);
+  }
+  // One private address among public ones is enough to refuse the name.
+  const { request, connected } = connecting();
+  assert.deepEqual(await deliver(item, { resolve: answering(['93.184.216.34', '10.0.0.5']).resolve, request }), { result: 'rejected', reason: 'address points at a private network' });
+  assert.deepEqual(connected, []);
+  // An address written in the URL itself is checked the same way, without asking anyone.
+  const literal = answering('93.184.216.34');
+  assert.deepEqual(await deliver({ ...item, address: 'https://[::ffff:7f00:1]/in' }, { resolve: literal.resolve, request }), { result: 'rejected', reason: 'address points at a private network' });
+  assert.deepEqual(literal.asked, []);
+});
+
+test('a name that resolves to a public address is delivered to that address', async () => {
+  const item = { envelope: { id: 'm1' }, address: 'https://peer.example/in' };
+  for (const address of ['93.184.216.34', '2606:4700::1111']) {
+    const { request, connected } = connecting();
+    assert.deepEqual(await deliver(item, { resolve: answering(address).resolve, request }), { result: 'ok' });
+    assert.deepEqual(connected, [{ hostname: 'peer.example', address }]);
+  }
+  // A name that does not resolve is tried again later.
+  const { request } = connecting();
+  const nowhere = async () => { throw Object.assign(new Error('not found'), { code: 'ENOTFOUND' }); };
+  assert.deepEqual(await deliver(item, { resolve: nowhere, request }), { result: 'retry', reason: 'ENOTFOUND' });
+  assert.deepEqual(await deliver(item, { resolve: async () => [], request }), { result: 'retry', reason: 'ENOTFOUND' });
+});
+
+test('with private networks allowed, a name that resolves to one is delivered to', async () => {
+  const item = { envelope: { id: 'm1' }, address: 'https://peer.example/in' };
+  for (const address of ['127.0.0.1', '10.0.0.5', '169.254.169.254', '100.64.0.1', '::1', '::ffff:127.0.0.1', 'fd00::']) {
+    const { request, connected } = connecting();
+    assert.deepEqual(await deliver(item, { resolve: answering(address).resolve, request, allowPrivate: true }), { result: 'ok' }, address);
+    assert.deepEqual(connected, [{ hostname: 'peer.example', address }]);
+  }
+});
+
+test('the connection goes to the address that was checked, even when the name answers otherwise later', async () => {
+  const item = { envelope: { id: 'm1' }, address: 'https://peer.example/in' };
+  // Public when checked, then loopback for whoever asks again: nobody asks again.
+  const changing = answering('93.184.216.34', '127.0.0.1');
+  const { request, connected } = connecting();
+  assert.deepEqual(await deliver(item, { resolve: changing.resolve, request }), { result: 'ok' });
+  assert.deepEqual(connected, [{ hostname: 'peer.example', address: '93.184.216.34' }]);
+  assert.deepEqual(changing.asked, ['peer.example'], 'asked once');
+  // The next delivery asks again, and is refused before any connection.
+  assert.deepEqual(await deliver(item, { resolve: changing.resolve, request }), { result: 'rejected', reason: 'address points at a private network' });
+  assert.equal(connected.length, 1);
+});
+
+test('delivery over a real connection reaches the listener, and follows no redirect', async () => {
+  const server = await serve({ port: 0, handle: async () => ({ result: 'ok' }) });
+  try {
+    const address = `http://127.0.0.1:${server.address().port}/in`;
+    assert.deepEqual(await deliver({ envelope: { id: 'm1' }, address }, { allowPrivate: true }), { result: 'ok' });
+    assert.deepEqual(await deliver({ envelope: { id: 'm1' }, address: address.replace('127.0.0.1', 'localhost') }, { allowPrivate: true }), { result: 'ok' });
+  } finally {
+    server.close();
+  }
+  const http = await import('node:http');
+  const moved = http.createServer((request, response) => {
+    request.resume();
+    response.writeHead(302, { location: 'https://elsewhere.example/' });
+    response.end();
+  });
+  await new Promise((resolve) => moved.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = `http://127.0.0.1:${moved.address().port}/in`;
+    assert.deepEqual(await deliver({ envelope: { id: 'm1' }, address }, { allowPrivate: true }), { result: 'rejected', reason: 'http 302' });
+  } finally {
+    moved.close();
+  }
+});
+
+test('a delivery that takes too long is tried again later', async () => {
+  const http = await import('node:http');
+  const silent = http.createServer(() => {});
+  await new Promise((resolve) => silent.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = `http://127.0.0.1:${silent.address().port}/in`;
+    assert.deepEqual(await deliver({ envelope: { id: 'm1' }, address }, { allowPrivate: true, timeout: 200 }), { result: 'retry', reason: 'TimeoutError' });
+  } finally {
+    silent.closeAllConnections();
+    silent.close();
+  }
+});
+
+test('a name that does not resolve in time is tried again later, and no connection is opened meanwhile', async () => {
+  let opened = 0;
+  const request = () => { opened += 1; throw new Error('no connection expected'); };
+  const resolve = () => new Promise(() => {});
+  const started = Date.now();
+  // A timer of the test's own keeps the process running while the resolver never answers.
+  let bound;
+  const late = new Promise((done) => { bound = setTimeout(() => done('still pending'), 3000); });
+  try {
+    const result = await Promise.race([deliver({ envelope: { a: 1 }, address: 'https://peer.example/in', token: 't' }, { timeout: 200, resolve, request }), late]);
+    assert.deepEqual(result, { result: 'retry', reason: 'TimeoutError' });
+    assert.ok(Date.now() - started < 2000);
+  } finally {
+    clearTimeout(bound);
+  }
+  assert.equal(opened, 0);
+});
+
+test('a public answer that arrives just as the signal fires opens no connection', async () => {
+  let opened = 0;
+  const request = () => { opened += 1; throw new Error('no connection expected'); };
+  const controller = new AbortController();
+  // The answer settles first; the signal fires a few steps later, after the answer has been
+  // taken but before the request would be opened.
+  const resolve = () => {
+    const answer = Promise.resolve([{ address: '93.184.216.34', family: 4 }]);
+    answer.then(() => {}).then(() => {}).then(() => controller.abort());
+    return answer;
+  };
+  const init = { method: 'POST', headers: {}, body: Buffer.from('x'), signal: controller.signal };
+  await assert.rejects(send('https://peer.example/in', init, { resolve, request }), { name: 'AbortError' });
+  assert.equal(opened, 0);
+});
+
+test('a signal that has already fired leaves no failure of the resolution unhandled', async () => {
+  const unhandled = [];
+  const note = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', note);
+  try {
+    const init = { method: 'POST', headers: {}, body: Buffer.from('x'), signal: AbortSignal.abort() };
+    const request = () => { throw new Error('no connection expected'); };
+    await assert.rejects(send('https://peer.example/in', init, { resolve: async () => [{ address: '127.0.0.1' }], request }), { name: 'AbortError' });
+    await assert.rejects(send('https://peer.example/in', init, { resolve: async () => [], request }), { name: 'AbortError' });
+    await new Promise((done) => setTimeout(done, 20));
+  } finally {
+    process.off('unhandledRejection', note);
+  }
+  assert.deepEqual(unhandled, []);
 });
 
 // A key and signature from the Standard Webhooks project's own tests.

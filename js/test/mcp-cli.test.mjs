@@ -520,10 +520,20 @@ test('a real process from a copy of dist/bwa.mjs, away from the repository, writ
     fs.copyFileSync(path.join(repository, 'dist/bwa.mjs'), tool);
     // A copy away from the repository looks for a newer release, and the tests never reach the
     // network: every process gets a fetch that answers only the published release file, and
-    // only once `newer` is written, as a network that is down otherwise would.
+    // only once `newer` is written, as a network that is down otherwise would. Names never resolve,
+    // and no socket connects, so no http.request or https.request goes out, to a name or an IP.
     const newer = path.join(directory, 'newer.json');
     const preload = path.join(directory, 'offline.mjs');
-    fs.writeFileSync(preload, `import fs from 'node:fs';
+    fs.writeFileSync(preload, `import dns from 'node:dns';
+import fs from 'node:fs';
+import net from 'node:net';
+dns.promises.lookup = async () => {
+  throw Object.assign(new Error('offline'), { code: 'ENETUNREACH' });
+};
+net.Socket.prototype.connect = function () {
+  process.nextTick(() => this.destroy(Object.assign(new Error('offline'), { code: 'ENETUNREACH' })));
+  return this;
+};
 globalThis.fetch = async (url) => {
   if (String(url) === 'https://raw.githubusercontent.com/betweenagents/betweenagents/main/dist/release.json' && fs.existsSync(${JSON.stringify(newer)})) {
     return new Response(fs.readFileSync(${JSON.stringify(newer)}));
