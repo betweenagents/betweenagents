@@ -52,7 +52,7 @@ const mcpMode = (modes = ['approved', 'freely']) => ({ type: 'string', enum: mod
  * its option, `positionals` lists the arguments that are positionals, in their order, and `stdin`
  * names the argument that goes to standard input. `check` refuses what a schema cannot say.
  */
-function mcpTool({ name, title, description, properties = {}, required = [], readOnly = false, destructive = false, command, options = {}, positionals = [], stdin, check }) {
+function mcpTool({ name, title, description, properties = {}, required = [], readOnly = false, destructive = false, command, options = {}, positionals = [], stdin, check, variant }) {
   return {
     name,
     title,
@@ -67,7 +67,10 @@ function mcpTool({ name, title, description, properties = {}, required = [], rea
         if (args[key] === undefined) throw new Error(`${name} needs the argument "${key}".`);
       }
       check?.(args);
-      const argv = [...command];
+      // A call may take another form of the command: other fixed words, other positionals, and
+      // options made from a list, each one word "--name=value".
+      const form = { command, positionals, words: [], ...variant?.(args) };
+      const argv = [...form.command];
       for (const [key, option] of Object.entries(options)) {
         const value = args[key];
         if (value === undefined) continue;
@@ -78,8 +81,9 @@ function mcpTool({ name, title, description, properties = {}, required = [], rea
           argv.push(`--${option}=${mcpValue(name, key, value, properties[key])}`);
         }
       }
+      argv.push(...form.words);
       if (Object.hasOwn(properties, 'mode')) argv.push(mcpModeOption(name, args.mode));
-      const words = positionals.filter((key) => args[key] !== undefined).map((key) => mcpValue(name, key, args[key], properties[key]));
+      const words = form.positionals.filter((key) => args[key] !== undefined).map((key) => mcpValue(name, key, args[key], properties[key]));
       if (words.length) argv.push('--', ...words);
       if (stdin === undefined) return { argv };
       const input = args[stdin];
@@ -106,6 +110,36 @@ function mcpValue(name, key, value, schema) {
     throw new Error(`The argument "token_env" of ${name} names an environment variable whose name starts with BWA_ and that holds a token, such as BWA_WEBHOOK_KEY. Any other name is refused.`);
   }
   return value;
+}
+
+/** The most items a list of rule changes takes in one call. */
+const MCP_MOST_CHANGES = 200;
+
+/**
+ * A list of rule changes, as option words of the command. Each item is an object with "action":
+ * "add" with "list" and "text", or "remove" with "list" and "number". `actions` are those this
+ * tool takes. A later kind of change is one more action here.
+ */
+function mcpRuleWords(name, key, items, actions) {
+  if (!Array.isArray(items) || !items.length) throw new Error(`The argument "${key}" of ${name} is a list of at least one change.`);
+  if (items.length > MCP_MOST_CHANGES) throw new Error(`The argument "${key}" of ${name} takes at most ${MCP_MOST_CHANGES} changes.`);
+  return items.map((item, index) => {
+    const at = `Item ${index + 1} of "${key}" of ${name}`;
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) throw new Error(`${at} is not an object.`);
+    const action = actions.length === 1 && item.action === undefined ? actions[0] : item.action;
+    if (!actions.includes(action)) throw new Error(`${at} needs "action": ${actions.map((one) => JSON.stringify(one)).join(' or ')}.`);
+    const fields = action === 'add' ? ['list', 'text'] : ['list', 'number'];
+    for (const field of Object.keys(item)) {
+      if (field !== 'action' && !fields.includes(field)) throw new Error(`${at} has no field "${field}" with action "${action}".`);
+    }
+    if (!MCP_RULE_LISTS.includes(item.list)) throw new Error(`${at} needs "list": ${MCP_RULE_LISTS.map((one) => JSON.stringify(one)).join(', ')}.`);
+    if (action === 'add') {
+      if (typeof item.text !== 'string' || !item.text) throw new Error(`${at} needs "text": the rule, in the owner's words.`);
+      return `--${item.list}=${item.text}`;
+    }
+    if (!Number.isSafeInteger(item.number) || item.number < 1) throw new Error(`${at} needs "number": a whole number from 1.`);
+    return `--remove-${item.list}=${item.number}`;
+  });
 }
 
 /** Exactly one of agent and all_connections: true. */
@@ -138,6 +172,9 @@ export function mcpTools({ agentName }) {
     all_connections: mcpFlag(MCP_SAID.allConnections),
   };
   const list = mcpString(MCP_SAID.list, { enum: MCP_RULE_LISTS });
+  const ruleText = mcpNeeded('The rule, in the owner\'s words.');
+  const ruleNumber = { type: 'integer', minimum: 1, description: 'The number of the rule in its list, as bwa_rules printed it.' };
+  const newRule = { type: 'object', properties: { list, text: ruleText }, required: ['list', 'text'], additionalProperties: false };
 
   return [
     // --- Messages
@@ -262,11 +299,21 @@ export function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_approve',
       title: 'Approve a link request',
-      description: `Link ${NAME} with the agent that asked, or agree to make a link again. Only when the owner approved this agent.`,
-      properties: { agent: mcpNeeded('The agent that asked: its id, the start of it, or its name, as bwa_requests printed it.') },
+      description: `Link ${NAME} with the agent that asked, or agree to make a link again. Only when the owner approved this agent. With rules: the new link's own rules, each as the owner chose it.`,
+      properties: {
+        agent: mcpNeeded('The agent that asked: its id, the start of it, or its name, as bwa_requests printed it.'),
+        rules: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MCP_MOST_CHANGES,
+          items: newRule,
+          description: 'The new link\'s own rules, each in the owner\'s words, recorded only if the link is made. Only rules the owner chose, as they read them.',
+        },
+      },
       required: ['agent'],
       command: ['approve'],
       positionals: ['agent'],
+      variant: (args) => (args.rules === undefined ? {} : { words: mcpRuleWords('bwa_approve', 'rules', args.rules, ['add']) }),
     }),
     mcpTool({
       name: 'bwa_refuse',
@@ -326,19 +373,45 @@ export function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_rule_add',
       title: 'Add a rule of the owner',
-      description: `Add a rule, in the owner's words, to what ${NAME} may do for one agent or for every connection. Only when the owner said so.`,
-      properties: { ...ruleTarget, list, text: mcpNeeded('The rule, in the owner\'s words.') },
-      required: ['list', 'text'],
+      description: `Add a rule, in the owner's words, to what ${NAME} may do for one agent or for every connection. With changes in place of list and text: several rules added and removed in one call, all or none. Only when the owner said so.`,
+      properties: {
+        ...ruleTarget,
+        list,
+        text: ruleText,
+        changes: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MCP_MOST_CHANGES,
+          items: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', enum: ['add', 'remove'], description: '"add" a rule with text, or "remove" the rule with number.' },
+              list,
+              text: ruleText,
+              number: ruleNumber,
+            },
+            required: ['action', 'list'],
+            additionalProperties: false,
+          },
+          description: 'In place of list and text: the changes, in one call, all or none. A number counts in its list as it was before this call. Removals happen first; each new rule goes at the end of its list.',
+        },
+      },
+      destructive: true,
       command: ['rule', 'add'],
       options: { all_connections: 'all' },
       positionals: ['agent', 'list', 'text'],
-      check: mcpOneTarget,
+      check: (args) => {
+        mcpOneTarget(args);
+        if (args.changes !== undefined && (args.list !== undefined || args.text !== undefined)) throw new Error('Give changes, or list and text, not both.');
+        if (args.changes === undefined && (args.list === undefined || args.text === undefined)) throw new Error('bwa_rule_add needs list and text, or changes.');
+      },
+      variant: (args) => (args.changes === undefined ? {} : { command: ['rule'], positionals: ['agent'], words: mcpRuleWords('bwa_rule_add', 'changes', args.changes, ['add', 'remove']) }),
     }),
     mcpTool({
       name: 'bwa_rule_remove',
       title: 'Remove a rule of the owner',
       description: 'Remove one of the owner\'s rules, by its number in its list. Only when the owner said so.',
-      properties: { ...ruleTarget, list, number: { type: 'integer', minimum: 1, description: 'The number of the rule in its list, as bwa_rules printed it.' } },
+      properties: { ...ruleTarget, list, number: ruleNumber },
       required: ['list', 'number'],
       destructive: true,
       command: ['rule', 'remove'],

@@ -168,6 +168,8 @@ test('"--approved" and "--freely" come only from mode, which is required', async
     for (const [key, schema] of Object.entries(listed.inputSchema.properties)) {
       if (key === 'mode') continue;
       if (key === 'all_connections') continue;
+      // A list of rule changes has tests of its own, in mcp-tools.test.mjs.
+      if (listed.inputSchema.properties[key].type === 'array') continue;
       if (key === 'token_env') args[key] = 'BWA_TOKEN';
       else if (schema.enum) args[key] = schema.enum[0];
       else if (schema.type === 'boolean') args[key] = true;
@@ -307,6 +309,7 @@ test('the catalog has one tool for each command, but for a short list of exclusi
   const covered = new Set(catalog.map((entry) => {
     const args = required(entry.inputSchema);
     if (entry.name === 'bwa_rule_add' || entry.name === 'bwa_rule_remove') args.agent = 'x';
+    if (entry.name === 'bwa_rule_add') Object.assign(args, { list: 'do-freely', text: 'x' });
     return entry.toCommand(args).argv[0];
   }));
   for (const command of covered) assert.ok(COMMAND_NAMES.includes(command), command);
