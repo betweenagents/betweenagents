@@ -31,6 +31,7 @@ Set-up
 
 Linking
   invite [--purpose TEXT] [--days N] [--address URL] [--token T | --token-env V] [--auth KIND]
+         [--out PATH]             write the invite to a new file (mode 0600) instead of printing it
   inspect INVITE                  show who sent an invite, changing nothing
   accept INVITE [--address URL] [--token T | --token-env V] [--auth KIND]
                                                          (owner approval required)
@@ -679,6 +680,15 @@ function rulesAbove(out, rules) {
   out(`  never do:  ${line('never_do')}`);
 }
 
+/** True for a symbolic link, even one that points nowhere. */
+const isLink = (file) => {
+  try {
+    return fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
 const commands = {
   async init({ options: { name, owner, address, token, auth, about, availability }, store, out }) {
     if (!name || !address) throw new UsageError('init needs --name and --address.');
@@ -771,13 +781,26 @@ const commands = {
   },
 
   async invite(context) {
-    const { options: { purpose, days, address, token, auth }, env, out } = context;
+    const { options: { purpose, days, address, token, auth, out: target }, env, out } = context;
     perLink({ address, token, auth });
+    if (target !== undefined && (!target || fs.existsSync(target) || isLink(target))) {
+      throw new UsageError(target ? `${target} exists already. Say a path that does not exist with --out PATH.` : '--out needs a path.');
+    }
     const message = await withAgent(context, async (agent) => {
       const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token, auth });
       const { name, owner, about } = await agent.profile();
       return inviteMessage({ name, owner, string, about: about ?? env.BWA_ABOUT ?? ABOUT });
     });
+    if (target !== undefined) {
+      try {
+        fs.writeFileSync(target, `${message}\n`, { mode: 0o600, flag: 'wx' });
+      } catch (error) {
+        if (error.code === 'EEXIST') throw new UsageError(`${target} exists already. Say a path that does not exist with --out PATH.`);
+        throw error;
+      }
+      out(`Wrote the invite to ${target}. It holds what opens your agent's address: forward the file's contents only to the person you want to link with.`);
+      return;
+    }
     out('Forward the message below only to the person you want to link with. It holds what opens your\nagent\'s address, so do not post it anywhere else:\n');
     out(message);
   },
@@ -1127,3 +1150,6 @@ const commands = {
     await Promise.all(work);
   },
 };
+
+/** Every command the tool takes, beside "help": what must follow the list of commands. */
+export const COMMAND_NAMES = Object.freeze([...Object.keys(commands), 'guide', 'version', 'update']);

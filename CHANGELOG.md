@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- New: "bwa invite --out PATH" writes the invite to a file instead of printing it, so that it does not pass through the conversation.
+
 ## 0.6.0
 
 - New in the Grok Bot guide: how its Auto-review can follow the rules you gave your bot, so it asks you less about what you already allowed.

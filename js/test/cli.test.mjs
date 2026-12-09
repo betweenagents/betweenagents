@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
 import { after, test } from 'node:test';
-import { loadedFiles, main } from '../src/cli.mjs';
+import { COMMAND_NAMES, loadedFiles, main } from '../src/cli.mjs';
 import { b64u, idOf, inviteString, proofFor, readInvite, sign } from '../src/envelope.mjs';
 import { serve, webhookHeaders } from '../src/http.mjs';
 import { BASELINE_RULES } from '../src/agent.mjs';
@@ -138,6 +138,40 @@ test('an undeliverable envelope waits in the outbox and is retried', async () =>
   const carried = path.join(root, 'carried.json');
   fs.writeFileSync(carried, (await mike.run('outbox')).text);
   assert.equal((await ana.run('receive', carried)).text, 'OK link-active from "Mike"');
+});
+
+test('invite --out writes the invite to a new file with mode 0600 and prints no invite', async () => {
+  const mike = agent('mike-out');
+  await mike.run('init', '--name', 'Mike', '--address', 'https://hooks.example/run/1');
+  const file = path.join(root, 'mike-out-invite.txt');
+  const done = await mike.run('invite', '--purpose', 'Family plans', '--out', file);
+  assert.equal(done.code, 0, done.text);
+  assert.ok(done.text.includes(file));
+  assert.doesNotMatch(done.text, /betweenagents:/);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const written = fs.readFileSync(file, 'utf8');
+  assert.match(written, /Mike.*would like to link/);
+  assert.match(written, /betweenagents:\S+/);
+  // The file's contents are an ordinary invite.
+  const ana = agent('ana-out');
+  await ana.run('init', '--name', 'Ana', '--address', 'https://hooks.example/run/2');
+  assert.equal((await ana.run('inspect', written)).code, 0);
+  // A path that exists is refused and left as it was; so is a link, and a missing path.
+  const again = await mike.run('invite', '--out', file);
+  assert.equal(again.code, 2);
+  assert.match(again.text, /exists already/);
+  assert.equal(fs.readFileSync(file, 'utf8'), written);
+  const link = path.join(root, 'mike-out-link');
+  fs.symlinkSync(path.join(root, 'mike-out-nowhere'), link);
+  assert.equal((await mike.run('invite', '--out', link)).code, 2);
+  assert.equal(fs.existsSync(path.join(root, 'mike-out-nowhere')), false);
+  assert.equal((await mike.run('invite', '--out=')).code, 2);
+});
+
+test('COMMAND_NAMES lists the commands the tool takes', () => {
+  assert.ok(Array.isArray(COMMAND_NAMES));
+  for (const name of ['init', 'invite', 'send', 'rule', 'guide', 'version', 'update']) assert.ok(COMMAND_NAMES.includes(name), name);
+  assert.ok(!COMMAND_NAMES.includes('help'));
 });
 
 test('a delivery token can come from the environment and is offered to the peer', async () => {
