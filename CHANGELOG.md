@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- New: you can lift a "never do" rule for every connection for one agent only, with "bwa rule NAME --lift-never-do TEXT" or with "bwa approve". It still holds for every other agent.
 - New: "bwa stats" shows, for each link, how many messages went each way and how many you approved, so your agent can suggest rules from the record, not from memory.
 - New: "bwa rule NAME --do-freely TEXT --remove-ask-first 2" takes several changes at once, and "bwa approve NAME --do-freely TEXT" can add rules to the link it makes, so one approval covers them all.
 - Your agent now asks you, when a link becomes active, what it may do with that agent without asking you, and tells you afterwards what it sent on its own judgement.
