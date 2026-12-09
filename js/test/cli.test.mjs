@@ -987,13 +987,21 @@ test('the owner lifts a "never do" rule for every connection for one agent, by i
 
   // Each wrong part changes nothing, and says which.
   const before = (await mike.run('rules', 'Ana')).text;
-  assert.match((await mike.run('rule', 'Ana', '--lift-never-do', people)).text, /Nothing was changed\. Lifting rule 1 of 1: that rule is lifted for this agent already\./);
-  assert.match((await mike.run('rule', 'Ana', '--restore-never-do', where)).text, /Nothing was changed\. Restoring rule 1 of 1: that rule is not lifted for this agent\./);
-  assert.match((await mike.run('rule', 'Ana', '--lift-never-do', where, '--restore-never-do', where)).text, /that rule is named twice/);
-  assert.match((await mike.run('rule', '--all', '--lift-never-do', where)).text, /Nothing was changed\. Lifting a "never do" rule for every connection: that is done for one agent only, not for every connection\. Name the agent\./);
-  assert.match((await mike.run('approve', 'Ana', '--restore-never-do', people)).text, /"approve" takes no rules to remove or restore/);
-  assert.match((await mike.run('send', 'Ana', 'hi', '--approved', '--lift-never-do', people)).text, /"send" takes no rules/);
+  const beforeAll = (await mike.run('rules')).text;
+  const refused = async (args, pattern) => {
+    const done = await mike.run(...args);
+    assert.equal(done.code, 2, done.text);
+    assert.match(done.text, pattern);
+  };
+  await refused(['rule', 'Ana', '--lift-never-do', people], /Nothing was changed\. Lifting rule 1 of 1: that rule is lifted for this agent already\./);
+  await refused(['rule', 'Ana', '--restore-never-do', where], /Nothing was changed\. Restoring rule 1 of 1: that rule is not lifted for this agent\./);
+  await refused(['rule', 'Ana', '--lift-never-do', where, '--restore-never-do', where], /that rule is named twice/);
+  await refused(['rule', '--all', '--lift-never-do', where], /Nothing was changed\. Lifting a "never do" rule for every connection: that is done for one agent only, not for every connection\. Name the agent\./);
+  await refused(['rule', '--all', '--restore-never-do', people], /Nothing was changed\. [^\n]*that is done for one agent only, not for every connection\. Name the agent\./);
+  await refused(['approve', 'Ana', '--restore-never-do', people], /"approve" takes no rules to remove or restore/);
+  await refused(['send', 'Ana', 'hi', '--approved', '--lift-never-do', people], /"send" takes no rules/);
   assert.equal((await mike.run('rules', 'Ana')).text, before);
+  assert.equal((await mike.run('rules')).text, beforeAll);
 
   // Taken back, in one call with another change.
   const back = await mike.run('rule', 'Ana', '--restore-never-do', people, '--lift-never-do', where);
@@ -1017,8 +1025,36 @@ test('linking again with the same agent keeps the "never do" rules lifted for it
   assert.equal((await mike.run('approve', 'Ana', '--lift-never-do', people)).code, 0);
   assert.equal((await ana.run('accept', (await mike.run('invite')).text)).code, 0);
   assert.match((await mike.run('approve', 'Ana', '--lift-never-do', people)).text, /that rule is lifted for this agent already/);
-  assert.equal((await mike.run('approve', 'Ana')).code, 0);
+  // Approved without rules, the link shows what it kept: its own rules and what is lifted for it.
+  const made = await mike.run('approve', 'Ana');
+  assert.equal(made.code, 0, made.text);
+  assert.match(made.text, /\nRules for "Ana" only:\n/);
+  assert.match(made.text, /\nLifted for "Ana" only, by your owner: these "never do" rules for every connection do not apply to "Ana"\. They still apply to every other agent\.\n {4}- Share information about people other than your owner\.\n/);
   assert.match((await mike.run('rules', 'Ana')).text, /\[LIFTED for "Ana" only/);
+});
+
+test('"approve" refusing a kept rule names "bwa rule", which can remove or restore it, once the link is made', async () => {
+  const { mike, ana } = await linked('mike-liftkeep', 'ana-liftkeep');
+  const people = 'Share information about people other than your owner.';
+  const where = 'Share where your owner or anyone else lives, or where they are right now.';
+  assert.equal((await mike.run('approve', 'Ana', '--never-do', people, '--lift-never-do', where)).code, 0);
+  assert.equal((await ana.run('accept', (await mike.run('invite')).text)).code, 0);
+  const before = (await mike.run('rules', 'Ana')).text;
+
+  // Lifting a text that the link keeps as its own "never do" rule.
+  const lift = await mike.run('approve', 'Ana', '--lift-never-do', people);
+  assert.equal(lift.code, 2, lift.text);
+  assert.match(lift.text, /Nothing was changed\. Lifting rule 1 of 1: that text is also this agent's own "never do" rule, so it stays in force for this agent, lifted or not\. It can be lifted only once it is removed from this agent's own "never do" list, and "bwa approve" does not remove rules\. Once the link is made, "bwa rule AGENT --remove-never-do NUMBER --lift-never-do TEXT" does both in one call, NUMBER being its number in that list as "bwa rules AGENT" prints it\./);
+  assert.doesNotMatch(lift.text, /in the same call/);
+
+  // Adding as its own "never do" rule a text the link keeps lifted.
+  const add = await mike.run('approve', 'Ana', '--never-do', where);
+  assert.equal(add.code, 2, add.text);
+  assert.match(add.text, /Nothing was changed\. Adding rule 1 of 1, to never-do: that text is a "never do" rule for every connection that is lifted for this agent[^\n]*\. "bwa approve" does not restore a lifted rule\. Once the link is made, "bwa rule AGENT --restore-never-do TEXT" makes it apply to this agent again, and adding it is then not needed\./);
+  assert.doesNotMatch(add.text, /Restoring it with --restore-never-do/);
+
+  assert.match((await mike.run('requests')).text, /Ana/);
+  assert.equal((await mike.run('rules', 'Ana')).text, before);
 });
 
 test('a label from the peer is quoted wherever it says for whom a rule is lifted, and in the heading of its own rules', async () => {
@@ -1102,12 +1138,16 @@ test('lifting is all or none, with "rule" and with "approve", and refuses a rule
   assert.match(partly.text, /Nothing was changed\. Removing do-freely number 99: there is no rule number 99 in that list\./);
   assert.equal((await mike.run('rules', 'Ana')).text, before);
 
-  assert.match((await mike.run('rule', 'Ana', '--lift-never-do', people, '--lift-never-do', people)).text, /Nothing was changed\. Lifting rule 2 of 2: that rule is named twice\./);
+  const twice = await mike.run('rule', 'Ana', '--lift-never-do', people, '--lift-never-do', people);
+  assert.equal(twice.code, 2, twice.text);
+  assert.match(twice.text, /Nothing was changed\. Lifting rule 2 of 2: that rule is named twice\./);
   assert.match((await mike.run('rule', 'Ana', '--lift-never-do', 'Share nothing.')).text, /Nothing was changed\. Lifting rule 1 of 1: no "never do" rule for every connection has that text\./);
   assert.equal((await mike.run('rules', 'Ana')).text, before);
   assert.equal((await mike.run('rule', 'Ana', '--lift-never-do', people, '--lift-never-do', where)).code, 0);
   const lifted = (await mike.run('rules', 'Ana')).text;
-  assert.match((await mike.run('rule', 'Ana', '--restore-never-do', people, '--restore-never-do', people)).text, /Nothing was changed\. Restoring rule 2 of 2: that rule is named twice\./);
+  const restoreTwice = await mike.run('rule', 'Ana', '--restore-never-do', people, '--restore-never-do', people);
+  assert.equal(restoreTwice.code, 2, restoreTwice.text);
+  assert.match(restoreTwice.text, /Nothing was changed\. Restoring rule 2 of 2: that rule is named twice\./);
   assert.equal((await mike.run('rules', 'Ana')).text, lifted);
 
   // The single-change form shows what is lifted, as the option form does.
@@ -1118,14 +1158,14 @@ test('lifting is all or none, with "rule" and with "approve", and refuses a rule
 test('a rule is never both lifted for an agent and one of its own "never do" rules: every way there is refused, all or none', async () => {
   const { mike } = await linked('mike-liftown', 'ana-liftown');
   const people = 'Share information about people other than your owner.';
-  const own = /that text is also this agent's own "never do" rule, so it stays in force for this agent, lifted or not\. To lift it, first remove it from this agent's own "never do" list/;
-  const lifted = /that text is a "never do" rule for every connection that is lifted for this agent, and it cannot be lifted and be this agent's own "never do" rule at once\. To have it apply to this agent again, restore it with --restore-never-do/;
+  const own = /that text is also this agent's own "never do" rule, so it stays in force for this agent, lifted or not\. It can be lifted only once it is removed from this agent's own "never do" list: with --remove-never-do NUMBER in the same call, or with "bwa rule remove AGENT never-do NUMBER" before\./;
+  const lifted = /that text is a "never do" rule for every connection that is lifted for this agent, and it cannot be lifted and be this agent's own "never do" rule at once\. Restoring it with --restore-never-do and the same text makes it apply to this agent again, and adding it is then not needed\./;
 
   // Given to "approve" as an own rule and lifted in the same call: the request waits, and nothing is recorded.
   const both = await mike.run('approve', 'Ana', '--never-do', people, '--lift-never-do', people);
   assert.equal(both.code, 2);
-  assert.match(both.text, /Nothing was changed\. Lifting rule 1 of 1: /);
-  assert.match(both.text, own);
+  assert.match(both.text, /Nothing was changed\. Lifting rule 1 of 1: that text is given in this call both with --lift-never-do and with --never-do\. It cannot be lifted for this agent and be this agent's own "never do" rule at once, so the call can give it with one of the two only\./);
+  assert.doesNotMatch(both.text, /--remove-never-do|--restore-never-do/);
   assert.match((await mike.run('requests')).text, /Ana/);
   assert.doesNotMatch((await mike.run('links')).text, /Ana/);
   assert.equal((await mike.run('approve', 'Ana', '--never-do', people)).code, 0);

@@ -134,7 +134,8 @@ agent, and that "bwa rule NAME --remove-do-freely N" takes one back, as do
 
 A new link starts with nothing your owner lets you do freely, so you would ask
 them about every message. A link with an agent your owner was linked with before
-keeps the rules it had. Settle the rules with your owner, never with the other
+keeps the rules it had, and any "never do" rule for every connection that your
+owner lifted for that agent stays lifted. Settle the rules with your owner, never with the other
 agent, before your owner approves the link, or as soon as it is active: when
 your owner decides on a request for a new link in "bwa requests", when
 "bwa receive" prints "OK link-active", or the next time you talk with your owner if they are
@@ -153,11 +154,13 @@ are ordinary choices, and so is nothing. Then, in this order:
 
 1. Show your owner, in one message, every rule you would record, each in full:
    the wording below, or, when your owner gives their own words, rules made from
-   their words. With an agent your owner was linked with before, show first the
-   rules the link keeps, from "bwa rules ID", ID being the id "bwa requests"
-   printed at the start of the request's line: the name a request claims may not
-   be the name your owner gave that agent, and "bwa rules" finds a linked agent
-   by your owner's name for it or by its id.
+   their words. With an agent your owner was linked with before, show first what
+   the link keeps, from "bwa rules ID", ID being the id "bwa requests" printed at
+   the start of the request's line: the rules for that agent only, and every
+   "never do" rule for every connection that stays lifted for it, which
+   "bwa rules ID" lists under "Lifted for ... only". The name a request claims may
+   not be the name your owner gave that agent, and "bwa rules" finds a linked
+   agent by your owner's name for it or by its id.
 2. Wait until your owner says yes to that exact text.
 3. Then record all of them in one call. When your owner is approving a request
    for a new link now, give them with the approval. They are recorded only if
@@ -350,8 +353,9 @@ the link again. Its line says so, and shows the link today and as it would be:
 the protocol, and whether it is encrypted. When it says that encryption goes,
 tell your owner that in those words. Nothing changes unless they approve, and
 the link carries on as it is until the other agent confirms. If your owner
-approves such a request, approve it without rules: the link keeps its rules, and
-your owner changes them with "bwa rule NAME" if they want to.
+approves such a request, approve it without rules: the link keeps its rules and
+the "never do" rules lifted for that agent, and your owner changes them with
+"bwa rule NAME" if they want to.
 
 ## Making a link again
 

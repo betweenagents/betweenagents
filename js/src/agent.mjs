@@ -111,9 +111,11 @@ const listName = (list) => list.replaceAll('_', '-');
  * connection, and `lifted`, the texts lifted for that link so far; the result then has `lifted`,
  * the texts lifted afterwards. An exception is tied to the rule's text: one whose rule is no longer
  * among `every` is dropped. A text lifted afterwards is never also among the link's own "never do"
- * rules afterwards: such a call is refused, since that own rule would stay in force.
+ * rules afterwards: such a call is refused, since that own rule would stay in force. `approving`
+ * is true for the rules given with "bwa approve", which cannot remove or restore a rule: the reason
+ * then names what the owner can do instead.
  */
-export function changedRules(current, { add = [], remove = [], lift = [], restore = [] }, { full = 'Remove some in the same call.', every, lifted = [] } = {}) {
+export function changedRules(current, { add = [], remove = [], lift = [], restore = [] }, { full = 'Remove some in the same call.', every, lifted = [], approving = false } = {}) {
   const before = layered(noRules(), current);
   const wrong = (part, why) => {
     throw new UsageError(`Nothing was changed. ${part}: ${why}`);
@@ -178,20 +180,35 @@ export function changedRules(current, { add = [], remove = [], lift = [], restor
   for (const rule of after) {
     if (!rules.never_do.includes(rule)) continue;
     const index = lift.findIndex((text) => typeof text === 'string' && text.trim() === rule);
-    if (index >= 0) wrong(`Lifting rule ${index + 1} of ${lift.length}`, ownNeverDo);
     const adding = add.findIndex(({ list, text }) => list === 'never_do' && typeof text === 'string' && text.trim() === rule);
-    wrong(adding >= 0 ? `Adding rule ${adding + 1} of ${add.length}, to ${listName('never_do')}` : `The rule "${rule}"`, liftedNeverDo);
+    if (index >= 0) wrong(`Lifting rule ${index + 1} of ${lift.length}`, adding >= 0 ? liftedAndAdded : ownNeverDo(approving));
+    wrong(adding >= 0 ? `Adding rule ${adding + 1} of ${add.length}, to ${listName('never_do')}` : `The rule "${rule}"`, liftedNeverDo(approving));
   }
   return { rules, removed, lifted: after };
 }
 
-/** Why a text that is a link's own "never do" rule cannot be lifted for it. */
-const ownNeverDo = 'that text is also this agent\'s own "never do" rule, so it stays in force for this agent, lifted or not. '
-  + 'To lift it, first remove it from this agent\'s own "never do" list: with --remove-never-do NUMBER in the same call, or with "bwa rule remove AGENT never-do NUMBER".';
+/** Why a text cannot be lifted and added as a link's own "never do" rule in the same call. */
+const liftedAndAdded = 'that text is given in this call both with --lift-never-do and with --never-do. '
+  + 'It cannot be lifted for this agent and be this agent\'s own "never do" rule at once, so the call can give it with one of the two only.';
 
-/** Why a text lifted for a link cannot become one of its own "never do" rules. */
-const liftedNeverDo = 'that text is a "never do" rule for every connection that is lifted for this agent, and it cannot be lifted and be this agent\'s own "never do" rule at once. '
-  + 'To have it apply to this agent again, restore it with --restore-never-do and the same text, in place of adding it.';
+/**
+ * Why a text that is a link's own "never do" rule cannot be lifted for it. "bwa approve" cannot
+ * remove a rule, so with `approving` the reason names "bwa rule", once the link is made.
+ */
+const ownNeverDo = (approving) => 'that text is also this agent\'s own "never do" rule, so it stays in force for this agent, lifted or not. '
+  + (approving
+    ? 'It can be lifted only once it is removed from this agent\'s own "never do" list, and "bwa approve" does not remove rules. '
+      + 'Once the link is made, "bwa rule AGENT --remove-never-do NUMBER --lift-never-do TEXT" does both in one call, NUMBER being its number in that list as "bwa rules AGENT" prints it.'
+    : 'It can be lifted only once it is removed from this agent\'s own "never do" list: with --remove-never-do NUMBER in the same call, or with "bwa rule remove AGENT never-do NUMBER" before.');
+
+/**
+ * Why a text lifted for a link cannot become one of its own "never do" rules. "bwa approve" cannot
+ * restore a rule, so with `approving` the reason names "bwa rule", once the link is made.
+ */
+const liftedNeverDo = (approving) => 'that text is a "never do" rule for every connection that is lifted for this agent, and it cannot be lifted and be this agent\'s own "never do" rule at once. '
+  + (approving
+    ? '"bwa approve" does not restore a lifted rule. Once the link is made, "bwa rule AGENT --restore-never-do TEXT" makes it apply to this agent again, and adding it is then not needed.'
+    : 'Restoring it with --restore-never-do and the same text makes it apply to this agent again, and adding it is then not needed.');
 
 /**
  * Throws if one of a link's own "never do" rules, `own`, is a text lifted for that link: the
@@ -199,7 +216,7 @@ const liftedNeverDo = 'that text is a "never do" rule for every connection that 
  */
 function notLifted(every, lifted, own) {
   const exceptions = liftedOf(every, lifted);
-  if (own.some((rule) => exceptions.includes(rule))) throw new UsageError(`Nothing was changed. Adding a rule to ${listName('never_do')}: ${liftedNeverDo}`);
+  if (own.some((rule) => exceptions.includes(rule))) throw new UsageError(`Nothing was changed. Adding a rule to ${listName('never_do')}: ${liftedNeverDo(false)}`);
 }
 
 /**
@@ -967,7 +984,7 @@ export class Agent {
       const kept = before?.rules;
       changedRules(kept, { add: rules, lift }, {
         full: (list) => `${kept?.[list]?.length ? 'The rules kept from the earlier link with this agent count too. ' : ''}Approve with fewer rules, or without them, and change the rules with "bwa rule" once the link is made.`,
-        every: (await this.#db.get('rules')) ?? noRules(), lifted: before?.lifted,
+        every: (await this.#db.get('rules')) ?? noRules(), lifted: before?.lifted, approving: true,
       });
     }
     if (request.role === 'relink') return this.#answerRelink(peer, request);
@@ -1006,7 +1023,7 @@ export class Agent {
     // In place of a link on another protocol, the confirm may be lost on the way. While the peer still
     // writes on the old link, it is sent again, less often each time (`#reconfirm`).
     const changed = rules.length || lift.length
-      ? changedRules(link.rules, { add: rules, lift }, { every: (await this.#db.get('rules')) ?? noRules(), lifted: link.lifted })
+      ? changedRules(link.rules, { add: rules, lift }, { every: (await this.#db.get('rules')) ?? noRules(), lifted: link.lifted, approving: true })
       : undefined;
     await this.#db.put(KEY.link(peer), {
       ...(changed ? defined({ ...link, lifted: undefined }) : link), after: ts, ...(changed && { rules: changed.rules }), ...(changed?.lifted.length && { lifted: changed.lifted }),

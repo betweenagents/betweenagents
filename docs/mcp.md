@@ -72,7 +72,7 @@ Every command except `init`, `serve` and `mcp` has a tool. A test compares the t
 | `bwa_inspect` | `invite`* | `inspect`, the invite on standard input |
 | `bwa_accept` | `invite`*, `address`, `token_env`, `auth` | `accept`, the invite on standard input |
 | `bwa_requests` | | `requests` |
-| `bwa_approve` | `agent`*, `rules` | `approve`, each rule as `--do-freely`, `--ask-first` or `--never-do` |
+| `bwa_approve` | `agent`*, `rules` | `approve`, each rule as `--do-freely`, `--ask-first` or `--never-do`, and each item with action `lift` as `--lift-never-do` |
 | `bwa_refuse` | `agent`* | `refuse` |
 | `bwa_links` | | `links` |
 | `bwa_relink` | `agent`*, `in_clear` | `relink` |

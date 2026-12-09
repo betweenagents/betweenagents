@@ -1222,8 +1222,11 @@ const commands = {
     const { add: rules, lift } = ruleChanges(context.options);
     const link = await withAgent(context, async (agent) => {
       const made = await agent.approve(context.args[0], { rules, lift });
-      const after = (rules.length || lift.length) && !made.relinked ? await agent.rules(made.id) : undefined;
-      return { ...made, own: after?.own, lifted: after?.lifted };
+      const after = made.relinked ? undefined : await agent.rules(made.id);
+      // Shown when the owner gave rules, and when the link kept rules or lifted "never do" rules
+      // from an earlier link with that agent, so that nothing in force for it goes unseen.
+      const shown = rules.length || lift.length || after?.lifted.length || RULE_LISTS.some((list) => after?.own[list].length);
+      return { ...made, own: shown ? after.own : undefined, lifted: after?.lifted };
     });
     if (link.relinked) {
       return void context.out(`Agreed to make the link with ${called(link.label)} again, on ${protocolText(link.relinked)}. It carries on as it is, on ${protocolText(link)}, until the other agent confirms.`);
