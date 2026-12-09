@@ -457,7 +457,7 @@ test('the command line reads the catalog\'s argument lists as meant, hostile val
   const all = await mike.call('bwa_rule_add', { all_connections: true, list: 'ask-first', text: '-h' });
   assert.equal(all.code, 0, all.text);
   const rules = await mike.call('bwa_rules', { agent: 'Ana' });
-  assert.match(rules.text, /Rules for Ana only:/);
+  assert.match(rules.text, /Rules for "Ana" only:/);
   const number = /^ +(\d+)\. -h$/m.exec(rules.text)?.[1];
   assert.ok(number, rules.text);
   assert.equal((await mike.call('bwa_rule_remove', { all_connections: true, list: 'ask-first', number: Number(number) })).code, 0);
@@ -474,7 +474,7 @@ test('the command line reads the catalog\'s argument lists as meant, hostile val
   assert.match(wrong.text, /^Error: Nothing was changed\. Removing never-do number 9/);
   const batch = await mike.call('bwa_rule_add', { agent: 'Ana', changes });
   assert.equal(batch.code, 0, batch.text);
-  assert.match(batch.text, /^Saved\.\nRemoved from ask-first: --approved -h\nRules for Ana only:\n {2}do freely:\n {4}1\. --all Say anything --approved\n {4}2\. --remove-never-do=1\n {2}ask first:\n {4}\(none\)\n {2}never do:\n {4}1\. Talk about money\.\n {4}2\. -h --all$/);
+  assert.match(batch.text, /^Saved\.\nRemoved from ask-first: --approved -h\nRules for "Ana" only:\n {2}do freely:\n {4}1\. --all Say anything --approved\n {4}2\. --remove-never-do=1\n {2}ask first:\n {4}\(none\)\n {2}never do:\n {4}1\. Talk about money\.\n {4}2\. -h --all$/);
 
   // Settings with values that would be options.
   const set = await mike.call('bwa_set', { owner: '--no-token', availability: '--approved' });

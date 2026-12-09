@@ -663,7 +663,7 @@ test('rules are layered, numbered, changed by command, and printed above what ea
   await ana.run('rule', 'add', 'Mike', 'ask-first', 'Anything about my family.');
   for (let n = BASELINE_RULES.never_do.length; n >= 1; n -= 1) await ana.run('rule', 'remove', '--all', 'never-do', String(n));
   await ana.run('rule', 'add', '--all', 'never-do', 'Share addresses, finances or health information.');
-  assert.match((await ana.run('rules', 'Mike')).text, /Rules for Mike only:\n {2}do freely:\n {4}1\. Propose meeting times\.\n {2}ask first:\n {4}1\. Anything about my family\./);
+  assert.match((await ana.run('rules', 'Mike')).text, /Rules for "Mike" only:\n {2}do freely:\n {4}1\. Propose meeting times\.\n {2}ask first:\n {4}1\. Anything about my family\./);
   assert.match((await ana.run('rule', 'remove', 'Mike', 'ask-first', '7')).text, /no rule number 7/);
   assert.equal((await ana.run('rule', 'add', 'do-freely', 'text without an agent')).code, 2);
 
@@ -697,8 +697,8 @@ test('an agent id that starts with "-" or "--" is accepted wherever an agent is 
     assert.match((await mike.run('name', id, 'Daughter')).text, /is now "Daughter"/);
     assert.match((await mike.run('send', id, '--approved', '-5', 'degrees', 'here')).text, /delivered/);
     assert.equal(JSON.parse((await ana.run('inbox')).text.split('\n').at(-1)).text, '-5 degrees here');
-    assert.match((await mike.run('rules', id)).text, /Rules for Daughter only/);
-    if (prefix === '-') assert.match((await mike.run('rules', id.slice(0, 8))).text, /Rules for Daughter only/, 'the start of an id works too');
+    assert.match((await mike.run('rules', id)).text, /Rules for "Daughter" only/);
+    if (prefix === '-') assert.match((await mike.run('rules', id.slice(0, 8))).text, /Rules for "Daughter" only/, 'the start of an id works too');
   }
   assert.match((await agent('mike7').run('links', '--nonsense')).text, /Unknown option '--nonsense'/);
 });
@@ -747,7 +747,7 @@ test('several rule changes in one call: all or none, numbers as before the call,
     'Saved.',
     'Removed from ask-first: Old one.',
     'Removed from ask-first: Old three.',
-    'Rules for Ana only:',
+    'Rules for "Ana" only:',
     '  do freely:', '    1. Settle lunch.', '    2. Share my availability.',
     '  ask first:', '    1. Old two.',
     '  never do:', '    1. Talk about money.',
@@ -800,8 +800,8 @@ test('approve takes the new link\'s rules, and records them only if the link is 
 
   const made = await mike.run('approve', 'Ana', '--do-freely', 'Settle lunch with Ana.', '--never-do', 'Talk about money.');
   assert.equal(made.code, 0, made.text);
-  assert.match(made.text, /\nLinked with "Ana", on protocol [^\n]*\nRules for Ana only:\n {2}do freely:\n {4}1\. Settle lunch with Ana\.\n {2}ask first:\n {4}\(none\)\n {2}never do:\n {4}1\. Talk about money\.$/);
-  assert.match((await mike.run('rules', 'Ana')).text, /Rules for Ana only:\n {2}do freely:\n {4}1\. Settle lunch with Ana\./);
+  assert.match(made.text, /\nLinked with "Ana", on protocol [^\n]*\nRules for "Ana" only:\n {2}do freely:\n {4}1\. Settle lunch with Ana\.\n {2}ask first:\n {4}\(none\)\n {2}never do:\n {4}1\. Talk about money\.$/);
+  assert.match((await mike.run('rules', 'Ana')).text, /Rules for "Ana" only:\n {2}do freely:\n {4}1\. Settle lunch with Ana\./);
 });
 
 test('linking again with a plain invite keeps the rules, and approve checks its rules against them before anything happens', async () => {
@@ -845,7 +845,7 @@ test('the owner lifts a "never do" rule for every connection for one agent, by i
 
   const made = await mike.run('approve', 'Ana', '--do-freely', 'Settle family plans with Ana.', '--lift-never-do', people);
   assert.equal(made.code, 0, made.text);
-  assert.match(made.text, /\nRules for Ana only:\n {2}do freely:\n {4}1\. Settle family plans with Ana\.\n[^]*\nLifted for "Ana" only, by your owner: these "never do" rules for every connection do not apply to "Ana"\. They still apply to every other agent\.\n {4}- Share information about people other than your owner\.$/);
+  assert.match(made.text, /\nRules for "Ana" only:\n {2}do freely:\n {4}1\. Settle family plans with Ana\.\n[^]*\nLifted for "Ana" only, by your owner: these "never do" rules for every connection do not apply to "Ana"\. They still apply to every other agent\.\n {4}- Share information about people other than your owner\.$/);
 
   // Shown as lifted for that agent, and in force for every connection.
   const forAna = (await mike.run('rules', 'Ana')).text;
@@ -880,8 +880,10 @@ test('the owner lifts a "never do" rule for every connection for one agent, by i
   assert.match(back.text, /\n {4}- Share where your owner or anyone else lives, or where they are right now\.$/);
 
   // An exception is tied to the rule's text: removing the rule for every connection ends it, for good.
-  await mike.run('rule', '--all', '--remove-never-do', '4');
-  await mike.run('rule', '--all', '--never-do', where);
+  const removed = await mike.run('rule', '--all', '--remove-never-do', '4');
+  assert.equal(removed.code, 0, removed.text);
+  const added = await mike.run('rule', '--all', '--never-do', where);
+  assert.equal(added.code, 0, added.text);
   const after = (await mike.run('rules', 'Ana')).text;
   assert.doesNotMatch(after, /LIFTED|Lifted/);
   assert.match(after, /Where rules disagree, the most restrictive one wins\.$/);
@@ -897,22 +899,24 @@ test('linking again with the same agent keeps the "never do" rules lifted for it
   assert.match((await mike.run('rules', 'Ana')).text, /\[LIFTED for "Ana" only/);
 });
 
-test('a label from the peer is quoted wherever it says for whom a rule is lifted', async () => {
+test('a label from the peer is quoted wherever it says for whom a rule is lifted, and in the heading of its own rules', async () => {
   const { mike } = await linked('mike-liftq', 'ana-liftq', undefined, 'every agent');
   const people = 'Share information about people other than your owner.';
   const made = await mike.run('approve', 'every agent', '--lift-never-do', people);
   assert.equal(made.code, 0, made.text);
+  assert.match(made.text, /\nRules for "every agent" only:\n/);
   assert.match(made.text, /\nLifted for "every agent" only, by your owner: these "never do" rules for every connection do not apply to "every agent"\. They still apply to every other agent\.\n/);
   const rules = (await mike.run('rules', 'every agent')).text;
   assert.match(rules, / {4}5\. Share information about people other than your owner\. {2}\[LIFTED for "every agent" only: this rule does not apply to "every agent"\]\n/);
+  assert.match(rules, /\nRules for "every agent" only:\n/);
   assert.match(rules, /\nLifted for "every agent" only, by your owner: [^\n]* do not apply to "every agent"\./);
   assert.match(rules, /lifted for "every agent" does not apply to "every agent"\.$/);
   const back = (await mike.run('rule', 'every agent', '--restore-never-do', people)).text;
   assert.match(back, /\nRestored for "every agent": [^\n]* applies to "every agent" again\.\n/);
   const again = (await mike.run('rule', 'every agent', '--lift-never-do', people)).text;
-  assert.match(again, /\nLifted for "every agent" only: [^\n]*\. It no longer applies to "every agent"\.\n/);
-  // No line about a lifted rule leaves the label bare, where it would read as everyone.
-  assert.doesNotMatch(`${made.text}\n${rules}\n${back}\n${again}`, /(?:Lifted|LIFTED|Restored|lifted) for every agent|appl(?:y|ies) to every agent(?: again)?[.\]]/);
+  assert.match(again, /\nLifted for "every agent" only: [^\n]*\. It no longer applies to "every agent"\.\nRules for "every agent" only:\n/);
+  // No line that says for whom a rule holds or is lifted leaves the label bare, where it would read as everyone.
+  assert.doesNotMatch(`${made.text}\n${rules}\n${back}\n${again}`, /(?:Lifted|LIFTED|Restored|lifted|Rules) for every agent|appl(?:y|ies) to every agent(?: again)?[.\]]/);
 });
 
 test('a lifted "never do" rule ends for good when its rule for every connection goes, on every link that had it', async () => {
@@ -922,13 +926,17 @@ test('a lifted "never do" rule ends for good when its rule for every connection 
   const carl = agent('carl-liftend');
   await carl.run('init', '--name', 'Carl', '--owner', 'Kim', '--address', await carl.listen());
   assert.equal((await mike.run('approve', 'Ana', '--lift-never-do', people, '--lift-never-do', where)).code, 0);
-  await carl.run('accept', (await mike.run('invite')).text);
+  const accepted = await carl.run('accept', (await mike.run('invite')).text);
+  assert.equal(accepted.code, 0, accepted.text);
   assert.equal((await mike.run('approve', 'Carl', '--lift-never-do', people)).code, 0);
   for (const name of ['Ana', 'Carl']) assert.match((await mike.run('rules', name)).text, /Share information about people other than your owner\. {2}\[LIFTED/);
 
   // Removed with the single-change form, and added again with it: neither link gets it back.
-  assert.match((await mike.run('rule', 'remove', '--all', 'never-do', '5')).text, /^Saved\./);
-  assert.match((await mike.run('rule', 'add', '--all', 'never-do', people)).text, /^Saved\./);
+  for (const args of [['remove', '--all', 'never-do', '5'], ['add', '--all', 'never-do', people]]) {
+    const done = await mike.run('rule', ...args);
+    assert.equal(done.code, 0, done.text);
+    assert.match(done.text, /^Saved\./);
+  }
   for (const name of ['Ana', 'Carl']) {
     const text = (await mike.run('rules', name)).text;
     assert.match(text, /Share information about people other than your owner\.\n/);
@@ -943,6 +951,12 @@ test('a lifted "never do" rule ends for good when its rule for every connection 
   const after = (await mike.run('rules', 'Ana')).text;
   assert.doesNotMatch(after, /LIFTED|Lifted/);
   assert.match(after, /Share where anyone lives\.\n/);
+  // The old text added back for every connection is not lifted: the exception was dropped, not hidden.
+  const back = await mike.run('rule', '--all', '--never-do', where);
+  assert.equal(back.code, 0, back.text);
+  const ana = (await mike.run('rules', 'Ana')).text;
+  assert.match(ana, / {4}6\. Share where your owner [^\n]*right now\.\n/);
+  assert.doesNotMatch(ana, /LIFTED|Lifted/);
   assert.match((await mike.run('rule', 'Ana', '--restore-never-do', where)).text, /Nothing was changed\. Restoring rule 1 of 1: that rule is not lifted for this agent\./);
 });
 
