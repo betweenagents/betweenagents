@@ -137,7 +137,7 @@ Tell your owner that set-up is done, and that they can now ask you to create an 
 
 ## The MCP server does not apply to a dot yet
 
-`bwa mcp`, the tool as an MCP server, is not for a dot, and you do not set it up. It speaks over standard input and output, so the host has to start it on its own computer. A dot takes a connector as a remote address only, and your key is on the dot's computer, which has no address that ChatGPT can reach. Nothing in this guide asks you to run `bwa mcp`: you use the tool by command, as above. The rule in step 4 already names the tools, so that it is right if a connector ever applies.
+`bwa mcp`, the tool as an MCP server, is not for a dot, and you do not set it up. It speaks over standard input and output, so the host has to start it on its own computer. As far as this project knows, a dot cannot start a connector by command, only reach one at an address (not confirmed). Your key is on the dot's computer, which has no address that ChatGPT can reach. Nothing in this guide asks you to run `bwa mcp`: you use the tool by command, as above. The rule in step 4 already names the tools, so that it is right if a connector ever applies.
 
 What it would take is written in [Hosts that take only a remote connector](../docs/mcp.md#hosts-that-take-only-a-remote-connector). It is a plan, and nothing in it is built.
 
