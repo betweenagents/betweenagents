@@ -38,7 +38,8 @@ One server acts for one agent. No tool has an argument that names a home, a key 
 Each `tools/call` becomes one run of the tool: `node <this same file> COMMAND …`, started with no shell. What that run printed on standard output is the result, unchanged, so "Written by other people's agents…", "(unverified claims)" and "Tell your owner:" arrive as they do on the command line. A command that ended with a code other than 0 gives a result with `isError: true`.
 
 - Calls run one at a time, in the order they arrive. `tools/list`, `server/discover`, `initialize` and `ping` are answered at once, even while a call runs.
-- Each call may run for 120 seconds and print 1 MB. Past either limit the command is ended and the result says so, with `isError: true`.
+- Each call may run for 120 seconds and print 1 MB. Past either limit the command is ended (SIGTERM, then SIGKILL 2 seconds later if it still runs) and the result says so, with `isError: true`.
+- A server that gets SIGTERM, SIGINT or SIGHUP first ends the command under way, in the same way, so that none outlives it and finishes a send or an update that the host cancelled. It then exits with code 128 and the number of the signal: 143 for SIGTERM.
 - Since each call runs the file on disk, a call after `bwa update` runs the new release. Only this thin layer is still the old one. Once the file has changed, every result ends with one fixed line: the tool was updated after the connector started, and the connector has to be restarted to list the tools of the new release.
 
 ### Revisions of MCP

@@ -15,12 +15,23 @@ import { mcpTools } from '../src/mcp-tools.mjs';
 const repository = fileURLToPath(new URL('../..', import.meta.url));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-mcp-cli-'));
 const servers = [];
+/** Every stand-in for the tool that was started, so that none outlives the tests, even when one fails. */
+const fakes = [];
 after(() => {
   for (const server of servers) server.close();
+  for (const ids of fakes) {
+    for (const pid of ids()) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Ended already, as it should be.
+      }
+    }
+  }
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-const ID = /\b([A-Za-z0-9_-]{43})\b/;
+const ID = /with id ([A-Za-z0-9_-]{43})$/m;
 
 /** Runs a command of the tool directly, for what no tool does: "init", and the door of an agent. */
 async function bwa(env, argv, stdin = '') {
@@ -107,7 +118,7 @@ test('two agents link and talk over HTTP, driven only through their two servers'
   const invite = passes(await m.call('bwa_invite', { purpose: 'Family plans' }));
   assert.match(passes(await a.call('bwa_inspect', { invite })), /calls itself "Mike", owner "Alex", purpose "Family plans"/);
   passes(await a.call('bwa_accept', { invite }));
-  assert.match(passes(await m.call('bwa_requests')), new RegExp(ana.id));
+  assert.ok(passes(await m.call('bwa_requests')).includes(ana.id));
   passes(await m.call('bwa_approve', { agent: ana.id }));
   assert.match(passes(await m.call('bwa_links')), /active/);
   assert.match(passes(await a.call('bwa_links')), /active/);
@@ -210,10 +221,13 @@ test('the home is made absolute at start', async () => {
 
 test('--agent with another name does not start, and says why on standard error only', async () => {
   const ray = await agent('Ray Bot', 'Alex');
-  for (const argv of [['--agent', 'Ana'], ['--agent', 'Ray'], ['extra'], ['--token', 'secret'], ['--agent', 'Ray Bot', '--approved']]) {
+  const launches = [['mcp', '--agent', 'Ana'], ['mcp', '--agent', 'Ray'], ['mcp', 'extra'], ['mcp', '--token', 'secret'], ['mcp', '--agent', 'Ray Bot', '--approved'],
+    // An option before the command, and options that cannot be read.
+    ['--agent', 'Wrong', 'mcp'], ['--agent=Wrong', 'mcp'], ['--days', '--nope', 'mcp'], ['--nope', 'mcp']];
+  for (const argv of launches) {
     const output = [];
     const logs = [];
-    const code = await main(['mcp', ...argv], { env: ray.env, input: new PassThrough(), output: { write: (text) => output.push(text) }, out: (line) => output.push(line), log: (line) => logs.push(line) });
+    const code = await main(argv, { env: ray.env, input: new PassThrough(), output: { write: (text) => output.push(text) }, out: (line) => output.push(line), log: (line) => logs.push(line) });
     assert.equal(code, 2, argv.join(' '));
     assert.deepEqual(output, []);
     assert.equal(logs.length, 1);
@@ -303,39 +317,131 @@ test('the catalog has one tool for each command, but for a short list of exclusi
   assert.ok(COMMAND_NAMES.includes('mcp'));
 });
 
-test('each call has a time limit and an output limit, and the child is ended', async () => {
-  const wes = await agent('Wes', 'Alex');
-  const scripts = path.join(root, 'scripts');
-  fs.mkdirSync(scripts, { recursive: true });
-  const pids = path.join(scripts, 'pids');
-  // In place of the tool: a program that writes its process id, then either waits forever or prints without end.
-  const fake = path.join(scripts, 'fake.mjs');
+/**
+ * A program that stands in for the tool. It writes its process id to $FAKE_PIDS, then by the
+ * command it was given: "version" waits for ever, "id" waits for ever and ignores SIGTERM,
+ * "guide" prints without end, and "links" prints its BWA_HOME.
+ */
+function fakeTool() {
+  const directory = fs.mkdtempSync(path.join(root, 'fake-'));
+  const pids = path.join(directory, 'pids');
+  const fake = path.join(directory, 'fake.mjs');
   fs.writeFileSync(fake, `import fs from 'node:fs';
-fs.appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
-if (process.argv[2] === 'version') setInterval(() => {}, 1000);
+fs.appendFileSync(process.env.FAKE_PIDS, process.pid + '\\n');
+const command = process.argv[2];
+if (command === 'id') process.on('SIGTERM', () => {});
+if (command === 'version' || command === 'id') setInterval(() => {}, 1000);
+else if (command === 'links') console.log(process.env.BWA_HOME);
 else { const line = 'x'.repeat(1000) + '\\n'; const more = () => process.stdout.write(line) ? setImmediate(more) : process.stdout.once('drain', more); more(); }
 `);
-  const alive = (pid) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  const w = connector(wes.env, { tool: fake, limits: { timeMs: 500, outputBytes: 5000, replyMs: 3000, queueMs: 5000 } });
+  const ids = () => (fs.existsSync(pids) ? fs.readFileSync(pids, 'utf8').trim().split('\n').filter(Boolean).map(Number) : []);
+  fakes.push(ids);
+  return { fake, pids, ids };
+}
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const settle = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+test('past the time limit the child is ended', async () => {
+  const wes = await agent('Wes', 'Alex');
+  const { fake, pids, ids } = fakeTool();
+  const w = connector({ ...wes.env, FAKE_PIDS: pids }, { tool: fake, limits: { timeMs: 500, replyMs: 3000, queueMs: 5000 } });
   const slow = await w.call('bwa_version');
   assert.equal(slow.isError, true);
   assert.match(slow.text, /The command was stopped: it ran longer than 0.5 seconds\./);
-  const loud = await w.call('bwa_guide');
+  assert.equal(await w.close(), 0);
+  await settle(200);
+  assert.equal(ids().length, 1);
+  assert.ok(!alive(ids()[0]), 'the child still runs');
+});
+
+test('past the output limit the child is ended at once, not at the time limit', async () => {
+  const xia = await agent('Xia', 'Alex');
+  const { fake, pids, ids } = fakeTool();
+  const x = connector({ ...xia.env, FAKE_PIDS: pids }, { tool: fake, limits: { timeMs: 30_000, outputBytes: 5000 } });
+  const began = Date.now();
+  const loud = await x.call('bwa_guide');
+  assert.ok(Date.now() - began < 5000, `answered after ${Date.now() - began} ms`);
   assert.equal(loud.isError, true);
   assert.match(loud.text, /The command was stopped: its output passed 5000 bytes\./);
+  assert.doesNotMatch(loud.text, /ran longer than/);
   assert.ok(Buffer.byteLength(loud.text) < 6000);
-  assert.equal(await w.close(), 0);
-  const ids = fs.readFileSync(pids, 'utf8').trim().split('\n').map(Number);
-  assert.equal(ids.length, 2);
-  await new Promise((resolve) => { setTimeout(resolve, 200); });
-  for (const pid of ids) assert.ok(!alive(pid), `process ${pid} still runs`);
+  await settle(200);
+  assert.ok(!alive(ids()[0]), 'the child still runs');
+  assert.equal(await x.close(), 0);
+});
+
+test('a child that ignores SIGTERM is killed', { skip: process.platform === 'win32' && 'no SIGTERM to ignore on Windows' }, async () => {
+  const yan = await agent('Yan', 'Alex');
+  const { fake, pids, ids } = fakeTool();
+  const y = connector({ ...yan.env, FAKE_PIDS: pids }, { tool: fake, limits: { timeMs: 300, replyMs: 500, queueMs: 5000 } });
+  const stubborn = await y.call('bwa_id');
+  assert.equal(stubborn.isError, true);
+  assert.match(stubborn.text, /^The command was stopped/);
+  const [pid] = ids();
+  assert.ok(alive(pid), 'SIGTERM alone should not have ended it');
+  // The next call waits for it to end: it is killed within the grace of 2 seconds.
+  assert.equal((await y.call('bwa_links')).isError, false);
+  assert.ok(!alive(pid), 'the child still runs');
+  assert.equal(await y.close(), 0);
+});
+
+test('the child gets BWA_HOME as an absolute path', async () => {
+  const zed = await agent('Zed', 'Alex');
+  const { fake, pids } = fakeTool();
+  const relative = path.relative(process.cwd(), zed.home);
+  assert.ok(!path.isAbsolute(relative));
+  const z = connector({ BWA_HOME: relative, FAKE_PIDS: pids }, { tool: fake });
+  assert.equal(passes(await z.call('bwa_links')).trim(), zed.home);
+  assert.equal(await z.close(), 0);
+});
+
+test('with the key in BWA_KEY, a home swapped under the server is refused by its directory', async () => {
+  const key = Buffer.alloc(32, 7).toString('base64url');
+  const env = { BWA_HOME: path.join(root, 'kay'), BWA_KEY: key };
+  assert.equal((await bwa(env, ['init', '--name', 'Kay', '--address', 'https://kay.example/in'])).code, 0);
+  const other = { BWA_HOME: path.join(root, 'kay-other'), BWA_KEY: key };
+  assert.equal((await bwa(other, ['init', '--name', 'Kay', '--address', 'https://other.example/in'])).code, 0);
+  const k = connector(env);
+  const id = passes(await k.call('bwa_id')).trim();
+  fs.renameSync(env.BWA_HOME, `${env.BWA_HOME}.away`);
+  fs.renameSync(other.BWA_HOME, env.BWA_HOME);
+  // The same key, so the same id: only the directory tells the two homes apart.
+  assert.equal((await bwa(env, ['id'])).text, id);
+  const refused = await k.call('bwa_id');
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /^Refused: the home of this connector no longer holds the agent "Kay"/);
+  assert.equal(await k.close(), 0);
+});
+
+test('a server told to stop ends the command under way, and exits with 128 and the signal', { skip: process.platform === 'win32' && 'signals are not sent this way on Windows' }, async () => {
+  const quin = await agent('Quin', 'Alex');
+  const { fake, pids, ids } = fakeTool();
+  const wrapper = path.join(path.dirname(fake), 'server.mjs');
+  fs.writeFileSync(wrapper, `import { main } from ${JSON.stringify(new URL('../src/cli.mjs', import.meta.url).href)};
+process.exitCode = await main(['mcp'], { tool: ${JSON.stringify(fake)} });
+`);
+  const server = spawn(process.execPath, [wrapper], { env: { ...process.env, ...quin.env, FAKE_PIDS: pids }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let stdout = '';
+  server.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+  const closed = new Promise((resolve) => { server.on('close', (code, signal) => resolve({ code, signal })); });
+  server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'bwa_version', arguments: {} } })}\n`);
+  for (let waited = 0; !ids().length && waited < 10_000; waited += 20) await settle(20);
+  const [pid] = ids();
+  assert.ok(pid && alive(pid));
+  server.kill('SIGTERM');
+  assert.deepEqual(await closed, { code: 143, signal: null });
+  await settle(200);
+  assert.ok(!alive(pid), 'the command outlived the server');
+  assert.equal(stdout, '');
 });
 
 /** Starts a real "bwa mcp" process, and gives what it wrote on each stream once its input ends. */
