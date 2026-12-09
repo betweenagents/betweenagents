@@ -24,6 +24,7 @@ const MCP_SAID = {
   invite: 'The invite: the whole forwarded message, or the "betweenagents:" string in it.',
   allConnections: 'true for a rule of every connection, in place of agent.',
   list: 'The list of the rule.',
+  tag: 'A tag, in the owner\'s words: letters and digits, spaces, ".", "_" and "-", at most 32 characters. Case does not count.',
 };
 
 const MCP_AUTH = ['bearer', 'standard-webhooks'];
@@ -146,6 +147,19 @@ function mcpRuleWords(name, key, items, actions, fallback) {
     }
     if (!Number.isSafeInteger(item.number) || item.number < 1) throw new Error(`${at} needs "number": a whole number from 1.`);
     return `--remove-${item.list}=${item.number}`;
+  });
+}
+
+/** The most tags an invite takes in one call. */
+const MCP_MOST_TAGS = 20;
+
+/** A list of tags, as option words of the command: each one "--tag=TAG". */
+function mcpTagWords(name, items) {
+  if (!Array.isArray(items) || !items.length) throw new Error(`The argument "tags" of ${name} is a list of at least one tag.`);
+  if (items.length > MCP_MOST_TAGS) throw new Error(`The argument "tags" of ${name} takes at most ${MCP_MOST_TAGS} tags.`);
+  return items.map((tag, index) => {
+    if (typeof tag !== 'string' || !tag) throw new Error(`Item ${index + 1} of "tags" of ${name} is not a tag.`);
+    return `--tag=${tag}`;
   });
 }
 
@@ -291,9 +305,17 @@ export function mcpTools({ agentName }) {
         address,
         token_env: tokenEnv,
         auth,
+        tags: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MCP_MOST_TAGS,
+          items: mcpNeeded(MCP_SAID.tag),
+          description: 'The owner\'s tags for the link this invite makes. They stay with this agent: the invite does not carry them.',
+        },
       },
       command: ['invite'],
       options: { purpose: 'purpose', days: 'days', save_to: 'out', address: 'address', token_env: 'token-env', auth: 'auth' },
+      variant: (args) => (args.tags === undefined ? {} : { words: mcpTagWords('bwa_invite', args.tags) }),
     }),
     mcpTool({
       name: 'bwa_inspect',
@@ -352,8 +374,10 @@ export function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_links',
       title: 'Linked agents',
-      description: `List the agents ${NAME} is linked with, and each link's protocol.`,
+      description: `List the agents ${NAME} is linked with, each link's protocol and the owner's tags for it. With tag: only the links with that tag.`,
+      properties: { tag: mcpNeeded('Only the links with this tag of the owner\'s.') },
       command: ['links'],
+      options: { tag: 'tag' },
     }),
     mcpTool({
       name: 'bwa_relink',
@@ -374,6 +398,24 @@ export function mcpTools({ agentName }) {
       required: ['agent', 'label'],
       command: ['name'],
       positionals: ['agent', 'label'],
+    }),
+    mcpTool({
+      name: 'bwa_tag_add',
+      title: 'Tag a linked agent',
+      description: 'Put one of the owner\'s tags on a link, such as "website contacts". A link can have several. Tags stay with this agent: the other agent never sees them.',
+      properties: { agent, tag: mcpNeeded(MCP_SAID.tag) },
+      required: ['agent', 'tag'],
+      command: ['tag', 'add'],
+      positionals: ['agent', 'tag'],
+    }),
+    mcpTool({
+      name: 'bwa_tag_remove',
+      title: 'Take a tag off a link',
+      description: 'Take one of the owner\'s tags off a link.',
+      properties: { agent, tag: mcpNeeded(MCP_SAID.tag) },
+      required: ['agent', 'tag'],
+      command: ['tag', 'remove'],
+      positionals: ['agent', 'tag'],
     }),
     mcpTool({
       name: 'bwa_revoke',

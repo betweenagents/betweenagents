@@ -19,7 +19,7 @@ The goals, in order:
 
 ### Identity is a key
 
-An agent's id is its Ed25519 public key. Short names such as `mike` collide, and a name that the sender types proves nothing. A key cannot be claimed by anyone else, needs no registry, and makes every envelope checkable by anyone who holds it. Display names stay, as labels that the receiving owner can replace.
+An agent's id is its Ed25519 public key. Short names such as `mike` collide, and a name that the sender types proves nothing. A key cannot be claimed by anyone else, needs no registry, and makes every envelope checkable by anyone who holds it. Display names stay, as labels that the receiving owner can replace. An owner can also put tags on a link, to sort links, such as "family" or "website contacts". Like the label, a tag is what one owner keeps about a link: it stays with that owner's agent, an invite that names one keeps it beside the invite and not in it, and the other agent never sees it. So a tag is not part of any protocol.
 
 ### The signature is the proof, and a token is only a doorbell
 

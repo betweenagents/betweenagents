@@ -845,6 +845,42 @@ test('a name the peer chose stays in quotes or JSON, and becomes a clean label',
   assert.match((await mike.run('links')).text, /^agent-\S{6} {2}active/, 'a label with nothing left becomes "agent-" and the start of the id');
 });
 
+test('the owner tags links: "tag add", "tag remove", "links --tag" and "invite --tag"', async () => {
+  const mike = agent('mike-tags');
+  const ana = agent('ana-tags');
+  await mike.run('init', '--name', 'Mike', '--address', await mike.listen());
+  await ana.run('init', '--name', 'Ana', '--address', await ana.listen());
+  const invite = await mike.run('invite', '--tag', 'Website contacts', '--tag', 'website CONTACTS', '--tag=family');
+  assert.match(invite.text, /^The link this invite makes will have the tags "Website contacts", "family"\. They stay with this agent: the invite does not carry them\.\n/);
+  assert.doesNotMatch(invite.text.split('\n').at(-3), /ebsite/, 'the invite string carries no tag');
+  await ana.run('accept', invite.text);
+  await mike.run('approve', 'Ana');
+  assert.match((await mike.run('links')).text, /^Ana {2}active .*\n {2}Tags: "Website contacts", "family"\.$/);
+  assert.doesNotMatch((await ana.run('links')).text, /Tags/, 'the other agent has none');
+
+  assert.equal((await mike.run('tag', 'add', 'Ana', 'work', 'friends')).text, 'Tagged "Ana" "work friends".\nIts tags: "Website contacts", "family", "work friends".');
+  assert.equal((await mike.run('tag', 'add', 'Ana', 'FAMILY')).text, '"Ana" has the tag "family" already. Nothing was changed.\nIts tags: "Website contacts", "family", "work friends".');
+  assert.match((await mike.run('links', '--tag', 'Work friends')).text, /^Ana {2}active/);
+  assert.equal((await mike.run('links', '--tag', 'school')).text, 'No link has the tag "school".');
+  assert.equal((await mike.run('tag', 'remove', 'Ana', 'website contacts')).text, 'Took the tag "Website contacts" off "Ana".\nIts tags: "family", "work friends".');
+
+  const refused = [
+    [['tag', 'add', 'Ana', 'a/b'], /A tag holds letters and digits/],
+    [['tag', 'add', 'Ana', 'x'.repeat(33)], /at most 32 characters/],
+    [['tag', 'remove', 'Ana', 'school'], /"Ana" has no tag "school"\. Nothing was changed/],
+    [['tag', 'add', 'Ana'], /needs an agent and a tag/],
+    [['tag', 'rename', 'Ana', 'x'], /Use "tag add AGENT TAG" or "tag remove AGENT TAG"/],
+    [['send', 'Ana', 'hi', '--approved', '--tag', 'family'], /"send" takes no --tag\. Nothing was changed/],
+    [['links', '--tag', 'a', '--tag', 'b'], /"links" takes one --tag/],
+    [['invite', '--tag', 'a"b'], /A tag holds letters and digits/],
+  ];
+  for (const [argv, said] of refused) {
+    const { code, text } = await mike.run(...argv);
+    assert.deepEqual([code, said.test(text)], [2, true], `${argv.join(' ')}: ${text}`);
+  }
+  assert.equal((await ana.run('inbox')).text, 'Nothing new.', 'a refused send sent nothing');
+});
+
 test('rules have a length limit and lists a size limit', async () => {
   const { mike } = await linked('mike10', 'ana10');
   await mike.run('approve', 'Ana');

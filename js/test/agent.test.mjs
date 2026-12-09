@@ -613,6 +613,57 @@ test('relinking keeps the owner\'s label and rules for that agent', async () => 
   assert.deepEqual([label, own.ask_first], ['Daughter', ['Anything about school.']]);
 });
 
+test('the owner tags links: case does not count, nothing travels, and the tags stay when a link is made again', async () => {
+  const { mike, ana, carry, link } = await world();
+  await link();
+  const added = await mike.addTag('Ana', '  Website   contacts ');
+  assert.deepEqual([added.tag, added.tags], ['Website contacts', ['Website contacts']], 'runs of spaces become one');
+  assert.equal(await mike.outbox().then((queued) => queued.length), 0, 'a tag sends nothing');
+  const again = await mike.addTag('Ana', 'website CONTACTS');
+  assert.deepEqual([again.had, again.tag, again.tags], [true, 'Website contacts', ['Website contacts']], 'one tag, whatever its case');
+  await mike.addTag(ana.id, 'family');
+  assert.deepEqual((await mike.link('Ana')).tags, ['Website contacts', 'family']);
+  assert.deepEqual((await mike.links({ tag: 'FAMILY' })).map((each) => each.id), [ana.id]);
+  assert.deepEqual(await mike.links({ tag: 'work' }), []);
+  assert.equal((await ana.link('Mike')).tags, undefined, 'the other agent has none');
+
+  for (const wrong of ['', '   ', 'work/home', 'a'.repeat(33), 'say "hi"']) {
+    await assert.rejects(mike.addTag('Ana', wrong), UsageError, JSON.stringify(wrong));
+  }
+  assert.ok(await mike.addTag('Ana', 'é'.repeat(32)), 'letters of any script, up to 32');
+  await mike.removeTag('Ana', 'é'.repeat(32));
+  await assert.rejects(mike.removeTag('Ana', 'work'), /has no tag "work"\. Nothing was changed/);
+
+  // A new invite to the same agent: the tags stay, and those of the invite are added.
+  const { tags } = await mike.invite({ tags: ['Work', 'family', 'work'] });
+  assert.deepEqual(tags, ['Work', 'family'], 'each once');
+  await ana.accept((await mike.invite({ tags: ['school'] })).string);
+  await carry(ana);
+  await mike.approve('Ana');
+  assert.deepEqual((await mike.link('Ana')).tags, ['Website contacts', 'family', 'school']);
+
+  const removed = await mike.removeTag('Ana', 'WEBSITE contacts');
+  assert.deepEqual([removed.tag, removed.tags], ['Website contacts', ['family', 'school']]);
+  await mike.removeTag('Ana', 'family');
+  assert.equal((await mike.removeTag('Ana', 'school')).tags, undefined, 'no tags left');
+});
+
+test('the tags of an invite are kept with it, are not in what is sent, and go on the link it makes', async () => {
+  const { mike, ana, carry } = await world();
+  await assert.rejects(mike.invite({ tags: ['ok', 'not/ok'] }), UsageError);
+  assert.deepEqual(await mike.storage.list('invites'), [], 'a refused tag leaves no invite');
+  const { envelope, string } = await mike.invite({ tags: ['Website contacts'] });
+  assert.equal(JSON.stringify(envelope).includes('ebsite'), false, 'the envelope does not carry it');
+  assert.deepEqual((await mike.storage.get(`invites/${envelope.id}`)).tags, ['Website contacts']);
+  await ana.accept(string);
+  await carry(ana);
+  await mike.approve('Ana');
+  assert.deepEqual((await mike.link('Ana')).tags, ['Website contacts']);
+  for (const envelope of (await mike.outbox()).map((item) => item.envelope)) assert.equal(JSON.stringify(envelope).includes('ebsite'), false);
+  await carry(mike);
+  assert.equal((await ana.link('Mike')).tags, undefined);
+});
+
 test('an envelope rests after each attempt that did not end it, for longer each time and never more than an hour', async () => {
   const { clock, mike, link } = await world();
   await link();

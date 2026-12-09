@@ -68,15 +68,17 @@ Every command except `init`, `serve` and `mcp` has a tool. A test compares the t
 | `bwa_stats` | `agent` | `stats` |
 | `bwa_seal_file` | `agent`*, `path`* | `seal-file` |
 | `bwa_open_file` | `path`*, `key`*, `hash`*, `size`*, `out` | `open-file` |
-| `bwa_invite` | `purpose`, `days`, `save_to`, `address`, `token_env`, `auth` | `invite` |
+| `bwa_invite` | `purpose`, `days`, `save_to`, `address`, `token_env`, `auth`, `tags` | `invite`, each tag as `--tag` |
 | `bwa_inspect` | `invite`* | `inspect`, the invite on standard input |
 | `bwa_accept` | `invite`*, `address`, `token_env`, `auth` | `accept`, the invite on standard input |
 | `bwa_requests` | | `requests` |
 | `bwa_approve` | `agent`*, `rules` | `approve`, each rule as `--do-freely`, `--ask-first` or `--never-do`, and each item with action `lift` as `--lift-never-do` |
 | `bwa_refuse` | `agent`* | `refuse` |
-| `bwa_links` | | `links` |
+| `bwa_links` | `tag` | `links` |
 | `bwa_relink` | `agent`*, `in_clear` | `relink` |
 | `bwa_name` | `agent`*, `label`* | `name` |
+| `bwa_tag_add` | `agent`*, `tag`* | `tag add` |
+| `bwa_tag_remove` | `agent`*, `tag`* | `tag remove` |
 | `bwa_revoke` | `agent`* | `revoke` |
 | `bwa_rules` | `agent` | `rules` |
 | `bwa_rule_add` | `agent` or `all_connections`, and `list` with `text`, or `changes` | `rule add`, or `rule` with one option for each change |
