@@ -4181,32 +4181,44 @@ class Agent {
 //                             the other records, one file each (see agent.mjs). own/ holds what a
 //                             protocol keeps for this agent itself: for protocol 3, its encryption
 //                             keys, which stay here also when the identity key is in $BWA_KEY
-//   $BWA_HOME/log.jsonl     every envelope accepted or sent, and every message or file the owner
-//                           had dropped before it was delivered, for the owner to audit
-//                           Beside a sealed message sent, its subject, which never travels in clear.
-//                           At 10 MB the file becomes log.1.jsonl, in place of the one before
-//   $BWA_HOME/log.lock/     present only while a process moves log.jsonl to log.1.jsonl
+//   $BWA_HOME/sent.jsonl    what this agent sent, in full, and every message or file the owner had
+//                           dropped before it was delivered, for the owner to audit. Beside a
+//                           sealed message sent, its subject, which never travels in clear.
+//                           At 10 MB the file becomes sent.1.jsonl, in place of the one before
+//   $BWA_HOME/received.jsonl  every envelope received and taken, in full.
+//                           At 10 MB the file becomes received.1.jsonl, in place of the one before
 //   $BWA_HOME/rejected.jsonl  a short summary of each envelope received and not taken (rejected,
-//                           or not taken yet), never the envelope, and never in log.jsonl.
+//                           or not taken yet), never the envelope, for the owner to read.
+//                           "bwa stats" does not read it.
 //                           At 1 MB the file becomes rejected.1.jsonl, in place of the one before
-//   $BWA_HOME/rejected.lock/  present only while a process moves rejected.jsonl to rejected.1.jsonl
+//   $BWA_HOME/sent.lock/  received.lock/  rejected.lock/
+//                           each present only while a process moves its file to its .1 file
+//   $BWA_HOME/log.jsonl  log.1.jsonl
+//                           the single log of an earlier release, if any: read, no longer written
 //   $BWA_HOME/files/        files received inline
 //
 // Several agents can share a machine and a user: each has its own home, and nothing is written
 // outside it.
 
 
-// The size at which log.jsonl is moved to log.1.jsonl and a new one begun. One earlier file is kept.
-const LOG_BYTES = 10 * 1_048_576;
+// The size at which sent.jsonl is moved to sent.1.jsonl and a new one begun. One earlier file is kept.
+const SENT_BYTES = 10 * 1_048_576;
+// The size at which received.jsonl is moved to received.1.jsonl and a new one begun. One earlier
+// file is kept. It is apart from what was sent, so what arrives never takes the place of that.
+const RECEIVED_BYTES = 10 * 1_048_576;
 // The size at which rejected.jsonl is moved to rejected.1.jsonl and a new one begun. One earlier
-// file is kept. It is apart from the log, so the summaries never take the place of what was taken.
+// file is kept. It is apart from the other two, so the summaries never take the place of either.
 const REJECTED_BYTES = 1_048_576;
-// The two files of a home that are appended to and moved at a limit: each with its own lock.
-const LOG = { file: 'log.jsonl', earlier: 'log.1.jsonl', lock: 'log.lock', limit: LOG_BYTES };
+// The three files of a home that are appended to and moved at a limit: each with its own lock.
+const SENT = { file: 'sent.jsonl', earlier: 'sent.1.jsonl', lock: 'sent.lock', limit: SENT_BYTES };
+const RECEIVED = { file: 'received.jsonl', earlier: 'received.1.jsonl', lock: 'received.lock', limit: RECEIVED_BYTES };
 const REJECTED = { file: 'rejected.jsonl', earlier: 'rejected.1.jsonl', lock: 'rejected.lock', limit: REJECTED_BYTES };
+// The single log of an earlier release, which held both directions. It is read, and never written.
+const EARLIER_LOG = { file: 'log.jsonl', earlier: 'log.1.jsonl' };
 // Of an envelope received and not taken, rejected.jsonl keeps only these, each cut to this many characters.
 const SUMMARY_TEXT = 64;
-// A lock on moving the log older than this was left by a process that stopped, and is taken over.
+// A lock on moving sent.jsonl, received.jsonl or rejected.jsonl older than this was left by a
+// process that stopped, and is taken over.
 const LOG_LOCK_STALE_MS = 60_000;
 
 /**
@@ -4328,18 +4340,21 @@ class Store {
   }
 
   /**
-   * Appends one line to the audit log, log.jsonl, in full: an envelope taken or sent, or one the
-   * owner dropped. An envelope received and not taken goes instead to rejected.jsonl, as a summary
-   * of a fixed size, and never to log.jsonl. Each file is moved, past its own limit, to its .1
-   * file, in place of the one before, and begun again: log.jsonl at LOG_BYTES, rejected.jsonl at
-   * REJECTED_BYTES. So however many envelopes are refused, they never move what was exchanged.
+   * Appends one line to the audit log. What this agent sent, and what the owner dropped, goes to
+   * sent.jsonl in full; an envelope received and taken goes to received.jsonl in full; one
+   * received and not taken goes to rejected.jsonl, as a summary of a fixed size. Each file is
+   * moved, past its own limit, to its .1 file, in place of the one before, and begun again:
+   * sent.jsonl at SENT_BYTES, received.jsonl at RECEIVED_BYTES, rejected.jsonl at REJECTED_BYTES.
+   * So what other agents send moves only the record of what was received or refused, never the
+   * record of what this agent sent.
    */
   log(direction, envelope, outcome) {
     const at = new Date().toISOString();
-    const taken = direction !== 'received' || outcome.result === 'ok';
+    const received = direction === 'received';
+    const taken = !received || outcome.result === 'ok';
     const entry = taken ? { at, direction, ...outcome, envelope }
       : { at, direction, result: outcome.result, reason: String(outcome.reason ?? '').slice(0, SUMMARY_TEXT), ...summary(envelope) };
-    const files = taken ? LOG : REJECTED;
+    const files = !received ? SENT : taken ? RECEIVED : REJECTED;
     const line = `${JSON.stringify(entry)}\n`;
     const file = this.#path(files.file);
     const bytes = Buffer.byteLength(line);
@@ -4350,19 +4365,19 @@ class Store {
   }
 
   /**
-   * Moves a file that is appended to, log.jsonl by default, to its earlier file, log.1.jsonl, in
+   * Moves a file that is appended to, sent.jsonl by default, to its earlier file, sent.1.jsonl, in
    * place of the one before, when it has no room for `bytes` more within its limit. `files` names
-   * the file, its earlier file, its lock and its limit: LOG, or REJECTED for rejected.jsonl, which
-   * is moved to rejected.1.jsonl at REJECTED_BYTES. Several processes can share one home, so it is
-   * done under a lock of that file's own, log.lock or rejected.lock, and the size is looked at
-   * again under it: a file that another process has already moved and begun again has room, and
-   * stays where it is. Only a file over its limit is ever moved. While another process holds the
-   * lock it does nothing and never waits, since that process is moving the file: the line then
-   * goes into whichever file has the name when it is appended, and none is lost. The two files
-   * have two locks, so moving one never holds up the other. Synchronous, and apart from the lock
-   * of the records, so that `log` can run anywhere. Returns whether it moved the file.
+   * the file, its earlier file, its lock and its limit: SENT, RECEIVED or REJECTED. Several
+   * processes can share one home, so it is done under a lock of that file's own, sent.lock,
+   * received.lock or rejected.lock, and the size is looked at again under it: a file that another
+   * process has already moved and begun again has room, and stays where it is. Only a file over
+   * its limit is ever moved. While another process holds the lock it does nothing and never
+   * waits, since that process is moving the file: the line then goes into whichever file has the
+   * name when it is appended, and none is lost. Each file has its own lock, so moving one never
+   * holds up another. Synchronous, and apart from the lock of the records, so that `log` can run
+   * anywhere. Returns whether it moved the file.
    */
-  rotateLog(bytes, files = LOG) {
+  rotateLog(bytes, files = SENT) {
     const file = this.#path(files.file);
     const lock = this.#path(files.lock);
     if (!takeLock(lock)) return false;
@@ -4384,16 +4399,25 @@ class Store {
   }
 
   /**
-   * Every line of the audit log that holds an envelope, oldest first, as written: those of
-   * log.1.jsonl, then those of log.jsonl. It reads one line at a time and never a whole file. A
-   * line that cannot be read, such as one cut short when the disk was full, is left out, and so is
-   * a line without an envelope, such as the summary of an envelope not taken that an earlier
-   * release wrote here. rejected.jsonl is not read. No log yet is an empty one.
+   * Every line of the audit log that holds an envelope, as written, in three runs, each oldest
+   * first: the single log of an earlier release, log.1.jsonl then log.jsonl, if the home has one;
+   * then what was sent, sent.1.jsonl then sent.jsonl; then what was received, received.1.jsonl
+   * then received.jsonl. Within a direction the lines are in the order they were written; across
+   * the runs they are not, so a reader that needs the earliest line compares their times. It
+   * reads one line at a time and never a whole file. A line that cannot be read, such as one cut
+   * short when the disk was full, is left out, and so is a line without an envelope, such as the
+   * summary of an envelope not taken that an earlier release wrote in log.jsonl. rejected.jsonl is
+   * not read. No log yet is an empty one.
    */
   async *readLog() {
-    // Both files are opened before either is read, log.jsonl first: what is read is then one pair
-    // of generations, even when the log is moved meanwhile. A move between the two openings makes
-    // both the same file, which is then read once, as the earlier one.
+    for (const files of [EARLIER_LOG, SENT, RECEIVED]) yield* this.#readPair(files);
+  }
+
+  /** The lines with an envelope of one file and its earlier file, those of the earlier file first. */
+  async *#readPair(files) {
+    // Both files are opened before either is read, the current one first: what is read is then one
+    // pair of generations, even when the file is moved meanwhile. A move between the two openings
+    // makes both the same file, which is then read once, as the earlier one.
     const open = async (name) => {
       const stream = fs.createReadStream(this.#path(name), { encoding: 'utf8' });
       try {
@@ -4407,9 +4431,9 @@ class Store {
     };
     const streams = [];
     try {
-      const current = await open('log.jsonl');
+      const current = await open(files.file);
       streams.push(current);
-      const earlier = await open('log.1.jsonl');
+      const earlier = await open(files.earlier);
       streams.push(earlier);
       const same = (a, b) => {
         const [x, y] = [fs.fstatSync(a.fd), fs.fstatSync(b.fd)];
@@ -8293,7 +8317,8 @@ const commands = {
     const tallies = new Map(links.map(({ id }) => [id, tally()]));
     let first;
     for await (const entry of store.readLog()) {
-      first ??= entry.at;
+      // The log is read one direction after the other, so its first line is the earliest of them.
+      if (typeof entry.at === 'string' && !(first <= entry.at)) first = entry.at;
       count(tallies, entry);
     }
     out(first ? `From the log, which begins at ${first}:` : 'The log is empty: nothing was sent or received yet.');

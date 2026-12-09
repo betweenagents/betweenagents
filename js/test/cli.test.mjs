@@ -304,7 +304,7 @@ test('commands run one after the other in the same second each reach the peer', 
   assert.equal(anaClock.waits, 3, 'once after the accept, which this clock put in the same second, and once after each update');
 
   // Each update carries the time it was made, one second apart.
-  const stamps = fs.readFileSync(path.join(ana.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  const stamps = logOf(ana.home)
     .filter(({ direction, envelope }) => direction === 'sent' && envelope.type === 'link.update').map(({ envelope }) => Date.parse(envelope.ts));
   assert.deepEqual(stamps.map((ts) => ts - stamps[0]), [0, 1000, 2000]);
 });
@@ -419,6 +419,12 @@ async function servingHere({ home }, extra = {}, more = {}) {
   const address = `http://127.0.0.1:${/:(\d+)$/.exec(printed[0])[1]}/in`;
   return { clock, printed, stop, address, ended };
 }
+
+// The lines of an agent's log, what it sent and then what it received.
+const logOf = (home) => ['sent.jsonl', 'received.jsonl'].flatMap((name) => {
+  const file = path.join(home, name);
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+});
 
 const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
@@ -662,7 +668,7 @@ test('every send states its basis, and the basis is logged', async () => {
   assert.match((await mike.run('send', 'Ana', 'Thursday', 'at', 'noon?', '--freely')).text, /message \S+: delivered/);
   await mike.run('send', 'Ana', 'Mum says hello', '--approved');
 
-  const log = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const log = logOf(mike.home);
   const messages = log.filter(({ envelope }) => envelope.type === 'message');
   assert.deepEqual(messages.map(({ basis, envelope }) => [basis, envelope.text]), [['freely', 'Thursday at noon?'], ['approved', 'Mum says hello']]);
   const sent = (await mike.run('sent')).text;
@@ -744,7 +750,7 @@ test('stats counts a send once it is delivered, dated by the delivery, and never
   await pause(5);
   down = false;
   await ana.run('sent');
-  const delivered = fs.readFileSync(path.join(ana.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  const delivered = logOf(ana.home)
     .filter(({ direction, result, envelope }) => direction === 'sent' && result === 'ok' && envelope.type === 'message');
   assert.equal(delivered.length, 1);
   let text = (await ana.run('stats', 'Mike')).text;
@@ -771,7 +777,7 @@ test('stats lists 20 subjects at most, the most frequent first and alphabeticall
   const lines = ['Beta', 'Alpha', 'Beta', 'Alpha', 'Gamma', 'Gamma'].map((subject) => line(subject));
   for (let n = 1; n <= 20; n += 1) lines.push(line(`Once ${String(n).padStart(2, '0')}`));
   lines.push(line('Retried only', 'approved', 'retry'), line(undefined, ''));
-  fs.appendFileSync(path.join(mike.home, 'log.jsonl'), `${lines.join('\n')}\n`);
+  fs.appendFileSync(path.join(mike.home, 'sent.jsonl'), `${lines.join('\n')}\n`);
   const text = (await mike.run('stats', 'Ana')).text.split('\n');
   const from = text.indexOf('  Subjects of the messages sent with --approved, with how many had each:');
   assert.deepEqual(text.slice(from + 1, from + 6), ['    2  "Alpha"', '    2  "Beta"', '    2  "Gamma"', '    1  "Once 01"', '    1  "Once 02"']);
@@ -788,7 +794,7 @@ test('stats does not count a send the other agent rejected', async () => {
   // Ana's agent is gone: its home answers every envelope with a rejection.
   fs.rmSync(ana.home, { recursive: true });
   assert.match((await mike.run('send', 'Ana', 'Not counted', '--approved', '--subject', 'Rejected')).text, /message \S+: rejected/);
-  const log = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const log = logOf(mike.home);
   assert.ok(log.some(({ direction, result }) => direction === 'sent' && result === 'rejected'), 'the rejection is in the log');
   const text = (await mike.run('stats', 'Ana')).text;
   assert.match(text, /\n {2}Sent: 1 message, the last at \S+; no file\.\n {2}Of these 1: 1 approved/);
@@ -816,7 +822,7 @@ test('stats on an encrypted link counts the subjects kept beside the sealed box,
     at: '2026-01-01T00:00:00.000Z', direction: 'sent', result: 'ok', basis: 'approved', type: 'message', ...extra,
     envelope: { id: crypto.randomUUID(), type: 'sealed', to: peer, box: 'x' },
   });
-  fs.appendFileSync(path.join(mike.home, 'log.jsonl'), `${[line({ subject: 'Dinner' }), line({ subject: 'Dinner' }), line({ subject: null }), line({}), line({})].join('\n')}\n`);
+  fs.appendFileSync(path.join(mike.home, 'sent.jsonl'), `${[line({ subject: 'Dinner' }), line({ subject: 'Dinner' }), line({ subject: null }), line({}), line({})].join('\n')}\n`);
   const text = (await mike.run('stats', 'Ana')).text;
   assert.match(text, /\n {4}2 {2}"Dinner"\n {2}Of the messages sent with --approved, 1 had no subject, and 2 were encrypted and sent before the log kept the subject of an encrypted message, so it does not show theirs\.\n/);
 });
@@ -848,7 +854,7 @@ test('stats on an empty log, with no links, and with a line the log could not fi
   const { mike } = await linked('mike-stats2', 'ana-stats2');
   await mike.run('approve', 'Ana');
   assert.match((await mike.run('stats')).text, /^From the log, which begins at /);
-  fs.appendFileSync(path.join(mike.home, 'log.jsonl'), '{"at":"2026-01-01T00:00:00Z","direction":"sent","envel');
+  fs.appendFileSync(path.join(mike.home, 'sent.jsonl'), '{"at":"2026-01-01T00:00:00Z","direction":"sent","envel');
   assert.match((await mike.run('stats')).text, /\nAna {2}active\n {2}Sent: no message; no file\./);
 });
 
@@ -1386,10 +1392,10 @@ test('the owner is shown each link\'s protocol, and whether it is encrypted, bef
   ].join('\n'));
 
   // Every handshake envelope says which protocols the agent speaks.
-  const sent = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const sent = logOf(mike.home);
   assert.deepEqual(sent.filter(({ direction }) => direction === 'received').map(({ envelope }) => [envelope.type, envelope.protocols]), [['link.accept', '0.2']]);
   await mike.run('set', '--availability', 'Weekdays');
-  const told = fs.readFileSync(path.join(ana.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line).envelope);
+  const told = logOf(ana.home).map(({ envelope }) => envelope);
   assert.deepEqual(told.filter(({ type }) => type === 'link.update').map(({ protocols }) => protocols), ['0.2'], 'and so does every link.update');
 });
 
@@ -1664,7 +1670,7 @@ test('a message not delivered a day after it was sent gives its owner one notice
   assert.deepEqual([dropped.code, dropped.text], [0, `Dropped the message ${id} for "Mike": it is not tried again, and "bwa sent" no longer lists it as waiting for a receipt. An attempt that was already under way may still deliver it.`]);
   assert.equal((await ana.run('outbox')).text, 'Nothing is waiting to be delivered.');
   assert.match((await ana.run('sent')).text, /^No sent message waits for a receipt/);
-  const log = fs.readFileSync(path.join(ana.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const log = logOf(ana.home);
   assert.deepEqual(log.filter(({ direction }) => direction === 'dropped').map(({ id: dropped, by }) => [dropped, by]), [[id, 'owner']]);
   assert.equal((await ana.run('outbox', '--drop', id, '--approved')).code, 2, 'what is gone cannot be dropped again');
   void door;
@@ -1792,17 +1798,27 @@ test('items already in an inbox written without its count still count toward the
   assert.match((await mike.run('inbox')).text, /"text":"Three"[^]*"text":"Four"/);
 });
 
-test('stats gives the same figures when the log has been moved to log.1.jsonl', async () => {
+test('stats gives the same figures when the log has been moved to its .1 files, and from the single log of an earlier release', async () => {
   const { mike, ana } = await linked('mike-stats-rotated', 'ana-stats-rotated');
   await mike.run('approve', 'Ana');
   for (const subject of ['Lunch', 'Lunch', 'Plans']) await mike.run('send', 'Ana', 'text', '--approved', '--subject', subject);
   await ana.run('send', 'Mike', 'Back', '--approved');
   const before = (await mike.run('stats', 'Ana')).text;
-  const file = path.join(mike.home, 'log.jsonl');
-  const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
-  const half = Math.floor(lines.length / 2);
-  fs.writeFileSync(path.join(mike.home, 'log.1.jsonl'), `${lines.slice(0, half).join('\n')}\n`);
-  fs.writeFileSync(file, `${lines.slice(half).join('\n')}\n`);
-  assert.equal((await mike.run('stats', 'Ana')).text, before);
   assert.match(before, /Sent: 3 messages/);
+  assert.match(before, /Received: 1 message/);
+  const all = [];
+  for (const name of ['sent', 'received']) {
+    const file = path.join(mike.home, `${name}.jsonl`);
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+    all.push(...lines);
+    const half = Math.floor(lines.length / 2);
+    fs.writeFileSync(path.join(mike.home, `${name}.1.jsonl`), `${lines.slice(0, half).join('\n')}\n`);
+    fs.writeFileSync(file, `${lines.slice(half).join('\n')}\n`);
+  }
+  assert.equal((await mike.run('stats', 'Ana')).text, before);
+  // A home from an earlier release, with both directions in one log.jsonl, gives the same figures.
+  for (const name of ['sent', 'received', 'sent.1', 'received.1']) fs.rmSync(path.join(mike.home, `${name}.jsonl`));
+  all.sort((a, b) => JSON.parse(a).at.localeCompare(JSON.parse(b).at));
+  fs.writeFileSync(path.join(mike.home, 'log.jsonl'), `${all.join('\n')}\n`);
+  assert.equal((await mike.run('stats', 'Ana')).text, before);
 });

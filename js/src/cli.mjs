@@ -1541,7 +1541,8 @@ const commands = {
     const tallies = new Map(links.map(({ id }) => [id, tally()]));
     let first;
     for await (const entry of store.readLog()) {
-      first ??= entry.at;
+      // The log is read one direction after the other, so its first line is the earliest of them.
+      if (typeof entry.at === 'string' && !(first <= entry.at)) first = entry.at;
       count(tallies, entry);
     }
     out(first ? `From the log, which begins at ${first}:` : 'The log is empty: nothing was sent or received yet.');
