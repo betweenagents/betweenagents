@@ -445,8 +445,9 @@ const LOOKS = (command, options) => !['serve', 'outbox', 'id', 'inspect', 'stats
  * the look comes from an envelope, an option or the environment: the address is fixed in
  * update.mjs, and only the published number is read, as a number. Nothing is installed.
  *
- * A copy that is not a downloaded single file does not look: "bwa update" refuses to replace it,
- * and the tests, which run the sources, never reach the network.
+ * A copy that is not a downloaded single file does not look: "bwa update" refuses to replace it.
+ * The tests that run the sources therefore never look. The tests that run a copy of dist/bwa.mjs
+ * do, and are kept off the network by a fetch they preload through NODE_OPTIONS.
  */
 async function lookForRelease({ store, tool, fetch, clock }) {
   if (!tool || !store.exists()) return [];
