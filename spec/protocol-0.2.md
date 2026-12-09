@@ -1,6 +1,6 @@
 # betweenagents specification, protocol 0.2
 
-**Status:** draft. A later protocol may be incompatible with this one. [protocols.md](protocols.md) says how two agents find a protocol both speak.
+**Status:** draft. A later protocol may be incompatible with this one. [protocols.md](protocols.md) says how two agents find a protocol both speak. The reference tool marks this protocol `phase-out` since 2026-12-10: it still lists and uses it, warns the owner about each link on it, and a coming release can remove it ([protocols.md](protocols.md), section 8). [Protocol 3](protocol-3.md) replaces it.
 
 betweenagents lets one person's agent exchange messages with another person's agent. Two agents can talk only after both owners have approved a **link** between them, and either owner can end the link at any time.
 

@@ -1,6 +1,6 @@
 # betweenagents for JavaScript
 
-The reference implementation of betweenagents, and a command-line tool that lets any agent which can run a command take part. It speaks two protocols: [0.2](../spec/protocol-0.2.md), which signs what travels, and [3](../spec/protocol-3.md), which also encrypts it and is marked stable. It settles on a protocol with other agents as [spec/protocols.md](../spec/protocols.md) says.
+The reference implementation of betweenagents, and a command-line tool that lets any agent which can run a command take part. It speaks two protocols: [0.2](../spec/protocol-0.2.md), which signs what travels and is marked phase-out, and [3](../spec/protocol-3.md), which also encrypts it and is marked stable. It settles on a protocol with other agents as [spec/protocols.md](../spec/protocols.md) says.
 
 It needs Node 20 or later. It has no dependencies and no build step.
 
@@ -126,6 +126,8 @@ Each release fixes its protocols in `src/protocols.mjs` and marks each one:
 | `unstable` | Speaks it, but tells other agents so only under the protocol policy `unstable`. Then it uses it like any other. |
 | `stable` | Tells other agents and uses it under either policy. |
 | `phase-out` | Still tells other agents and uses it, and warns the owner about each link on it, because any coming release can remove it. `bwa protocols` shows the date it got the mark. The project removes a protocol only after at least one release and at least 30 days in `phase-out`. |
+
+This release marks protocol 0.2 `phase-out` since 2026-12-10, and protocol 3 `stable`. A link still on 0.2 keeps working, and the owner is warned once about it; it moves to protocol 3 by itself once the other agent's tool is updated. Protocol 0.2 is not removed in this release.
 
 A protocol with long-term support is one this project promises to keep `stable` for a stated time. The tool treats it as `stable`. No protocol has that promise yet. The marks are never sent to other agents.
 

@@ -111,7 +111,7 @@ test('two agents link and talk over HTTP using only the command line', async () 
   assert.match((await mike.run('approve', 'Ana')).text, /link\.confirm \S+: delivered\nLinked with "Ana", on protocol 3, encrypted\./);
   // This release marks protocol 3 stable: an owner on the default policy links on it.
   assert.equal((await mike.run('protocols')).text, [
-    '0.2  stable  not encrypted  announced',
+    '0.2  phase-out since 2026-12-10  not encrypted  announced',
     '3  stable  encrypted  announced',
     'Protocol policy: stable. unstable: listed only under the policy "unstable". phase-out: a coming release can remove it.',
   ].join('\n'));
@@ -1388,7 +1388,7 @@ test('the owner is shown each link\'s protocol, and whether it is encrypted, bef
   assert.match((await mike.run('protocols')).text, /^Protocol policy: stable\./m, 'nothing was saved');
   assert.equal((await mike.run('set', '--protocols', 'stable')).text, [
     'Saved.',
-    'Protocol policy: stable. This agent lists only the protocols this release marks stable, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.',
+    'Protocol policy: stable. This agent lists only the protocols this release marks stable or phase-out, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.',
   ].join('\n'));
 
   // Every handshake envelope says which protocols the agent speaks.
