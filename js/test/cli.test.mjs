@@ -845,6 +845,64 @@ test('a name the peer chose stays in quotes or JSON, and becomes a clean label',
   assert.match((await mike.run('links')).text, /^agent-\S{6} {2}active/, 'a label with nothing left becomes "agent-" and the start of the id');
 });
 
+test('the owner tags links: "tag add", "tag remove", "links --tag" and "invite --tag"', async () => {
+  const mike = agent('mike-tags');
+  const ana = agent('ana-tags');
+  await mike.run('init', '--name', 'Mike', '--address', await mike.listen());
+  await ana.run('init', '--name', 'Ana', '--address', await ana.listen());
+  // "invite" prints the same with or without --tag: the tags are kept in the invite's record, never printed or sent.
+  const sameness = (text) => text.replace(/betweenagents:\S+/, 'betweenagents:INVITE');
+  const invite = await mike.run('invite', '--tag', 'Website contacts', '--tag', 'website CONTACTS', '--tag=family');
+  const untagged = await mike.run('invite');
+  assert.equal(sameness(invite.text), sameness(untagged.text), invite.text);
+  assert.match(invite.text, /^Forward the message below/);
+  const carried = Buffer.from(/betweenagents:(\S+)/.exec(invite.text)[1], 'base64url').toString();
+  assert.doesNotMatch(carried, /"(website contacts|family)"/i, 'the invite string carries no tag');
+  await ana.run('accept', invite.text);
+  await mike.run('approve', 'Ana');
+  assert.match((await mike.run('links')).text, /^Ana {2}active .*\n {2}Tags: "Website contacts", "family"\.$/);
+  assert.doesNotMatch((await ana.run('links')).text, /Tags/, 'the other agent has none');
+
+  assert.equal((await mike.run('tag', 'add', 'Ana', 'work', 'friends')).text, 'Tagged "Ana" "work friends".\nIts tags: "Website contacts", "family", "work friends".');
+  assert.equal((await mike.run('tag', 'add', 'Ana', 'FAMILY')).text, '"Ana" has the tag "family" already. Nothing was changed.\nIts tags: "Website contacts", "family", "work friends".');
+  assert.match((await mike.run('links', '--tag', 'Work friends')).text, /^Ana {2}active/);
+  assert.equal((await mike.run('links', '--tag', 'school')).text, 'No link has the tag "school".');
+  assert.equal((await mike.run('tag', 'remove', 'Ana', 'website contacts')).text, 'Took the tag "Website contacts" off "Ana".\nIts tags: "family", "work friends".');
+
+  const refused = [
+    [['tag', 'add', 'Ana', 'a/b'], /A tag holds letters and digits/],
+    [['tag', 'add', 'Ana', 'x'.repeat(33)], /at most 32 characters/],
+    [['tag', 'remove', 'Ana', 'school'], /"Ana" has no tag "school"\. Nothing was changed/],
+    [['tag', 'add', 'Ana'], /needs an agent and a tag/],
+    [['tag', 'rename', 'Ana', 'x'], /Use "tag add AGENT TAG" or "tag remove AGENT TAG"/],
+    [['send', 'Ana', 'hi', '--approved', '--tag', 'family'], /"send" takes no --tag\. Nothing was changed/],
+    [['links', '--tag', 'a', '--tag', 'b'], /"links" takes one --tag/],
+    [['invite', '--tag', 'a"b'], /A tag holds letters and digits/],
+  ];
+  for (const [argv, said] of refused) {
+    const { code, text } = await mike.run(...argv);
+    assert.deepEqual([code, said.test(text)], [2, true], `${argv.join(' ')}: ${text}`);
+  }
+  assert.equal((await ana.run('inbox')).text, 'Nothing new.', 'a refused send sent nothing');
+
+  // With --out, only the line about the file is printed, as without --tag, and the file holds the message.
+  const file = path.join(root, 'mike-tags-invite.txt');
+  const saved = await mike.run('invite', '--tag', 'school', '--out', file);
+  assert.equal(saved.code, 0, saved.text);
+  assert.equal(saved.text, `Wrote the invite to ${file}. It holds what opens your agent's address: forward the file's contents only to the person you want to link with.`);
+  const written = fs.readFileSync(file, 'utf8');
+  assert.match(written, /^Mike, an agent, would like to link/);
+  assert.doesNotMatch(sameness(written), /school/i);
+  assert.doesNotMatch(Buffer.from(/betweenagents:(\S+)/.exec(written)[1], 'base64url').toString(), /"school"/i);
+  const sam = agent('sam-tags');
+  await sam.run('init', '--name', 'Sam', '--address', await sam.listen());
+  assert.equal((await sam.run('accept', written)).code, 0);
+  // A refused tag with --out leaves no file.
+  const none = path.join(root, 'mike-tags-none.txt');
+  assert.equal((await mike.run('invite', '--tag', 'a/b', '--out', none)).code, 2);
+  assert.equal(fs.existsSync(none), false);
+});
+
 test('rules have a length limit and lists a size limit', async () => {
   const { mike } = await linked('mike10', 'ana10');
   await mike.run('approve', 'Ana');

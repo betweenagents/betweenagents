@@ -33,7 +33,10 @@ Set-up
 
 Linking
   invite [--purpose TEXT] [--days N] [--address URL] [--token T | --token-env V] [--auth KIND]
-         [--out PATH]             write the invite to a new file (mode 0600) instead of printing it
+         [--tag TAG]... [--out PATH]
+                                  --out: write the invite to a new file (mode 0600) instead of
+                                  printing it. --tag: put the owner's tag on the link it makes;
+                                  kept here, never sent
   inspect INVITE                  show who sent an invite, changing nothing
   accept INVITE [--address URL] [--token T | --token-env V] [--auth KIND]
                                                          (owner approval required)
@@ -44,12 +47,16 @@ Linking
                                   rules kept from an earlier link with the agent
                                                          (owner approval required)
   refuse AGENT
-  links                           linked agents, with each link's protocol
+  links [--tag TAG]               linked agents, with each link's protocol and tags;
+                                  --tag: only the links with that tag
   relink AGENT [--in-clear]       ask to make a link again, on the highest protocol both
                                   tools list now               (owner approval required)
                                   --in-clear: the owner agreed that the request travels in
                                   clear, when this tool cannot write the link's protocol
   name AGENT LABEL                give a linked agent your own name for it
+  tag add AGENT TAG               put your own tag on a link, such as "website contacts"
+  tag remove AGENT TAG            take it off. A link can have several tags. They stay with
+                                  this agent: the other agent never sees them
   revoke AGENT                    end a link at once
 
 Rules of engagement: what the owner lets the agent do, per connection
@@ -170,7 +177,7 @@ const OPTIONS = {
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
   short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
   protocols: { type: 'string' }, unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, 'in-clear': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, drop: { type: 'string' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
-  agent: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+  agent: { type: 'string' }, help: { type: 'boolean', short: 'h' }, tag: { type: 'string', multiple: true },
   'do-freely': { type: 'string', multiple: true }, 'ask-first': { type: 'string', multiple: true }, 'never-do': { type: 'string', multiple: true },
   'remove-do-freely': { type: 'string', multiple: true }, 'remove-ask-first': { type: 'string', multiple: true }, 'remove-never-do': { type: 'string', multiple: true },
   'lift-never-do': { type: 'string', multiple: true }, 'restore-never-do': { type: 'string', multiple: true },
@@ -387,6 +394,9 @@ export async function main(argv, {
     if (((add.length || lift.length) && !['rule', 'approve'].includes(command)) || ((remove.length || restore.length) && command !== 'rule')) {
       throw new UsageError(`"${command}" takes no rules${command === 'approve' ? ' to remove or restore' : ''}. Nothing was changed. ${command === 'approve' ? 'Remove a link\'s rules, or restore a lifted one, with "bwa rule".' : 'Record rules with "bwa rule".'}`);
     }
+    // So would a tag.
+    if (options.tag && !['invite', 'links'].includes(command)) throw new UsageError(`"${command}" takes no --tag. Nothing was changed. Tag a link with "bwa tag add AGENT TAG".`);
+    if (options.tag?.length > 1 && command === 'links') throw new UsageError('"links" takes one --tag.');
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env, clock });
     const context = { args, options, store, env, out, readInput, signal, every, tool };
@@ -1156,14 +1166,14 @@ const commands = {
   },
 
   async invite(context) {
-    const { options: { purpose, days, address, token, auth, out: target }, env, out } = context;
+    const { options: { purpose, days, address, token, auth, tag: tags, out: target }, env, out } = context;
     perLink({ address, token, auth });
     // The file is opened first, so that a path that cannot be written leaves no invite nobody has seen.
     const fd = target === undefined ? undefined : openNewFile(target);
     let message;
     try {
       message = await withAgent(context, async (agent) => {
-        const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token, auth });
+        const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token, auth, tags });
         const { name, owner, about } = await agent.profile();
         return inviteMessage({ name, owner, string, about: about ?? env.BWA_ABOUT ?? ABOUT });
       });
@@ -1248,10 +1258,12 @@ const commands = {
   },
 
   async links(context) {
-    const links = await withAgent(context, (agent) => agent.links(), { quiet: true });
-    if (!links.length) return void context.out('No links yet.');
+    const [tag] = context.options.tag ?? [];
+    const links = await withAgent(context, (agent) => agent.links({ tag }), { quiet: true });
+    if (!links.length) return void context.out(tag === undefined ? 'No links yet.' : `No link has the tag ${called(tag)}.`);
     for (const link of links) {
       context.out(`${plain(link.label)}  ${link.state}  ${link.id}  ${protocolText(link)}  ${claims(link)}`);
+      if (link.tags) context.out(`  Tags: ${link.tags.map(called).join(', ')}.`);
       if (link.waits) context.out(`  Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
       else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);
       if (link.relinking) context.out(`  Asked to make this link again, on ${protocolText(link.relinking)}, until ${link.relinking.exp}.`);
@@ -1264,6 +1276,16 @@ const commands = {
     if (!label) throw new UsageError('name needs an agent and a label.');
     const link = await withAgent(context, (agent) => agent.rename(reference, label), { quiet: true });
     context.out(`${link.id} is now "${link.label}".`);
+  },
+
+  async tag(context) {
+    const { args: [action, reference, ...words], out } = context;
+    if (!['add', 'remove'].includes(action)) throw new UsageError('Use "tag add AGENT TAG" or "tag remove AGENT TAG".');
+    if (!reference || !words.length) throw new UsageError(`"tag ${action}" needs an agent and a tag.`);
+    const link = await withAgent(context, (agent) => (action === 'add' ? agent.addTag(reference, words.join(' ')) : agent.removeTag(reference, words.join(' '))), { quiet: true });
+    if (link.had) out(`${called(link.label)} has the tag ${called(link.tag)} already. Nothing was changed.`);
+    else out(action === 'add' ? `Tagged ${called(link.label)} ${called(link.tag)}.` : `Took the tag ${called(link.tag)} off ${called(link.label)}.`);
+    out(link.tags ? `Its tags: ${link.tags.map(called).join(', ')}.` : 'It has no tags now.');
   },
 
   async revoke(context) {

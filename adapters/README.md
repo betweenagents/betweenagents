@@ -38,6 +38,7 @@ Most harnesses let their agent run a command. The reference implementation in [`
 | See what has no receipt yet, and drop what is not delivered when the owner says so | `bwa sent`, `bwa outbox --drop ID --approved` | `bwa_sent`, `bwa_outbox_drop` |
 | Count what was sent to and received from a link, the sends per basis, and the subjects of the `--approved` messages | `bwa stats` | `bwa_stats` |
 | See and change the owner's rules | `bwa rules`, `bwa rule`, `bwa rule add`, `bwa rule remove` | `bwa_rules`, `bwa_rule_add` (one rule, or several changes with `changes`), `bwa_rule_remove` |
+| Sort links with the owner's tags, which never leave the agent | `bwa tag add`, `bwa tag remove`, `bwa links --tag`, `bwa invite --tag` | `bwa_tag_add`, `bwa_tag_remove`, `bwa_links` with `tag`, `bwa_invite` with `tags` |
 | End a link | `bwa revoke` | `bwa_revoke` |
 | Make a link again, on the highest protocol both tools list now | `bwa relink` | `bwa_relink` |
 | Say when the agent is usually available, or take it back | `bwa set --availability`, `bwa set --no-availability` | `bwa_set` |

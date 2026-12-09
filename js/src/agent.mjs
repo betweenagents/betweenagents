@@ -13,7 +13,8 @@
 //
 //   self                       this agent: name, owner, address, token, auth, availability, settings
 //   rules                      the owner's rules for every connection
-//   links/<id>/link            one link: state, label, the peer's card and address, its own rules,
+//   links/<id>/link            one link: state, label, `tags`: the owner's tags for it, which
+//                              never travel, the peer's card and address, its own rules,
 //                              `lifted`: the texts of the "never do" rules for every connection
 //                              that the owner lifted for this link,
 //                              `mine`: the address, token, auth and protocol list this agent gave
@@ -33,7 +34,8 @@
 //   requests/<id>              a link that is pending, on either side, or, with `relink`, one
 //                              that makes an active link again: role "relink" while the peer's
 //                              `link.relink` waits for this agent's owner
-//   invites/<env id>           an invite this agent created, or, with `relink`: the peer's id,
+//   invites/<env id>           an invite this agent created, with `tags`: the owner's tags for the
+//                              link it makes, which are not sent. Or, with `relink`: the peer's id,
 //                              what its `link.relink` said, which an accept answers as it does an invite
 //   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
 //   inbox/<arrival>            a message or file the agent has not read yet
@@ -245,6 +247,26 @@ export const BASELINE_RULES = {
 export function cleanLabel(wanted, peer) {
   const kept = String(wanted ?? '').replace(/[^\p{L}\p{N}\s._-]/gu, '').replace(/\s+/g, ' ').trim();
   return [...kept].slice(0, MAX_LABEL_LENGTH).join('').trim() || `agent-${peer.slice(0, 6)}`;
+}
+
+/**
+ * One of the owner's tags for a link: the characters and the limit of a label, with runs of spaces
+ * made one. Unlike a label, which may start as a name a peer claimed, a tag is only ever the
+ * owner's own text, so text that does not fit is refused rather than cut down.
+ */
+export function cleanTag(wanted) {
+  const tag = String(wanted ?? '').replace(/\s+/g, ' ').trim();
+  if (!tag) throw new UsageError('Say the tag: a few words, such as "website contacts".');
+  if (/[^\p{L}\p{N} ._-]/u.test(tag)) throw new UsageError('A tag holds letters and digits, spaces, ".", "_" and "-", and nothing else.');
+  if ([...tag].length > MAX_LABEL_LENGTH) throw new UsageError(`A tag can be at most ${MAX_LABEL_LENGTH} characters.`);
+  return tag;
+}
+
+/** Tags together, each once: case does not count, and the spelling first given stays. */
+function joinTags(...lists) {
+  const tags = [];
+  for (const tag of lists.flat()) if (tag && !tags.some((had) => had.toLowerCase() === tag.toLowerCase())) tags.push(tag);
+  return tags;
 }
 
 /** What an agent says about when it is usually available: one line, at most 200 characters. */
@@ -928,7 +950,9 @@ export class Agent {
    * It is written in the oldest protocol this agent announces, so that the oldest tool it can link
    * with reads all of it. What newer protocols need rides along as extra fields.
    */
-  async invite({ purpose, days = 1, address, token, auth } = {}) {
+  async invite({ purpose, days = 1, address, token, auth, tags = [] } = {}) {
+    // Checked first, so that a tag that is refused leaves no invite behind. Kept with the invite, never in it.
+    const kept = joinTags(tags.map(cleanTag));
     const spoken = await this.#spoken();
     const [oldest] = spoken.announced();
     // A protocol may carry something in the invite that this agent does not keep for ever, such as an encryption key.
@@ -941,8 +965,8 @@ export class Agent {
     const exp = timestamp(new Date(this.#now().getTime() + days * DAY_MS));
     const secret = b64u(this.#random(16));
     const envelope = await this.#write(spoken.wire(oldest), { type: 'link.invite', fields: { exp, secret, purpose, ...self } });
-    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self, hello), protocols: spoken.announced(), ts: envelope.ts });
-    return { envelope, string: inviteString(envelope) };
+    await this.#db.put(KEY.invite(envelope.id), { secret, exp, purpose, used: false, requests: [], mine: mineOf(self, hello), protocols: spoken.announced(), ts: envelope.ts, ...(kept.length && { tags: kept }) });
+    return { envelope, string: inviteString(envelope), ...(kept.length && { tags: kept }) };
   }
 
   /**
@@ -1015,7 +1039,7 @@ export class Agent {
     }
     await this.#db.put(KEY.invite(request.invite), { ...invite, used: true, requests: [] });
     // For the inviter the link rests on the accept, or on what the acceptor said after it.
-    const link = await this.#activate(peer, { ...request, mine: request.mine ?? invite.mine, began: request.updated });
+    const link = await this.#activate(peer, { ...request, mine: request.mine ?? invite.mine, began: request.updated, tags: invite.tags });
     const changed = rules.length || lift.length
       ? changedRules(link.rules, { add: rules, lift }, { every: (await this.#db.get('rules')) ?? noRules(), lifted: link.lifted, approving: true })
       : undefined;
@@ -1228,11 +1252,14 @@ export class Agent {
 
   // --- Links ------------------------------------------------------------------
 
-  async links() {
+  /** Every link, or with `tag` only the links that carry that tag of the owner's. */
+  async links({ tag } = {}) {
+    const wanted = tag === undefined ? undefined : cleanTag(tag).toLowerCase();
     const links = [];
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
-      if (link) links.push(await this.#describe(peer, link));
+      if (!link || (wanted !== undefined && !(link.tags ?? []).some((had) => had.toLowerCase() === wanted))) continue;
+      links.push(await this.#describe(peer, link));
     }
     return links;
   }
@@ -1252,6 +1279,32 @@ export class Agent {
     await this.#db.put(KEY.label(link.label), { id: peer });
     await this.#db.put(KEY.link(peer), link);
     return this.#describe(peer, link);
+  }
+
+  /**
+   * Adds one of the owner's tags to a link. A tag stays with this agent: nothing is sent. Returns
+   * the link, with `had` when it carried the tag already.
+   */
+  async addTag(reference, wanted) {
+    const tag = cleanTag(wanted);
+    const peer = await this.#findLink(reference);
+    const link = await this.#db.get(KEY.link(peer));
+    const before = link.tags ?? [];
+    const had = before.find((one) => one.toLowerCase() === tag.toLowerCase());
+    if (!had) await this.#db.put(KEY.link(peer), { ...link, tags: joinTags(before, tag) });
+    return { ...(await this.#describe(peer, await this.#db.get(KEY.link(peer)))), tag: had ?? tag, ...(had && { had: true }) };
+  }
+
+  /** Takes one of the owner's tags off a link. */
+  async removeTag(reference, wanted) {
+    const tag = cleanTag(wanted);
+    const peer = await this.#findLink(reference);
+    const { tags = [], ...link } = await this.#db.get(KEY.link(peer));
+    const had = tags.find((one) => one.toLowerCase() === tag.toLowerCase());
+    if (!had) throw new UsageError(`"${link.label}" has no tag "${tag}". Nothing was changed.`);
+    const left = tags.filter((one) => one !== had);
+    await this.#db.put(KEY.link(peer), { ...link, ...(left.length && { tags: left }) });
+    return { ...(await this.#describe(peer, await this.#db.get(KEY.link(peer)))), tag: had };
   }
 
   /** Ends a link at once, and tells the peer. */
@@ -2488,23 +2541,25 @@ export class Agent {
 
   /**
    * Makes a link active, on the protocol its `link.accept` was written in. Linking again with the
-   * same agent keeps the owner's label and rules for it, and the record of what was sent. When it
+   * same agent keeps the owner's label, tags and rules for it, and the record of what was sent.
+   * `tags` are those the owner gave the invite, added to any kept. When it
    * takes the place of an active link, by a new invite or by `relink`, what waits in the outbox for
    * that peer is written again for the new link, and the owner is told.
    */
-  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated, after, protocols, kept, newer, began, ...request }) {
+  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated, after, protocols, kept, newer, began, tags = [], ...request }) {
     const since = timestamp(this.#now());
     const before = await this.#db.get(KEY.link(peer));
     // In place of an active link, this agent's owner may have given the peer a new address after the
     // handshake it makes the new link with. The new link starts from the handshake, so the peer is told that again.
     const toldLater = before?.state === 'active' && before.mine && before.addressed && after && before.addressed > after ? before.mine : undefined;
     const label = before?.label ?? (await this.#freeLabel(name, peer));
+    const tagged = joinTags(before?.tags ?? [], tags);
     const protocol = protocolOf(request);
     // In place of an active link on another protocol, the peer's envelopes in the old link's protocol
     // are still taken until it has used the new one: they may cross the handshake on the way.
     const crossing = before?.state === 'active' && protocolOf(before) !== protocol ? protocolOf(before) : undefined;
     const link = await this.#warn(peer, defined({
-      state: 'active', label, name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
+      state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
       protocol, heard: protocol, protocols, kept, newer, began, crossing, encrypted: (await this.#spoken()).wire(protocol)?.encrypted,
       // Only where to deliver: what the handshake listed stays, so that the new link offers no protocol the old one did.
       ...(toldLater && { mine: defined({ ...mine, address: toldLater.address, token: toldLater.token, auth: toldLater.auth }), owes: true }),
@@ -2611,7 +2666,7 @@ export class Agent {
    * peer said it will speak, and `needs`: those of them this tool speaks.
    */
   async #describe(id, link) {
-    const { label, state, name, owner, availability } = link;
+    const { label, state, name, owner, availability, tags } = link;
     const spoken = await this.#spoken();
     const protocol = protocolOf(link);
     const waits = state === 'active' ? await this.#stalled(link) : undefined;
@@ -2626,7 +2681,7 @@ export class Agent {
     const clear = encrypted && also ? also : undefined;
     if (clear) encrypted = false;
     return {
-      id, label, state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear }),
+      id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear }),
       ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
       ...(next && { next }),
       ...(relink && { relinking: { protocol: relink.protocol, encrypted: spoken.wire(relink.protocol)?.encrypted, exp: relink.exp } }),
