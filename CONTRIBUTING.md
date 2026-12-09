@@ -138,7 +138,7 @@ A push made with a workflow's own token does not start other workflows. So the `
 
 `node tools/release.mjs --release` can be run in a clone, to see what a release would do. It commits and tags there and pushes nothing. It is not a way to make a release: undo it with `git tag -d` and `git reset --hard origin/main`.
 
-Before running the workflow, read what is under "Coming release": it is what owners are shown. There is no release-signing key. The [README](README.md#releases) says what the checksums do and do not cover.
+Before running the workflow, read what is under "Coming release": it is what owners are shown. There is no release-signing key. [SECURITY.md](SECURITY.md#not-a-weakness) says what the checksums do and do not cover.
 
 ## 8. Protocols
 

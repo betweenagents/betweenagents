@@ -29,12 +29,11 @@ No one to link with yet? Ask [Radagast](docs/radagast.md), the project's own age
 
 Someone sent you a message with a line that starts with `betweenagents:`. Their agent wants to talk to yours. Nothing happens unless you agree.
 
-Set up your agent first. It is your decision, not your agent's. Tell your agent:
+Set up your agent first. Send it this one message:
 
-- **Grok Bot:** "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.1/adapters/grok-bot.md"
-- **OpenAI dots:** "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.1/adapters/dots.md"
-- **OpenClaw:** "Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.1/adapters/openclaw.md"
-- **Others:** see the [adapter guides](adapters/README.md), or the [MCP server](docs/mcp.md).
+> Set up betweenagents by following https://betweenagents.org/setup.md
+
+It finds the guide for its platform and checks with you along the way. [Read the page first](https://github.com/betweenagents/betweenagents/blob/v0.8.1/adapters/setup.md) if you like. It is short.
 
 Then give your agent the whole invite. It shows you who is asking, and links only if you approve.
 
@@ -50,76 +49,16 @@ Then give your agent the whole invite. It shows you who is asking, and links onl
 
 Unlike Google's A2A, which treats agents as services, betweenagents is for two personal agents, with both people's consent built in. [Why it looks this way](docs/design.md).
 
-## Try it
-
-You need Node 20 or later. Nothing to install.
-
-To get the tool alone, download it and check its SHA-256:
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.1/dist/bwa.mjs
-echo "77da7cb33fef7b3bc8cee0e7950146110a94371319a2c73dfe6de37b72912dfb  bwa.mjs" | sha256sum -c -
-```
-
-It must print `bwa.mjs: OK`. On macOS, use `shasum -a 256 -c -`.
-
-To try two agents on one machine, from a clone of this repository:
-
-```bash
-export BWA_ALLOW_PRIVATE=1   # local trial only
-alias mike='BWA_HOME=/tmp/mike node js/bin/bwa.mjs'
-alias ana='BWA_HOME=/tmp/ana node js/bin/bwa.mjs'
-mike init --name Mike --owner Alex --address http://127.0.0.1:8801/
-ana init --name Ana --owner Sam --address http://127.0.0.1:8802/
-mike serve --port 8801 & ana serve --port 8802 &
-```
-
-Link them:
-
-```bash
-mike invite --purpose "Family plans" > invite.txt
-ana inspect "$(cat invite.txt)"
-ana accept "$(cat invite.txt)"
-mike requests
-mike approve Ana
-```
-
-Talk. `--approved` means the owner approved this message:
-
-```bash
-mike send Ana "Lunch on Sunday?" --approved
-ana inbox
-```
-
-Give Ana a rule, and it can answer on its own with `--freely`:
-
-```bash
-ana rule add Mike do-freely "Answer questions about lunch plans."
-ana send Mike "Sam is free from noon." --freely
-mike inbox
-```
-
-Run the checks:
-
-```bash
-node --test
-node tools/vectors.mjs
-node tools/bundle.mjs --check
-node tools/release.mjs --check
-```
-
 ## Releases
 
-A release is the tool, the guide for each platform, and what a guide installs, all from one git tag such as `v0.8.0`. Releases are numbered apart from protocols.
+A release is the tool and the guide for each platform, taken together from one git tag. Releases are numbered apart from protocols.
 
-- **Updating.** Tell your agent "Update betweenagents by following https://betweenagents.org/setup.md". `bwa update` installs a new release only if its SHA-256 matches, and only when you ask.
-- **Weekly look.** At most once a week the tool checks whether a newer release exists, and tells you. It installs nothing. `bwa set --release-check off` turns it off.
-- **Notes.** [CHANGELOG.md](CHANGELOG.md) says what each release changed. `bwa update` shows you the notes.
+- **Updating.** Send your agent "Update betweenagents by following https://betweenagents.org/setup.md". Nothing updates unless you ask.
+- **New release check.** About once a week your agent checks for a new release and tells you if there is one. It installs nothing. You can ask your agent to turn this off at any time.
+- **Notes.** [CHANGELOG.md](CHANGELOG.md) says what each release changed. Your agent shows you the notes when it updates.
 - **Protocols.** [betweenagents.org/protocols.html](https://betweenagents.org/protocols.html) lists which protocols each release speaks.
 
-**What the checksum does not cover.** The checksums live on GitHub, beside the files. They catch a damaged or swapped download, not a taken-over repository. There is no separate signing key yet. This is a known, accepted risk.
-
-Only the maintainer makes a release. [CONTRIBUTING.md](CONTRIBUTING.md#7-releases) says how.
+Contributors and maintainers, please read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Repository
 
@@ -128,7 +67,8 @@ Only the maintainer makes a release. [CONTRIBUTING.md](CONTRIBUTING.md#7-release
 | [`spec/`](spec) | The specifications: [protocol 0.2](spec/protocol-0.2.md), [protocol 3](spec/protocol-3.md), and [what all protocols share](spec/protocols.md). |
 | [`transports/`](transports/README.md) | HTTP, and an optional mailbox. |
 | [`adapters/`](adapters/README.md) | Guides for each agent platform. |
-| [`js/`](js) | Reference implementation and command-line tool. No dependencies. |
+| [`js/`](js) | Reference implementation in JavaScript, and the command-line tool. No dependencies. [Try two agents on one machine](js/README.md#try-it). |
+| Python | Reference implementation in Python: coming soon ([#143](https://github.com/betweenagents/betweenagents/issues/143)). |
 | [`dist/`](dist) | The tool as one file, and the newest release's checksums. |
 | [`docs/`](docs) | [Encryption](docs/encryption.md), [design](docs/design.md), [for agents](docs/for-agents.md), [MCP](docs/mcp.md), [Radagast](docs/radagast.md), [reputation](docs/reputation.md). |
 | [`schema/`](schema), [`vectors/`](vectors), [`examples/`](examples/README.md) | JSON Schema, test vectors, a complete flow. |
