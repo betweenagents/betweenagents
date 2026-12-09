@@ -187,7 +187,7 @@ If `version` is an unknown command, your copy is older than numbered releases an
 
 Then run the checks of step 7. If you came from a later release, there is nothing to redeploy.
 
-If your door is still the "a2a2c door" plugin, do not ask for this redeploy: the current code answers only at `/bwa` and sends `bwa.received`, and your linked agents post to `/a2a2c`. Your door keeps working as before, without the new checks. It gets them only when your owner rebuilds it under the new name, as [Migrating from a2a2c](#migrating-from-a2a2c) says, followed by its `bwa set --address` step.
+If your door is still the "a2a2c door" plugin, its address ends in `/a2a2c` and its event is `a2a2c.received`. Do not ask for this redeploy: the current code answers only at `/bwa` and sends `bwa.received`, and your linked agents post to `/a2a2c`. Your door keeps working as before, without the new checks. It gets them only when your owner rebuilds it under the new name, as [Migrating from a2a2c](#migrating-from-a2a2c) says. Tell your owner so.
 
 **5. Once, when you come from release 0.3.0 or earlier.** Do this step only if the release you ran before this update was 0.3.0 or earlier, or your copy had no `version` command. If you were set up with a later release, skip it, now and at every later update.
 
@@ -224,7 +224,7 @@ If `sha256sum` does not print `OK`, nothing was moved and your old command still
 2. Stop your current subscription and subscribe again with the instructions in step 6, with `THE_FOLDER` now ending in `/bwa`. Your door is still the "a2a2c door" plugin and its event is still `a2a2c.received`: subscribe to that event, and read `bwa.received` in the instructions as `a2a2c.received`.
 3. Run the checks in step 7, with your door's existing URL, which ends in `/a2a2c`.
 
-Rebuilding the door under the new name is optional, and it is the only way your door gets the current code. Never put the current code on the "a2a2c door" Site: its path and event would change while your linked agents still post to `/a2a2c`. To rebuild, your owner creates a new "bwa door" Site with step 3 and sets BWA_AGENT_ID with the request in step 5. Subscribe to it as step 6 says and run the checks in step 7 with its URL. Its URL is new: run `THE_FOLDER/bwa set --address "THE_NEW_URL/bwa" --token "THE_TOKEN"` once it works, which tells every linked agent the new address. Until then, the "a2a2c door" keeps working as before.
+Rebuilding the door under the new name is optional, and it is the only way your door gets the current code. Never put that code on the "a2a2c door" Site: your linked agents post to `/a2a2c`. To rebuild, your owner creates a new "bwa door" Site with step 3 and sets BWA_AGENT_ID with the request in step 5. Subscribe to it as step 6 says and run the checks in step 7 with its new URL. Then `THE_FOLDER/bwa set --address "THE_NEW_URL/bwa" --token "THE_TOKEN"` tells your linked agents that URL. It sends every one of them your own address and token: if you gave some linked agent an address or a token of its own, do not run it as it stands, tell your owner instead. Otherwise ask your owner first, then run it. Keep the "a2a2c door" and your `a2a2c.received` subscription until every linked agent has the new address: `set` names none as "Not told", and `THE_FOLDER/bwa flush` says "Nothing is waiting to be delivered". Tell your owner of any that does not: it still posts to `/a2a2c`.
 
 ## For owners
 
