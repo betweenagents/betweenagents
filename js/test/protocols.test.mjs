@@ -151,8 +151,8 @@ test('without a list, a sender speaks only the protocol it wrote in', () => {
   assert.throws(() => protocolsOf({ v: '0.2', protocols: '0.2,x' }), /bad-envelope/);
 });
 
-test('this release speaks 0.2 and 3, both stable, and announces both under either policy', () => {
-  assert.deepEqual(PROTOCOLS.map(({ wire, mark }) => [wire.protocol, mark, wire.encrypted]), [['0.2', 'stable', false], ['3', 'stable', true]]);
+test('this release speaks 0.2, in phase-out, and 3, stable, and announces both under either policy', () => {
+  assert.deepEqual(PROTOCOLS.map(({ wire, mark, since }) => [wire.protocol, mark, since, wire.encrypted]), [['0.2', 'phase-out', '2026-12-10', false], ['3', 'stable', undefined, true]]);
   assert.deepEqual(new Spoken().announced(), ['0.2', '3']);
   assert.deepEqual(new Spoken(PROTOCOLS, 'stable').announced(), ['0.2', '3']);
   assert.deepEqual(new Spoken(PROTOCOLS, 'unstable').announced(), ['0.2', '3']);
@@ -181,7 +181,7 @@ test('an agent set up when unstable protocols were turned on one by one has the 
   assert.equal(new Spoken(trying, 'unstable').signature(), '0.2:stable,3:unstable+');
   assert.equal(new Spoken(trying, 'stable').signature(), '0.2:stable,3:unstable');
   // A release that marks a protocol stable has another signature, so linked agents are told its list anew.
-  assert.equal(new Spoken(PROTOCOLS, 'stable').signature(), '0.2:stable,3:stable');
+  assert.equal(new Spoken(PROTOCOLS, 'stable').signature(), '0.2:phase-out,3:stable');
 });
 
 test('a release cannot announce more than 32 protocols or leave one unmarked', () => {
@@ -1106,7 +1106,7 @@ test('a release publishes its protocols, and reads back only a list it understan
     { protocol: '4', mark: 'unstable', encrypted: true },
   ]);
   assert.deepEqual(readPublishedProtocols(JSON.parse(JSON.stringify(published))), published);
-  assert.deepEqual(publishedProtocols(), [{ protocol: '0.2', mark: 'stable', encrypted: false }, { protocol: '3', mark: 'stable', encrypted: true }], 'what the next release will publish');
+  assert.deepEqual(publishedProtocols(), [{ protocol: '0.2', mark: 'phase-out', since: '2026-12-10', encrypted: false }, { protocol: '3', mark: 'stable', encrypted: true }], 'what the next release will publish');
   assert.deepEqual(readPublishedProtocols([{ protocol: '4', mark: 'stable', url: 'https://evil.example' }, { protocol: '3', mark: 'stable' }]), [{ protocol: '3', mark: 'stable' }, { protocol: '4', mark: 'stable' }]);
   const unreadable = [
     undefined, null, 'x', {}, [], [null], [{ protocol: '1', mark: 'stable' }], [{ protocol: '3' }], [{ protocol: '3', mark: 'Not a mark!' }], [{ protocol: '3', mark: 3 }],
@@ -1174,6 +1174,8 @@ test('the page of protocols shows a mark that the sources change for the next re
   const published = { release: '0.7.1', protocols: [{ protocol: '0.2', mark: 'stable', encrypted: false }, { protocol: '3', mark: 'unstable', encrypted: true }] };
   const page = protocolsPage({ published, own: publishedProtocols(), hasSpec: () => true });
   assert.ok(page.includes('<td role="cell" data-label="In release 0.7.1"><code>unstable</code>; the next release marks it <code>stable</code></td>'));
-  assert.ok(page.includes('<td role="cell" data-label="In release 0.7.1"><code>stable</code></td>'), 'a mark that stays is shown alone');
+  assert.ok(page.includes('<td role="cell" data-label="In release 0.7.1"><code>stable</code>; the next release marks it <code>phase-out</code></td>'));
+  const stays = { release: '0.8.1', protocols: [{ protocol: '0.2', mark: 'stable', encrypted: false }, { protocol: '3', mark: 'stable', encrypted: true }] };
+  assert.ok(protocolsPage({ published: stays, own: publishedProtocols(), hasSpec: () => true }).includes('<td role="cell" data-label="In release 0.8.1"><code>stable</code></td>'), 'a mark that stays is shown alone');
   assert.ok(!protocolsPage({ published, own: published.protocols, hasSpec: () => true }).includes('the next release'), 'nothing more once a release published it');
 });

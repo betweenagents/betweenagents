@@ -980,7 +980,8 @@ const listedUnder = (release, policy) =>
 
 /** Each entry is { wire, mark }: a protocol's file, and this release's mark for it. A phase-out entry also has `since`: "2027-01-31". */
 const PROTOCOLS = [
-  { wire: PROTOCOL_0_2, mark: 'stable' },
+  // Signed, in clear. In phase-out: a coming release can remove it, once protocol 3 has replaced it on the links.
+  { wire: PROTOCOL_0_2, mark: 'phase-out', since: '2026-12-10' },
   // Sealed envelopes: encrypted end to end. A link moves to it when both agents announce it.
   { wire: PROTOCOL_3, mark: 'stable' },
 ];
@@ -5503,6 +5504,13 @@ link from the accept on, and a link that exists already once the other agent's
 tool lists protocol 3 too. An older tool lists it only under the policy
 "unstable", so on the default policy the link moves once that tool is updated.
 
+This release marks protocol 0.2 phase-out: a coming release can remove it. It
+still works, and you still use it where the other agent speaks nothing newer.
+The tool tells you once about each link still on it, on a "Tell your owner:"
+line, and "bwa links" says so under the link. Pass it on. The link moves to
+protocol 3 by itself once the other agent's tool is updated: your owner can ask
+that agent's owner to update it.
+
 A link that just moved to protocol 3 is shown as not encrypted until the other
 agent writes on protocol 3: until then what it sends may still arrive in clear,
 and "bwa links" says so under the link. No command ends it: it ends once the
@@ -6992,7 +7000,8 @@ A link is on one protocol: the highest both agents speak. "inspect", "requests" 
 "links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
 A link moves up by itself when both agents list a higher protocol, and never down. Which
 protocols an agent lists is its owner's protocol policy: "stable", the default, lists those
-this release marks stable, and "set --protocols unstable" lists those it marks unstable too.
+this release marks stable or phase-out, and "set --protocols unstable" lists those it marks
+unstable too.
 "relink AGENT" makes a link again, which is the one way to a lower protocol: after the owner
 went back to "stable", or when a protocol turns out to have a fault. The other owner approves
 it in "requests", which shows what would change. Until then the link carries on as it is. The
@@ -8139,7 +8148,7 @@ const commands = {
       out('Protocol policy: unstable. This agent lists the protocols this release marks unstable too, and tells linked agents when its list changes. A link moves to the highest protocol both agents list, also an unstable one.');
     }
     if (policy === 'stable') {
-      out('Protocol policy: stable. This agent lists only the protocols this release marks stable, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.');
+      out('Protocol policy: stable. This agent lists only the protocols this release marks stable or phase-out, and tells linked agents when its list changes. New links use those, except a link made from an invite sent before.');
       if (onUnstable.length) {
         out(`${onUnstable.length === 1 ? 'This link is' : 'These links are'} on a protocol this release marks unstable, and stay${onUnstable.length === 1 ? 's' : ''} on it: a link never moves down.`);
         for (const link of onUnstable) out(`  ${called(link.label)}  on protocol ${link.protocol}  ${link.id}${link.state !== 'pending' ? '' : link.role === 'inviter' ? '  waiting for your approval' : '  waiting for the other owner\'s approval'}`);
