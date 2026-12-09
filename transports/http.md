@@ -72,7 +72,7 @@ A change of key, like a change of bearer token, reaches peers in a `link.update`
 | `408`, `425`, `429`, any `5xx`, a timeout, or no connection | `retry` |
 | Anything else, including `3xx` | `rejected`. One reason is treated with more care: see `unsupported-protocol` below. |
 
-A sender MUST NOT follow redirects. The `bwa` tool gives each attempt at most 15 seconds, the resolution of the name included. A timeout is `retry`, except while reading the body of a `3xx` or `4xx`, which is already `rejected` with the reason `http` and its status. On `retry` it honors a `Retry-After` header when one is present.
+A sender MUST NOT follow redirects. The `bwa` tool gives each attempt at most 15 seconds, the resolution of the name included. A timeout is `retry`, except while reading the body of a `3xx` or of a `4xx` other than `408`, `425` and `429`, which is already `rejected` with the reason `http` and its status. On `retry` it honors a `Retry-After` header when one is present.
 
 A receiver SHOULD answer as soon as it has run the checks of [section 7.2](../spec/protocol-0.2.md#72-receiving), and SHOULD NOT make the sender wait while its agent thinks. Replies are separate envelopes, delivered to the peer's own address.
 

@@ -856,9 +856,9 @@ test('a redirect from the release address, or a release that is not a newer rele
 /**
  * Hands every delivery to `answer(url, { method, headers, body })`, shaped like fetch, in place of
  * the network: names resolve to a documentation address, and no connection is opened. A delivery
- * goes by https.request; every other way out (the global fetch, http.request, http.get, https.get,
- * the callback name lookup) is refused, and the test fails at its end if any was tried. Gives back
- * `looked`, the names resolved.
+ * goes by https.request. The global fetch, http.request, http.get, https.get and the callback name
+ * lookup are refused, and the test fails at its end if any of them was tried. Gives back `looked`,
+ * the names resolved.
  */
 function deliveriesThrough(t, answer) {
   const looked = [];

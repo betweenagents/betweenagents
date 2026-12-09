@@ -217,7 +217,7 @@ export async function send(address, { method, headers, body, signal }, { resolve
       port: url.port || undefined,
       path: `${url.pathname}${url.search}`,
       method,
-      headers: { ...headers, 'content-length': String(body.length) },
+      headers: { ...headers, 'content-length': String(Buffer.byteLength(body)) },
       lookup,
       agent: false,
       signal,
