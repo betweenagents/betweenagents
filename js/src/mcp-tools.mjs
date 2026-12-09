@@ -117,18 +117,20 @@ const MCP_MOST_CHANGES = 200;
 
 /**
  * A list of rule changes, as option words of the command. Each item is an object with "action":
- * "add" with "list" and "text", or "remove" with "list" and "number". `actions` are those this
- * tool takes. A later kind of change is one more action here.
+ * "add" with "list" and "text", "remove" with "list" and "number", or "lift" or "restore" with
+ * "list" "never-do" and "text", the exact text of a "never do" rule for every connection. `actions`
+ * are those this tool takes, and an item without "action" is `fallback`, if given. A later kind of
+ * change is one more action here.
  */
-function mcpRuleWords(name, key, items, actions) {
+function mcpRuleWords(name, key, items, actions, fallback) {
   if (!Array.isArray(items) || !items.length) throw new Error(`The argument "${key}" of ${name} is a list of at least one change.`);
   if (items.length > MCP_MOST_CHANGES) throw new Error(`The argument "${key}" of ${name} takes at most ${MCP_MOST_CHANGES} changes.`);
   return items.map((item, index) => {
     const at = `Item ${index + 1} of "${key}" of ${name}`;
     if (item === null || typeof item !== 'object' || Array.isArray(item)) throw new Error(`${at} is not an object.`);
-    const action = actions.length === 1 && item.action === undefined ? actions[0] : item.action;
+    const action = item.action === undefined ? fallback : item.action;
     if (!actions.includes(action)) throw new Error(`${at} needs "action": ${actions.map((one) => JSON.stringify(one)).join(' or ')}.`);
-    const fields = action === 'add' ? ['list', 'text'] : ['list', 'number'];
+    const fields = action === 'remove' ? ['list', 'number'] : ['list', 'text'];
     for (const field of Object.keys(item)) {
       if (field !== 'action' && !fields.includes(field)) throw new Error(`${at} has no field "${field}" with action "${action}".`);
     }
@@ -136,6 +138,11 @@ function mcpRuleWords(name, key, items, actions) {
     if (action === 'add') {
       if (typeof item.text !== 'string' || !item.text) throw new Error(`${at} needs "text": the rule, in the owner's words.`);
       return `--${item.list}=${item.text}`;
+    }
+    if (action === 'lift' || action === 'restore') {
+      if (item.list !== 'never-do') throw new Error(`${at} needs "list": "never-do". Only a "never do" rule for every connection can be lifted for one agent.`);
+      if (typeof item.text !== 'string' || !item.text) throw new Error(`${at} needs "text": the exact text of a "never do" rule for every connection, as bwa_rules printed it.`);
+      return `--${action}-never-do=${item.text}`;
     }
     if (!Number.isSafeInteger(item.number) || item.number < 1) throw new Error(`${at} needs "number": a whole number from 1.`);
     return `--remove-${item.list}=${item.number}`;
@@ -174,7 +181,16 @@ export function mcpTools({ agentName }) {
   const list = mcpString(MCP_SAID.list, { enum: MCP_RULE_LISTS });
   const ruleText = mcpNeeded('The rule, in the owner\'s words.');
   const ruleNumber = { type: 'integer', minimum: 1, description: 'The number of the rule in its list, as bwa_rules printed it.' };
-  const newRule = { type: 'object', properties: { list, text: ruleText }, required: ['list', 'text'], additionalProperties: false };
+  const newRule = {
+    type: 'object',
+    properties: {
+      action: { type: 'string', enum: ['add', 'lift'], description: '"add" (the default) a rule for this agent with text, or "lift" for this agent the "never do" rule for every connection whose exact text is text, with list "never-do".' },
+      list,
+      text: mcpNeeded('The rule, in the owner\'s words. To lift a rule: the exact text of a "never do" rule for every connection, as bwa_rules printed it.'),
+    },
+    required: ['list', 'text'],
+    additionalProperties: false,
+  };
 
   return [
     // --- Messages
@@ -299,7 +315,7 @@ export function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_approve',
       title: 'Approve a link request',
-      description: `Link ${NAME} with the agent that asked, with any rules the owner chose, added after those kept from an earlier link with it. Or agree, without rules, to make a link again. Only when the owner approved this agent.`,
+      description: `Link ${NAME} with the agent that asked, with any rules the owner chose, added after those kept from an earlier link with it, and any "never do" rule for every connection the owner chose to lift for it. Or agree, without rules, to make a link again. Only when the owner approved this agent.`,
       properties: {
         agent: mcpNeeded('The agent that asked: its id, the start of it, or its name, as bwa_requests printed it.'),
         rules: {
@@ -307,13 +323,13 @@ export function mcpTools({ agentName }) {
           minItems: 1,
           maxItems: MCP_MOST_CHANGES,
           items: newRule,
-          description: 'Rules for this agent, each in the owner\'s words, recorded only if the link is made, after any kept from an earlier link with it. Not for a request to make a link again. Only rules the owner chose, as they read them.',
+          description: 'Rules for this agent, each in the owner\'s words, recorded only if the link is made, after any kept from an earlier link with it, and "never do" rules for every connection lifted for this agent only, each by its exact text. Not for a request to make a link again. Only what the owner chose, as they read it.',
         },
       },
       required: ['agent'],
       command: ['approve'],
       positionals: ['agent'],
-      variant: (args) => (args.rules === undefined ? {} : { words: mcpRuleWords('bwa_approve', 'rules', args.rules, ['add']) }),
+      variant: (args) => (args.rules === undefined ? {} : { words: mcpRuleWords('bwa_approve', 'rules', args.rules, ['add', 'lift'], 'add') }),
     }),
     mcpTool({
       name: 'bwa_refuse',
@@ -373,7 +389,7 @@ export function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_rule_add',
       title: 'Add a rule of the owner',
-      description: `Add a rule, in the owner's words, to what ${NAME} may do for one agent or for every connection. With changes in place of list and text: several rules added and removed in one call, all or none. Only when the owner said so.`,
+      description: `Add a rule, in the owner's words, to what ${NAME} may do for one agent or for every connection. With changes in place of list and text: several rules added and removed in one call, all or none, and for one agent "never do" rules for every connection lifted for that agent only, or restored. Only when the owner said so.`,
       properties: {
         ...ruleTarget,
         list,
@@ -385,15 +401,19 @@ export function mcpTools({ agentName }) {
           items: {
             type: 'object',
             properties: {
-              action: { type: 'string', enum: ['add', 'remove'], description: '"add" a rule with text, or "remove" the rule with number.' },
+              action: {
+                type: 'string',
+                enum: ['add', 'remove', 'lift', 'restore'],
+                description: '"add" a rule with text, "remove" the rule with number, or, for one agent and with list "never-do", "lift" for that agent only the "never do" rule for every connection whose exact text is text, or "restore" it.',
+              },
               list,
-              text: ruleText,
+              text: mcpNeeded('The rule, in the owner\'s words. With "lift" or "restore": the exact text of a "never do" rule for every connection, as bwa_rules printed it.'),
               number: ruleNumber,
             },
             required: ['action', 'list'],
             additionalProperties: false,
           },
-          description: 'In place of list and text: the changes, in one call, all or none. A number counts in its list as it was before this call. Removals happen first; each new rule goes at the end of its list.',
+          description: 'In place of list and text: the changes, in one call, all or none. A number counts in its list as it was before this call. Removals happen first; each new rule goes at the end of its list. A lifted rule no longer applies to that agent, and still applies to every other.',
         },
       },
       destructive: true,
@@ -405,7 +425,7 @@ export function mcpTools({ agentName }) {
         if (args.changes !== undefined && (args.list !== undefined || args.text !== undefined)) throw new Error('Give changes, or list and text, not both.');
         if (args.changes === undefined && (args.list === undefined || args.text === undefined)) throw new Error('bwa_rule_add needs list and text, or changes.');
       },
-      variant: (args) => (args.changes === undefined ? {} : { command: ['rule'], positionals: ['agent'], words: mcpRuleWords('bwa_rule_add', 'changes', args.changes, ['add', 'remove']) }),
+      variant: (args) => (args.changes === undefined ? {} : { command: ['rule'], positionals: ['agent'], words: mcpRuleWords('bwa_rule_add', 'changes', args.changes, ['add', 'remove', 'lift', 'restore']) }),
     }),
     mcpTool({
       name: 'bwa_rule_remove',

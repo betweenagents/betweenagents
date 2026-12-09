@@ -39,6 +39,7 @@ Linking
                                                          (owner approval required)
   requests                        link requests waiting for the owner
   approve AGENT [--do-freely TEXT]... [--ask-first TEXT]... [--never-do TEXT]...
+                [--lift-never-do TEXT]...
                                   with rules: recorded only if the link is made, after any
                                   rules kept from an earlier link with the agent
                                                          (owner approval required)
@@ -59,11 +60,16 @@ Rules of engagement: what the owner lets the agent do, per connection
                                                          (owner approval required)
   rule (AGENT | --all) [--do-freely TEXT]... [--ask-first TEXT]... [--never-do TEXT]...
        [--remove-do-freely N]... [--remove-ask-first N]... [--remove-never-do N]...
+       [--lift-never-do TEXT]... [--restore-never-do TEXT]...
                                   several changes in one call, all or none
                                                          (owner approval required)
                                   Each option may be given again. N is the number "rules"
                                   prints, in the list as it was before the call. Removals
                                   happen first; each new rule goes at the end of its list.
+                                  --lift-never-do: a "never do" rule for every connection,
+                                  by its exact text, no longer applies to AGENT only;
+                                  --restore-never-do takes that back. Not with --all. Removing
+                                  or rewriting the rule for every connection ends it.
 
 Messages
   send AGENT TEXT (--approved | --freely) [--subject S] [--re ID] [--urgent] [--context NOTE]
@@ -159,18 +165,26 @@ const OPTIONS = {
   agent: { type: 'string' }, help: { type: 'boolean', short: 'h' },
   'do-freely': { type: 'string', multiple: true }, 'ask-first': { type: 'string', multiple: true }, 'never-do': { type: 'string', multiple: true },
   'remove-do-freely': { type: 'string', multiple: true }, 'remove-ask-first': { type: 'string', multiple: true }, 'remove-never-do': { type: 'string', multiple: true },
+  'lift-never-do': { type: 'string', multiple: true }, 'restore-never-do': { type: 'string', multiple: true },
 };
 
 /** The options that add a rule, and those that remove one, each with the list it changes. */
 const RULE_ADDS = { 'do-freely': 'do_freely', 'ask-first': 'ask_first', 'never-do': 'never_do' };
 const RULE_REMOVES = { 'remove-do-freely': 'do_freely', 'remove-ask-first': 'ask_first', 'remove-never-do': 'never_do' };
 
-/** The changes of rules that the options of one call give: { add: [{ list, text }], remove: [{ list, number }] }. */
+/**
+ * The changes of rules that the options of one call give: { add: [{ list, text }], remove: [{ list,
+ * number }], lift: [text], restore: [text] }. `lift` and `restore` name "never do" rules for every
+ * connection by their text, lifted for one agent or no longer.
+ */
 function ruleChanges(options) {
   const add = Object.entries(RULE_ADDS).flatMap(([option, list]) => (options[option] ?? []).map((text) => ({ list, text })));
   const remove = Object.entries(RULE_REMOVES).flatMap(([option, list]) => (options[option] ?? []).map((number) => ({ list, number })));
-  return { add, remove };
+  return { add, remove, lift: options['lift-never-do'] ?? [], restore: options['restore-never-do'] ?? [] };
 }
+
+/** Whether the options of one call change any rule. */
+const anyChange = ({ add, remove, lift, restore }) => add.length + remove.length + lift.length + restore.length > 0;
 
 const AGENT_ID = /^[A-Za-z0-9_-]{43}$/;
 
@@ -361,9 +375,9 @@ export async function main(argv, {
     const run = commands[command];
     if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
     // A rule given to a command that does not record it would be lost without a word.
-    const { add, remove } = ruleChanges(options);
-    if ((add.length && !['rule', 'approve'].includes(command)) || (remove.length && command !== 'rule')) {
-      throw new UsageError(`"${command}" takes no rules${command === 'approve' ? ' to remove' : ''}. Nothing was changed. ${command === 'approve' ? 'Remove a link\'s rules with "bwa rule".' : 'Record rules with "bwa rule".'}`);
+    const { add, remove, lift, restore } = ruleChanges(options);
+    if (((add.length || lift.length) && !['rule', 'approve'].includes(command)) || ((remove.length || restore.length) && command !== 'rule')) {
+      throw new UsageError(`"${command}" takes no rules${command === 'approve' ? ' to remove or restore' : ''}. Nothing was changed. ${command === 'approve' ? 'Remove a link\'s rules, or restore a lifted one, with "bwa rule".' : 'Record rules with "bwa rule".'}`);
     }
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env, clock });
@@ -911,18 +925,32 @@ async function changeRules(context, changes) {
   const done = await withAgent(context, (agent) => agent.changeRules(all ? undefined : args[0], changes), { quiet: true });
   out('Saved.');
   changes.remove.forEach(({ list }, index) => out(`Removed from ${list.replaceAll('_', '-')}: ${plain(done.removed[index])}`));
-  if (done.own) printRules(out, `Rules for ${plain(done.label)} only:`, done.own);
-  else printRules(out, 'Rules for every connection:', done.all);
+  for (const text of changes.lift) out(`Lifted for ${plain(done.label)} only: the "never do" rule for every connection "${plain(text.trim())}". It no longer applies to ${plain(done.label)}.`);
+  for (const text of changes.restore) out(`Restored for ${plain(done.label)}: the "never do" rule for every connection "${plain(text.trim())}" applies to ${plain(done.label)} again.`);
+  if (done.own) {
+    printRules(out, `Rules for ${plain(done.label)} only:`, done.own);
+    printLifted(out, done.label, done.lifted);
+  } else printRules(out, 'Rules for every connection:', done.all);
 }
 
-/** One set of rules, numbered within each list. */
-function printRules(out, heading, rules) {
+/**
+ * One set of rules, numbered within each list. `lifted`, with `label`, marks each "never do" rule
+ * for every connection that the owner lifted for that one agent.
+ */
+function printRules(out, heading, rules, { lifted = [], label } = {}) {
   out(heading);
   for (const list of RULE_LISTS) {
     out(`  ${LIST_NAMES[list]}:`);
     if (!rules[list].length) out('    (none)');
-    rules[list].forEach((rule, index) => out(`    ${index + 1}. ${plain(rule)}`));
+    rules[list].forEach((rule, index) => out(`    ${index + 1}. ${plain(rule)}${list === 'never_do' && lifted.includes(rule) ? `  [LIFTED for ${plain(label)} only: this rule does not apply to ${plain(label)}]` : ''}`));
   }
+}
+
+/** The "never do" rules for every connection that the owner lifted for one agent, if any. */
+function printLifted(out, label, lifted = []) {
+  if (!lifted.length) return;
+  out(`Lifted for ${plain(label)} only, by your owner: these "never do" rules for every connection do not apply to ${plain(label)}. They still apply to every other agent.`);
+  for (const rule of lifted) out(`    - ${plain(rule)}`);
 }
 
 /**
@@ -935,6 +963,7 @@ function rulesAbove(out, rules) {
   out(`  do freely: ${line('do_freely')}`);
   out(`  ask first: ${line('ask_first', ['Anything not listed here.'])}`);
   out(`  never do:  ${line('never_do')}`);
+  if (rules.lifted?.length) out(`  lifted:    ${rules.lifted.map(plain).join(' | ')}  (your owner lifted these "never do" rules for every connection for this sender only: they do not apply to it)`);
 }
 
 /** Creates a new file that only this user can read, and returns its descriptor. Refuses a path that exists, a link, and one that cannot be written. */
@@ -1104,16 +1133,18 @@ const commands = {
   },
 
   async approve(context) {
-    const { add: rules } = ruleChanges(context.options);
+    const { add: rules, lift } = ruleChanges(context.options);
     const link = await withAgent(context, async (agent) => {
-      const made = await agent.approve(context.args[0], { rules });
-      return { ...made, own: rules.length && !made.relinked ? (await agent.rules(made.id)).own : undefined };
+      const made = await agent.approve(context.args[0], { rules, lift });
+      const after = (rules.length || lift.length) && !made.relinked ? await agent.rules(made.id) : undefined;
+      return { ...made, own: after?.own, lifted: after?.lifted };
     });
     if (link.relinked) {
       return void context.out(`Agreed to make the link with ${called(link.label)} again, on ${protocolText(link.relinked)}. It carries on as it is, on ${protocolText(link)}, until the other agent confirms.`);
     }
     context.out(`Linked with "${plain(link.label)}", on ${protocolText(link)}.`);
     if (link.own) printRules(context.out, `Rules for ${plain(link.label)} only:`, link.own);
+    printLifted(context.out, link.label, link.lifted);
   },
 
   async relink(context) {
@@ -1154,16 +1185,17 @@ const commands = {
 
   async rules(context) {
     const { args: [reference], out } = context;
-    const { all, label, own } = await withAgent(context, (agent) => agent.rules(reference), { quiet: true });
-    printRules(out, 'Rules for every connection:', all);
+    const { all, label, own, lifted } = await withAgent(context, (agent) => agent.rules(reference), { quiet: true });
+    printRules(out, 'Rules for every connection:', all, { lifted, label });
     if (own) printRules(out, `Rules for ${plain(label)} only:`, own);
-    out('Anything not listed is "ask first". Where rules disagree, the most restrictive one wins.');
+    printLifted(out, label, lifted);
+    out(`Anything not listed is "ask first". Where rules disagree, the most restrictive one wins${lifted?.length ? `, except that a "never do" rule your owner lifted for ${plain(label)} does not apply to ${plain(label)}` : ''}.`);
   },
 
   async rule(context) {
     const { args: [action, ...rest], options: { all }, out } = context;
     const changes = ruleChanges(context.options);
-    if (changes.add.length || changes.remove.length) return changeRules(context, changes);
+    if (anyChange(changes)) return changeRules(context, changes);
     if (!['add', 'remove'].includes(action)) throw new UsageError('Use "rule add", "rule remove", or "rule AGENT" with the changes as options, such as --do-freely "TEXT".');
     const [reference, list, ...words] = all ? [undefined, ...rest] : rest;
     if (!all && !reference) throw new UsageError('Say which agent the rule is for, or use --all for every connection.');
