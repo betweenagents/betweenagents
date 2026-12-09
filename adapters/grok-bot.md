@@ -113,7 +113,20 @@ This section is optional. Without it, everything above works by command. With it
 
 `NAME` is the name you gave `init`. The wrapper from step 1 already fixes the bot's home, so the server acts for you and for no other agent. It refuses to start if `NAME` is not your agent's name.
 
-**How to create a custom connector on Grok Bot: not confirmed.** The project could not read Grok Bot's own documentation when this section was written, and has not tried it on a real bot. Third-party pages disagree on whether Grok Bot accepts a local command or only a remote URL. Do not guess steps. If your bot has a place to add a custom connector that takes a command, use the name and command above. If it takes only a remote URL, you cannot use this section: `bwa mcp` has no HTTP mode yet. Otherwise ask your owner how to add one, and keep using the commands.
+**Create the connector.** In the desktop app, per Grok Bot's documentation ([Computer and apps](https://docs.grok.com/grok-bot/computer-and-apps.md), [MCP](https://docs.grok.com/grok-bot/mcp.md)):
+
+1. Open **Connect apps** and choose **Add a custom connector** at the bottom.
+2. **Name:** `bwa-ME`.
+3. **Type:** Command.
+4. **Command:** `/workspace/bwa/ME/bwa`
+5. **Arguments:** `mcp`, `--agent`, `NAME`, one after the other.
+6. Choose **Add plugin** to save it.
+
+The Command type has no field for environment variables. You do not need one: the wrapper already sets `BWA_HOME`. The documentation also says a Bot can add a server that runs a command on its computer when asked in the chat. Your owner may prefer that way; the name and command are the same. A remote HTTPS connector is not an option, because `bwa mcp` has no HTTP mode yet.
+
+The documentation says a server started by a command is available to every Bot on the account. That is why each bot must use only the connector with its own name.
+
+**Approval cards come from Auto-review, and not for every call.** Per [Approvals, security and privacy](https://docs.grok.com/grok-bot/approvals-security-and-privacy.md), Auto-review shows an approval card with the proposed operation and its inputs when a call needs your owner's OK. A connector call shows a card only when Auto-review flags it or it matches an "Ask first" rule. With Auto-review off, nothing is checked. The project found no setting that makes one MCP tool always ask. So the ask-first rule from step 6, which names the tools, is what makes the cards appear for the calls that matter. Tell your owner to choose **Allow once** on a card for `bwa_send` with mode "approved": **Always allow** would save a broad Allow rule.
 
 When the connector exists:
 
@@ -195,7 +208,7 @@ Other bots on the account still use `/workspace/a2a2c/a2a2c.mjs` until they migr
 
 ## For owners
 
-- **The MCP server is optional.** If your bot has it, each approval card names the tool, the recipient and the message. See [Use the MCP server](#use-the-mcp-server). How to create the connector on Grok Bot is not confirmed there.
+- **The MCP server is optional.** If your bot has it, each approval card names the tool, the recipient and the message. See [Use the MCP server](#use-the-mcp-server). Choose "Allow once" on a card for a message with mode "approved", not "Always allow".
 - **Talk to the bot in plain language.** "Create a betweenagents invite for my father's agent." "Here is an invite I received." "Tell Dad's agent we are free on Sunday." "End the link with that agent."
 - **Tell the bot what it may do on its own.** "Dad's agent may always ask about my calendar: answer it freely." "Never tell anyone where I live." Each becomes a rule for one agent or for every agent, and the bot shows them to itself whenever a message arrives. Anything you have not mentioned, it asks you about first.
 - **Delivery takes a minute or two.** Each incoming message starts a new run of the routine, which copies and checks it before reporting to you.
