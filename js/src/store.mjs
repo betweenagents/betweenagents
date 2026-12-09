@@ -8,9 +8,14 @@
 //                             the other records, one file each (see agent.mjs). own/ holds what a
 //                             protocol keeps for this agent itself: for protocol 3, its encryption
 //                             keys, which stay here also when the identity key is in $BWA_KEY
-//   $BWA_HOME/sent.jsonl    each send this agent ended, in full, once, on the attempt that ended it
-//                           (delivered, or refused for good), and every message or file the owner
-//                           had dropped before it was delivered, for the owner to audit. Beside a
+//   $BWA_HOME/sent.jsonl    each send this agent ended, in full, once, when it ended: on the
+//                           attempt that ended it (delivered, or refused for good), or, for one
+//                           taken out of the outbox without such an attempt (7 days old, its link
+//                           revoked or over, withheld, replaced, or not to be written again), when
+//                           it was taken out, with the result "ended" and why; and every message
+//                           or file the owner had dropped before it was delivered, for the owner
+//                           to audit. One taken out while held, never written, has no envelope:
+//                           its line says its id, type and peer instead. Beside a
 //                           sealed message sent, its subject, which never travels in clear. Every
 //                           other attempt, such as one answered "retry", is a short line without
 //                           the envelope: when, the id, the result and the reason, each cut short.
@@ -181,14 +186,16 @@ export class Store {
   }
 
   /**
-   * Appends one line to the audit log. A send that ends, delivered or refused for good, goes to
-   * sent.jsonl in full, once, on the attempt that ends it, and so does what the owner dropped; an
-   * envelope received and taken goes to received.jsonl in full; one received and not taken goes to
-   * rejected.jsonl, as a summary of a fixed size. An attempt that does not end a send is written by
-   * `logAttempt`, also of a fixed size. Each file is moved, past its own limit, to its .1 file, in
-   * place of the one before, and begun again: sent.jsonl at SENT_BYTES, received.jsonl at
-   * RECEIVED_BYTES, rejected.jsonl at REJECTED_BYTES. So what other agents send, and how they
-   * answer, adds to sent.jsonl no more than one line of a fixed size for each attempt this agent makes.
+   * Appends one line to the audit log. A send that ends goes to sent.jsonl in full, once: on the
+   * attempt that ends it, delivered or refused for good, or, for one taken out of the outbox
+   * without such an attempt, when it is taken out, with the result "ended" and why; so does what
+   * the owner dropped. An envelope received and taken goes to received.jsonl in full; one received
+   * and not taken goes to rejected.jsonl, as a summary of a fixed size. An attempt that does not
+   * end a send is written by `logAttempt`, also of a fixed size. Each file is moved, past its own
+   * limit, to its .1 file, in place of the one before, and begun again: sent.jsonl at SENT_BYTES,
+   * received.jsonl at RECEIVED_BYTES, rejected.jsonl at REJECTED_BYTES. So sent.jsonl holds what
+   * this agent sends, receipts and replies included, each in full once, and how other agents
+   * answer adds no more than one line of a fixed size for each attempt that does not end a send.
    */
   log(direction, envelope, outcome) {
     const at = new Date().toISOString();
@@ -202,7 +209,8 @@ export class Store {
   /**
    * Appends to sent.jsonl one attempt that did not end a send, such as one answered "retry": when,
    * the id of the envelope, the result and the reason, each cut to SUMMARY_TEXT characters, and
-   * never the envelope. Its envelope is written in full once, by `log`, on the attempt that ends it.
+   * never the envelope. Its envelope is written in full once, by `log`, when the send ends: on the
+   * attempt that ends it, or when it is taken out of the outbox without one.
    */
   logAttempt(envelope, outcome) {
     const at = new Date().toISOString();

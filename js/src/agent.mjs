@@ -460,6 +460,7 @@ export class Agent {
   #spokenNow;
   #readOnly;
   #queued = new Set();
+  #ended = [];
 
   /**
    * `storage` is anything with the interface of storage.mjs, usually a transaction. `wait(ms)`
@@ -827,6 +828,7 @@ export class Agent {
         // What it says does not fit an envelope of the new protocol, so it can never be delivered:
         // an encrypted envelope holds less than one in clear. No receipt for it can come either.
         await this.#db.delete(`outbox/${key}`);
+        this.#end(item, 'not-rewritable');
         await this.#db.delete(KEY.sent(peer, item.content.id));
         await this.#notify({ kind: 'dropped', peer, label: link.label, type: item.content.type, id: item.content.id, protocol });
       }
@@ -1207,7 +1209,7 @@ export class Agent {
     if (!link?.relink) return;
     await this.#db.delete(KEY.invite(link.relink.id));
     // Not delivered yet, it is not delivered at all: an answer to it would be refused.
-    await this.#unqueue(peer, (item) => item.type === 'link.relink');
+    await this.#unqueue(peer, (item) => item.type === 'link.relink', 'relink-withdrawn');
     const { relink: _relink, ...rest } = link;
     await this.#db.put(KEY.link(peer), rest);
   }
@@ -1355,7 +1357,7 @@ export class Agent {
     // files, receipts, updates, and every envelope of a handshake, an accept still queued among them.
     // No receipt can come for any of it either. A later link starts from what its handshake says.
     // This comes first, so that the outbox then holds for that peer only the revokes written below.
-    for (const { content } of await this.#unqueue(peer, () => true)) if (content) await this.#db.delete(KEY.sent(peer, content.id));
+    for (const { content } of await this.#unqueue(peer, () => true, 'link-revoked')) if (content) await this.#db.delete(KEY.sent(peer, content.id));
     for (const protocol of protocols) await this.#send('link.revoke', peer, {}, { record: link, protocol, fixed: true });
     // A link that ends is not made again: what either agent asked for that goes too.
     // Every request open with that peer ends, whatever made it.
@@ -1491,7 +1493,7 @@ export class Agent {
       const probe = protocol !== protocolOf(link);
       // A probe says all that the earlier ones to that peer in that protocol said. Those may still
       // be in the outbox, kept after a refusal: the new one takes their place.
-      if (probe) await this.#unqueue(peer, (item) => item.probe && item.envelope.v === protocol);
+      if (probe) await this.#unqueue(peer, (item) => item.probe && item.envelope.v === protocol, 'replaced');
       after = (await this.#update(peer, fields, { ...link, after: protocol === protocols[0] ? link.after : undefined }, { protocol, fixed: probe, probe })) ?? after;
     }
     // A `link.update` replaces the one before, so this one also takes back a notice of leaving.
@@ -1937,16 +1939,37 @@ export class Agent {
   }
 
   /**
+   * What left the outbox since this agent was made other than by an attempt that ended it
+   * (delivered, or refused for good) or by the owner's `drop`: [{ item, reason }], with the item
+   * as it was and the reason it ended: "expired" after 7 days, "link-revoked", "link-ended" (an
+   * envelope the other side could not open, on a link that is over), "relink-withdrawn",
+   * "replaced" by a newer envelope that says the same, "withheld" (written for a protocol that
+   * encrypts, it is not written in clear), or "not-rewritable" (it does not fit the link's
+   * protocol now). The caller writes each to sent.jsonl once the transaction that took it out is
+   * saved, so the record of what this agent tried to send holds every send that ends.
+   */
+  ended() {
+    return [...this.#ended];
+  }
+
+  /** Notes that `item` left the outbox for `reason`: see `ended`. */
+  #end(item, reason) {
+    if (item) this.#ended.push({ item, reason });
+  }
+
+  /**
    * Forgets an envelope that needs no more delivery attempts. `ok` says that the peer accepted it.
+   * `ended` is the reason, for `ended`, of one that was not delivered nor refused on an attempt.
    * `address` is where it was tried, and `sig` what: a refusal from an address the peer has since
    * left, after a `link.update` moved what waits for it, or of an envelope that was written again
    * or is held again meanwhile, says nothing about what is there now, and it is kept.
    */
-  async delivered(key, { ok = false, address, sig } = {}) {
+  async delivered(key, { ok = false, address, sig, ended } = {}) {
     const item = await this.#db.get(`outbox/${key}`);
     if (!ok && address !== undefined && item?.address !== undefined && item.address !== address) return;
     if (!ok && sig !== undefined && item && item.envelope?.sig !== sig) return;
     await this.#db.delete(`outbox/${key}`);
+    if (ended) this.#end(item, ended);
     // The peer took one: whatever refusal the owner was told of is over, and a new one is news.
     const peer = ok && (item?.peer ?? item?.envelope?.to);
     if (!peer) return;
@@ -2532,7 +2555,7 @@ export class Agent {
     }
     for (const key of await db.list('outbox')) {
       const { envelope, content } = await db.get(`outbox/${key}`);
-      if (olderThan((content ?? envelope).ts, RETENTION_MS)) await this.delivered(key);
+      if (olderThan((content ?? envelope).ts, RETENTION_MS)) await this.delivered(key, { ended: 'expired' });
     }
     for (const name of await db.list('filekeys')) {
       if (olderThan((await db.get(`filekeys/${name}`)).ts, RETENTION_MS)) await db.delete(`filekeys/${name}`);
@@ -2559,14 +2582,18 @@ export class Agent {
     return { name: self.name, owner: self.owner, address, token, auth, availability: self.availability ?? undefined };
   }
 
-  /** Takes out of the outbox what waits there for one peer and matches. Returns what it took. */
-  async #unqueue(peer, matches) {
+  /**
+   * Takes out of the outbox what waits there for one peer and matches. Returns what it took.
+   * `reason` is why, for `ended`.
+   */
+  async #unqueue(peer, matches, reason) {
     const taken = [];
     for (const key of await this.#db.list('outbox')) {
       const item = await this.#db.get(`outbox/${key}`);
       // An envelope queued before the outbox recorded its peer says whom it is for.
       if ((item?.peer ?? item?.envelope?.to) !== peer || !matches(item)) continue;
       await this.#db.delete(`outbox/${key}`);
+      this.#end(item, reason);
       taken.push(item);
     }
     return taken;
@@ -2692,6 +2719,7 @@ export class Agent {
   async #withhold(peer, link, key, item, wire) {
     if (wire.encrypted || !(await this.#confidential(item))) return false;
     await this.#db.delete(`outbox/${key}`);
+    this.#end(item, 'withheld');
     if (item.content.type === 'link.update') return true;
     await this.#db.delete(KEY.sent(peer, item.content.id));
     await this.#notify({ kind: 'withheld', peer, label: link.label, type: item.content.type, id: item.content.id, protocol: protocolOf(link) });
@@ -2723,6 +2751,7 @@ export class Agent {
       if (item?.peer !== peer || !item.content) continue;
       if (item.content.type === 'link.update' && item.content.ts <= handshake) {
         await this.#db.delete(`outbox/${key}`);
+        this.#end(item, 'replaced');
         continue;
       }
       if (await this.#withhold(peer, link, key, exposed ? { ...item, encrypted: true } : item, wire)) continue;
@@ -2736,6 +2765,7 @@ export class Agent {
       } catch (error) {
         if (!(error instanceof EnvelopeError)) throw error;
         await this.#db.delete(`outbox/${key}`);
+        this.#end(item, 'not-rewritable');
         await this.#db.delete(KEY.sent(peer, item.content.id));
         await this.#notify({ kind: 'dropped', peer, label: link.label, type: item.content.type, id: item.content.id, protocol: protocolOf(link) });
       }

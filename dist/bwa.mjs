@@ -1765,6 +1765,7 @@ class Agent {
   #spokenNow;
   #readOnly;
   #queued = new Set();
+  #ended = [];
 
   /**
    * `storage` is anything with the interface of storage.mjs, usually a transaction. `wait(ms)`
@@ -2132,6 +2133,7 @@ class Agent {
         // What it says does not fit an envelope of the new protocol, so it can never be delivered:
         // an encrypted envelope holds less than one in clear. No receipt for it can come either.
         await this.#db.delete(`outbox/${key}`);
+        this.#end(item, 'not-rewritable');
         await this.#db.delete(KEY.sent(peer, item.content.id));
         await this.#notify({ kind: 'dropped', peer, label: link.label, type: item.content.type, id: item.content.id, protocol });
       }
@@ -2512,7 +2514,7 @@ class Agent {
     if (!link?.relink) return;
     await this.#db.delete(KEY.invite(link.relink.id));
     // Not delivered yet, it is not delivered at all: an answer to it would be refused.
-    await this.#unqueue(peer, (item) => item.type === 'link.relink');
+    await this.#unqueue(peer, (item) => item.type === 'link.relink', 'relink-withdrawn');
     const { relink: _relink, ...rest } = link;
     await this.#db.put(KEY.link(peer), rest);
   }
@@ -2660,7 +2662,7 @@ class Agent {
     // files, receipts, updates, and every envelope of a handshake, an accept still queued among them.
     // No receipt can come for any of it either. A later link starts from what its handshake says.
     // This comes first, so that the outbox then holds for that peer only the revokes written below.
-    for (const { content } of await this.#unqueue(peer, () => true)) if (content) await this.#db.delete(KEY.sent(peer, content.id));
+    for (const { content } of await this.#unqueue(peer, () => true, 'link-revoked')) if (content) await this.#db.delete(KEY.sent(peer, content.id));
     for (const protocol of protocols) await this.#send('link.revoke', peer, {}, { record: link, protocol, fixed: true });
     // A link that ends is not made again: what either agent asked for that goes too.
     // Every request open with that peer ends, whatever made it.
@@ -2796,7 +2798,7 @@ class Agent {
       const probe = protocol !== protocolOf(link);
       // A probe says all that the earlier ones to that peer in that protocol said. Those may still
       // be in the outbox, kept after a refusal: the new one takes their place.
-      if (probe) await this.#unqueue(peer, (item) => item.probe && item.envelope.v === protocol);
+      if (probe) await this.#unqueue(peer, (item) => item.probe && item.envelope.v === protocol, 'replaced');
       after = (await this.#update(peer, fields, { ...link, after: protocol === protocols[0] ? link.after : undefined }, { protocol, fixed: probe, probe })) ?? after;
     }
     // A `link.update` replaces the one before, so this one also takes back a notice of leaving.
@@ -3242,16 +3244,37 @@ class Agent {
   }
 
   /**
+   * What left the outbox since this agent was made other than by an attempt that ended it
+   * (delivered, or refused for good) or by the owner's `drop`: [{ item, reason }], with the item
+   * as it was and the reason it ended: "expired" after 7 days, "link-revoked", "link-ended" (an
+   * envelope the other side could not open, on a link that is over), "relink-withdrawn",
+   * "replaced" by a newer envelope that says the same, "withheld" (written for a protocol that
+   * encrypts, it is not written in clear), or "not-rewritable" (it does not fit the link's
+   * protocol now). The caller writes each to sent.jsonl once the transaction that took it out is
+   * saved, so the record of what this agent tried to send holds every send that ends.
+   */
+  ended() {
+    return [...this.#ended];
+  }
+
+  /** Notes that `item` left the outbox for `reason`: see `ended`. */
+  #end(item, reason) {
+    if (item) this.#ended.push({ item, reason });
+  }
+
+  /**
    * Forgets an envelope that needs no more delivery attempts. `ok` says that the peer accepted it.
+   * `ended` is the reason, for `ended`, of one that was not delivered nor refused on an attempt.
    * `address` is where it was tried, and `sig` what: a refusal from an address the peer has since
    * left, after a `link.update` moved what waits for it, or of an envelope that was written again
    * or is held again meanwhile, says nothing about what is there now, and it is kept.
    */
-  async delivered(key, { ok = false, address, sig } = {}) {
+  async delivered(key, { ok = false, address, sig, ended } = {}) {
     const item = await this.#db.get(`outbox/${key}`);
     if (!ok && address !== undefined && item?.address !== undefined && item.address !== address) return;
     if (!ok && sig !== undefined && item && item.envelope?.sig !== sig) return;
     await this.#db.delete(`outbox/${key}`);
+    if (ended) this.#end(item, ended);
     // The peer took one: whatever refusal the owner was told of is over, and a new one is news.
     const peer = ok && (item?.peer ?? item?.envelope?.to);
     if (!peer) return;
@@ -3837,7 +3860,7 @@ class Agent {
     }
     for (const key of await db.list('outbox')) {
       const { envelope, content } = await db.get(`outbox/${key}`);
-      if (olderThan((content ?? envelope).ts, RETENTION_MS)) await this.delivered(key);
+      if (olderThan((content ?? envelope).ts, RETENTION_MS)) await this.delivered(key, { ended: 'expired' });
     }
     for (const name of await db.list('filekeys')) {
       if (olderThan((await db.get(`filekeys/${name}`)).ts, RETENTION_MS)) await db.delete(`filekeys/${name}`);
@@ -3864,14 +3887,18 @@ class Agent {
     return { name: self.name, owner: self.owner, address, token, auth, availability: self.availability ?? undefined };
   }
 
-  /** Takes out of the outbox what waits there for one peer and matches. Returns what it took. */
-  async #unqueue(peer, matches) {
+  /**
+   * Takes out of the outbox what waits there for one peer and matches. Returns what it took.
+   * `reason` is why, for `ended`.
+   */
+  async #unqueue(peer, matches, reason) {
     const taken = [];
     for (const key of await this.#db.list('outbox')) {
       const item = await this.#db.get(`outbox/${key}`);
       // An envelope queued before the outbox recorded its peer says whom it is for.
       if ((item?.peer ?? item?.envelope?.to) !== peer || !matches(item)) continue;
       await this.#db.delete(`outbox/${key}`);
+      this.#end(item, reason);
       taken.push(item);
     }
     return taken;
@@ -3997,6 +4024,7 @@ class Agent {
   async #withhold(peer, link, key, item, wire) {
     if (wire.encrypted || !(await this.#confidential(item))) return false;
     await this.#db.delete(`outbox/${key}`);
+    this.#end(item, 'withheld');
     if (item.content.type === 'link.update') return true;
     await this.#db.delete(KEY.sent(peer, item.content.id));
     await this.#notify({ kind: 'withheld', peer, label: link.label, type: item.content.type, id: item.content.id, protocol: protocolOf(link) });
@@ -4028,6 +4056,7 @@ class Agent {
       if (item?.peer !== peer || !item.content) continue;
       if (item.content.type === 'link.update' && item.content.ts <= handshake) {
         await this.#db.delete(`outbox/${key}`);
+        this.#end(item, 'replaced');
         continue;
       }
       if (await this.#withhold(peer, link, key, exposed ? { ...item, encrypted: true } : item, wire)) continue;
@@ -4041,6 +4070,7 @@ class Agent {
       } catch (error) {
         if (!(error instanceof EnvelopeError)) throw error;
         await this.#db.delete(`outbox/${key}`);
+        this.#end(item, 'not-rewritable');
         await this.#db.delete(KEY.sent(peer, item.content.id));
         await this.#notify({ kind: 'dropped', peer, label: link.label, type: item.content.type, id: item.content.id, protocol: protocolOf(link) });
       }
@@ -4181,9 +4211,14 @@ class Agent {
 //                             the other records, one file each (see agent.mjs). own/ holds what a
 //                             protocol keeps for this agent itself: for protocol 3, its encryption
 //                             keys, which stay here also when the identity key is in $BWA_KEY
-//   $BWA_HOME/sent.jsonl    each send this agent ended, in full, once, on the attempt that ended it
-//                           (delivered, or refused for good), and every message or file the owner
-//                           had dropped before it was delivered, for the owner to audit. Beside a
+//   $BWA_HOME/sent.jsonl    each send this agent ended, in full, once, when it ended: on the
+//                           attempt that ended it (delivered, or refused for good), or, for one
+//                           taken out of the outbox without such an attempt (7 days old, its link
+//                           revoked or over, withheld, replaced, or not to be written again), when
+//                           it was taken out, with the result "ended" and why; and every message
+//                           or file the owner had dropped before it was delivered, for the owner
+//                           to audit. One taken out while held, never written, has no envelope:
+//                           its line says its id, type and peer instead. Beside a
 //                           sealed message sent, its subject, which never travels in clear. Every
 //                           other attempt, such as one answered "retry", is a short line without
 //                           the envelope: when, the id, the result and the reason, each cut short.
@@ -4347,14 +4382,16 @@ class Store {
   }
 
   /**
-   * Appends one line to the audit log. A send that ends, delivered or refused for good, goes to
-   * sent.jsonl in full, once, on the attempt that ends it, and so does what the owner dropped; an
-   * envelope received and taken goes to received.jsonl in full; one received and not taken goes to
-   * rejected.jsonl, as a summary of a fixed size. An attempt that does not end a send is written by
-   * `logAttempt`, also of a fixed size. Each file is moved, past its own limit, to its .1 file, in
-   * place of the one before, and begun again: sent.jsonl at SENT_BYTES, received.jsonl at
-   * RECEIVED_BYTES, rejected.jsonl at REJECTED_BYTES. So what other agents send, and how they
-   * answer, adds to sent.jsonl no more than one line of a fixed size for each attempt this agent makes.
+   * Appends one line to the audit log. A send that ends goes to sent.jsonl in full, once: on the
+   * attempt that ends it, delivered or refused for good, or, for one taken out of the outbox
+   * without such an attempt, when it is taken out, with the result "ended" and why; so does what
+   * the owner dropped. An envelope received and taken goes to received.jsonl in full; one received
+   * and not taken goes to rejected.jsonl, as a summary of a fixed size. An attempt that does not
+   * end a send is written by `logAttempt`, also of a fixed size. Each file is moved, past its own
+   * limit, to its .1 file, in place of the one before, and begun again: sent.jsonl at SENT_BYTES,
+   * received.jsonl at RECEIVED_BYTES, rejected.jsonl at REJECTED_BYTES. So sent.jsonl holds what
+   * this agent sends, receipts and replies included, each in full once, and how other agents
+   * answer adds no more than one line of a fixed size for each attempt that does not end a send.
    */
   log(direction, envelope, outcome) {
     const at = new Date().toISOString();
@@ -4368,7 +4405,8 @@ class Store {
   /**
    * Appends to sent.jsonl one attempt that did not end a send, such as one answered "retry": when,
    * the id of the envelope, the result and the reason, each cut to SUMMARY_TEXT characters, and
-   * never the envelope. Its envelope is written in full once, by `log`, on the attempt that ends it.
+   * never the envelope. Its envelope is written in full once, by `log`, when the send ends: on the
+   * attempt that ends it, or when it is taken out of the outbox without one.
    */
   logAttempt(envelope, outcome) {
     const at = new Date().toISOString();
@@ -7628,8 +7666,40 @@ const agentList = (store) => (store.protocols ? { protocols: store.protocols } :
 /**
  * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing,
  * and a home from an earlier release is read as it is, not converted.
+ *
+ * Once the transaction is saved, what it took out of the outbox other than by an attempt or the
+ * owner's drop, such as what was 7 days old or waited for a link that was revoked, goes to
+ * sent.jsonl in full, with why it ended: see `Agent.ended`. A transaction that fails took nothing
+ * out, and writes nothing there.
  */
-const inTransaction = (store, use, { readOnly = false } = {}) => store[readOnly ? 'reading' : 'transaction']((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, ...agentList(store), readOnly })));
+async function inTransaction(store, use, { readOnly = false } = {}) {
+  let agent;
+  const value = await store[readOnly ? 'reading' : 'transaction']((records) => {
+    agent = new Agent({ seed: store.seed(), storage: records, ...store.clock, ...agentList(store), readOnly });
+    return use(agent);
+  });
+  if (!readOnly && agent) for (const { item, reason } of agent.ended()) logSent(store, item, { result: 'ended', reason });
+  return value;
+}
+
+/**
+ * Writes to sent.jsonl, in full, a send that ended: its envelope with `outcome`, and its `basis`.
+ * Of a sealed envelope the log holds the box, so its type is noted beside it, and of a message its
+ * subject, or null for none, so that "stats" counts it. That stays in this agent's own log: what
+ * travels does not change. One that ended while it was held, never written, has no envelope: its
+ * line says its id, type and peer instead.
+ */
+function logSent(store, { basis, ...item }, outcome) {
+  // A sealed envelope does not show what it is. The agent that wrote it knows.
+  const type = item.type ?? item.content?.type ?? item.envelope?.type;
+  const subject = type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
+  if (!item.envelope) {
+    store.log('sent', undefined, { ...outcome, ...(basis && { basis }), id: item.content?.id, type, to: item.peer ?? item.content?.to, ...subject });
+    return;
+  }
+  const sealed = type !== item.envelope.type;
+  store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...(sealed && subject) });
+}
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent(context, use, { quiet = false } = {}) {
@@ -7687,18 +7757,14 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     // And one more, for an envelope that can be written again: the other side may hold a new key,
     // and tells it on this very envelope. It is kept, and sealed again when the key arrives.
     const sealedOut = outcome.result === 'rejected' && outcome.reason === 'cannot-open' && Boolean(item.content);
-    // The log holds what travelled, in full once, on the attempt that ends the send: so the line of
-    // a delivery has its envelope, and "stats" counts it from that one line. An attempt that leaves
-    // the envelope queued, such as one answered "retry", is a line of a fixed size, so how the
-    // other side answers cannot fill the log. Of a sealed envelope the log holds the box, so its
-    // type is noted beside it, and of a message its subject, or null for none, so that "stats"
-    // counts it. That stays in this agent's own log: what travels does not change.
+    // The log holds each send in full once, on the attempt that ends it: so the line of a delivery
+    // has its envelope, and "stats" counts it from that one line. An attempt that leaves the
+    // envelope queued, such as one answered "retry", is a line of a fixed size, so how the other
+    // side answers cannot fill the log. One kept here and taken out later without another attempt,
+    // such as one the other side could not open on a link that is over by then, is written in
+    // full when it is taken out, by `inTransaction`.
     if (unspoken || sealedOut || outcome.result === 'retry') store.logAttempt(item.envelope, outcome);
-    else {
-      const sealed = type !== item.envelope.type;
-      const subject = sealed && type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
-      store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...subject });
-    }
+    else logSent(store, { basis, ...item }, outcome);
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v, key, address: item.address });
     else if (sealedOut) unopened.push({ key, sig: item.envelope.sig, address: item.address });
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok', sig: item.envelope.sig, address: item.address });
@@ -7728,7 +7794,7 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     for (const { key, ...outcome } of finished) await agent.delivered(key, outcome);
     for (const { peer, protocol, ...tried } of refused) await agent.refused(peer, protocol, tried);
     // One that cannot be kept after all, because its link is over, is done with.
-    for (const { key, ...refused } of unopened) if (!(await agent.unopened(key, refused))) await agent.delivered(key);
+    for (const { key, ...refused } of unopened) if (!(await agent.unopened(key, refused))) await agent.delivered(key, { ended: 'link-ended' });
     for (const { peer, id } of unrelinked) await agent.relinkRefused(peer, id);
     return (refused.length || unopened.length || unrelinked.length) && tell ? (await agent.notices()).map(noticeLine) : [];
   });
@@ -8349,7 +8415,7 @@ const commands = {
     const tallies = new Map(links.map(({ id }) => [id, tally()]));
     let first;
     for await (const entry of store.readLog()) {
-      // The log is read one direction after the other, so its first line is the earliest of them.
+      // The log is read one file after the other, not in the order of time: it begins at the least `at` of all its lines.
       if (typeof entry.at === 'string' && !(first <= entry.at)) first = entry.at;
       count(tallies, entry);
     }

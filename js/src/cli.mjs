@@ -826,8 +826,40 @@ const agentList = (store) => (store.protocols ? { protocols: store.protocols } :
 /**
  * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing,
  * and a home from an earlier release is read as it is, not converted.
+ *
+ * Once the transaction is saved, what it took out of the outbox other than by an attempt or the
+ * owner's drop, such as what was 7 days old or waited for a link that was revoked, goes to
+ * sent.jsonl in full, with why it ended: see `Agent.ended`. A transaction that fails took nothing
+ * out, and writes nothing there.
  */
-const inTransaction = (store, use, { readOnly = false } = {}) => store[readOnly ? 'reading' : 'transaction']((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, ...agentList(store), readOnly })));
+async function inTransaction(store, use, { readOnly = false } = {}) {
+  let agent;
+  const value = await store[readOnly ? 'reading' : 'transaction']((records) => {
+    agent = new Agent({ seed: store.seed(), storage: records, ...store.clock, ...agentList(store), readOnly });
+    return use(agent);
+  });
+  if (!readOnly && agent) for (const { item, reason } of agent.ended()) logSent(store, item, { result: 'ended', reason });
+  return value;
+}
+
+/**
+ * Writes to sent.jsonl, in full, a send that ended: its envelope with `outcome`, and its `basis`.
+ * Of a sealed envelope the log holds the box, so its type is noted beside it, and of a message its
+ * subject, or null for none, so that "stats" counts it. That stays in this agent's own log: what
+ * travels does not change. One that ended while it was held, never written, has no envelope: its
+ * line says its id, type and peer instead.
+ */
+function logSent(store, { basis, ...item }, outcome) {
+  // A sealed envelope does not show what it is. The agent that wrote it knows.
+  const type = item.type ?? item.content?.type ?? item.envelope?.type;
+  const subject = type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
+  if (!item.envelope) {
+    store.log('sent', undefined, { ...outcome, ...(basis && { basis }), id: item.content?.id, type, to: item.peer ?? item.content?.to, ...subject });
+    return;
+  }
+  const sealed = type !== item.envelope.type;
+  store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...(sealed && subject) });
+}
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent(context, use, { quiet = false } = {}) {
@@ -885,18 +917,14 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     // And one more, for an envelope that can be written again: the other side may hold a new key,
     // and tells it on this very envelope. It is kept, and sealed again when the key arrives.
     const sealedOut = outcome.result === 'rejected' && outcome.reason === 'cannot-open' && Boolean(item.content);
-    // The log holds what travelled, in full once, on the attempt that ends the send: so the line of
-    // a delivery has its envelope, and "stats" counts it from that one line. An attempt that leaves
-    // the envelope queued, such as one answered "retry", is a line of a fixed size, so how the
-    // other side answers cannot fill the log. Of a sealed envelope the log holds the box, so its
-    // type is noted beside it, and of a message its subject, or null for none, so that "stats"
-    // counts it. That stays in this agent's own log: what travels does not change.
+    // The log holds each send in full once, on the attempt that ends it: so the line of a delivery
+    // has its envelope, and "stats" counts it from that one line. An attempt that leaves the
+    // envelope queued, such as one answered "retry", is a line of a fixed size, so how the other
+    // side answers cannot fill the log. One kept here and taken out later without another attempt,
+    // such as one the other side could not open on a link that is over by then, is written in
+    // full when it is taken out, by `inTransaction`.
     if (unspoken || sealedOut || outcome.result === 'retry') store.logAttempt(item.envelope, outcome);
-    else {
-      const sealed = type !== item.envelope.type;
-      const subject = sealed && type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
-      store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...subject });
-    }
+    else logSent(store, { basis, ...item }, outcome);
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v, key, address: item.address });
     else if (sealedOut) unopened.push({ key, sig: item.envelope.sig, address: item.address });
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok', sig: item.envelope.sig, address: item.address });
@@ -926,7 +954,7 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     for (const { key, ...outcome } of finished) await agent.delivered(key, outcome);
     for (const { peer, protocol, ...tried } of refused) await agent.refused(peer, protocol, tried);
     // One that cannot be kept after all, because its link is over, is done with.
-    for (const { key, ...refused } of unopened) if (!(await agent.unopened(key, refused))) await agent.delivered(key);
+    for (const { key, ...refused } of unopened) if (!(await agent.unopened(key, refused))) await agent.delivered(key, { ended: 'link-ended' });
     for (const { peer, id } of unrelinked) await agent.relinkRefused(peer, id);
     return (refused.length || unopened.length || unrelinked.length) && tell ? (await agent.notices()).map(noticeLine) : [];
   });
@@ -1547,7 +1575,7 @@ const commands = {
     const tallies = new Map(links.map(({ id }) => [id, tally()]));
     let first;
     for await (const entry of store.readLog()) {
-      // The log is read one direction after the other, so its first line is the earliest of them.
+      // The log is read one file after the other, not in the order of time: it begins at the least `at` of all its lines.
       if (typeof entry.at === 'string' && !(first <= entry.at)) first = entry.at;
       count(tallies, entry);
     }

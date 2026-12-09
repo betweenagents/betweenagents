@@ -1395,7 +1395,7 @@ test('the owner is shown each link\'s protocol, and whether it is encrypted, bef
   const sent = logOf(mike.home);
   assert.deepEqual(sent.filter(({ direction }) => direction === 'received').map(({ envelope }) => [envelope.type, envelope.protocols]), [['link.accept', '0.2']]);
   await mike.run('set', '--availability', 'Weekdays');
-  const told = logOf(ana.home).map(({ envelope }) => envelope);
+  const told = logOf(ana.home).filter(({ envelope }) => envelope).map(({ envelope }) => envelope);
   assert.deepEqual(told.filter(({ type }) => type === 'link.update').map(({ protocols }) => protocols), ['0.2'], 'and so does every link.update');
 });
 
@@ -1852,4 +1852,81 @@ test('stats gives the same figures when the log has been moved to its .1 files, 
   all.sort((a, b) => JSON.parse(a).at.localeCompare(JSON.parse(b).at));
   fs.writeFileSync(path.join(mike.home, 'log.jsonl'), `${all.join('\n')}\n`);
   assert.equal((await mike.run('stats', 'Ana')).text, before);
+});
+
+// The lines of sent.jsonl, as written.
+const sentLines = (home) => {
+  const file = path.join(home, 'sent.jsonl');
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+};
+
+test('an answer that keeps the envelope, unsupported-protocol or cannot-open, adds a short line without the envelope', async () => {
+  for (const reason of ['unsupported-protocol', 'cannot-open']) {
+    const { ana } = await behindDoor(`short-${reason}`, () => ({ result: 'rejected', reason }));
+    const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'hello', '--approved')).text)[1];
+    const lines = sentLines(ana.home).filter((line) => line.id === id || line.envelope?.id === id);
+    assert.equal(lines.length, 1, reason);
+    assert.deepEqual(Object.keys(lines[0]).sort(), ['at', 'direction', 'id', 'reason', 'result'], reason);
+    assert.deepEqual([lines[0].result, lines[0].reason], ['rejected', reason]);
+    assert.match((await ana.run('outbox')).text, new RegExp(id), `${reason}: still kept`);
+  }
+});
+
+test('a send refused for good writes one full line with its envelope, and stats does not count it', async () => {
+  const { ana } = await behindDoor('refused', () => ({ result: 'rejected', reason: 'no-link' }));
+  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'hello', '--approved')).text)[1];
+  await ana.run('flush');
+  const lines = sentLines(ana.home).filter((line) => line.id === id || line.envelope?.id === id);
+  assert.equal(lines.length, 1);
+  assert.deepEqual([lines[0].envelope?.id, lines[0].result, lines[0].reason, lines[0].type], [id, 'rejected', 'no-link', 'message']);
+  assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: no message; no file\./);
+});
+
+test('a send let go after 7 days is written to sent.jsonl in full once, as expired, and stats does not count it', async () => {
+  const DAY = 86_400_000;
+  const { ana } = await behindDoor('expired', () => { throw new Error('not now'); });
+  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'Lunch?', '--subject', 'Sunday', '--approved')).text)[1];
+  assert.equal(sentLines(ana.home).filter((line) => line.envelope?.id === id).length, 0, 'not while it is tried');
+  await runAt(ana, 8 * DAY, 'links');
+  assert.equal((await runAt(ana, 8 * DAY, 'outbox')).text, 'Nothing is waiting to be delivered.');
+  await runAt(ana, 9 * DAY, 'links');
+  const full = sentLines(ana.home).filter((line) => line.envelope?.id === id);
+  assert.equal(full.length, 1, 'once');
+  assert.deepEqual([full[0].result, full[0].reason, full[0].type, full[0].subject, full[0].basis], ['ended', 'expired', 'message', 'Sunday', 'approved']);
+  assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: no message; no file\./);
+});
+
+test('what waits for a link the owner revokes is written to sent.jsonl in full once, as revoked, and stats does not count it', async () => {
+  const { ana } = await behindDoor('revoked', () => { throw new Error('not now'); });
+  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'hello', '--approved')).text)[1];
+  await ana.run('revoke', 'Mike');
+  await ana.run('flush');
+  const full = sentLines(ana.home).filter((line) => line.envelope?.id === id);
+  assert.equal(full.length, 1, 'once');
+  assert.deepEqual([full[0].result, full[0].reason, full[0].type], ['ended', 'link-revoked', 'message']);
+  assert.doesNotMatch((await ana.run('outbox')).text, new RegExp(id));
+  assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: no message; no file\./);
+});
+
+test('an envelope the other side could not open, on a link that is over by then, is written to sent.jsonl in full once, and stats does not count it', async () => {
+  const { ana } = await behindDoor('unopened-ended', () => undefined);
+  const records = new Store({ home: ana.home }).storage;
+  const key = `links/${(await records.list('links'))[0]}/link`;
+  // The link ends while the attempt is under way: the answer comes after it.
+  const door = await serve({
+    port: 0,
+    handle: async () => {
+      await records.put(key, { ...(await records.get(key)), state: 'revoked' });
+      return { result: 'rejected', reason: 'cannot-open' };
+    },
+  });
+  servers.push(door);
+  await records.put(key, { ...(await records.get(key)), address: `http://127.0.0.1:${door.address().port}/in` });
+  const text = (await ana.run('send', 'Mike', 'hello', '--approved')).text;
+  const id = /Sent as (\S+)\./.exec(text)[1];
+  const lines = sentLines(ana.home).filter((line) => line.id === id || line.envelope?.id === id);
+  assert.deepEqual(lines.map(({ envelope, result, reason }) => [Boolean(envelope), result, reason]), [[false, 'rejected', 'cannot-open'], [true, 'ended', 'link-ended']]);
+  assert.doesNotMatch((await ana.run('outbox')).text, new RegExp(id));
+  assert.equal(sentLines(ana.home).filter((line) => line.envelope?.id === id).length, 1, 'once');
+  assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: no message; no file\./);
 });
