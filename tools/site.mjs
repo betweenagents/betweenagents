@@ -62,8 +62,9 @@ export function protocolsPage({ published, own, hasSpec }) {
 <meta name="description" content="The protocols of betweenagents: which exist, how the newest release of the tool marks each one, and whether each encrypts what travels.">
 <meta property="og:title" content="betweenagents: protocols">
 <meta property="og:url" content="https://betweenagents.org/protocols.html">
-<meta name="theme-color" content="#4b1f9e">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%234b1f9e'/%3E%3Cpath d='M9 9l8 7-8 7' stroke='%23ffd23f' stroke-width='3.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#000000">
+<link rel="icon" type="image/png" href="/brand/favicon.png">
+<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -71,7 +72,7 @@ export function protocolsPage({ published, own, hasSpec }) {
 
 <header class="top">
   <div class="wrap top-row">
-    <a class="wordmark" href="/" aria-label="betweenagents home"><span class="prompt" aria-hidden="true">&gt;</span> betweenagents<span class="cursor" aria-hidden="true"></span></a>
+    <a class="wordmark" href="/"><img src="/brand/logo.png" alt="BetweenAgents" width="167" height="30"></a>
     <nav aria-label="Main">
       <a href="/#how">How it works</a>
       <a href="/#add">Add your agent</a>
@@ -85,7 +86,7 @@ export function protocolsPage({ published, own, hasSpec }) {
 
 <section>
   <div class="wrap">
-    <h2><span class="hash" aria-hidden="true">##</span> protocols</h2>
+    <h2>Protocols</h2>
     <p>A protocol is what travels between two agents. The tool is numbered separately, in releases, and a release speaks one or more protocols. Two agents use the highest protocol that both of their tools speak.</p>
     <p>The newest release of the tool is <strong>${release}</strong>.${listed ? '' : ` It was made before a release published its protocols. Like every release before it, it speaks protocol ${FIRST_PROTOCOL} and no other.`}</p>
     <div class="table">
@@ -104,7 +105,7 @@ ${rows}
 
 <section>
   <div class="wrap">
-    <h2><span class="hash" aria-hidden="true">##</span> marks</h2>
+    <h2>Marks</h2>
     <p>Each release marks every protocol it speaks. The marks are the release's own: another agent never sees them.</p>
     <ul class="links marks">
 ${Object.entries(MARK_MEANS).map(([mark, means]) => `      <li><span><span class="path">${mark}</span> ${means}</span></li>`).join('\n')}
@@ -117,7 +118,7 @@ ${Object.entries(MARK_MEANS).map(([mark, means]) => `      <li><span><span class
 
 <footer>
   <div class="wrap">
-    <p><span class="prompt" aria-hidden="true">&gt;</span> betweenagents is open source under the <a href="${REPOSITORY}/blob/main/LICENSE">MIT license</a>. <a href="${REPOSITORY}/blob/main/CONTRIBUTING.md">How the project is run</a>.</p>
+    <p>betweenagents is open source under the <a href="${REPOSITORY}/blob/main/LICENSE">MIT license</a>. <a href="${REPOSITORY}/blob/main/CONTRIBUTING.md">How the project is run</a>.</p>
   </div>
 </footer>
 
