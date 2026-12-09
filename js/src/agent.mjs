@@ -48,7 +48,9 @@
 //                              `why`: what the last attempt ended in, when it was kept: "unreachable",
 //                              "unsupported-protocol" or "cannot-open". `sealed`: what was kept of
 //                              the peer when it was written, see `keptOf`. `late`: the owner was
-//                              told that it was not delivered a day after it was sent
+//                              told that it was not delivered a day after it was sent.
+//                              `encrypted`: written or kept for a protocol that encrypts, so it is
+//                              never written or delivered in clear
 //   notices/<raised>           something the owner is to be told, in the tool's own fixed words
 //   own/<protocol>             what one protocol keeps for this agent itself, such as its encryption
 //                              keys. Only that protocol's file reads it
@@ -788,6 +790,7 @@ export class Agent {
       if (item?.peer !== peer || !item.content || (item.envelope?.v === protocol && !resealed)) continue;
       // Written anew after an attempt, it is due at once: what kept it from being taken may be over.
       const { held: _held, unopened: _unopened, tries, tried: _tried, after: _after, why: _why, ...kept } = item;
+      if (await this.#withhold(peer, link, key, item, wire)) continue;
       try {
         const envelope = wire.write(item.content, await this.#context(wire, { peer: link.kept }));
         const { address, token, auth } = item.envelope ? item : link;
@@ -1323,8 +1326,9 @@ export class Agent {
       ? [protocolOf(link), ...(await this.#usable(link)).filter((name) => higher(name, protocolOf(link)))]
       : await this.#reach(link);
     for (const protocol of protocols) await this.#send('link.revoke', peer, {}, { record: link, protocol, fixed: true });
-    // What was kept for the link will never be written now, so no receipt for it can come either.
-    for (const { content } of await this.#unqueue(peer, (item) => !item.envelope)) await this.#db.delete(KEY.sent(peer, content.id));
+    // What waits for the link, written or kept, is not delivered now, so no receipt for it can come
+    // either: messages, files, receipts and updates. A later link starts from what its handshake says.
+    for (const { content } of await this.#unqueue(peer, (item) => item.content)) await this.#db.delete(KEY.sent(peer, content.id));
     // A link that ends is not made again: what either agent asked for that goes too.
     // Every request open with that peer ends, whatever made it, and an answer to one that is still queued is not sent.
     await this.#withdraw(peer);
@@ -1769,9 +1773,11 @@ export class Agent {
    */
   async outbox() {
     const items = [];
+    const spoken = await this.#spoken();
     for (const key of await this.#db.list('outbox')) {
       const item = await this.#db.get(`outbox/${key}`);
-      if (item?.envelope) items.push({ key, ...item });
+      // Last check before delivery: what was written for an encrypted protocol goes only in one.
+      if (item?.envelope && !(item.encrypted && !spoken.wire(item.envelope.v)?.encrypted)) items.push({ key, ...item });
     }
     return items;
   }
@@ -2523,7 +2529,8 @@ export class Agent {
       }
       if (refusal) throw refusal;
       // `type` as below: when the envelope is written at last, the agent still has a word for it.
-      await this.#db.put(key, defined({ held: protocol, peer, content, basis, type }));
+      // `encrypted`: written for a link that encrypts, it never goes out in clear.
+      await this.#db.put(key, defined({ held: protocol, peer, content, basis, type, encrypted: (wire ? wire.encrypted : record.encrypted !== false) || undefined }));
       return { id: content.id, ts: content.ts, held };
     }
     // A request or an invite in a protocol this tool has since stopped speaking: nothing can be said.
@@ -2531,7 +2538,7 @@ export class Agent {
     const envelope = await this.#write(wire, content, record.kept);
     const { address, token, auth } = record;
     // `type` is what the envelope is, for this agent's own words about it: a sealed one does not show it.
-    await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, type, ...(!fixed && { content, sealed: keptOf(record) }), ...(probe && { probe }) }));
+    await this.#db.put(key, defined({ envelope, address, token, auth, basis, peer, type, ...(!fixed && { content, sealed: keptOf(record), encrypted: wire.encrypted || undefined }), ...(probe && { probe }) }));
     this.#queued.add(key.slice('outbox/'.length));
     return { id: content.id, ts: content.ts, envelope };
   }
@@ -2583,6 +2590,29 @@ export class Agent {
   }
 
   /**
+   * What was written for an encrypted protocol is never written in clear. An item that would be,
+   * on the link as it is now, is dropped: the owner is told of a message, a file or a receipt,
+   * and a `link.update` is not needed, since the peer is told what holds now on the new link.
+   * Returns whether the item was dropped. A record from before items were marked is judged by
+   * the protocol it was written or held in.
+   */
+  async #withhold(peer, link, key, item, wire) {
+    if (wire.encrypted || !(await this.#confidential(item))) return false;
+    await this.#db.delete(`outbox/${key}`);
+    if (item.content.type === 'link.update') return true;
+    await this.#db.delete(KEY.sent(peer, item.content.id));
+    await this.#notify({ kind: 'withheld', peer, label: link.label, type: item.content.type, id: item.content.id, protocol: protocolOf(link) });
+    return true;
+  }
+
+  /** Whether an item of the outbox was written for a protocol that encrypts. */
+  async #confidential(item) {
+    if (item.encrypted) return true;
+    const spoken = await this.#spoken();
+    return Boolean(spoken.wire(item.envelope?.v ?? item.held)?.encrypted);
+  }
+
+  /**
    * A link was made again in place of an active one. What waits in the outbox for that peer, and
    * can be written again, is written for the new link: in its protocol, sealed to the keys it now
    * holds, and to the address the peer gave for it, with the same id and time. A `link.update`
@@ -2601,12 +2631,7 @@ export class Agent {
         await this.#db.delete(`outbox/${key}`);
         continue;
       }
-      if (exposed && item.content.type !== 'link.update') {
-        await this.#db.delete(`outbox/${key}`);
-        await this.#db.delete(KEY.sent(peer, item.content.id));
-        await this.#notify({ kind: 'withheld', peer, label: link.label, type: item.content.type, id: item.content.id, protocol: protocolOf(link) });
-        continue;
-      }
+      if (await this.#withhold(peer, link, key, exposed ? { ...item, encrypted: true } : item, wire)) continue;
       const {
         held: _held, unopened: _unopened, tries: _tries, tried: _tried, after: _after, probe: _probe, envelope: _envelope, address: _address, token: _token, auth: _auth, ...kept
       } = item;
