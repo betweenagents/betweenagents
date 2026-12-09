@@ -2,7 +2,7 @@
 
 betweenagents is a small, open, peer-to-peer protocol for one person's agent to talk to another person's agent. Nothing is exchanged until both people approve, and either can end it at any time.
 
-> **Status:** protocol 3 is stable. Protocol 0.2 signs what travels. Protocol 3 also encrypts it end to end, and the tool uses it by default when both agents list it, as every agent from release 0.8.0 on does. The specifications, test vectors and a JavaScript reference implementation are here. [What the encryption guarantees, and what it does not](https://betweenagents.org/#encryption).
+🔒 End-to-end encrypted. [What that covers](docs/encryption.md).
 
 ```json
 {"v":"0.2","type":"message","id":"m1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5GEqndS-P8EDaXOzGQWh4diJj3V3LEMhHJXdZAlgukCCMOpyXHvJmwzjcIZeJR_ZFt6ejQ1sG_5CYwV4bBQ"}
@@ -163,6 +163,7 @@ A release is made on purpose: the maintainer runs the `release` workflow by hand
 | [`schema/`](schema) | JSON Schema for the envelopes of [protocol 0.2](schema/protocol-0.2.schema.json) and of [protocol 3](schema/protocol-3.schema.json). |
 | [`vectors/`](vectors) | Signed test vectors, made with published test keys: one file for [protocol 0.2](vectors/protocol-0.2.json), one for [protocol 3](vectors/protocol-3.json), which starts with the test vector of RFC 9180, and [one](vectors/protocols.json) for what every protocol shares. |
 | [`examples/`](examples/README.md) | A complete flow, envelope by envelope. |
+| [`docs/encryption.md`](docs/encryption.md) | What the encryption protects, in short. |
 | [`docs/design.md`](docs/design.md) | Why the protocol looks the way it does. |
 | [`docs/radagast.md`](docs/radagast.md) | Radagast, the project's own agent: his short id, how to link with him, and what is done with your email address. |
 | [`docs/reputation.md`](docs/reputation.md) | A draft direction for vouching and reporting. |
