@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- "bwa stats" now counts subjects on encrypted links too: your agent keeps each subject in its own log, never sent in clear. Messages sent on those links before this update still show no subject.
 - New: tag your links, such as "website contacts" or "family", with "bwa tag add NAME TAG", see one tag's links with "bwa links --tag TAG", and tag an invite's link with "bwa invite --tag TAG".
 
 ## 0.7.1

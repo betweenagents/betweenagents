@@ -4016,6 +4016,7 @@ class Agent {
 //                             keys, which stay here also when the identity key is in $BWA_KEY
 //   $BWA_HOME/log.jsonl     every envelope accepted or sent, and every message or file the owner
 //                           had dropped before it was delivered, for the owner to audit
+//                           Beside a sealed message sent, its subject, which never travels in clear
 //   $BWA_HOME/files/        files received inline
 //
 // Several agents can share a machine and a user: each has its own home, and nothing is written
@@ -4068,6 +4069,20 @@ class Store {
       await this.#convert();
       return change(records);
     });
+  }
+
+  /**
+   * Runs `change(records)` to read only. On a home written by an earlier release, which no command
+   * has converted yet, it reads the records from that release's state.json, in memory, and leaves
+   * the home as it is: the conversion is left to a command that writes.
+   */
+  async reading(change) {
+    if (!this.exists()) throw new UsageError(`No agent in ${this.home}. Run "bwa init" first.`);
+    const old = this.#path('state.json');
+    if (fs.existsSync(this.#path('self.json')) || !fs.existsSync(old)) return this.transaction(change);
+    const records = new MemoryStorage();
+    await importState(records, JSON.parse(fs.readFileSync(old, 'utf8')));
+    return records.transaction(change);
   }
 
   /**
@@ -4543,17 +4558,16 @@ It prints, for that agent, how many messages and files were delivered to it and
 received from it, with the date of the last of each, how many sends went with
 --approved and how many with --freely, and the subjects of the messages sent
 with --approved, with how many had each: at most 20, the most frequent first.
-Subjects count together only when they are written exactly the same. "bwa
-stats" alone does the same for every link. It changes nothing and needs no
-approval.
+Subjects count together only when they are written exactly the same. Each is
+printed exactly as it was sent, as a JSON string: between double quotes, with a
+double quote in it written \\" and a backslash written \\\\. "bwa stats" alone
+does the same for every link. It changes nothing and needs no approval.
 
 After a delivered message, offer a rule only when the subject of the message you
 just sent, in exactly the same words, is listed with a count of exactly 2. In
 every other case, offer nothing after that message: not for a count of 1, not
 for a count higher than 2, and not for another subject that seems to be about
-the same thing. On a link that is encrypted, as "bwa links" says, the subject of
-what you send is not counted, so a delivered message there never leads to an
-offer, even when subjects counted before the link was encrypted are listed.
+the same thing. This holds on every link, encrypted or not.
 
 The tool only adds to the log, and each counted send raises the count of its
 subject by one. So a subject's count is exactly 2 right after one send only, and
@@ -4588,8 +4602,9 @@ The figures cannot show everything:
   outbox" printed, is not counted, unless the tool also delivered it itself.
 - A message your owner refused was never sent, so it is not counted.
 - A message sent with no --subject is counted, but not under a subject.
-- On an encrypted link the log keeps only what travelled, which is sealed: the
-  sends are counted, but their subjects are not shown.
+- On an encrypted link, a message sent by a release before the log kept the
+  subject beside the sealed message is counted, but not under a subject. The
+  subject stays in the log on your side: it never travels in clear.
 - Sends "with no basis in the log, from a release before every send stated one"
   were made by an older release, which did not record --approved or --freely.
   They are not approvals: leave them out of what you count.
@@ -6928,8 +6943,11 @@ function tokenFromEnvironment(variable, env) {
   return env[variable];
 }
 
-/** Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing. */
-const inTransaction = (store, use, { readOnly = false } = {}) => store.transaction((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, readOnly })));
+/**
+ * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing,
+ * and a home from an earlier release is read as it is, not converted.
+ */
+const inTransaction = (store, use, { readOnly = false } = {}) => store[readOnly ? 'reading' : 'transaction']((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, readOnly })));
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent(context, use, { quiet = false } = {}) {
@@ -6981,8 +6999,12 @@ async function flush({ store, env, only, tell = true, within, halted }) {
       continue;
     }
     const outcome = await deliver(item, { allowPrivate: env.BWA_ALLOW_PRIVATE === '1', ...(until && { timeout: until - Date.now() }) });
-    // The log holds what travelled. Of a sealed envelope that is the box, so its type is noted beside it.
-    store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(type !== item.envelope.type && { type }) });
+    // The log holds what travelled. Of a sealed envelope that is the box, so its type is noted beside it,
+    // and of a message its subject, or null for none, so that "stats" counts it. That stays in this
+    // agent's own log: what travels does not change.
+    const sealed = type !== item.envelope.type;
+    const subject = sealed && type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
+    store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...subject });
     // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
     // reason is unsigned text from whoever answered at the address. See transports/http.md.
     const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
@@ -7074,8 +7096,10 @@ const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 
  * came from it, and of the sends their basis and, where the log shows it, their subject. A send
  * has a line for each try, with its result, and counts once, at the try that delivered it: one
  * only tried, refused by the other side or dropped by the owner was not sent. Every release wrote
- * the result on that line. Of a sealed envelope the log holds only the box, so its subject is not
- * known. Nothing of a text or a file is kept.
+ * the result on that line. Of a sealed envelope the log holds the box, and beside it, from this
+ * release on, the subject of a message, or null for none: a line written before has no `subject`,
+ * and its subject is not known. Subjects count together only when they are exactly the same.
+ * Nothing of a text or a file is kept.
  */
 function figuresOf(log, peer) {
   const kinds = ['message', 'file'];
@@ -7086,8 +7110,10 @@ function figuresOf(log, peer) {
     if (direction === 'sent' && entry.result === 'ok' && envelope.to === peer) {
       const kind = entry.type ?? envelope.type;
       if (!kinds.includes(kind) || sent.has(envelope.id)) continue;
-      const shown = envelope.type === kind;
-      sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: shown && typeof envelope.subject === 'string' ? envelope.subject : undefined });
+      // Shown: the envelope says what it is, or the line beside the sealed box says its subject.
+      const shown = envelope.type === kind || entry.subject !== undefined;
+      const subject = envelope.type === kind ? envelope.subject : entry.subject;
+      sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: typeof subject === 'string' && subject.trim() ? subject : undefined });
     } else if (direction === 'received' && entry.result === 'ok' && kinds.includes(entry.event) && (entry.peer ?? envelope.from) === peer) {
       received[entry.event].count += 1;
       received[entry.event].last = entry.at;
@@ -7100,7 +7126,7 @@ function figuresOf(log, peer) {
   };
   const approved = sends.filter(({ basis }) => basis === 'approved');
   const subjects = new Map();
-  for (const { subject } of approved) if (subject?.trim()) subjects.set(subject.trim(), (subjects.get(subject.trim()) ?? 0) + 1);
+  for (const { subject } of approved) if (subject) subjects.set(subject, (subjects.get(subject) ?? 0) + 1);
   const approvedMessages = approved.filter(({ kind }) => kind === 'message');
   return {
     sent: { message: ofKind('message'), file: ofKind('file') },
@@ -7109,10 +7135,17 @@ function figuresOf(log, peer) {
     freely: sends.filter(({ basis }) => basis === 'freely').length,
     unstated: sends.filter(({ basis }) => basis !== 'approved' && basis !== 'freely').length,
     subjects: [...subjects].sort(([a, one], [b, other]) => other - one || a.localeCompare(b)),
-    unsubjected: approvedMessages.filter(({ shown, subject }) => shown && !subject?.trim()).length,
+    unsubjected: approvedMessages.filter(({ shown, subject }) => shown && !subject).length,
     sealed: approvedMessages.filter(({ shown }) => !shown).length,
   };
 }
+
+/**
+ * A subject as "stats" prints it: exactly as it was sent, written as a JSON string, so that a
+ * quotation mark in it is escaped and cannot end it, and an agent can match it letter for letter.
+ * Characters that would change how the line looks are escaped too.
+ */
+const exactly = (subject) => JSON.stringify(subject).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /** How many subjects "stats" prints for one link, the most frequent first. */
 const STATS_SUBJECTS = 20;
@@ -7134,12 +7167,12 @@ function statsLines(link, figures) {
   lines.push(`  Received: ${both(received)}.`);
   if (subjects.length) {
     lines.push('  Subjects of the messages sent with --approved, with how many had each:');
-    for (const [subject, count] of subjects.slice(0, STATS_SUBJECTS)) lines.push(`    ${count}  ${quoted(subject)}`);
+    for (const [subject, count] of subjects.slice(0, STATS_SUBJECTS)) lines.push(`    ${count}  ${exactly(subject)}`);
     if (subjects.length > STATS_SUBJECTS) lines.push(`    and ${subjects.length - STATS_SUBJECTS} other subjects, each less frequent`);
   }
   const unknown = [];
   if (unsubjected) unknown.push(`${unsubjected} had no subject`);
-  if (sealed) unknown.push(`${sealed} ${sealed === 1 ? 'was' : 'were'} encrypted, and the log does not show ${sealed === 1 ? 'its subject' : 'their subjects'}`);
+  if (sealed) unknown.push(`${sealed} ${sealed === 1 ? 'was' : 'were'} encrypted and sent before the log kept the subject of an encrypted message, so it does not show ${sealed === 1 ? 'its subject' : 'theirs'}`);
   if (unknown.length) lines.push(`  Of the messages sent with --approved, ${unknown.join(', and ')}.`);
   return lines;
 }
@@ -7599,7 +7632,7 @@ const commands = {
     const log = store.readLog();
     out(log.length ? `From the log, which begins at ${log[0].at}:` : 'The log is empty: nothing was sent or received yet.');
     for (const link of links) for (const line of statsLines(link, figuresOf(log, link.id))) out(line);
-    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, and one dropped before it was delivered are not counted. No message text, file name or key is shown: of the messages, only the subjects of those sent with --approved.');
+    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, one the other agent rejected, and one dropped before it was delivered are not counted. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key.');
   },
 
   async receive(context) {
