@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import {
-  addressProblem, bearerOf, deliver, notPublic, sameSecret, serve, webhookHeaders, webhookPlausible, webhookSignature, webhookVerifies,
+  addressProblem, bearerOf, deliver, notPublic, sameSecret, send, serve, webhookHeaders, webhookPlausible, webhookSignature, webhookVerifies,
 } from '../src/http.mjs';
 
 test('delivery presents the token and maps responses to results', async () => {
@@ -210,11 +210,10 @@ test('a delivery that takes too long is tried again later', async () => {
   }
 });
 
-test('a name that does not resolve in time is tried again later, and no connection follows', async () => {
+test('a name that does not resolve in time is tried again later, and no connection is opened meanwhile', async () => {
   let opened = 0;
   const request = () => { opened += 1; throw new Error('no connection expected'); };
-  let answer;
-  const resolve = () => new Promise((done) => { answer = done; });
+  const resolve = () => new Promise(() => {});
   const started = Date.now();
   // A timer of the test's own keeps the process running while the resolver never answers.
   let bound;
@@ -226,10 +225,39 @@ test('a name that does not resolve in time is tried again later, and no connecti
   } finally {
     clearTimeout(bound);
   }
-  // An answer that comes after the timeout is not used.
-  answer([{ address: '93.184.216.34', family: 4 }]);
-  await new Promise((done) => setImmediate(done));
   assert.equal(opened, 0);
+});
+
+test('a public answer that arrives just as the signal fires opens no connection', async () => {
+  let opened = 0;
+  const request = () => { opened += 1; throw new Error('no connection expected'); };
+  const controller = new AbortController();
+  // The answer settles first; the signal fires a few steps later, after the answer has been
+  // taken but before the request would be opened.
+  const resolve = () => {
+    const answer = Promise.resolve([{ address: '93.184.216.34', family: 4 }]);
+    answer.then(() => {}).then(() => {}).then(() => controller.abort());
+    return answer;
+  };
+  const init = { method: 'POST', headers: {}, body: Buffer.from('x'), signal: controller.signal };
+  await assert.rejects(send('https://peer.example/in', init, { resolve, request }), { name: 'AbortError' });
+  assert.equal(opened, 0);
+});
+
+test('a signal that has already fired leaves no failure of the resolution unhandled', async () => {
+  const unhandled = [];
+  const note = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', note);
+  try {
+    const init = { method: 'POST', headers: {}, body: Buffer.from('x'), signal: AbortSignal.abort() };
+    const request = () => { throw new Error('no connection expected'); };
+    await assert.rejects(send('https://peer.example/in', init, { resolve: async () => [{ address: '127.0.0.1' }], request }), { name: 'AbortError' });
+    await assert.rejects(send('https://peer.example/in', init, { resolve: async () => [], request }), { name: 'AbortError' });
+    await new Promise((done) => setTimeout(done, 20));
+  } finally {
+    process.off('unhandledRejection', note);
+  }
+  assert.deepEqual(unhandled, []);
 });
 
 // A key and signature from the Standard Webhooks project's own tests.

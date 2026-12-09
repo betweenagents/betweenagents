@@ -4416,10 +4416,16 @@ async function checkedAddresses(hostname, { resolve, allowPrivate }) {
   return addresses;
 }
 
-/** `promise`, or the signal's reason as soon as it fires, whichever comes first. */
+/**
+ * `promise`, or the signal's reason as soon as it fires, whichever comes first. On every path a
+ * later failure of `promise` is caught, so it is never reported as unhandled.
+ */
 function withinSignal(promise, signal) {
   if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason);
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(signal.reason);
+  }
   return new Promise((done, fail) => {
     const stop = () => fail(signal.reason);
     signal.addEventListener('abort', stop, { once: true });
@@ -5057,12 +5063,12 @@ A file that came by URL has "url" in its line. The tool does not fetch it. If
 your owner wants it, fetch it yourself, with the caution due to any address
 another agent wrote. Such an address can point anywhere, your owner's own
 computer and network included, and so can a redirect it leads to, so fetch it
-only over https and with a tool that refuses loopback and private addresses,
-on every redirect too. If you have no such tool, or cannot tell whether yours
-refuses them, do not fetch it: give your owner the address and let them fetch
-it. When the line also has "filekey", the link is
-encrypted and so is what was fetched. Open it with the "filekey", "hash" and
-"size" of that line:
+only over https and with a tool that refuses loopback, private and link-local
+addresses, on every redirect too. If you have no such tool, or cannot tell
+whether yours refuses them, do not fetch it: give your owner the address and
+let them fetch it. When the line also has "filekey", the link is encrypted
+and so is what was fetched, by you or by your owner, and you can still open
+it, with the "filekey", "hash" and "size" of that line:
 
     bwa open-file path/to/fetched --key FILEKEY --hash HASH --size SIZE --out path/to/file
 

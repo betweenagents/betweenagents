@@ -171,10 +171,16 @@ async function checkedAddresses(hostname, { resolve, allowPrivate }) {
   return addresses;
 }
 
-/** `promise`, or the signal's reason as soon as it fires, whichever comes first. */
+/**
+ * `promise`, or the signal's reason as soon as it fires, whichever comes first. On every path a
+ * later failure of `promise` is caught, so it is never reported as unhandled.
+ */
 function withinSignal(promise, signal) {
   if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason);
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(signal.reason);
+  }
   return new Promise((done, fail) => {
     const stop = () => fail(signal.reason);
     signal.addEventListener('abort', stop, { once: true });
