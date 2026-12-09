@@ -50,7 +50,8 @@ function agent(name, extra = {}, clock = undefined, protocols = undefined) {
         fs.writeFileSync(file, JSON.stringify(envelope));
         const { code, text } = await run('receive', ...receiveOptions, file);
         received.push(text);
-        return code === 0 ? { result: 'ok' } : { result: 'rejected', reason: text.replace('REJECTED ', '') };
+        if (code === 0) return { result: 'ok' };
+        return text.startsWith('NOT TAKEN YET') ? { result: 'retry', reason: 'inbox-full' } : { result: 'rejected', reason: text.replace('REJECTED ', '') };
       },
     });
     servers.push(server);
@@ -303,7 +304,7 @@ test('commands run one after the other in the same second each reach the peer', 
   assert.equal(anaClock.waits, 3, 'once after the accept, which this clock put in the same second, and once after each update');
 
   // Each update carries the time it was made, one second apart.
-  const stamps = fs.readFileSync(path.join(ana.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  const stamps = logOf(ana.home)
     .filter(({ direction, envelope }) => direction === 'sent' && envelope.type === 'link.update').map(({ envelope }) => Date.parse(envelope.ts));
   assert.deepEqual(stamps.map((ts) => ts - stamps[0]), [0, 1000, 2000]);
 });
@@ -418,6 +419,12 @@ async function servingHere({ home }, extra = {}, more = {}) {
   const address = `http://127.0.0.1:${/:(\d+)$/.exec(printed[0])[1]}/in`;
   return { clock, printed, stop, address, ended };
 }
+
+// The lines of an agent's log, what it sent and then what it received.
+const logOf = (home) => ['sent.jsonl', 'received.jsonl'].flatMap((name) => {
+  const file = path.join(home, name);
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+});
 
 const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
@@ -661,7 +668,7 @@ test('every send states its basis, and the basis is logged', async () => {
   assert.match((await mike.run('send', 'Ana', 'Thursday', 'at', 'noon?', '--freely')).text, /message \S+: delivered/);
   await mike.run('send', 'Ana', 'Mum says hello', '--approved');
 
-  const log = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const log = logOf(mike.home);
   const messages = log.filter(({ envelope }) => envelope.type === 'message');
   assert.deepEqual(messages.map(({ basis, envelope }) => [basis, envelope.text]), [['freely', 'Thursday at noon?'], ['approved', 'Mum says hello']]);
   const sent = (await mike.run('sent')).text;
@@ -673,7 +680,7 @@ test('stats counts what was sent and received for a link, its bases and subjects
   const { mike, ana } = await linked('mike-stats', 'ana-stats');
   assert.equal((await mike.run('stats')).text, 'No links yet.', 'a request is not a link');
   await mike.run('approve', 'Ana');
-  assert.match((await mike.run('stats', 'Ana')).text, /^From the log, which begins at \S+:\nAna {2}active\n {2}Sent: no message; no file\.\n {2}Received: no message; no file\.\nThese count what was delivered and what arrived\. A message the owner refused, one not delivered yet, one the other agent rejected, and one dropped before it was delivered are not counted\. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key\.$/);
+  assert.match((await mike.run('stats', 'Ana')).text, /^From the log, which begins at \S+:\nAna {2}active\n {2}Sent: no message; no file\.\n {2}Received: no message; no file\.\nThese count what was delivered and what arrived\. A message the owner refused, one not delivered yet, one the other agent rejected, one dropped before it was delivered, and one the tool took out of the outbox without delivering it \(after 7 days, or because its link was revoked or is over\) are not counted\. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key\.$/);
 
   await mike.run('rule', 'add', 'Ana', 'do-freely', 'Propose', 'meeting', 'times.');
   await mike.run('send', 'Ana', 'Thursday at noon?', '--freely', '--subject', 'Meeting');
@@ -743,7 +750,7 @@ test('stats counts a send once it is delivered, dated by the delivery, and never
   await pause(5);
   down = false;
   await ana.run('sent');
-  const delivered = fs.readFileSync(path.join(ana.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  const delivered = logOf(ana.home)
     .filter(({ direction, result, envelope }) => direction === 'sent' && result === 'ok' && envelope.type === 'message');
   assert.equal(delivered.length, 1);
   let text = (await ana.run('stats', 'Mike')).text;
@@ -770,7 +777,7 @@ test('stats lists 20 subjects at most, the most frequent first and alphabeticall
   const lines = ['Beta', 'Alpha', 'Beta', 'Alpha', 'Gamma', 'Gamma'].map((subject) => line(subject));
   for (let n = 1; n <= 20; n += 1) lines.push(line(`Once ${String(n).padStart(2, '0')}`));
   lines.push(line('Retried only', 'approved', 'retry'), line(undefined, ''));
-  fs.appendFileSync(path.join(mike.home, 'log.jsonl'), `${lines.join('\n')}\n`);
+  fs.appendFileSync(path.join(mike.home, 'sent.jsonl'), `${lines.join('\n')}\n`);
   const text = (await mike.run('stats', 'Ana')).text.split('\n');
   const from = text.indexOf('  Subjects of the messages sent with --approved, with how many had each:');
   assert.deepEqual(text.slice(from + 1, from + 6), ['    2  "Alpha"', '    2  "Beta"', '    2  "Gamma"', '    1  "Once 01"', '    1  "Once 02"']);
@@ -787,7 +794,7 @@ test('stats does not count a send the other agent rejected', async () => {
   // Ana's agent is gone: its home answers every envelope with a rejection.
   fs.rmSync(ana.home, { recursive: true });
   assert.match((await mike.run('send', 'Ana', 'Not counted', '--approved', '--subject', 'Rejected')).text, /message \S+: rejected/);
-  const log = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const log = logOf(mike.home);
   assert.ok(log.some(({ direction, result }) => direction === 'sent' && result === 'rejected'), 'the rejection is in the log');
   const text = (await mike.run('stats', 'Ana')).text;
   assert.match(text, /\n {2}Sent: 1 message, the last at \S+; no file\.\n {2}Of these 1: 1 approved/);
@@ -815,7 +822,7 @@ test('stats on an encrypted link counts the subjects kept beside the sealed box,
     at: '2026-01-01T00:00:00.000Z', direction: 'sent', result: 'ok', basis: 'approved', type: 'message', ...extra,
     envelope: { id: crypto.randomUUID(), type: 'sealed', to: peer, box: 'x' },
   });
-  fs.appendFileSync(path.join(mike.home, 'log.jsonl'), `${[line({ subject: 'Dinner' }), line({ subject: 'Dinner' }), line({ subject: null }), line({}), line({})].join('\n')}\n`);
+  fs.appendFileSync(path.join(mike.home, 'sent.jsonl'), `${[line({ subject: 'Dinner' }), line({ subject: 'Dinner' }), line({ subject: null }), line({}), line({})].join('\n')}\n`);
   const text = (await mike.run('stats', 'Ana')).text;
   assert.match(text, /\n {4}2 {2}"Dinner"\n {2}Of the messages sent with --approved, 1 had no subject, and 2 were encrypted and sent before the log kept the subject of an encrypted message, so it does not show theirs\.\n/);
 });
@@ -847,7 +854,7 @@ test('stats on an empty log, with no links, and with a line the log could not fi
   const { mike } = await linked('mike-stats2', 'ana-stats2');
   await mike.run('approve', 'Ana');
   assert.match((await mike.run('stats')).text, /^From the log, which begins at /);
-  fs.appendFileSync(path.join(mike.home, 'log.jsonl'), '{"at":"2026-01-01T00:00:00Z","direction":"sent","envel');
+  fs.appendFileSync(path.join(mike.home, 'sent.jsonl'), '{"at":"2026-01-01T00:00:00Z","direction":"sent","envel');
   assert.match((await mike.run('stats')).text, /\nAna {2}active\n {2}Sent: no message; no file\./);
 });
 
@@ -1385,10 +1392,10 @@ test('the owner is shown each link\'s protocol, and whether it is encrypted, bef
   ].join('\n'));
 
   // Every handshake envelope says which protocols the agent speaks.
-  const sent = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const sent = logOf(mike.home);
   assert.deepEqual(sent.filter(({ direction }) => direction === 'received').map(({ envelope }) => [envelope.type, envelope.protocols]), [['link.accept', '0.2']]);
   await mike.run('set', '--availability', 'Weekdays');
-  const told = fs.readFileSync(path.join(ana.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line).envelope);
+  const told = logOf(ana.home).filter(({ envelope }) => envelope).map(({ envelope }) => envelope);
   assert.deepEqual(told.filter(({ type }) => type === 'link.update').map(({ protocols }) => protocols), ['0.2'], 'and so does every link.update');
 });
 
@@ -1663,7 +1670,7 @@ test('a message not delivered a day after it was sent gives its owner one notice
   assert.deepEqual([dropped.code, dropped.text], [0, `Dropped the message ${id} for "Mike": it is not tried again, and "bwa sent" no longer lists it as waiting for a receipt. An attempt that was already under way may still deliver it.`]);
   assert.equal((await ana.run('outbox')).text, 'Nothing is waiting to be delivered.');
   assert.match((await ana.run('sent')).text, /^No sent message waits for a receipt/);
-  const log = fs.readFileSync(path.join(ana.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const log = logOf(ana.home);
   assert.deepEqual(log.filter(({ direction }) => direction === 'dropped').map(({ id: dropped, by }) => [dropped, by]), [[id, 'owner']]);
   assert.equal((await ana.run('outbox', '--drop', id, '--approved')).code, 2, 'what is gone cannot be dropped again');
   void door;
@@ -1709,4 +1716,248 @@ test('a message delivered in the run that finds it a day old is not reported lat
   assert.doesNotMatch(text, /Tell your owner/);
   assert.equal(door.taken.length, 1);
   assert.equal((await ana.run('outbox')).text, 'Nothing is waiting to be delivered.');
+});
+
+test('a linked agent that fills its share of the inbox is answered retry, keeps what it sent, and the owner is told once', async () => {
+  const { mike, ana } = await linked('mike-full', 'ana-full');
+  await mike.run('approve', 'Ana');
+  assert.match((await mike.run('set', '--inbox-items', '2')).text, /Inbox limit for each linked agent: 2 unread messages and files, 20 MB\./);
+  assert.equal((await mike.run('set', '--inbox-mb', '0')).code, 2, 'a limit is a whole number from 1');
+  for (const text of ['One', 'Two']) assert.match((await ana.run('send', 'Mike', text, '--approved')).text, /message \S+: delivered/);
+  const third = await ana.run('send', 'Mike', 'Three', '--approved');
+  assert.match(third.text, /message \S+: not delivered yet, will retry \(http 429\)/);
+  assert.match((await ana.run('send', 'Mike', 'Four', '--approved')).text, /not delivered yet, will retry \(http 429\)/);
+  // Kept on Ana's side, to be tried again.
+  const waiting = (await ana.run('outbox')).text.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
+  assert.equal(waiting.filter(({ type }) => type === 'message' || type === 'sealed').length, 2);
+  const told = mike.received.join('\n').match(/Tell your owner: "Ana" had 2 unread message\(s\) and file\(s\) in the inbox, \d+ KB in all/g);
+  assert.equal(told?.length, 1, 'told once, not at each envelope');
+  assert.match(mike.received.at(-1), /^NOT TAKEN YET inbox-full/);
+
+  // A program that reads "receive --json" is told retry, not rejected.
+  const envelope = JSON.parse((await ana.run('outbox')).text.split('\n').find((line) => line.startsWith('{')));
+  const file = path.join(root, 'full-envelope.json');
+  fs.writeFileSync(file, JSON.stringify(envelope));
+  const json = await mike.run('receive', '--json', file);
+  assert.deepEqual([json.code, JSON.parse(json.text)], [1, { result: 'retry', reason: 'inbox-full' }]);
+  const summary = fs.readFileSync(path.join(mike.home, 'rejected.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)).at(-1);
+  assert.deepEqual(Object.keys(summary).sort(), ['at', 'direction', 'from', 'id', 'reason', 'result', 'size', 'type']);
+  assert.equal(summary.result, 'retry');
+
+  // Reading the inbox makes room, and the next time the limit is reached the owner is told again.
+  const inbox = (await mike.run('inbox')).text;
+  assert.match(inbox, /"text":"One"/);
+  assert.doesNotMatch(inbox, /"text":"Three"/);
+  // What Ana kept goes first, and fills the room again: the owner is told a second time.
+  const after = await ana.run('send', 'Mike', 'Five', '--approved');
+  assert.equal(after.text.match(/: delivered/g)?.length, 2);
+  assert.match(after.text, /not delivered yet, will retry \(http 429\)/);
+  assert.match((await mike.run('inbox')).text, /"text":"Three"[^]*"text":"Four"/);
+  assert.equal(mike.received.join('\n').match(/Tell your owner: "Ana" had 2 unread/g)?.length, 2);
+
+});
+
+test('a send answered 429 many times adds one full line to sent.jsonl and a short line per further attempt, and stats count it once', async () => {
+  const { mike, ana } = await linked('mike-tries', 'ana-tries');
+  await mike.run('approve', 'Ana');
+  await mike.run('set', '--inbox-items', '1');
+  assert.match((await ana.run('send', 'Mike', 'One', '--approved')).text, /message \S+: delivered/);
+  const sentFile = path.join(ana.home, 'sent.jsonl');
+  const before = fs.statSync(sentFile).size;
+  assert.match((await ana.run('send', 'Mike', 'Two', '--approved')).text, /not delivered yet, will retry \(http 429\)/);
+  const TRIES = 25;
+  for (let i = 0; i < TRIES; i += 1) assert.match((await ana.run('flush')).text, /will retry \(http 429\)/);
+  const lines = () => fs.readFileSync(sentFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const short = lines().filter((line) => !line.envelope);
+  assert.equal(short.length, TRIES + 1, 'one short line for each attempt answered retry');
+  for (const line of short) {
+    assert.deepEqual(Object.keys(line).sort(), ['at', 'direction', 'id', 'reason', 'result']);
+    assert.deepEqual([line.direction, line.result, line.reason], ['sent', 'retry', 'http 429']);
+  }
+  const { id } = short[0];
+  assert.ok(short.every((line) => line.id === id), 'each names the send by its id');
+  assert.equal(lines().filter((line) => line.envelope?.id === id).length, 0, 'no envelope while the send has not ended');
+  assert.ok(fs.statSync(sentFile).size - before < (TRIES + 1) * 200, 'the attempts add lines of a fixed size');
+  // Once there is room, the attempt that delivers it writes the envelope, once.
+  await mike.run('inbox');
+  assert.match((await ana.run('flush')).text, /message \S+: delivered/);
+  const full = lines().filter((line) => line.envelope?.id === id);
+  assert.equal(full.length, 1);
+  assert.equal(full[0].result, 'ok');
+  assert.equal(lines().filter((line) => !line.envelope).length, TRIES + 1, 'the delivery is not also a short line');
+  assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: 2 messages, the last at \S+; no file\.\n {2}Of these 2: 2 approved by the owner/);
+});
+
+test('the size limit answers retry, and one item is always taken when nothing is unread, whatever its size', async () => {
+  const { mike, ana } = await linked('mike-size', 'ana-size');
+  await mike.run('approve', 'Ana');
+  // "--inbox-mb" takes whole MB, and one envelope is at most 256 KB: a limit of about 3 KB is written in the profile.
+  const records = new Store({ home: mike.home }).storage;
+  await records.put('self', { ...(await records.get('self')), inboxMb: 3000 / 1_048_576 });
+  // Larger than the limit, and taken: Ana has nothing unread.
+  assert.match((await ana.run('send', 'Mike', 'x'.repeat(4000), '--approved')).text, /message \S+: delivered/);
+  // One unread item, far from the count: the size alone refuses the next one.
+  assert.match((await ana.run('send', 'Mike', 'Two', '--approved')).text, /not delivered yet, will retry \(http 429\)/);
+  assert.match(mike.received.at(-1), /^NOT TAKEN YET inbox-full\. A sender that receives this answer/);
+  assert.equal(mike.received.join('\n').match(/Tell your owner: "Ana" had 1 unread message\(s\) and file\(s\) in the inbox/g)?.length, 1);
+  const envelope = JSON.parse((await ana.run('outbox')).text.split('\n').find((line) => line.startsWith('{')));
+  const file = path.join(root, 'size-envelope.json');
+  fs.writeFileSync(file, JSON.stringify(envelope));
+  // Not marked seen: once the inbox has been read, the same envelope is taken.
+  assert.match((await mike.run('inbox')).text, /"text":"x{4000}"/);
+  assert.match((await mike.run('receive', file)).text, /^OK message from "Ana"/);
+  // A new one fits beside it.
+  const next = await ana.run('send', 'Mike', 'Three', '--approved');
+  assert.doesNotMatch(next.text, /will retry/);
+  assert.match((await mike.run('inbox')).text, /"text":"Two"[^]*"text":"Three"/);
+});
+
+test('items already in an inbox written without its count still count toward the limit', async () => {
+  const { mike, ana } = await linked('mike-uncounted', 'ana-uncounted');
+  await mike.run('approve', 'Ana');
+  for (const text of ['One', 'Two']) assert.match((await ana.run('send', 'Mike', text, '--approved')).text, /message \S+: delivered/);
+  // As an earlier release, or a state import, leaves it: the items, and no record of how many.
+  const records = new Store({ home: mike.home }).storage;
+  const counted = await records.list('inboxed');
+  assert.equal(counted.length, 1);
+  for (const peer of counted) await records.delete(`inboxed/${peer}`);
+  await mike.run('set', '--inbox-items', '2');
+  assert.match((await ana.run('send', 'Mike', 'Three', '--approved')).text, /not delivered yet, will retry \(http 429\)/);
+  assert.match(mike.received.at(-1), /^NOT TAKEN YET inbox-full/);
+  assert.match((await mike.run('inbox')).text, /"text":"One"[^]*"text":"Two"/);
+  assert.match((await ana.run('send', 'Mike', 'Four', '--approved')).text, /: delivered[^]*: delivered/);
+  assert.match((await mike.run('inbox')).text, /"text":"Three"[^]*"text":"Four"/);
+});
+
+test('stats gives the same figures when the log has been moved to its .1 files, and from the single log of an earlier release', async () => {
+  const { mike, ana } = await linked('mike-stats-rotated', 'ana-stats-rotated');
+  await mike.run('approve', 'Ana');
+  for (const subject of ['Lunch', 'Lunch', 'Plans']) await mike.run('send', 'Ana', 'text', '--approved', '--subject', subject);
+  await ana.run('send', 'Mike', 'Back', '--approved');
+  const before = (await mike.run('stats', 'Ana')).text;
+  assert.match(before, /Sent: 3 messages/);
+  assert.match(before, /Received: 1 message/);
+  const all = [];
+  for (const name of ['sent', 'received']) {
+    const file = path.join(mike.home, `${name}.jsonl`);
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+    all.push(...lines);
+    const half = Math.floor(lines.length / 2);
+    fs.writeFileSync(path.join(mike.home, `${name}.1.jsonl`), `${lines.slice(0, half).join('\n')}\n`);
+    fs.writeFileSync(file, `${lines.slice(half).join('\n')}\n`);
+  }
+  assert.equal((await mike.run('stats', 'Ana')).text, before);
+  // A home from an earlier release, with both directions in one log.jsonl, gives the same figures.
+  for (const name of ['sent', 'received', 'sent.1', 'received.1']) fs.rmSync(path.join(mike.home, `${name}.jsonl`));
+  all.sort((a, b) => JSON.parse(a).at.localeCompare(JSON.parse(b).at));
+  fs.writeFileSync(path.join(mike.home, 'log.jsonl'), `${all.join('\n')}\n`);
+  assert.equal((await mike.run('stats', 'Ana')).text, before);
+});
+
+// The lines of sent.jsonl, as written.
+const sentLines = (home) => {
+  const file = path.join(home, 'sent.jsonl');
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+};
+
+test('an answer that keeps the envelope, unsupported-protocol or cannot-open, adds a short line without the envelope', async () => {
+  for (const reason of ['unsupported-protocol', 'cannot-open']) {
+    const { ana } = await behindDoor(`short-${reason}`, () => ({ result: 'rejected', reason }));
+    const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'hello', '--approved')).text)[1];
+    const lines = sentLines(ana.home).filter((line) => line.id === id || line.envelope?.id === id);
+    assert.equal(lines.length, 1, reason);
+    assert.deepEqual(Object.keys(lines[0]).sort(), ['at', 'direction', 'id', 'reason', 'result'], reason);
+    assert.deepEqual([lines[0].result, lines[0].reason], ['rejected', reason]);
+    assert.match((await ana.run('outbox')).text, new RegExp(id), `${reason}: still kept`);
+  }
+});
+
+test('a send refused for good writes one full line with its envelope, and stats does not count it', async () => {
+  const { ana } = await behindDoor('refused', () => ({ result: 'rejected', reason: 'no-link' }));
+  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'hello', '--approved')).text)[1];
+  await ana.run('flush');
+  const lines = sentLines(ana.home).filter((line) => line.id === id || line.envelope?.id === id);
+  assert.equal(lines.length, 1);
+  assert.deepEqual([lines[0].envelope?.id, lines[0].result, lines[0].reason, lines[0].type], [id, 'rejected', 'no-link', 'message']);
+  assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: no message; no file\./);
+});
+
+test('a send let go after 7 days is written to sent.jsonl in full once, as expired, and stats does not count it', async () => {
+  const DAY = 86_400_000;
+  const { ana } = await behindDoor('expired', () => { throw new Error('not now'); });
+  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'Lunch?', '--subject', 'Sunday', '--approved')).text)[1];
+  assert.equal(sentLines(ana.home).filter((line) => line.envelope?.id === id).length, 0, 'not while it is tried');
+  await runAt(ana, 8 * DAY, 'links');
+  assert.equal((await runAt(ana, 8 * DAY, 'outbox')).text, 'Nothing is waiting to be delivered.');
+  await runAt(ana, 9 * DAY, 'links');
+  const full = sentLines(ana.home).filter((line) => line.envelope?.id === id);
+  assert.equal(full.length, 1, 'once');
+  assert.deepEqual([full[0].result, full[0].reason, full[0].type, full[0].subject, full[0].basis], ['ended', 'expired', 'message', 'Sunday', 'approved']);
+  assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: no message; no file\./);
+});
+
+test('what waits for a link the owner revokes is written to sent.jsonl in full once, as revoked, and stats does not count it', async () => {
+  const { ana } = await behindDoor('revoked', () => { throw new Error('not now'); });
+  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'hello', '--approved')).text)[1];
+  await ana.run('revoke', 'Mike');
+  await ana.run('flush');
+  const full = sentLines(ana.home).filter((line) => line.envelope?.id === id);
+  assert.equal(full.length, 1, 'once');
+  assert.deepEqual([full[0].result, full[0].reason, full[0].type], ['ended', 'link-revoked', 'message']);
+  assert.doesNotMatch((await ana.run('outbox')).text, new RegExp(id));
+  assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: no message; no file\./);
+});
+
+test('a send held for a link that waits for a common protocol, then revoked, is written to sent.jsonl once, without an envelope', async () => {
+  const { mike } = await linked('mike-held-ended', 'ana-held-ended');
+  await mike.run('approve', 'Ana');
+  // As in the test of a link on a protocol the tool does not speak: what is sent on it is held, never written.
+  const records = new Store({ home: mike.home }).storage;
+  const [peer] = await records.list('links');
+  const key = `links/${peer}/link`;
+  await records.put(key, { ...(await records.get(key)), protocol: '4', heard: '4' });
+  const id = /^Kept as (\S+),/.exec((await mike.run('send', 'Ana', 'hello', '--approved')).text)[1];
+  assert.equal(sentLines(mike.home).filter((line) => line.id === id).length, 0, 'not while it is held');
+  await mike.run('revoke', 'Ana');
+  const lines = sentLines(mike.home).filter((line) => line.id === id || line.envelope?.id === id);
+  assert.equal(lines.length, 1, 'once');
+  assert.equal(lines[0].envelope, undefined);
+  assert.deepEqual([lines[0].result, lines[0].reason, lines[0].id, lines[0].type, lines[0].to], ['ended', 'link-revoked', id, 'message', peer]);
+  assert.doesNotMatch((await mike.run('outbox')).text, new RegExp(id));
+});
+
+test('of two messages on one link, one delivered and one that ends when the link is revoked, stats counts one', async () => {
+  let answer = () => undefined;
+  const { ana, door } = await behindDoor('one-of-two', () => answer());
+  await ana.run('send', 'Mike', 'delivered', '--approved');
+  assert.equal(door.taken.length, 1);
+  answer = () => { throw new Error('not now'); };
+  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'not delivered', '--approved')).text)[1];
+  await ana.run('revoke', 'Mike');
+  const full = sentLines(ana.home).filter((line) => line.envelope?.id === id);
+  assert.deepEqual(full.map(({ result, reason }) => [result, reason]), [['ended', 'link-revoked']]);
+  assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: 1 message, the last at \S+; no file\./);
+});
+
+test('an envelope the other side could not open, on a link that is over by then, is written to sent.jsonl in full once, and stats does not count it', async () => {
+  const { ana } = await behindDoor('unopened-ended', () => undefined);
+  const records = new Store({ home: ana.home }).storage;
+  const key = `links/${(await records.list('links'))[0]}/link`;
+  // The link ends while the attempt is under way: the answer comes after it.
+  const door = await serve({
+    port: 0,
+    handle: async () => {
+      await records.put(key, { ...(await records.get(key)), state: 'revoked' });
+      return { result: 'rejected', reason: 'cannot-open' };
+    },
+  });
+  servers.push(door);
+  await records.put(key, { ...(await records.get(key)), address: `http://127.0.0.1:${door.address().port}/in` });
+  const text = (await ana.run('send', 'Mike', 'hello', '--approved')).text;
+  const id = /Sent as (\S+)\./.exec(text)[1];
+  const lines = sentLines(ana.home).filter((line) => line.id === id || line.envelope?.id === id);
+  assert.deepEqual(lines.map(({ envelope, result, reason }) => [Boolean(envelope), result, reason]), [[false, 'rejected', 'cannot-open'], [true, 'ended', 'link-ended']]);
+  assert.doesNotMatch((await ana.run('outbox')).text, new RegExp(id));
+  assert.equal(sentLines(ana.home).filter((line) => line.envelope?.id === id).length, 1, 'once');
+  assert.match((await ana.run('stats', 'Mike')).text, /\n {2}Sent: no message; no file\./);
 });

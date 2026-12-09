@@ -10,6 +10,9 @@ import { Readable } from 'node:stream';
 const TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 262_144;
 const RETRY_STATUS = new Set([408, 425, 429]);
+// How long a listener asks a sender to wait when it takes nothing from it for now: its owner has
+// yet to read what that sender sent before.
+const RETRY_AFTER_S = 900;
 const WEBHOOK_TOLERANCE_S = 5 * 60;
 const WEBHOOK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 
@@ -307,14 +310,15 @@ async function refusalReason(response) {
 }
 
 /**
- * Listens for envelopes. `handle(envelope)` returns { result, reason } and decides the response.
+ * Listens for envelopes. `handle(envelope)` returns { result, reason } and decides the response:
+ * 200 for `ok`, 429 for `retry`, 400 for `rejected`.
  * It binds to loopback by default: put a TLS proxy or a tunnel in front of it.
  * `admit(headers, body)`, when given, sees each request's headers and exact body before it is
  * parsed. A request it does not admit is answered 401 and never reaches `handle`.
  */
 export function serve({ port, host = '127.0.0.1', handle, admit }) {
-  const reply = (response, status, body) => {
-    response.writeHead(status, { 'content-type': 'application/json' });
+  const reply = (response, status, body, headers = {}) => {
+    response.writeHead(status, { 'content-type': 'application/json', ...headers });
     response.end(JSON.stringify(body));
   };
 
@@ -337,7 +341,10 @@ export function serve({ port, host = '127.0.0.1', handle, admit }) {
         return reply(response, 400, { reason: 'bad-envelope' });
       }
       const { result, reason } = await handle(envelope);
-      return result === 'ok' ? reply(response, 200, { result }) : reply(response, 400, { reason });
+      if (result === 'ok') return reply(response, 200, { result });
+      // Not taken for now: a sender that receives this answer keeps the envelope and delivers it again later.
+      if (result === 'retry') return reply(response, 429, { reason }, { 'retry-after': String(RETRY_AFTER_S) });
+      return reply(response, 400, { reason });
     } catch {
       return reply(response, 500, { reason: 'try-again' });
     }

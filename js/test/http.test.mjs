@@ -352,3 +352,16 @@ test('a listener can tell, without any key, which requests cannot be let in', ()
   assert.equal(bearerOf({}), null);
   assert.deepEqual([sameSecret('k1', 'k1'), sameSecret('k1', 'k2'), sameSecret('k1', 'k1é')], [true, false, false]);
 });
+
+test('a listener answers 429 with Retry-After when the envelope is not taken for now, which the sender reads as retry', async () => {
+  const server = await serve({ port: 0, handle: async () => ({ result: 'retry', reason: 'inbox-full' }) });
+  try {
+    const address = `http://127.0.0.1:${server.address().port}/in`;
+    const outcome = await deliver({ envelope: { id: 'm1' }, address }, { allowPrivate: true });
+    assert.equal(outcome.result, 'retry');
+    assert.equal(outcome.reason, 'http 429');
+    assert.ok(outcome.after > 800_000 && outcome.after <= 900_000);
+  } finally {
+    server.close();
+  }
+});

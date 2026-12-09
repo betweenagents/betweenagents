@@ -23,6 +23,7 @@ Set-up
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
        [--token T | --token-env V | --no-token] [--auth KIND] [--release-check on|off]
        [--availability TEXT | --no-availability]
+       [--inbox-items N] [--inbox-mb N]
        [--protocols stable|unstable]                     (owner approval required)
   protocols                       the protocols this tool speaks, and the protocol policy
   id [--short]                    print this agent's id, or its short form for owners to compare
@@ -135,6 +136,11 @@ requests that carry neither a signature made with the agent's key nor a key or t
 the agent gave one linked agent.
 --receipts says whether this agent sends a receipt when it has read a message or a file.
 Receipts are on unless the owner turned them off with "set --receipts off".
+--inbox-items and --inbox-mb limit what one linked agent may leave unread in the inbox: 1000
+messages and files, and 20 MB, unless the owner set others. What that agent sends past either
+is not taken for now. A sender that receives that answer keeps it and tries again until it is
+7 days old; where the platform answered the sender before "receive" ran, it is not delivered.
+The owner is told once, and reading the inbox makes room.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -187,6 +193,7 @@ const OPTIONS = {
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
+  'inbox-items': { type: 'string' }, 'inbox-mb': { type: 'string' },
   'release-check': { type: 'string' }, short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
   protocols: { type: 'string' }, unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, 'in-clear': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, drop: { type: 'string' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   agent: { type: 'string' }, help: { type: 'boolean', short: 'h' }, tag: { type: 'string', multiple: true },
@@ -352,6 +359,8 @@ const NOTICES = {
     `the link with ${called(label)} was not made again: you agreed to make it again, by approving its request or accepting its new invite, and that agent never confirmed. The link stays as it was, on protocol ${protocol}. It can be made again later, with a new request or a new invite.`,
   'relink-expired': ({ label }) =>
     `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
+  'inbox-full': ({ label, items, bytes }) =>
+    `${called(label)} had ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, and what it sent then would have passed the limit for one linked agent. What it sends past the limit is not taken for now. A sender that receives that answer keeps it and tries again until it is 7 days old; where the platform answered the sender before "bwa receive" ran, it is not delivered, and this notice is all that says so. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -817,8 +826,40 @@ const agentList = (store) => (store.protocols ? { protocols: store.protocols } :
 /**
  * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing,
  * and a home from an earlier release is read as it is, not converted.
+ *
+ * Once the transaction is saved, what it took out of the outbox other than by an attempt or the
+ * owner's drop, such as what was 7 days old or waited for a link that was revoked, goes to
+ * sent.jsonl in full, with why it ended: see `Agent.ended`. A transaction that fails took nothing
+ * out, and writes nothing there.
  */
-const inTransaction = (store, use, { readOnly = false } = {}) => store[readOnly ? 'reading' : 'transaction']((records) => use(new Agent({ seed: store.seed(), storage: records, ...store.clock, ...agentList(store), readOnly })));
+async function inTransaction(store, use, { readOnly = false } = {}) {
+  let agent;
+  const value = await store[readOnly ? 'reading' : 'transaction']((records) => {
+    agent = new Agent({ seed: store.seed(), storage: records, ...store.clock, ...agentList(store), readOnly });
+    return use(agent);
+  });
+  if (!readOnly && agent) for (const { item, reason } of agent.ended()) logSent(store, item, { result: 'ended', reason });
+  return value;
+}
+
+/**
+ * Writes to sent.jsonl, in full, a send that ended: its envelope with `outcome`, and its `basis`.
+ * Of a sealed envelope the log holds the box, so its type is noted beside it, and of a message its
+ * subject, or null for none, so that "stats" counts it. That stays in this agent's own log: what
+ * travels does not change. One that ended while it was held, never written, has no envelope: its
+ * line says its id, type and peer instead.
+ */
+function logSent(store, { basis, ...item }, outcome) {
+  // A sealed envelope does not show what it is. The agent that wrote it knows.
+  const type = item.type ?? item.content?.type ?? item.envelope?.type;
+  const subject = type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
+  if (!item.envelope) {
+    store.log('sent', undefined, { ...outcome, ...(basis && { basis }), id: item.content?.id, type, to: item.peer ?? item.content?.to, ...subject });
+    return;
+  }
+  const sealed = type !== item.envelope.type;
+  store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...(sealed && subject) });
+}
 
 /** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
 async function withAgent(context, use, { quiet = false } = {}) {
@@ -870,18 +911,20 @@ async function flush({ store, env, only, tell = true, within, halted }) {
       continue;
     }
     const outcome = await deliver(item, { allowPrivate: env.BWA_ALLOW_PRIVATE === '1', ...(until && { timeout: until - Date.now() }) });
-    // The log holds what travelled. Of a sealed envelope that is the box, so its type is noted beside it,
-    // and of a message its subject, or null for none, so that "stats" counts it. That stays in this
-    // agent's own log: what travels does not change.
-    const sealed = type !== item.envelope.type;
-    const subject = sealed && type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
-    store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...subject });
     // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
     // reason is unsigned text from whoever answered at the address. See transports/http.md.
     const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
     // And one more, for an envelope that can be written again: the other side may hold a new key,
     // and tells it on this very envelope. It is kept, and sealed again when the key arrives.
     const sealedOut = outcome.result === 'rejected' && outcome.reason === 'cannot-open' && Boolean(item.content);
+    // The log holds each send in full once, on the attempt that ends it: so the line of a delivery
+    // has its envelope, and "stats" counts it from that one line. An attempt that leaves the
+    // envelope queued, such as one answered "retry", is a line of a fixed size, so how the other
+    // side answers cannot fill the log. One kept here and taken out later without another attempt,
+    // such as one the other side could not open on a link that is over by then, is written in
+    // full when it is taken out, by `inTransaction`.
+    if (unspoken || sealedOut || outcome.result === 'retry') store.logAttempt(item.envelope, outcome);
+    else logSent(store, { basis, ...item }, outcome);
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v, key, address: item.address });
     else if (sealedOut) unopened.push({ key, sig: item.envelope.sig, address: item.address });
     else if (outcome.result !== 'retry') finished.push({ key, ok: outcome.result === 'ok', sig: item.envelope.sig, address: item.address });
@@ -911,7 +954,7 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     for (const { key, ...outcome } of finished) await agent.delivered(key, outcome);
     for (const { peer, protocol, ...tried } of refused) await agent.refused(peer, protocol, tried);
     // One that cannot be kept after all, because its link is over, is done with.
-    for (const { key, ...refused } of unopened) if (!(await agent.unopened(key, refused))) await agent.delivered(key);
+    for (const { key, ...refused } of unopened) if (!(await agent.unopened(key, refused))) await agent.delivered(key, { ended: 'link-ended' });
     for (const { peer, id } of unrelinked) await agent.relinkRefused(peer, id);
     return (refused.length || unopened.length || unrelinked.length) && tell ? (await agent.notices()).map(noticeLine) : [];
   });
@@ -942,6 +985,9 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   });
   const deliverQueued = async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within, halted }) : { lines: [], later: [] });
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
+  if (outcome.result === 'retry') {
+    return { outcome, notices, queued, deliverQueued, line: `NOT TAKEN YET ${outcome.reason}. A sender that receives this answer keeps the envelope and tries again; where the platform answered the sender first, the envelope is not delivered` };
+  }
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
     const unspoken = outcome.reason === 'unsupported-protocol' && isProtocol(envelope?.v) ? ` (written in protocol ${envelope.v})` : '';
@@ -966,30 +1012,38 @@ const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 
  * The figures of "stats" for one peer, from the lines of the log: what was sent to it and what
  * came from it, and of the sends their basis and, where the log shows it, their subject. A send
  * has a line for each try, with its result, and counts once, at the try that delivered it: one
- * only tried, refused by the other side or dropped by the owner was not sent. Every release wrote
- * the result on that line. Of a sealed envelope the log holds the box, and beside it, from this
+ * only tried, refused by the other side, dropped by the owner or taken out of the outbox without
+ * being delivered (its line says "ended") was not sent. Every release wrote the result on that
+ * line. Of a sealed envelope the log holds the box, and beside it, from this
  * release on, the subject of a message, or null for none: a line written before has no `subject`,
  * and its subject is not known. Subjects count together only when they are exactly the same.
  * Nothing of a text or a file is kept.
+ *
+ * The log is read one line at a time, so `tally` is made for the peers asked about, `count` takes
+ * each line, and `figuresOf` gives one peer's figures from its tally at the end.
  */
-function figuresOf(log, peer) {
-  const kinds = ['message', 'file'];
-  const sent = new Map();
-  const received = { message: { count: 0 }, file: { count: 0 } };
-  for (const entry of log) {
-    const { direction, envelope } = entry;
-    if (direction === 'sent' && entry.result === 'ok' && envelope.to === peer) {
-      const kind = entry.type ?? envelope.type;
-      if (!kinds.includes(kind) || sent.has(envelope.id)) continue;
-      // Shown: the envelope says what it is, or the line beside the sealed box says its subject.
-      const shown = envelope.type === kind || entry.subject !== undefined;
-      const subject = envelope.type === kind ? envelope.subject : entry.subject;
-      sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: typeof subject === 'string' && subject.trim() ? subject : undefined });
-    } else if (direction === 'received' && entry.result === 'ok' && kinds.includes(entry.event) && (entry.peer ?? envelope.from) === peer) {
-      received[entry.event].count += 1;
-      received[entry.event].last = entry.at;
-    }
+const FIGURED = ['message', 'file'];
+const tally = () => ({ sent: new Map(), received: { message: { count: 0 }, file: { count: 0 } } });
+
+function count(tallies, entry) {
+  const { direction, envelope } = entry;
+  if (direction === 'sent' && entry.result === 'ok') {
+    const counted = tallies.get(envelope.to);
+    const kind = entry.type ?? envelope.type;
+    if (!counted || !FIGURED.includes(kind) || counted.sent.has(envelope.id)) return;
+    // Shown: the envelope says what it is, or the line beside the sealed box says its subject.
+    const shown = envelope.type === kind || entry.subject !== undefined;
+    const subject = envelope.type === kind ? envelope.subject : entry.subject;
+    counted.sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: typeof subject === 'string' && subject.trim() ? subject : undefined });
+  } else if (direction === 'received' && entry.result === 'ok' && FIGURED.includes(entry.event)) {
+    const counted = tallies.get(entry.peer ?? envelope.from);
+    if (!counted) return;
+    counted.received[entry.event].count += 1;
+    counted.received[entry.event].last = entry.at;
   }
+}
+
+function figuresOf({ sent, received }) {
   const sends = [...sent.values()];
   const ofKind = (kind) => {
     const these = sends.filter((send) => send.kind === kind);
@@ -1171,7 +1225,7 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck }, out } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck, 'inbox-items': inboxItems, 'inbox-mb': inboxMb }, out } = context;
     // The options of releases 0.4.0 and 0.5.0, kept for one release: any unstable protocol turned on is the policy "unstable".
     const old = unstable !== undefined ? '--unstable' : noUnstable !== undefined ? '--no-unstable' : undefined;
     if (unstable !== undefined && noUnstable !== undefined) throw new UsageError('Give --unstable or --no-unstable, not both. Both are replaced by --protocols stable|unstable.');
@@ -1182,6 +1236,12 @@ const commands = {
     let onUnstable = [];
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
     if (releaseCheck !== undefined && !['on', 'off'].includes(releaseCheck)) throw new UsageError('--release-check takes "on" or "off".');
+    const whole = (value, option, most) => {
+      if (value === undefined) return undefined;
+      if (!/^[1-9][0-9]{0,6}$/.test(value) || Number(value) > most) throw new UsageError(`${option} takes a whole number from 1 to ${most}.`);
+      return Number(value);
+    };
+    const limits = { inboxItems: whole(inboxItems, '--inbox-items', 1_000_000), inboxMb: whole(inboxMb, '--inbox-mb', 100_000) };
     if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
     if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
@@ -1193,7 +1253,7 @@ const commands = {
       return stated || moved ? { ...result, later: await agent.owed() } : result;
     });
     async function change(agent) {
-      const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on', releaseCheck: releaseCheck && releaseCheck === 'on' });
+      const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on', releaseCheck: releaseCheck && releaseCheck === 'on', ...limits });
       // The old options named a protocol that this release marks unstable, and are refused as before for any other.
       const named = unstable ?? noUnstable;
       if (old) {
@@ -1224,6 +1284,10 @@ const commands = {
     }
     if (later.length) {
       out(`Not told yet: ${later.map((label) => `"${plain(label)}"`).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
+    }
+    if (limits.inboxItems || limits.inboxMb) {
+      const { maxItems, maxBytes } = await inTransaction(context.store, (agent) => agent.inboxLimits(), { readOnly: true });
+      out(`Inbox limit for each linked agent: ${maxItems} unread messages and files, ${maxBytes / 1_048_576} MB. What that agent sends past it is not taken for now.`);
     }
     if (releaseCheck === 'off') out('Release check: off. The tool no longer looks for a newer release. "bwa update" still does, when the owner asks for it.');
     if (releaseCheck === 'on') out('Release check: on. At most once every 7 days, a command looks whether a newer release is published, and says so in a "Tell your owner:" line. It installs nothing.');
@@ -1509,17 +1573,23 @@ const commands = {
     const { args: [reference], store, out } = context;
     const links = await inTransaction(store, async (agent) => (reference ? [await agent.link(reference)] : agent.links()), { readOnly: true });
     if (!links.length) return void out('No links yet.');
-    const log = store.readLog();
-    out(log.length ? `From the log, which begins at ${log[0].at}:` : 'The log is empty: nothing was sent or received yet.');
-    for (const link of links) for (const line of statsLines(link, figuresOf(log, link.id))) out(line);
-    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, one the other agent rejected, and one dropped before it was delivered are not counted. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key.');
+    const tallies = new Map(links.map(({ id }) => [id, tally()]));
+    let first;
+    for await (const entry of store.readLog()) {
+      // The log is read one file after the other, not in the order of time: it begins at the least `at` of all its lines.
+      if (typeof entry.at === 'string' && !(first <= entry.at)) first = entry.at;
+      count(tallies, entry);
+    }
+    out(first ? `From the log, which begins at ${first}:` : 'The log is empty: nothing was sent or received yet.');
+    for (const link of links) for (const line of statsLines(link, figuresOf(tallies.get(link.id)))) out(line);
+    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, one the other agent rejected, one dropped before it was delivered, and one the tool took out of the outbox without delivering it (after 7 days, or because its link was revoked or is over) are not counted. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key.');
   },
 
   async receive(context) {
     const { args: [file], options: { json }, out, readInput } = context;
     const report = ({ result, reason, event, label, peer, note }, line) => {
       if (!json) return void out(line);
-      out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: 'rejected', reason }));
+      out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: result === 'retry' ? 'retry' : 'rejected', reason }));
     };
     let envelope;
     try {

@@ -490,7 +490,7 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   assert.match((await mike.run('send', 'Ana', 'Lunch on Sunday?', '--approved')).text, /^message \S+: delivered\nSent as/);
   assert.ok(ana.travelled.every(({ type, ...rest }) => type === 'sealed' && Object.keys(rest).sort().join() === 'box,from,id,sig,to,ts,v'), 'everything that reached Ana was sealed');
   assert.match((await ana.run('inbox')).text, /"text":"Lunch on Sunday\?"/);
-  const log = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8');
+  const log = fs.readFileSync(path.join(mike.home, 'sent.jsonl'), 'utf8');
   assert.doesNotMatch(log, /Lunch on Sunday/, 'the log holds what travelled, which is sealed');
   // The log keeps the subject of a sealed message beside the box, so "stats" counts it. It does not travel in clear.
   await mike.run('send', 'Ana', 'Dinner on Monday?', '--approved', '--subject', 'Dinner');
@@ -500,7 +500,7 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   assert.match(stats, /\n {2}Subjects of the messages sent with --approved, with how many had each:\n {4}2 {2}"Dinner"\n {2}Of the messages sent with --approved, 1 had no subject\.\n/);
   assert.doesNotMatch(stats, /Lunch|Monday|Tuesday|encrypted and sent before/);
   assert.ok(ana.travelled.every(({ type, ...rest }) => type === 'sealed' && !JSON.stringify(rest).includes('Dinner')), 'the subject travelled only inside the box');
-  const sentLines = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  const sentLines = fs.readFileSync(path.join(mike.home, 'sent.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
     .filter(({ direction, type }) => direction === 'sent' && type === 'message');
   assert.deepEqual(sentLines.map(({ subject, envelope }) => [subject, envelope.type, 'subject' in envelope]), [[null, 'sealed', false], ['Dinner', 'sealed', false], ['Dinner', 'sealed', false]]);
   assert.match((await ana.run('inbox')).text, /"subject":"Dinner"/);
