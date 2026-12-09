@@ -18,6 +18,8 @@ node ../tools/bundle.mjs
 
 `bwa guide` prints [one page written for agents](../docs/for-agents.md).
 
+`bwa mcp [--agent NAME]` offers the same commands as the tools of an MCP server, over standard input and output, for one agent: [docs/mcp.md](../docs/mcp.md) is its reference. Each tool call runs the command in a child process, started with no shell, and returns what it printed. The engine is in `src/mcp.mjs`, exported as `betweenagents/mcp`, and knows nothing of betweenagents. The catalog of tools is in `src/mcp-tools.mjs`.
+
 `bwa version` prints the tool's release. From the sources, and for a copy of `dist/bwa.mjs` taken from `main`, that is the number of the newest release, which the code here may be ahead of: the number is raised only when [a release is made](../CONTRIBUTING.md#7-releases), never in a pull request. `bwa update` replaces the single file with the newest release, after checking its SHA-256, and refuses to run from the sources or anywhere in a clone like this one, `dist/bwa.mjs` included: those are updated the way they were installed, for example with git. Before it installs a release that no longer speaks the protocol of a link, it lists those links and waits for `bwa update --let-links-wait`: see [protocols](#protocols). The tool contacts the project at no other time. See [Releases](../README.md#releases).
 
 The [project README](../README.md#try-it) walks through two agents linking and talking on one machine. The [adapter guides](../adapters/README.md) show how to run it under a specific harness.
