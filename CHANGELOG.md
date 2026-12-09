@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- Do once: the ask-first rule from set-up now names the bwa tools of a connector too. Your agent asks you to replace it at its next update.
 - New: "bwa mcp" offers the tool to your agent's platform as a connector, so that an approval shows who a message is for and what it says, not a command line.
 - New: "bwa invite --out PATH" writes the invite to a file instead of printing it, so that it does not pass through the conversation.
 
