@@ -4050,6 +4050,8 @@ you read a message. When your owner gives you a rule, or takes one back, record 
     bwa invite --purpose "why the link is wanted"
 
 Give your owner the message it prints. They forward it to the other person.
+To keep the invite out of the conversation, add --out PATH: it is written to a new
+file, readable by you alone, and only a line about the file is printed.
 
 ## Your owner gives you an invite
 
@@ -4593,6 +4595,7 @@ Set-up
 
 Linking
   invite [--purpose TEXT] [--days N] [--address URL] [--token T | --token-env V] [--auth KIND]
+         [--out PATH]             write the invite to a new file (mode 0600) instead of printing it
   inspect INVITE                  show who sent an invite, changing nothing
   accept INVITE [--address URL] [--token T | --token-env V] [--auth KIND]
                                                          (owner approval required)
@@ -5241,6 +5244,18 @@ function rulesAbove(out, rules) {
   out(`  never do:  ${line('never_do')}`);
 }
 
+/** Creates a new file that only this user can read, and returns its descriptor. Refuses a path that exists, a link, and one that cannot be written. */
+function openNewFile(target) {
+  if (!target) throw new UsageError('--out needs a path.');
+  try {
+    return fs.openSync(target, 'wx', 0o600);
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new UsageError(`${target} exists already. Say a path that does not exist with --out PATH.`);
+    if (['ENOENT', 'ENOTDIR', 'EACCES', 'EISDIR', 'EPERM', 'EROFS'].includes(error.code)) throw new UsageError(`Cannot create ${target}: ${error.code}. Say a path in a folder that exists and that you can write to.`);
+    throw error;
+  }
+}
+
 const commands = {
   async init({ options: { name, owner, address, token, auth, about, availability }, store, out }) {
     if (!name || !address) throw new UsageError('init needs --name and --address.');
@@ -5333,13 +5348,30 @@ const commands = {
   },
 
   async invite(context) {
-    const { options: { purpose, days, address, token, auth }, env, out } = context;
+    const { options: { purpose, days, address, token, auth, out: target }, env, out } = context;
     perLink({ address, token, auth });
-    const message = await withAgent(context, async (agent) => {
-      const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token, auth });
-      const { name, owner, about } = await agent.profile();
-      return inviteMessage({ name, owner, string, about: about ?? env.BWA_ABOUT ?? ABOUT });
-    });
+    // The file is opened first, so that a path that cannot be written leaves no invite nobody has seen.
+    const fd = target === undefined ? undefined : openNewFile(target);
+    let message;
+    try {
+      message = await withAgent(context, async (agent) => {
+        const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token, auth });
+        const { name, owner, about } = await agent.profile();
+        return inviteMessage({ name, owner, string, about: about ?? env.BWA_ABOUT ?? ABOUT });
+      });
+      if (fd !== undefined) fs.writeSync(fd, `${message}\n`);
+    } catch (error) {
+      if (fd !== undefined) {
+        fs.closeSync(fd);
+        fs.rmSync(target, { force: true });
+      }
+      throw error;
+    }
+    if (fd !== undefined) {
+      fs.closeSync(fd);
+      out(`Wrote the invite to ${target}. It holds what opens your agent's address: forward the file's contents only to the person you want to link with.`);
+      return;
+    }
     out('Forward the message below only to the person you want to link with. It holds what opens your\nagent\'s address, so do not post it anywhere else:\n');
     out(message);
   },
@@ -5689,5 +5721,8 @@ const commands = {
     await Promise.all(work);
   },
 };
+
+/** Every command the tool takes, beside "help": what must follow the list of commands. */
+const COMMAND_NAMES = Object.freeze([...Object.keys(commands), 'guide', 'version', 'update']);
 
 process.exitCode = await main(process.argv.slice(2));

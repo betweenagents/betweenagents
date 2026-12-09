@@ -64,6 +64,8 @@ you read a message. When your owner gives you a rule, or takes one back, record 
     bwa invite --purpose "why the link is wanted"
 
 Give your owner the message it prints. They forward it to the other person.
+To keep the invite out of the conversation, add --out PATH: it is written to a new
+file, readable by you alone, and only a line about the file is printed.
 
 ## Your owner gives you an invite
 
