@@ -123,7 +123,7 @@ export function changedRules(current, { add = [], remove = [], lift = [], restor
   if (!add.length && !remove.length && !lift.length && !restore.length) throw new UsageError('Nothing was changed: no rule to add or remove was given.');
   const exceptions = liftedOf(every, lifted);
   if ((lift.length || restore.length) && !every) {
-    wrong('Lifting a "never do" rule for every connection', 'that is done for one agent only. Name the agent, not --all.');
+    wrong('Lifting a "never do" rule for every connection', 'that is done for one agent only, not for every connection. Name the agent.');
   }
   const named = new Set();
   const exception = (text, part) => {
@@ -968,7 +968,7 @@ export class Agent {
       ? changedRules(link.rules, { add: rules, lift }, { every: (await this.#db.get('rules')) ?? noRules(), lifted: link.lifted })
       : undefined;
     await this.#db.put(KEY.link(peer), {
-      ...link, after: ts, ...(changed && { rules: changed.rules }), ...(changed?.lifted.length && { lifted: changed.lifted }),
+      ...(changed ? defined({ ...link, lifted: undefined }) : link), after: ts, ...(changed && { rules: changed.rules }), ...(changed?.lifted.length && { lifted: changed.lifted }),
       ...(link.crossing && { reconfirm: { re: request.accept, sent: ts, n: 0 } }),
     });
     await this.#catchUp(peer);
@@ -1469,8 +1469,9 @@ export class Agent {
     const all = (await this.#db.get('rules')) ?? noRules();
     if (!reference) {
       const { rules, removed } = changedRules(all, changes);
-      await this.#db.put('rules', rules);
+      // The links first: should the writes stop between the two, no exception outlives its rule.
       await this.#dropLifted(rules);
+      await this.#db.put('rules', rules);
       return { all: rules, removed };
     }
     const peer = await this.#findLink(reference);
@@ -1481,8 +1482,9 @@ export class Agent {
   }
 
   /**
-   * After a change of the rules for every connection, ends the exception of each link to a "never
-   * do" rule that is no longer one: it does not come back if the same text is added again later.
+   * Before the rules for every connection are written as `all`, ends the exception of each link to
+   * a "never do" rule that is no longer one: it does not come back if the same text is added again
+   * later. Written first, so that a stop between the writes leaves no exception without its rule.
    */
   async #dropLifted(all) {
     for (const peer of await this.#db.list('links')) {
@@ -1499,8 +1501,8 @@ export class Agent {
     if (!reference) {
       const rules = (await this.#db.get('rules')) ?? noRules();
       change(rules[list]);
+      await this.#dropLifted(rules); // before the rules, as in `changeRules`
       await this.#db.put('rules', rules);
-      await this.#dropLifted(rules);
       return { all: rules };
     }
     const peer = await this.#findLink(reference);

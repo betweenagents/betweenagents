@@ -67,9 +67,10 @@ Rules of engagement: what the owner lets the agent do, per connection
                                   prints, in the list as it was before the call. Removals
                                   happen first; each new rule goes at the end of its list.
                                   --lift-never-do: a "never do" rule for every connection,
-                                  by its exact text, no longer applies to AGENT only;
-                                  --restore-never-do takes that back. Not with --all. Removing
-                                  or rewriting the rule for every connection ends it.
+                                  named by its exact text, stops applying to AGENT and still
+                                  applies to every other agent. --restore-never-do takes that
+                                  back. Not with --all. Removing or rewriting the rule for
+                                  every connection ends it.
 
 Messages
   send AGENT TEXT (--approved | --freely) [--subject S] [--re ID] [--urgent] [--context NOTE]
@@ -925,8 +926,8 @@ async function changeRules(context, changes) {
   const done = await withAgent(context, (agent) => agent.changeRules(all ? undefined : args[0], changes), { quiet: true });
   out('Saved.');
   changes.remove.forEach(({ list }, index) => out(`Removed from ${list.replaceAll('_', '-')}: ${plain(done.removed[index])}`));
-  for (const text of changes.lift) out(`Lifted for ${plain(done.label)} only: the "never do" rule for every connection "${plain(text.trim())}". It no longer applies to ${plain(done.label)}.`);
-  for (const text of changes.restore) out(`Restored for ${plain(done.label)}: the "never do" rule for every connection "${plain(text.trim())}" applies to ${plain(done.label)} again.`);
+  for (const text of changes.lift) out(`Lifted for ${called(done.label)} only: the "never do" rule for every connection "${plain(text.trim())}". It no longer applies to ${called(done.label)}.`);
+  for (const text of changes.restore) out(`Restored for ${called(done.label)}: the "never do" rule for every connection "${plain(text.trim())}" applies to ${called(done.label)} again.`);
   if (done.own) {
     printRules(out, `Rules for ${plain(done.label)} only:`, done.own);
     printLifted(out, done.label, done.lifted);
@@ -942,14 +943,14 @@ function printRules(out, heading, rules, { lifted = [], label } = {}) {
   for (const list of RULE_LISTS) {
     out(`  ${LIST_NAMES[list]}:`);
     if (!rules[list].length) out('    (none)');
-    rules[list].forEach((rule, index) => out(`    ${index + 1}. ${plain(rule)}${list === 'never_do' && lifted.includes(rule) ? `  [LIFTED for ${plain(label)} only: this rule does not apply to ${plain(label)}]` : ''}`));
+    rules[list].forEach((rule, index) => out(`    ${index + 1}. ${plain(rule)}${list === 'never_do' && lifted.includes(rule) ? `  [LIFTED for ${called(label)} only: this rule does not apply to ${called(label)}]` : ''}`));
   }
 }
 
 /** The "never do" rules for every connection that the owner lifted for one agent, if any. */
 function printLifted(out, label, lifted = []) {
   if (!lifted.length) return;
-  out(`Lifted for ${plain(label)} only, by your owner: these "never do" rules for every connection do not apply to ${plain(label)}. They still apply to every other agent.`);
+  out(`Lifted for ${called(label)} only, by your owner: these "never do" rules for every connection do not apply to ${called(label)}. They still apply to every other agent.`);
   for (const rule of lifted) out(`    - ${plain(rule)}`);
 }
 
@@ -1189,7 +1190,7 @@ const commands = {
     printRules(out, 'Rules for every connection:', all, { lifted, label });
     if (own) printRules(out, `Rules for ${plain(label)} only:`, own);
     printLifted(out, label, lifted);
-    out(`Anything not listed is "ask first". Where rules disagree, the most restrictive one wins${lifted?.length ? `, except that a "never do" rule your owner lifted for ${plain(label)} does not apply to ${plain(label)}` : ''}.`);
+    out(`Anything not listed is "ask first". Where rules disagree, the most restrictive one wins${lifted?.length ? `, except that a "never do" rule your owner lifted for ${called(label)} does not apply to ${called(label)}` : ''}.`);
   },
 
   async rule(context) {
@@ -1200,12 +1201,14 @@ const commands = {
     const [reference, list, ...words] = all ? [undefined, ...rest] : rest;
     if (!all && !reference) throw new UsageError('Say which agent the rule is for, or use --all for every connection.');
     const key = list?.replaceAll('-', '_');
-    const { all: every, label, own } = await withAgent(context, (agent) => (action === 'add'
+    const { all: every, label, own, lifted } = await withAgent(context, (agent) => (action === 'add'
       ? agent.addRule(reference, key, words.join(' '))
       : agent.removeRule(reference, key, words[0])), { quiet: true });
     out('Saved.');
-    if (own) printRules(out, `Rules for ${plain(label)} only:`, own);
-    else printRules(out, 'Rules for every connection:', every);
+    if (own) {
+      printRules(out, `Rules for ${plain(label)} only:`, own);
+      printLifted(out, label, lifted);
+    } else printRules(out, 'Rules for every connection:', every);
   },
 
   async send(context) {
