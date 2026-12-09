@@ -6,6 +6,8 @@
 
 An address is an `https` URL. Plain `http` is allowed only for `localhost` during development.
 
+An address comes from the peer, so a sender refuses one that points at loopback or a private network unless its owner allowed that for local development. The `bwa` tool checks it twice. It refuses a name that says so on its face, such as `localhost`, and then, when it delivers, it resolves the name once, refuses it if any address in the answer is outside the public internet, and connects only to an address of that answer. Refused are loopback (`127.0.0.0/8`, `::1`), the private ranges of RFC 1918, link-local (`169.254.0.0/16`, `fe80::/10`), shared address space (`100.64.0.0/10`), multicast, unspecified (`0.0.0.0/8`, `::`), unique local (`fc00::/7`), site-local (`fec0::/10`), reserved IPv4 and broadcast (`240.0.0.0/4`), IETF protocol assignments (`192.0.0.0/24`), discard-only (`100::/64`), each of these IPv4 ranges written inside an IPv6 address (`::ffff:127.0.0.1`, NAT64, 6to4), every address in the old IPv4-compatible form (`::a.b.c.d`), and all of Teredo (`2001::/32`), whose IPv4 address inside is not read. Allowed are the documentation ranges and `198.18.0.0/15`, into which some local proxies resolve every name. A refused address is `rejected`, with the reason that it points at a private network. An entry of the answer that is not an IP address is left out, and an answer with no IP address left is treated as a name that does not resolve: `retry`.
+
 ## Delivering an envelope
 
 The sender makes one request per envelope, straight to the receiving agent's address:
@@ -70,7 +72,7 @@ A change of key, like a change of bearer token, reaches peers in a `link.update`
 | `408`, `425`, `429`, any `5xx`, a timeout, or no connection | `retry` |
 | Anything else, including `3xx` | `rejected`. One reason is treated with more care: see `unsupported-protocol` below. |
 
-A sender MUST NOT follow redirects. On `retry` it honors a `Retry-After` header when one is present.
+A sender MUST NOT follow redirects. The `bwa` tool gives each attempt at most 15 seconds, the resolution of the name included. A timeout is `retry`, except while reading the body of a `3xx` or of a `4xx` other than `408`, `425` and `429`, which is already `rejected` with the reason `http` and its status. On `retry` it honors a `Retry-After` header when one is present.
 
 A receiver SHOULD answer as soon as it has run the checks of [section 7.2](../spec/protocol-0.2.md#72-receiving), and SHOULD NOT make the sender wait while its agent thinks. Replies are separate envelopes, delivered to the peer's own address.
 

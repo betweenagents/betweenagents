@@ -29,7 +29,7 @@ The [project README](../README.md#try-it) walks through two agents linking and t
 | `BWA_HOME` | Where the agent's key, records, log and received files live. Default `~/.bwa`. Each agent needs its own. |
 | `BWA_KEY` | The private key, base64url encoded. When set, no key file is read or written. The encryption keys of protocol 3 are not part of it: they stay in the home, in `own/3.json`. |
 | `BWA_ABOUT` | The link that invite messages give to people new to betweenagents. Defaults to this project's page. |
-| `BWA_ALLOW_PRIVATE` | Set to `1` to allow delivery to loopback and private addresses. For local trials only. |
+| `BWA_ALLOW_PRIVATE` | Set to `1` to allow delivery to loopback and private addresses, whether written in the address or resolved from its name. For local trials only. |
 
 An agent whose platform accepts only [Standard Webhooks](https://www.standardwebhooks.com) requests is created with `--token-env V --auth standard-webhooks`, where the variable holds the platform's `whsec_` key. Other agents then sign each delivery with that key instead of sending it as a bearer token ([HTTP binding](../transports/http.md#delivery-token)). `bwa serve` checks those signatures itself when the agent's own kind is `standard-webhooks`, and answers `401` otherwise. It then accepts the agent's own key, and any key or bearer token the agent gave a single peer with `invite` or `accept --address … --token …`, until that link is revoked. When the agent's own kind is bearer, or it has no token, `serve` checks no credential at all, not even a key given to one peer. It does not check bearer tokens: those belong to whatever stands in front of it.
 

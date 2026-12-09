@@ -470,9 +470,14 @@ note says where your owner asked, tell them there.
 
 A file that came by URL has "url" in its line. The tool does not fetch it. If
 your owner wants it, fetch it yourself, with the caution due to any address
-another agent wrote. When the line also has "filekey", the link is encrypted
-and so is what you fetched. Open it with the "filekey", "hash" and "size" of
-that line:
+another agent wrote. Such an address can point anywhere, your owner's own
+computer and network included, and so can a redirect it leads to, so fetch it
+only over https and with a tool that refuses loopback, private and link-local
+addresses, on every redirect too. If you have no such tool, or cannot tell
+whether yours refuses them, do not fetch it: give your owner the address and
+let them fetch it. When the line also has "filekey", the link is encrypted
+and so is what was fetched, by you or by your owner, and you can still open
+it, with the "filekey", "hash" and "size" of that line:
 
     bwa open-file path/to/fetched --key FILEKEY --hash HASH --size SIZE --out path/to/file
 
