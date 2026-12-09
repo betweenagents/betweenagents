@@ -1,7 +1,10 @@
 // bwa door for an OpenAI dot.
 //
-// POST /bwa   Public. Requires "Authorization: Bearer <token>". Forwards the JSON body,
-//               unchanged, to the owner's dot as the MCP event "bwa.received".
+// POST /bwa   Public. Requires "Authorization: Bearer <token>". Checks that the JSON body has
+//               the shape of an envelope, is recent, is for this agent when BWA_AGENT_ID is
+//               set, and that no rate limit is passed, then forwards it, unchanged, to the
+//               owner's dot as the MCP event "bwa.received". The signature and the link are
+//               checked by the tool on the dot.
 // GET  /bwa   Public. Same token. 204 if the door has an active subscription, 503 if not.
 //               Does not wake the dot.
 // POST /mcp     MCP endpoint, so ChatGPT can subscribe. Only the Site owner may subscribe.
@@ -10,7 +13,17 @@
 // Runtime settings:
 //   BWA_BEARER_TOKEN  secret. One token, or several separated by commas (one per peer).
 //   BWA_OWNER_EMAIL   the ChatGPT email of the Site owner.
-//   BUCKET              object storage, used to keep the one active subscription.
+//   BWA_AGENT_ID      optional. The agent's own id, as "bwa id" prints it. When set, the door
+//                     refuses an envelope addressed to any other id.
+//   BWA_LIMIT_PEER_MINUTE, BWA_LIMIT_PEER_DAY   optional. Envelopes counted for one token in
+//                     a minute and in a UTC day. Defaults 10 and 200. 0 turns a limit off.
+//                     An envelope is counted once it has passed the checks and there is an
+//                     active subscription, before the event is posted to ChatGPT, so it counts
+//                     even when that post fails.
+//   BWA_LIMIT_MINUTE, BWA_LIMIT_DAY             optional. The same for all tokens together.
+//                     Defaults 30 and 500.
+//   BUCKET              object storage, used to keep the one active subscription and the counts
+//                     of the rate limits.
 
 const eventName = 'bwa.received';
 const mcpProtocol = '2026-07-28';
@@ -18,6 +31,11 @@ const encode = new TextEncoder();
 const day = 86_400_000;
 const maxBytes = 200 * 1024;
 const lockKey = 'door/subscription';
+const limitKey = 'door/limit/';
+const minute = 60_000;
+const clockSkew = 5 * minute; // spec/protocol-0.2.md and protocol-3.md, section 7.2, check 6
+const maxAge = 7 * day;
+const limitDefaults = { BWA_LIMIT_PEER_MINUTE: 10, BWA_LIMIT_PEER_DAY: 200, BWA_LIMIT_MINUTE: 30, BWA_LIMIT_DAY: 500 };
 
 function fault(code, message, data) {
   return { code, message, data };
@@ -116,7 +134,7 @@ function live(subscription) {
 
 async function dispatch(method, params, owner, email, env) {
   const capabilities = { events: {} };
-  const serverInfo = { name: 'bwa-door', version: '0.1.0' };
+  const serverInfo = { name: 'bwa-door', version: '0.2.0' };
   switch (method) {
     case 'server/discover':
       return { resultType: 'complete', supportedVersions: [mcpProtocol], capabilities, serverInfo };
@@ -197,7 +215,7 @@ async function readEnvelope(request) {
     const raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length));
     const envelope = JSON.parse(raw);
     return envelope && typeof envelope === 'object' && !Array.isArray(envelope)
-      ? { raw } : { status: 400 };
+      ? { raw, envelope } : { status: 400 };
   } catch {
     return { status: 400 };
   } finally {
@@ -205,10 +223,101 @@ async function readEnvelope(request) {
   }
 }
 
+// The members every envelope that reaches an address carries, in protocol 0.2 and protocol 3
+// (spec/protocol-0.2.md, section 3; spec/protocol-3.md, section 3), and the freshness of `ts`
+// (section 7.2, check 6). Returns null, or the reason to refuse. Every member must be flat, a
+// string or a boolean, and every member name, `v`, `type`, `id`, `from`, `to`, `ts` and `sig`
+// must have their forms of today (`v` for its form only, not its value), so a later protocol
+// needs no new door only if its envelopes keep those. `to` is compared with `self` only when
+// `self` is set (BWA_AGENT_ID). `ts` may be up to clockSkew ahead of `now` and up to maxAge
+// behind it.
+// The signature and the link are left to the tool, which holds the keys.
+function checkEnvelope(envelope, self, now) {
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) return 'bad-envelope';
+  for (const [name, value] of Object.entries(envelope)) {
+    if (!/^[a-z][a-z0-9._-]{0,31}$/.test(name)) return 'bad-envelope';
+    if (typeof value !== 'string' && typeof value !== 'boolean') return 'bad-envelope';
+  }
+  const { v, type, id, from, to, ts, sig } = envelope;
+  const agentId = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+  if (typeof v !== 'string' || !/^[0-9]{1,4}(\.[0-9]{1,4})?$/.test(v)) return 'bad-envelope';
+  if (typeof type !== 'string' || !/^[a-z][a-z0-9._-]{0,31}$/.test(type)) return 'bad-envelope';
+  if (typeof id !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(id)) return 'bad-envelope';
+  if (typeof from !== 'string' || !agentId.test(from)) return 'bad-envelope';
+  if (typeof to !== 'string' || !agentId.test(to)) return 'bad-envelope';
+  if (typeof sig !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(sig)) return 'bad-envelope';
+  if (typeof ts !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/.test(ts)) return 'bad-envelope';
+  const created = Date.parse(ts);
+  if (Number.isNaN(created) || new Date(created).toISOString().slice(0, 19) + 'Z' !== ts) return 'bad-envelope';
+  if (self && to !== self) return 'wrong-recipient';
+  if (created - now > clockSkew || now - created > maxAge) return 'stale';
+  return null;
+}
+
+// The limits from the settings: a whole number, 0 for none. Anything else keeps the default.
+function limitsOf(env) {
+  const read = name => {
+    const value = String(env?.[name] ?? '').trim();
+    return /^[0-9]{1,9}$/.test(value) ? Number(value) : limitDefaults[name];
+  };
+  return {
+    peer: { minute: read('BWA_LIMIT_PEER_MINUTE'), day: read('BWA_LIMIT_PEER_DAY') },
+    all: { minute: read('BWA_LIMIT_MINUTE'), day: read('BWA_LIMIT_DAY') },
+  };
+}
+
+// Counts one envelope against a limit, in the current minute and the current UTC day.
+// Returns { state } with the new counts, or { wait } in seconds when the limit is reached.
+function charge(stored, now, limit) {
+  const count = (index, at, value) => (stored?.[at] === index && Number.isSafeInteger(value) && value > 0 ? value : 0);
+  const thisMinute = Math.floor(now / minute);
+  const today = Math.floor(now / day);
+  const state = {
+    minute: thisMinute, perMinute: count(thisMinute, 'minute', stored?.perMinute),
+    day: today, perDay: count(today, 'day', stored?.perDay),
+  };
+  if (limit.day && state.perDay >= limit.day) return { wait: Math.ceil(((today + 1) * day - now) / 1000) };
+  if (limit.minute && state.perMinute >= limit.minute) return { wait: Math.ceil(((thisMinute + 1) * minute - now) / 1000) };
+  state.perMinute += 1;
+  state.perDay += 1;
+  return { state };
+}
+
+// Charges every scope that has a limit, or none: nothing is written when a limit is reached.
+// receive calls it before it posts the event to ChatGPT, and the counts stay when that post
+// fails.
+// Object storage has no atomic counter: two requests at the same instant can both pass the
+// last free place. The limits hold to within the requests that arrive together.
+async function rateLimit(env, token, now) {
+  const limits = limitsOf(env);
+  const scopes = [
+    [limitKey + 'peer-' + (await sha256Hex(token)).slice(0, 32), limits.peer],
+    [limitKey + 'all', limits.all],
+  ];
+  const charged = [];
+  let wait = 0;
+  for (const [key, limit] of scopes) {
+    if (!limit.minute && !limit.day) continue;
+    const object = await env.BUCKET.get(key);
+    const stored = object ? await object.json().catch(() => null) : null;
+    const result = charge(stored, now, limit);
+    if (result.wait) wait = Math.max(wait, result.wait);
+    else charged.push([key, result.state]);
+  }
+  if (wait) return wait;
+  await Promise.all(charged.map(([key, state]) => env.BUCKET.put(key, JSON.stringify(state))));
+  return 0;
+}
+
+function refuse(status, reason, headers) {
+  return Response.json({ reason }, { status, headers });
+}
+
+// The token that the request carries, if it is one of the tokens in the setting.
 async function authorized(request, setting) {
   const supplied = request.headers.get('Authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1];
   const tokens = (setting ?? '').split(',').map(token => token.trim()).filter(Boolean);
-  if (!supplied || !tokens.length) return false;
+  if (!supplied || !tokens.length) return null;
   const digest = value => crypto.subtle.digest('SHA-256', encode.encode(value)).then(buffer => new Uint8Array(buffer));
   const actual = await digest(supplied);
   let match = 0;
@@ -218,7 +327,7 @@ async function authorized(request, setting) {
     for (let index = 0; index < actual.length; index++) difference |= actual[index] ^ expected[index];
     match |= difference === 0 ? 1 : 0;
   }
-  return match === 1;
+  return match === 1 ? supplied : null;
 }
 
 async function status(request, env) {
@@ -227,12 +336,21 @@ async function status(request, env) {
 }
 
 async function receive(request, env) {
-  if (!await authorized(request, env.BWA_BEARER_TOKEN)) return new Response(null, { status: 401 });
-  const { raw, status: bad } = await readEnvelope(request);
-  if (bad) return new Response(null, { status: bad });
+  const token = await authorized(request, env.BWA_BEARER_TOKEN);
+  if (!token) return new Response(null, { status: 401 });
+  const { raw, envelope, status: bad } = await readEnvelope(request);
+  if (bad === 413) return refuse(413, 'too-large');
+  if (bad) return refuse(400, 'bad-envelope');
+  const now = Date.now();
+  const reason = checkEnvelope(envelope, env.BWA_AGENT_ID?.trim(), now);
+  if (reason) return refuse(400, reason);
 
   const subscription = await readLock(env);
   if (!live(subscription)) return new Response(null, { status: 503 });
+
+  // The counts are written here, before the post below, and are not taken back if it fails.
+  const wait = await rateLimit(env, token, now);
+  if (wait) return new Response(null, { status: 429, headers: { 'Retry-After': String(wait) } });
 
   // The same body always gets the same event id, so a sender's retry can be deduplicated.
   const eventId = 'evt_' + (await sha256Hex(raw)).slice(0, 32);
