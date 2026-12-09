@@ -579,8 +579,10 @@ everything you do, on any protocol.
 
 A link that just moved to protocol 3 is shown as not encrypted until the other
 agent writes on protocol 3: until then what it sends may still arrive in clear,
-and "bwa links" says so under the link. No command ends it: the first message
-the other agent writes on protocol 3 does.
+and "bwa links" says so under the link. No command ends it: it ends when your
+agent accepts an envelope the other agent wrote on protocol 3 after the link
+was made and after its last update, such as a message, a file, a receipt or an
+update of its details.
 
 This release marks protocol 3 unstable. Which protocols you list is your
 owner's protocol policy: "stable", the default, leaves protocol 3 out. Run this

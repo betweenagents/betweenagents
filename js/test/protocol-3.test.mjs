@@ -11,7 +11,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { Agent, noRules, setUp } from '../src/agent.mjs';
 import { main } from '../src/cli.mjs';
-import { b64u, digest, idOf, inviteString, readInvite, shortId, sign, signingInput, timestamp, unb64u } from '../src/envelope.mjs';
+import { b64u, digest, idOf, inviteString, isAgentId, readInvite, shortId, sign, signingInput, timestamp, unb64u } from '../src/envelope.mjs';
 import { serve } from '../src/http.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
 import { PROTOCOL_3 } from '../src/protocol-3.mjs';
@@ -515,7 +515,7 @@ async function sealedWorld() {
 }
 
 /** The X25519 values of small order: every private key gives an all-zero result with them. RFC 7748, section 6.1. */
-const SMALL_ORDER = [
+const SMALL_ORDER_HEX = [
   '0000000000000000000000000000000000000000000000000000000000000000',
   '0100000000000000000000000000000000000000000000000000000000000000',
   'e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800',
@@ -523,7 +523,8 @@ const SMALL_ORDER = [
   'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
   'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
   'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
-].map((value) => `x25519:${b64u(hex(value))}`);
+];
+const SMALL_ORDER = SMALL_ORDER_HEX.map((value) => `x25519:${b64u(hex(value))}`);
 
 test('a key of small order is no key: it is not kept, not sealed to, and stops no command', async () => {
   for (const key of SMALL_ORDER) {
@@ -565,20 +566,35 @@ test('a key of small order is no key: it is not kept, not sealed to, and stops n
 });
 
 test('an envelope whose from or to is the id of a point of small order is refused as not well formed', async () => {
-  // 01 00 .. 00: the neutral point. Checked with the form of the envelope, before any signature.
-  const small = b64u(Buffer.from(SMALL_ORDER[1], 'hex'));
+  // The ids are built from the 32 bytes of the point: y = 1 (the neutral point), y = 0, y = p - 1, and the
+  // two points of order eight. Checked with the form of the envelope, before any signature.
+  const smalls = [
+    ['y = 1', SMALL_ORDER_HEX[1]],
+    ['y = 0', SMALL_ORDER_HEX[0]],
+    ['y = p - 1', SMALL_ORDER_HEX[4]],
+    ['order eight', 'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a'],
+    ['order eight, other', '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05'],
+  ].map(([label, value]) => [label, b64u(hex(value))]);
+  for (const [label, id] of smalls) {
+    assert.equal(id.length, 43, `${label}: an id of the right length`);
+    assert.equal(isAgentId(id), false, `${label}: not an agent id`);
+  }
   const { agents: { mike, ana }, clock, now } = await world();
   clock.now += MINUTE;
   const message = { v: '0.2', type: 'message', id: 's1', from: ana.id, to: mike.id, ts: now(), text: 'Hello.' };
-  assert.equal((await mike.receive(sign({ ...message, from: small }, SEED('ana')))).reason, 'bad-envelope', 'from, 0.2');
-  assert.equal((await mike.receive(sign({ ...message, to: small }, SEED('ana')))).reason, 'bad-envelope', 'to, 0.2');
+  for (const [label, small] of smalls) {
+    assert.equal((await mike.receive(sign({ ...message, from: small }, SEED('ana')))).reason, 'bad-envelope', `from, 0.2, ${label}`);
+    assert.equal((await mike.receive(sign({ ...message, to: small }, SEED('ana')))).reason, 'bad-envelope', `to, 0.2, ${label}`);
+  }
   const sealed = await sealedWorld();
   const [{ key }] = await sealed.keysOf('mike');
   sealed.clock.now += MINUTE;
   const box = PROTOCOL_3.write({ type: 'message', id: 's2', to: sealed.agents.mike.id, ts: sealed.now(), fields: { text: 'Hello.' } }, { seed: SEED('ana'), from: sealed.agents.ana.id, peer: { key } });
-  for (const name of ['from', 'to']) {
-    const { sig: _sig, ...clear } = { ...box, [name]: small };
-    assert.equal((await sealed.agents.mike.receive(sign(clear, SEED('ana')))).reason, 'bad-envelope', `${name}, 3`);
+  for (const [label, small] of smalls) {
+    for (const name of ['from', 'to']) {
+      const { sig: _sig, ...clear } = { ...box, [name]: small };
+      assert.equal((await sealed.agents.mike.receive(sign(clear, SEED('ana')))).reason, 'bad-envelope', `${name}, 3, ${label}`);
+    }
   }
 });
 

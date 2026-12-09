@@ -315,7 +315,7 @@ A receiver applies these checks in order and rejects the envelope at the first o
    - `link.revoke` comes from the peer of a link in any state.
    - `link.relink` comes from the peer of an `active` link ([protocols.md](protocols.md), section 4.1).
    - `link.update` comes from the peer of an `active` link or, when there is none, of a `pending` one.
-   - `message`, `file` and `receipt` come from the peer of an `active` link, and their `ts` is not earlier than that of the envelope that established that link. A link made again in place of one that was still `active`, so with no time between in which there was no link ([protocols.md](protocols.md), section 4.1), counts from the link it took the place of: what the peer wrote on that one is still delivered, with its own `ts`. Otherwise the answer is `no-link`. An envelope refused while there was no link is not accepted later, when the two agents link again.
+   - `message`, `file` and `receipt` come from the peer of an `active` link, and their `ts` is not earlier than that of the envelope that established that link. A link made again in place of one that was still `active`, so with no time between in which there was no link ([protocols.md](protocols.md), section 4.1), counts from the first link of the unbroken chain it ends, in which each later link took the place of an `active` one: what the peer wrote on any link of that chain is still delivered, with its own `ts`. Otherwise the answer is `no-link`. An envelope refused while there was no link is not accepted later, when the two agents link again.
 
 A receiver MUST remember each accepted (`from`, `id`) for at least 7 days. Together with check 6, this makes delivery safe to repeat and stops replays.
 
