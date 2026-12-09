@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import dns from 'node:dns';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
@@ -998,10 +999,27 @@ test('a revoke takes out of the outbox what waits for that peer from before the 
 
 /**
  * Hands every delivery to `answer(url, { method, headers, body })`, shaped like fetch, in place of
- * the network: names resolve to a documentation address, and no connection is opened.
+ * the network: names resolve to a documentation address, and no connection is opened. A delivery
+ * goes by https.request; every other way out (the global fetch, http.request, http.get, https.get,
+ * the callback name lookup) is refused, and the test fails at its end if any was tried. Gives back
+ * `looked`, the names resolved.
  */
 function deliveriesThrough(t, answer) {
-  t.mock.method(dns.promises, 'lookup', async () => [{ address: '192.0.2.1', family: 4 }]);
+  const looked = [];
+  const strays = [];
+  const refuse = (way) => (...args) => {
+    strays.push(`${way} ${String(args[0]?.href ?? args[0]?.hostname ?? args[0])}`);
+    throw Object.assign(new Error(`${way} is not a way the tool may reach the network`), { code: 'ENETUNREACH' });
+  };
+  t.mock.method(globalThis, 'fetch', async (...args) => refuse('fetch')(...args));
+  t.mock.method(http, 'request', refuse('http.request'));
+  t.mock.method(http, 'get', refuse('http.get'));
+  t.mock.method(https, 'get', refuse('https.get'));
+  t.mock.method(dns, 'lookup', refuse('dns.lookup'));
+  t.mock.method(dns.promises, 'lookup', async (name) => {
+    looked.push(name);
+    return [{ address: '192.0.2.1', family: 4 }];
+  });
   t.mock.method(https, 'request', (options, callback) => {
     const outgoing = new EventEmitter();
     outgoing.end = (body) => {
@@ -1015,4 +1033,6 @@ function deliveriesThrough(t, answer) {
     };
     return outgoing;
   });
+  t.after(() => assert.deepEqual(strays, [], 'the tool reached for the network another way'));
+  return { looked };
 }

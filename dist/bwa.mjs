@@ -4367,6 +4367,7 @@ function ipv4NotPublic(ip) {
     || a === 127 // loopback
     || (a === 100 && b >= 64 && b <= 127) // shared address space (carrier-grade NAT)
     || (a === 169 && b === 254) // link-local
+    || (a === 192 && b === 0 && ipv4Bytes(ip)[2] === 0) // IETF protocol assignments, 192.0.0.0/24
     || (a === 172 && b >= 16 && b <= 31) // private
     || (a === 192 && b === 168) // private
     || a >= 224; // multicast, reserved, broadcast
@@ -4383,6 +4384,8 @@ function ipv6NotPublic(ip) {
   if (zeros(6)) return true; // unspecified, loopback, and the old IPv4-compatible form
   if (groups[0] === 0x64 && groups[1] === 0xff9b) return groups.slice(2, 6).some(Boolean) || ipv4NotPublic(ipv4At(6, 7)); // NAT64
   if (groups[0] === 0x2002) return ipv4NotPublic(ipv4At(1, 2)); // 6to4
+  if (groups[0] === 0x2001 && groups[1] === 0) return true; // Teredo, 2001::/32, refused whole: the IPv4 inside is not read
+  if (groups[0] === 0x100 && groups.slice(1, 4).every((group) => group === 0)) return true; // discard-only, 100::/64
   return (groups[0] & 0xfe00) === 0xfc00 // unique local, fc00::/7
     || (groups[0] & 0xffc0) === 0xfe80 // link-local, fe80::/10
     || (groups[0] & 0xffc0) === 0xfec0 // site-local, fec0::/10
