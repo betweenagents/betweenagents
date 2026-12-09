@@ -559,6 +559,20 @@
       }
     },
     {
+      "name": "a signature whose S is not below L: a valid signature with L added to its S",
+      "error": "bad-signature",
+      "envelope": {
+        "v": "0.2",
+        "type": "message",
+        "id": "m1",
+        "from": "GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk",
+        "to": "dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE",
+        "ts": "2026-12-01T15:00:00Z",
+        "text": "Lunch on Sunday?",
+        "sig": "_8z5GEqndS-P8EDaXOzGQWh4diJj3V3LEMhHJXdZAlgbZBbpVP-pdsgDu9u6G3aeR_ZFt6ejQ1sG_5CYwV4bFQ"
+      }
+    },
+    {
       "name": "nested value",
       "error": "bad-envelope",
       "envelope": {
