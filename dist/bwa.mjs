@@ -10,6 +10,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -1351,6 +1352,9 @@ class FileStorage {
 //                              what its `link.relink` said, which an accept answers as it does an invite
 //   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
 //   inbox/<arrival>            a message or file the agent has not read yet
+//   inboxed/<peer>             { items, bytes }: how much of the inbox came from that peer, so that
+//                              an arrival need not read the inbox to know. `told`: the owner was told
+//                              that the peer reached the limit. Gone once the inbox has been read
 //   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
 //                              will say, waiting for a protocol both agents speak. `tries` and
 //                              `tried`: how many attempts did not end it since it was last
@@ -1391,6 +1395,12 @@ const MAX_LABEL_LENGTH = 32;
 const MAX_AVAILABILITY_LENGTH = 200;
 // How long a request to make a link again stays open: as long as an envelope may be on its way.
 const RELINK_DAYS = 7;
+// How much of the inbox one peer may fill before the owner has read it: unread messages and files,
+// and their size as stored. Past either, a new one is answered `retry` and stays with its sender.
+// The owner can change both with "bwa set --inbox-items N --inbox-mb N".
+const INBOX_ITEMS = 1000;
+const INBOX_MB = 20;
+const MB = 1_048_576;
 
 /** A mistake by the caller, as opposed to a bad envelope from a peer. */
 class UsageError extends Error {}
@@ -3071,6 +3081,8 @@ class Agent {
       if (receipts && link?.state === 'active') await this.#send('receipt', item.peer, { re: item.id }, { record: link });
       await this.#db.delete(`inbox/${key}`);
     }
+    // The inbox is empty now: every peer has its room again, and is told of again if it fills it.
+    for (const peer of await this.#db.list('inboxed')) await this.#db.delete(`inboxed/${peer}`);
     return items;
   }
 
@@ -3257,7 +3269,10 @@ class Agent {
    */
   async receive(envelope) {
     try {
-      return { result: 'ok', ...(await this.#accept(envelope)) };
+      const outcome = await this.#accept(envelope);
+      // Not taken for now, and not seen: the sender keeps it and delivers it again later.
+      if (outcome.event === 'inbox-full') return { result: 'retry', reason: 'inbox-full', peer: outcome.peer, label: outcome.label };
+      return { result: 'ok', ...outcome };
     } catch (error) {
       if (error instanceof EnvelopeError) return { result: 'rejected', reason: error.reason };
       throw error;
@@ -3297,6 +3312,7 @@ class Agent {
     const handle = Object.hasOwn(this.#handlers, type) ? this.#handlers[type] : reject('bad-envelope');
     // What travels in clear comes last: nothing inside an envelope can stand in for its sender, id or time.
     const event = (await handle({ ...fields, from, id, ts, v }, fields)) ?? reject('bad-envelope'); // then the link
+    if (event === 'inbox-full') return { event, ...(await this.#who(from)) };
     await this.#db.put(seen, { ts });
     // A handshake that starts a link, or asks for one, says nothing about the protocol of the link there is.
     const moved = type === 'link.accept' || type === 'link.relink' ? undefined : await this.#heard(from, v, ts);
@@ -3691,8 +3707,8 @@ class Agent {
 
     message: async ({ from, id, ts, text, subject, re, priority }) => {
       await this.#linkOf(from, ts);
-      await this.#arrived({ kind: 'message', peer: from, id, ts, re, subject, urgent: priority === 'urgent' || undefined, text });
-      return 'message';
+      const kept = await this.#arrived({ kind: 'message', peer: from, id, ts, re, subject, urgent: priority === 'urgent' || undefined, text });
+      return kept ? 'message' : 'inbox-full';
     },
 
     file: async ({ from, id, ts, re, filename, media, size, hash, data, url, filekey }) => {
@@ -3702,8 +3718,8 @@ class Agent {
         if (String(bytes.length) !== size || digest(bytes) !== hash) reject('bad-envelope');
       }
       // `filekey`: on an encrypted link, what opens the bytes that `url` leads to.
-      await this.#arrived({ kind: 'file', peer: from, id, ts, re, filename, media, size, hash, data, url, filekey });
-      return 'file';
+      const kept = await this.#arrived({ kind: 'file', peer: from, id, ts, re, filename, media, size, hash, data, url, filekey });
+      return kept ? 'file' : 'inbox-full';
     },
 
     receipt: async ({ from, re, ts }) => {
@@ -3714,9 +3730,52 @@ class Agent {
     },
   };
 
-  /** Adds an item to the inbox under a key that sorts by arrival. */
+  /**
+   * Adds an item to the inbox under a key that sorts by arrival, and returns true. When the peer
+   * already has as many unread items as the owner allows, or as many bytes, it adds nothing and
+   * returns false. The owner is told the first time, and not again until the inbox has been read.
+   * One item is always taken when the peer has none waiting, whatever its size.
+   */
   async #arrived(item) {
-    await this.#db.put(`inbox/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, defined(item));
+    const record = defined(item);
+    const size = Buffer.byteLength(JSON.stringify(record));
+    const { items, bytes, told } = await this.#inboxed(item.peer);
+    const { maxItems, maxBytes } = await this.inboxLimits();
+    if (items && (items >= maxItems || bytes + size > maxBytes)) {
+      if (!told) {
+        const link = await this.#db.get(KEY.link(item.peer));
+        await this.#notify({ kind: 'inbox-full', peer: item.peer, label: link?.label ?? item.peer, items, bytes });
+      }
+      await this.#db.put(`inboxed/${item.peer}`, { items, bytes, told: true });
+      return false;
+    }
+    await this.#db.put(`inbox/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, record);
+    await this.#db.put(`inboxed/${item.peer}`, defined({ items: items + 1, bytes: bytes + size, told }));
+    return true;
+  }
+
+  /**
+   * How many unread items, and bytes of them, a peer has in the inbox. Kept in its own record; an
+   * inbox written by an earlier release has none, and is counted once.
+   */
+  async #inboxed(peer) {
+    const kept = await this.#db.get(`inboxed/${peer}`);
+    if (kept) return kept;
+    let items = 0;
+    let bytes = 0;
+    for (const key of await this.#db.list('inbox')) {
+      const item = await this.#db.get(`inbox/${key}`);
+      if (item?.peer !== peer) continue;
+      items += 1;
+      bytes += Buffer.byteLength(JSON.stringify(item));
+    }
+    return { items, bytes };
+  }
+
+  /** The owner's limits on what one peer may leave unread: { maxItems, maxBytes }. */
+  async inboxLimits() {
+    const self = await this.profile();
+    return { maxItems: self.inboxItems ?? INBOX_ITEMS, maxBytes: (self.inboxMb ?? INBOX_MB) * MB };
   }
 
   // --- Housekeeping -----------------------------------------------------------
@@ -4114,18 +4173,41 @@ class Agent {
 //   $BWA_HOME/self.json     this agent: name, owner, address, token, auth, availability, settings
 //   $BWA_HOME/rules.json    the owner's rules for every connection
 //   $BWA_HOME/links/<id>/   one folder per connection: link.json, and sent/ for unconfirmed sends
-//   $BWA_HOME/labels/  requests/  invites/  seen/  inbox/  outbox/  notices/  own/  filekeys/
+//   $BWA_HOME/labels/  requests/  invites/  seen/  inbox/  inboxed/  outbox/  notices/  own/  filekeys/
 //                             the other records, one file each (see agent.mjs). own/ holds what a
 //                             protocol keeps for this agent itself: for protocol 3, its encryption
 //                             keys, which stay here also when the identity key is in $BWA_KEY
 //   $BWA_HOME/log.jsonl     every envelope accepted or sent, and every message or file the owner
 //                           had dropped before it was delivered, for the owner to audit
-//                           Beside a sealed message sent, its subject, which never travels in clear
+//                           Beside a sealed message sent, its subject, which never travels in clear.
+//                           An envelope received and not taken is a short summary, not the envelope.
+//                           At 10 MB the file becomes log.1.jsonl, in place of the one before
 //   $BWA_HOME/files/        files received inline
 //
 // Several agents can share a machine and a user: each has its own home, and nothing is written
 // outside it.
 
+
+// The size at which log.jsonl is moved to log.1.jsonl and a new one begun. One earlier file is kept.
+const LOG_BYTES = 10 * 1_048_576;
+// Of an envelope received and not taken, the log keeps only these, each cut to this many characters.
+const SUMMARY_TEXT = 64;
+
+/**
+ * What the log keeps of an envelope received and not taken: who it says it is from, its type and
+ * id, and its size. Nothing it says has been checked, so none of it is more than a few characters.
+ */
+function summary(envelope) {
+  const text = (value) => (typeof value === 'string' ? value.slice(0, SUMMARY_TEXT) : undefined);
+  const object = envelope && typeof envelope === 'object' ? envelope : {};
+  let size;
+  try {
+    size = Buffer.byteLength(JSON.stringify(envelope) ?? '');
+  } catch {
+    size = 0;
+  }
+  return { from: text(object.from), type: text(object.type), id: text(object.id), size };
+}
 
 class Store {
   /**
@@ -4206,32 +4288,53 @@ class Store {
     fs.renameSync(old, `${old}.old`);
   }
 
-  /** Appends one line to the audit log. */
+  /**
+   * Appends one line to the audit log. An envelope received and not taken is logged as a summary
+   * of a fixed size: whoever sends it, it adds little to the log. The rest is logged in full.
+   * Past LOG_BYTES the log is moved to log.1.jsonl, in place of the one before, and begun again.
+   */
   log(direction, envelope, outcome) {
-    const line = JSON.stringify({ at: new Date().toISOString(), direction, ...outcome, envelope });
-    fs.appendFileSync(this.#path('log.jsonl'), `${line}\n`, { mode: 0o600 });
+    const at = new Date().toISOString();
+    const taken = direction !== 'received' || outcome.result === 'ok';
+    const entry = taken ? { at, direction, ...outcome, envelope }
+      : { at, direction, result: outcome.result, reason: String(outcome.reason ?? '').slice(0, SUMMARY_TEXT), ...summary(envelope) };
+    const line = `${JSON.stringify(entry)}\n`;
+    const file = this.#path('log.jsonl');
+    try {
+      if (fs.statSync(file).size + Buffer.byteLength(line) > LOG_BYTES) fs.renameSync(file, this.#path('log.1.jsonl'));
+    } catch (error) {
+      // No log yet, or another process on this home has just moved it.
+      if (error.code !== 'ENOENT') throw error;
+    }
+    fs.appendFileSync(file, line, { mode: 0o600 });
   }
 
   /**
-   * Every line of the audit log, oldest first, as written. A line that cannot be read, such as one
-   * cut short when the disk was full, is left out. No log yet is an empty one.
+   * Every line of the audit log that holds an envelope, oldest first, as written: those of
+   * log.1.jsonl, then those of log.jsonl. It reads one line at a time and never a whole file. A
+   * line that cannot be read, such as one cut short when the disk was full, is left out, and so is
+   * the summary of an envelope not taken. No log yet is an empty one.
    */
-  readLog() {
-    let text;
-    try {
-      text = fs.readFileSync(this.#path('log.jsonl'), 'utf8');
-    } catch (error) {
-      if (error.code === 'ENOENT') return [];
-      throw error;
-    }
-    return text.split('\n').flatMap((line) => {
+  async *readLog() {
+    for (const name of ['log.1.jsonl', 'log.jsonl']) {
+      let stream;
       try {
-        const entry = JSON.parse(line);
-        return entry && typeof entry === 'object' && entry.envelope && typeof entry.envelope === 'object' ? [entry] : [];
-      } catch {
-        return [];
+        stream = fs.createReadStream(this.#path(name), { encoding: 'utf8' });
+        await new Promise((resolve, reject) => stream.once('open', resolve).once('error', reject));
+      } catch (error) {
+        if (error.code === 'ENOENT') continue;
+        throw error;
       }
-    });
+      for await (const line of readline.createInterface({ input: stream, crlfDelay: Infinity })) {
+        let entry;
+        try {
+          entry = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (entry && typeof entry === 'object' && entry.envelope && typeof entry.envelope === 'object') yield entry;
+      }
+    }
   }
 
   /** Saves a received file under a name that cannot escape the files directory. */
@@ -4252,6 +4355,9 @@ class Store {
 const TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 262_144;
 const RETRY_STATUS = new Set([408, 425, 429]);
+// How long a listener asks a sender to wait when it takes nothing from it for now: its owner has
+// yet to read what that sender sent before.
+const RETRY_AFTER_S = 900;
 const WEBHOOK_TOLERANCE_S = 5 * 60;
 const WEBHOOK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 
@@ -4400,14 +4506,15 @@ async function refusalReason(response) {
 }
 
 /**
- * Listens for envelopes. `handle(envelope)` returns { result, reason } and decides the response.
+ * Listens for envelopes. `handle(envelope)` returns { result, reason } and decides the response:
+ * 200 for `ok`, 429 for `retry`, 400 for `rejected`.
  * It binds to loopback by default: put a TLS proxy or a tunnel in front of it.
  * `admit(headers, body)`, when given, sees each request's headers and exact body before it is
  * parsed. A request it does not admit is answered 401 and never reaches `handle`.
  */
 function serve({ port, host = '127.0.0.1', handle, admit }) {
-  const reply = (response, status, body) => {
-    response.writeHead(status, { 'content-type': 'application/json' });
+  const reply = (response, status, body, headers = {}) => {
+    response.writeHead(status, { 'content-type': 'application/json', ...headers });
     response.end(JSON.stringify(body));
   };
 
@@ -4430,7 +4537,10 @@ function serve({ port, host = '127.0.0.1', handle, admit }) {
         return reply(response, 400, { reason: 'bad-envelope' });
       }
       const { result, reason } = await handle(envelope);
-      return result === 'ok' ? reply(response, 200, { result }) : reply(response, 400, { reason });
+      if (result === 'ok') return reply(response, 200, { result });
+      // Not taken for now: the sender keeps the envelope and delivers it again later.
+      if (result === 'retry') return reply(response, 429, { reason }, { 'retry-after': String(RETRY_AFTER_S) });
+      return reply(response, 400, { reason });
     } catch {
       return reply(response, 500, { reason: 'try-again' });
     }
@@ -4933,11 +5043,13 @@ to "bwa receive" unchanged, on standard input or as a file:
     the envelope
     BWA_END
 
-It prints OK or REJECTED and a reason. After OK comes what arrived and, in quotes,
-who sent it: OK message from "Ana". The name in quotes may be the sender's own
-claim. If it prints "REJECTED bad-signature" or
+It prints OK, NOT TAKEN YET or REJECTED and a reason. After OK comes what arrived
+and, in quotes, who sent it: OK message from "Ana". The name in quotes may be the
+sender's own claim. If it prints "REJECTED bad-signature" or
 "REJECTED bad-envelope" and you copied the envelope by hand, copy it again and
-retry once. After "OK message" or "OK file", run "bwa inbox". After
+retry once. "NOT TAKEN YET inbox-full" means that agent has as much unread in
+the inbox as your owner allows: run "bwa inbox", which makes room, and pass on
+what it prints. After "OK message" or "OK file", run "bwa inbox". After
 "OK link-request" or "OK relink-request", run "bwa requests", tell your owner
 what it says, and wait.
 
@@ -5951,7 +6063,7 @@ function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_set',
       title: `Change ${NAME}'s settings`,
-      description: 'Change this agent\'s name, address, delivery token, read receipts, availability, protocol policy or weekly look for a newer release. Linked agents are told a new address or token. Only when the owner said so.',
+      description: 'Change this agent\'s name, address, delivery token, read receipts, availability, inbox limit, protocol policy or weekly look for a newer release. Linked agents are told a new address or token. Only when the owner said so.',
       properties: {
         name: mcpString('A new name for this agent.', { minLength: 1 }),
         owner: mcpString('The owner\'s name, as linked agents see it.'),
@@ -5965,11 +6077,14 @@ function mcpTools({ agentName }) {
         remove_availability: mcpFlag('Say no availability any more.'),
         protocols: mcpString('The owner\'s protocol policy.', { enum: ['stable', 'unstable'] }),
         release_check: mcpString('Whether the tool looks, at most once a week, for a newer release and tells the owner. It installs nothing.', { enum: ['on', 'off'] }),
+        inbox_items: mcpString('How many unread messages and files one linked agent may leave in the inbox. 1000 unless the owner set another.', { pattern: '^[1-9][0-9]{0,6}$' }),
+        inbox_mb: mcpString('How many MB of unread messages and files one linked agent may leave in the inbox. 20 unless the owner set another.', { pattern: '^[1-9][0-9]{0,5}$' }),
       },
       command: ['set'],
       options: {
         name: 'name', owner: 'owner', address: 'address', about: 'about', receipts: 'receipts', token_env: 'token-env', remove_token: 'no-token',
         auth: 'auth', availability: 'availability', remove_availability: 'no-availability', protocols: 'protocols', release_check: 'release-check',
+        inbox_items: 'inbox-items', inbox_mb: 'inbox-mb',
       },
     }),
     mcpTool({
@@ -6404,6 +6519,7 @@ Set-up
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
        [--token T | --token-env V | --no-token] [--auth KIND] [--release-check on|off]
        [--availability TEXT | --no-availability]
+       [--inbox-items N] [--inbox-mb N]
        [--protocols stable|unstable]                     (owner approval required)
   protocols                       the protocols this tool speaks, and the protocol policy
   id [--short]                    print this agent's id, or its short form for owners to compare
@@ -6516,6 +6632,10 @@ requests that carry neither a signature made with the agent's key nor a key or t
 the agent gave one linked agent.
 --receipts says whether this agent sends a receipt when it has read a message or a file.
 Receipts are on unless the owner turned them off with "set --receipts off".
+--inbox-items and --inbox-mb limit what one linked agent may leave unread in the inbox: 1000
+messages and files, and 20 MB, unless the owner set others. Past either, what that agent sends
+next is not taken: the other side keeps it and tries again, for 7 days. The owner is told once,
+and reading the inbox makes room.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -6568,6 +6688,7 @@ const OPTIONS = {
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
+  'inbox-items': { type: 'string' }, 'inbox-mb': { type: 'string' },
   'release-check': { type: 'string' }, short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
   protocols: { type: 'string' }, unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, 'in-clear': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, drop: { type: 'string' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   agent: { type: 'string' }, help: { type: 'boolean', short: 'h' }, tag: { type: 'string', multiple: true },
@@ -6733,6 +6854,8 @@ const NOTICES = {
     `the link with ${called(label)} was not made again: you agreed to make it again, by approving its request or accepting its new invite, and that agent never confirmed. The link stays as it was, on protocol ${protocol}. It can be made again later, with a new request or a new invite.`,
   'relink-expired': ({ label }) =>
     `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
+  'inbox-full': ({ label, items, bytes }) =>
+    `${called(label)} has ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, which is the limit for one linked agent. What it sends now is not taken: its side keeps it and tries again, for 7 days. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -7323,6 +7446,9 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   });
   const deliverQueued = async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within, halted }) : { lines: [], later: [] });
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
+  if (outcome.result === 'retry') {
+    return { outcome, notices, queued, deliverQueued, line: `NOT TAKEN YET ${outcome.reason}: the sender keeps it and tries again` };
+  }
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
     const unspoken = outcome.reason === 'unsupported-protocol' && isProtocol(envelope?.v) ? ` (written in protocol ${envelope.v})` : '';
@@ -7352,25 +7478,32 @@ const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 
  * release on, the subject of a message, or null for none: a line written before has no `subject`,
  * and its subject is not known. Subjects count together only when they are exactly the same.
  * Nothing of a text or a file is kept.
+ *
+ * The log is read one line at a time, so `tally` is made for the peers asked about, `count` takes
+ * each line, and `figuresOf` gives one peer's figures from its tally at the end.
  */
-function figuresOf(log, peer) {
-  const kinds = ['message', 'file'];
-  const sent = new Map();
-  const received = { message: { count: 0 }, file: { count: 0 } };
-  for (const entry of log) {
-    const { direction, envelope } = entry;
-    if (direction === 'sent' && entry.result === 'ok' && envelope.to === peer) {
-      const kind = entry.type ?? envelope.type;
-      if (!kinds.includes(kind) || sent.has(envelope.id)) continue;
-      // Shown: the envelope says what it is, or the line beside the sealed box says its subject.
-      const shown = envelope.type === kind || entry.subject !== undefined;
-      const subject = envelope.type === kind ? envelope.subject : entry.subject;
-      sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: typeof subject === 'string' && subject.trim() ? subject : undefined });
-    } else if (direction === 'received' && entry.result === 'ok' && kinds.includes(entry.event) && (entry.peer ?? envelope.from) === peer) {
-      received[entry.event].count += 1;
-      received[entry.event].last = entry.at;
-    }
+const FIGURED = ['message', 'file'];
+const tally = () => ({ sent: new Map(), received: { message: { count: 0 }, file: { count: 0 } } });
+
+function count(tallies, entry) {
+  const { direction, envelope } = entry;
+  if (direction === 'sent' && entry.result === 'ok') {
+    const counted = tallies.get(envelope.to);
+    const kind = entry.type ?? envelope.type;
+    if (!counted || !FIGURED.includes(kind) || counted.sent.has(envelope.id)) return;
+    // Shown: the envelope says what it is, or the line beside the sealed box says its subject.
+    const shown = envelope.type === kind || entry.subject !== undefined;
+    const subject = envelope.type === kind ? envelope.subject : entry.subject;
+    counted.sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: typeof subject === 'string' && subject.trim() ? subject : undefined });
+  } else if (direction === 'received' && entry.result === 'ok' && FIGURED.includes(entry.event)) {
+    const counted = tallies.get(entry.peer ?? envelope.from);
+    if (!counted) return;
+    counted.received[entry.event].count += 1;
+    counted.received[entry.event].last = entry.at;
   }
+}
+
+function figuresOf({ sent, received }) {
   const sends = [...sent.values()];
   const ofKind = (kind) => {
     const these = sends.filter((send) => send.kind === kind);
@@ -7552,7 +7685,7 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck }, out } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck, 'inbox-items': inboxItems, 'inbox-mb': inboxMb }, out } = context;
     // The options of releases 0.4.0 and 0.5.0, kept for one release: any unstable protocol turned on is the policy "unstable".
     const old = unstable !== undefined ? '--unstable' : noUnstable !== undefined ? '--no-unstable' : undefined;
     if (unstable !== undefined && noUnstable !== undefined) throw new UsageError('Give --unstable or --no-unstable, not both. Both are replaced by --protocols stable|unstable.');
@@ -7563,6 +7696,12 @@ const commands = {
     let onUnstable = [];
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
     if (releaseCheck !== undefined && !['on', 'off'].includes(releaseCheck)) throw new UsageError('--release-check takes "on" or "off".');
+    const whole = (value, option, most) => {
+      if (value === undefined) return undefined;
+      if (!/^[1-9][0-9]{0,6}$/.test(value) || Number(value) > most) throw new UsageError(`${option} takes a whole number from 1 to ${most}.`);
+      return Number(value);
+    };
+    const limits = { inboxItems: whole(inboxItems, '--inbox-items', 1_000_000), inboxMb: whole(inboxMb, '--inbox-mb', 100_000) };
     if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
     if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
@@ -7574,7 +7713,7 @@ const commands = {
       return stated || moved ? { ...result, later: await agent.owed() } : result;
     });
     async function change(agent) {
-      const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on', releaseCheck: releaseCheck && releaseCheck === 'on' });
+      const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on', releaseCheck: releaseCheck && releaseCheck === 'on', ...limits });
       // The old options named a protocol that this release marks unstable, and are refused as before for any other.
       const named = unstable ?? noUnstable;
       if (old) {
@@ -7605,6 +7744,10 @@ const commands = {
     }
     if (later.length) {
       out(`Not told yet: ${later.map((label) => `"${plain(label)}"`).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
+    }
+    if (limits.inboxItems || limits.inboxMb) {
+      const { maxItems, maxBytes } = await inTransaction(context.store, (agent) => agent.inboxLimits(), { readOnly: true });
+      out(`Inbox limit for each linked agent: ${maxItems} unread messages and files, ${maxBytes / 1_048_576} MB. Past it, what that agent sends is kept on its side and tried again.`);
     }
     if (releaseCheck === 'off') out('Release check: off. The tool no longer looks for a newer release. "bwa update" still does, when the owner asks for it.');
     if (releaseCheck === 'on') out('Release check: on. At most once every 7 days, a command looks whether a newer release is published, and says so in a "Tell your owner:" line. It installs nothing.');
@@ -7890,9 +8033,14 @@ const commands = {
     const { args: [reference], store, out } = context;
     const links = await inTransaction(store, async (agent) => (reference ? [await agent.link(reference)] : agent.links()), { readOnly: true });
     if (!links.length) return void out('No links yet.');
-    const log = store.readLog();
-    out(log.length ? `From the log, which begins at ${log[0].at}:` : 'The log is empty: nothing was sent or received yet.');
-    for (const link of links) for (const line of statsLines(link, figuresOf(log, link.id))) out(line);
+    const tallies = new Map(links.map(({ id }) => [id, tally()]));
+    let first;
+    for await (const entry of store.readLog()) {
+      first ??= entry.at;
+      count(tallies, entry);
+    }
+    out(first ? `From the log, which begins at ${first}:` : 'The log is empty: nothing was sent or received yet.');
+    for (const link of links) for (const line of statsLines(link, figuresOf(tallies.get(link.id)))) out(line);
     out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, one the other agent rejected, and one dropped before it was delivered are not counted. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key.');
   },
 
@@ -7900,7 +8048,7 @@ const commands = {
     const { args: [file], options: { json }, out, readInput } = context;
     const report = ({ result, reason, event, label, peer, note }, line) => {
       if (!json) return void out(line);
-      out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: 'rejected', reason }));
+      out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: result === 'retry' ? 'retry' : 'rejected', reason }));
     };
     let envelope;
     try {

@@ -44,6 +44,9 @@
 //                              what its `link.relink` said, which an accept answers as it does an invite
 //   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
 //   inbox/<arrival>            a message or file the agent has not read yet
+//   inboxed/<peer>             { items, bytes }: how much of the inbox came from that peer, so that
+//                              an arrival need not read the inbox to know. `told`: the owner was told
+//                              that the peer reached the limit. Gone once the inbox has been read
 //   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
 //                              will say, waiting for a protocol both agents speak. `tries` and
 //                              `tried`: how many attempts did not end it since it was last
@@ -90,6 +93,12 @@ const MAX_LABEL_LENGTH = 32;
 const MAX_AVAILABILITY_LENGTH = 200;
 // How long a request to make a link again stays open: as long as an envelope may be on its way.
 const RELINK_DAYS = 7;
+// How much of the inbox one peer may fill before the owner has read it: unread messages and files,
+// and their size as stored. Past either, a new one is answered `retry` and stays with its sender.
+// The owner can change both with "bwa set --inbox-items N --inbox-mb N".
+export const INBOX_ITEMS = 1000;
+export const INBOX_MB = 20;
+const MB = 1_048_576;
 
 /** A mistake by the caller, as opposed to a bad envelope from a peer. */
 export class UsageError extends Error {}
@@ -1770,6 +1779,8 @@ export class Agent {
       if (receipts && link?.state === 'active') await this.#send('receipt', item.peer, { re: item.id }, { record: link });
       await this.#db.delete(`inbox/${key}`);
     }
+    // The inbox is empty now: every peer has its room again, and is told of again if it fills it.
+    for (const peer of await this.#db.list('inboxed')) await this.#db.delete(`inboxed/${peer}`);
     return items;
   }
 
@@ -1956,7 +1967,10 @@ export class Agent {
    */
   async receive(envelope) {
     try {
-      return { result: 'ok', ...(await this.#accept(envelope)) };
+      const outcome = await this.#accept(envelope);
+      // Not taken for now, and not seen: the sender keeps it and delivers it again later.
+      if (outcome.event === 'inbox-full') return { result: 'retry', reason: 'inbox-full', peer: outcome.peer, label: outcome.label };
+      return { result: 'ok', ...outcome };
     } catch (error) {
       if (error instanceof EnvelopeError) return { result: 'rejected', reason: error.reason };
       throw error;
@@ -1996,6 +2010,7 @@ export class Agent {
     const handle = Object.hasOwn(this.#handlers, type) ? this.#handlers[type] : reject('bad-envelope');
     // What travels in clear comes last: nothing inside an envelope can stand in for its sender, id or time.
     const event = (await handle({ ...fields, from, id, ts, v }, fields)) ?? reject('bad-envelope'); // then the link
+    if (event === 'inbox-full') return { event, ...(await this.#who(from)) };
     await this.#db.put(seen, { ts });
     // A handshake that starts a link, or asks for one, says nothing about the protocol of the link there is.
     const moved = type === 'link.accept' || type === 'link.relink' ? undefined : await this.#heard(from, v, ts);
@@ -2390,8 +2405,8 @@ export class Agent {
 
     message: async ({ from, id, ts, text, subject, re, priority }) => {
       await this.#linkOf(from, ts);
-      await this.#arrived({ kind: 'message', peer: from, id, ts, re, subject, urgent: priority === 'urgent' || undefined, text });
-      return 'message';
+      const kept = await this.#arrived({ kind: 'message', peer: from, id, ts, re, subject, urgent: priority === 'urgent' || undefined, text });
+      return kept ? 'message' : 'inbox-full';
     },
 
     file: async ({ from, id, ts, re, filename, media, size, hash, data, url, filekey }) => {
@@ -2401,8 +2416,8 @@ export class Agent {
         if (String(bytes.length) !== size || digest(bytes) !== hash) reject('bad-envelope');
       }
       // `filekey`: on an encrypted link, what opens the bytes that `url` leads to.
-      await this.#arrived({ kind: 'file', peer: from, id, ts, re, filename, media, size, hash, data, url, filekey });
-      return 'file';
+      const kept = await this.#arrived({ kind: 'file', peer: from, id, ts, re, filename, media, size, hash, data, url, filekey });
+      return kept ? 'file' : 'inbox-full';
     },
 
     receipt: async ({ from, re, ts }) => {
@@ -2413,9 +2428,52 @@ export class Agent {
     },
   };
 
-  /** Adds an item to the inbox under a key that sorts by arrival. */
+  /**
+   * Adds an item to the inbox under a key that sorts by arrival, and returns true. When the peer
+   * already has as many unread items as the owner allows, or as many bytes, it adds nothing and
+   * returns false. The owner is told the first time, and not again until the inbox has been read.
+   * One item is always taken when the peer has none waiting, whatever its size.
+   */
   async #arrived(item) {
-    await this.#db.put(`inbox/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, defined(item));
+    const record = defined(item);
+    const size = Buffer.byteLength(JSON.stringify(record));
+    const { items, bytes, told } = await this.#inboxed(item.peer);
+    const { maxItems, maxBytes } = await this.inboxLimits();
+    if (items && (items >= maxItems || bytes + size > maxBytes)) {
+      if (!told) {
+        const link = await this.#db.get(KEY.link(item.peer));
+        await this.#notify({ kind: 'inbox-full', peer: item.peer, label: link?.label ?? item.peer, items, bytes });
+      }
+      await this.#db.put(`inboxed/${item.peer}`, { items, bytes, told: true });
+      return false;
+    }
+    await this.#db.put(`inbox/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, record);
+    await this.#db.put(`inboxed/${item.peer}`, defined({ items: items + 1, bytes: bytes + size, told }));
+    return true;
+  }
+
+  /**
+   * How many unread items, and bytes of them, a peer has in the inbox. Kept in its own record; an
+   * inbox written by an earlier release has none, and is counted once.
+   */
+  async #inboxed(peer) {
+    const kept = await this.#db.get(`inboxed/${peer}`);
+    if (kept) return kept;
+    let items = 0;
+    let bytes = 0;
+    for (const key of await this.#db.list('inbox')) {
+      const item = await this.#db.get(`inbox/${key}`);
+      if (item?.peer !== peer) continue;
+      items += 1;
+      bytes += Buffer.byteLength(JSON.stringify(item));
+    }
+    return { items, bytes };
+  }
+
+  /** The owner's limits on what one peer may leave unread: { maxItems, maxBytes }. */
+  async inboxLimits() {
+    const self = await this.profile();
+    return { maxItems: self.inboxItems ?? INBOX_ITEMS, maxBytes: (self.inboxMb ?? INBOX_MB) * MB };
   }
 
   // --- Housekeeping -----------------------------------------------------------

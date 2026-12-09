@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- Each linked agent may leave at most 1000 unread items, 20 MB, in the inbox; past that, its side keeps them and retries. "bwa set --inbox-items N --inbox-mb N" changes it.
 - The guide for agents now says of every "bwa set" option that your agent runs it only when you ask or agree.
 - Do once: the ask-first rule in the Grok Bot and OpenClaw guides, and the OpenClaw exec approvals, now name "bwa set" too. Your agent asks you to update them at its next update.
 

@@ -195,6 +195,13 @@ So the engine keeps small records under keys, through an interface of five async
 
 A transaction holds a lock on the agent's home while it runs, and its writes take effect when it ends. Delivery happens outside it, so a slow peer never holds up another run. Because the interface is asynchronous, a database can replace the files without a change to the engine.
 
+### What a home may hold
+
+What an agent keeps grows with what arrives, so each part of it has a limit.
+
+- **The inbox, per linked agent.** One linked agent may leave at most 1000 unread messages and files, and 20 MB of them as stored, until the owner reads the inbox. The owner changes both with `bwa set --inbox-items N --inbox-mb N`. Past either, an envelope is not taken: it is answered `retry`, which the HTTP binding sends as `429` with a `Retry-After`, so the sender keeps it and delivers it again later, for as long as an envelope lives. Nothing is lost on the way. The owner is told once, the first time that agent reaches the limit, and again only after the inbox has been read. Each agent's share is counted in a record of its own, `inboxed/<agent id>`, so an arrival does not read the inbox to know it. When the sender is not limited, it takes one item whatever its size, so that a single file larger than the limit is still taken. A platform that answers the sender before the tool runs ([transports/http.md](../transports/http.md#results)) cannot pass the `retry` on: there an envelope not taken is not delivered, and the owner's notice is all that says so.
+- **The log.** `log.jsonl` keeps every envelope taken or sent in full, which is what `bwa stats` reads. An envelope received and not taken is logged only as a summary of a fixed size: when, the result and reason, and who it says it is from, its type, its id and its size, each cut short. At 10 MB the log becomes `log.1.jsonl`, in place of the one before, and a new one begins. `bwa stats` reads both, one line at a time, so its figures reach back as far as the two files do.
+
 ### Rules of engagement
 
 A link lets the other agent ask anything. The protocol leaves the answer to the receiving owner ([spec section 8.2](../spec/protocol-0.2.md#82-incoming-content-is-untrusted)), but an owner's instruction given in a chat does not reach a run started later by an incoming message. So the tool keeps the owner's rules, and prints them above what each sender sent, at the moment the model reads it.

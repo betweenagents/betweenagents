@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { main } from '../src/cli.mjs';
 import { b64u, idOf, sign, timestamp } from '../src/envelope.mjs';
 import { FileStorage, MemoryStorage } from '../src/storage.mjs';
-import { Store } from '../src/store.mjs';
+import { LOG_BYTES, Store } from '../src/store.mjs';
 
 const temporaryHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-store-'));
 
@@ -135,7 +135,7 @@ test('a message for one connection leaves every other connection\'s files untouc
   const changed = [...after].filter(([file, content]) => before.get(file) !== content).map(([file]) => file);
   const removed = [...before.keys()].filter((file) => !after.has(file));
   assert.deepEqual(removed, []);
-  assert.deepEqual(changed.map((file) => file.split(path.sep)[0]).sort(), ['inbox', 'log.jsonl', 'seen']);
+  assert.deepEqual(changed.map((file) => file.split(path.sep)[0]).sort(), ['inbox', 'inboxed', 'log.jsonl', 'seen']);
   fs.rmSync(root, { recursive: true });
 });
 
@@ -179,5 +179,37 @@ test('a home written by an earlier release is converted once, and keeps its link
   lines.length = 0;
   await run('receive', path.join(home, 'again.json'));
   assert.equal(lines[0], 'OK duplicate from "Daughter"', 'the ids it had seen are still known');
+  fs.rmSync(home, { recursive: true });
+});
+
+test('the log moves to log.1.jsonl at its limit, keeping one earlier file, and is read across both', async () => {
+  const home = temporaryHome();
+  const store = new Store({ home, env: {} });
+  const entry = (n) => JSON.stringify({ at: `2026-01-01T00:00:${String(n).padStart(2, '0')}.000Z`, direction: 'sent', result: 'ok', envelope: { id: `m${n}` } });
+  fs.writeFileSync(path.join(home, 'log.1.jsonl'), `${entry(0)}\n`);
+  const first = `${entry(1)}\n`;
+  fs.writeFileSync(path.join(home, 'log.jsonl'), first + 'x'.repeat(LOG_BYTES - first.length - 20) + '\n');
+  store.log('sent', { id: 'm2' }, { result: 'ok' });
+  assert.ok(fs.statSync(path.join(home, 'log.1.jsonl')).size > LOG_BYTES - 100, 'the full log became log.1.jsonl, in place of the one before');
+  assert.equal(fs.readFileSync(path.join(home, 'log.jsonl'), 'utf8').split('\n').length, 2, 'a new log holds the new line alone');
+  const ids = [];
+  for await (const { envelope } of store.readLog()) ids.push(envelope.id);
+  assert.deepEqual(ids, ['m1', 'm2'], 'the earlier file first, and a line that is not JSON left out');
+  fs.rmSync(home, { recursive: true });
+});
+
+test('an envelope received and not taken is logged as a short summary, never in full', async () => {
+  const home = temporaryHome();
+  const store = new Store({ home, env: {} });
+  const envelope = { v: '0.2', type: 'message'.repeat(20), id: 'i'.repeat(500), from: 'f'.repeat(500), text: 'x'.repeat(100_000) };
+  store.log('received', envelope, { result: 'rejected', reason: 'no-link' });
+  store.log('received', 'not an object', { result: 'rejected', reason: 'bad-envelope' });
+  store.log('received', { ...envelope, type: 'message' }, { result: 'ok', event: 'message' });
+  const [refused, odd, taken] = fs.readFileSync(path.join(home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(Object.keys(refused).sort(), ['at', 'direction', 'from', 'id', 'reason', 'result', 'size', 'type']);
+  assert.deepEqual([refused.from.length, refused.id.length, refused.type.length, refused.size], [64, 64, 64, Buffer.byteLength(JSON.stringify(envelope))]);
+  assert.equal(JSON.stringify(refused).length < 400, true);
+  assert.deepEqual([odd.result, odd.from, odd.size], ['rejected', undefined, 15]);
+  assert.equal(taken.envelope.text.length, 100_000, 'what was taken is logged as it was');
   fs.rmSync(home, { recursive: true });
 });

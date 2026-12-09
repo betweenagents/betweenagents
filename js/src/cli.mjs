@@ -23,6 +23,7 @@ Set-up
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
        [--token T | --token-env V | --no-token] [--auth KIND] [--release-check on|off]
        [--availability TEXT | --no-availability]
+       [--inbox-items N] [--inbox-mb N]
        [--protocols stable|unstable]                     (owner approval required)
   protocols                       the protocols this tool speaks, and the protocol policy
   id [--short]                    print this agent's id, or its short form for owners to compare
@@ -135,6 +136,10 @@ requests that carry neither a signature made with the agent's key nor a key or t
 the agent gave one linked agent.
 --receipts says whether this agent sends a receipt when it has read a message or a file.
 Receipts are on unless the owner turned them off with "set --receipts off".
+--inbox-items and --inbox-mb limit what one linked agent may leave unread in the inbox: 1000
+messages and files, and 20 MB, unless the owner set others. Past either, what that agent sends
+next is not taken: the other side keeps it and tries again, for 7 days. The owner is told once,
+and reading the inbox makes room.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -187,6 +192,7 @@ const OPTIONS = {
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
+  'inbox-items': { type: 'string' }, 'inbox-mb': { type: 'string' },
   'release-check': { type: 'string' }, short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
   protocols: { type: 'string' }, unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, 'in-clear': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, drop: { type: 'string' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
   agent: { type: 'string' }, help: { type: 'boolean', short: 'h' }, tag: { type: 'string', multiple: true },
@@ -352,6 +358,8 @@ const NOTICES = {
     `the link with ${called(label)} was not made again: you agreed to make it again, by approving its request or accepting its new invite, and that agent never confirmed. The link stays as it was, on protocol ${protocol}. It can be made again later, with a new request or a new invite.`,
   'relink-expired': ({ label }) =>
     `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
+  'inbox-full': ({ label, items, bytes }) =>
+    `${called(label)} has ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, which is the limit for one linked agent. What it sends now is not taken: its side keeps it and tries again, for 7 days. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -942,6 +950,9 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   });
   const deliverQueued = async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within, halted }) : { lines: [], later: [] });
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
+  if (outcome.result === 'retry') {
+    return { outcome, notices, queued, deliverQueued, line: `NOT TAKEN YET ${outcome.reason}: the sender keeps it and tries again` };
+  }
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
     const unspoken = outcome.reason === 'unsupported-protocol' && isProtocol(envelope?.v) ? ` (written in protocol ${envelope.v})` : '';
@@ -971,25 +982,32 @@ const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 
  * release on, the subject of a message, or null for none: a line written before has no `subject`,
  * and its subject is not known. Subjects count together only when they are exactly the same.
  * Nothing of a text or a file is kept.
+ *
+ * The log is read one line at a time, so `tally` is made for the peers asked about, `count` takes
+ * each line, and `figuresOf` gives one peer's figures from its tally at the end.
  */
-function figuresOf(log, peer) {
-  const kinds = ['message', 'file'];
-  const sent = new Map();
-  const received = { message: { count: 0 }, file: { count: 0 } };
-  for (const entry of log) {
-    const { direction, envelope } = entry;
-    if (direction === 'sent' && entry.result === 'ok' && envelope.to === peer) {
-      const kind = entry.type ?? envelope.type;
-      if (!kinds.includes(kind) || sent.has(envelope.id)) continue;
-      // Shown: the envelope says what it is, or the line beside the sealed box says its subject.
-      const shown = envelope.type === kind || entry.subject !== undefined;
-      const subject = envelope.type === kind ? envelope.subject : entry.subject;
-      sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: typeof subject === 'string' && subject.trim() ? subject : undefined });
-    } else if (direction === 'received' && entry.result === 'ok' && kinds.includes(entry.event) && (entry.peer ?? envelope.from) === peer) {
-      received[entry.event].count += 1;
-      received[entry.event].last = entry.at;
-    }
+const FIGURED = ['message', 'file'];
+const tally = () => ({ sent: new Map(), received: { message: { count: 0 }, file: { count: 0 } } });
+
+function count(tallies, entry) {
+  const { direction, envelope } = entry;
+  if (direction === 'sent' && entry.result === 'ok') {
+    const counted = tallies.get(envelope.to);
+    const kind = entry.type ?? envelope.type;
+    if (!counted || !FIGURED.includes(kind) || counted.sent.has(envelope.id)) return;
+    // Shown: the envelope says what it is, or the line beside the sealed box says its subject.
+    const shown = envelope.type === kind || entry.subject !== undefined;
+    const subject = envelope.type === kind ? envelope.subject : entry.subject;
+    counted.sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: typeof subject === 'string' && subject.trim() ? subject : undefined });
+  } else if (direction === 'received' && entry.result === 'ok' && FIGURED.includes(entry.event)) {
+    const counted = tallies.get(entry.peer ?? envelope.from);
+    if (!counted) return;
+    counted.received[entry.event].count += 1;
+    counted.received[entry.event].last = entry.at;
   }
+}
+
+function figuresOf({ sent, received }) {
   const sends = [...sent.values()];
   const ofKind = (kind) => {
     const these = sends.filter((send) => send.kind === kind);
@@ -1171,7 +1189,7 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck }, out } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck, 'inbox-items': inboxItems, 'inbox-mb': inboxMb }, out } = context;
     // The options of releases 0.4.0 and 0.5.0, kept for one release: any unstable protocol turned on is the policy "unstable".
     const old = unstable !== undefined ? '--unstable' : noUnstable !== undefined ? '--no-unstable' : undefined;
     if (unstable !== undefined && noUnstable !== undefined) throw new UsageError('Give --unstable or --no-unstable, not both. Both are replaced by --protocols stable|unstable.');
@@ -1182,6 +1200,12 @@ const commands = {
     let onUnstable = [];
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
     if (releaseCheck !== undefined && !['on', 'off'].includes(releaseCheck)) throw new UsageError('--release-check takes "on" or "off".');
+    const whole = (value, option, most) => {
+      if (value === undefined) return undefined;
+      if (!/^[1-9][0-9]{0,6}$/.test(value) || Number(value) > most) throw new UsageError(`${option} takes a whole number from 1 to ${most}.`);
+      return Number(value);
+    };
+    const limits = { inboxItems: whole(inboxItems, '--inbox-items', 1_000_000), inboxMb: whole(inboxMb, '--inbox-mb', 100_000) };
     if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
     if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
@@ -1193,7 +1217,7 @@ const commands = {
       return stated || moved ? { ...result, later: await agent.owed() } : result;
     });
     async function change(agent) {
-      const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on', releaseCheck: releaseCheck && releaseCheck === 'on' });
+      const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on', releaseCheck: releaseCheck && releaseCheck === 'on', ...limits });
       // The old options named a protocol that this release marks unstable, and are refused as before for any other.
       const named = unstable ?? noUnstable;
       if (old) {
@@ -1224,6 +1248,10 @@ const commands = {
     }
     if (later.length) {
       out(`Not told yet: ${later.map((label) => `"${plain(label)}"`).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
+    }
+    if (limits.inboxItems || limits.inboxMb) {
+      const { maxItems, maxBytes } = await inTransaction(context.store, (agent) => agent.inboxLimits(), { readOnly: true });
+      out(`Inbox limit for each linked agent: ${maxItems} unread messages and files, ${maxBytes / 1_048_576} MB. Past it, what that agent sends is kept on its side and tried again.`);
     }
     if (releaseCheck === 'off') out('Release check: off. The tool no longer looks for a newer release. "bwa update" still does, when the owner asks for it.');
     if (releaseCheck === 'on') out('Release check: on. At most once every 7 days, a command looks whether a newer release is published, and says so in a "Tell your owner:" line. It installs nothing.');
@@ -1509,9 +1537,14 @@ const commands = {
     const { args: [reference], store, out } = context;
     const links = await inTransaction(store, async (agent) => (reference ? [await agent.link(reference)] : agent.links()), { readOnly: true });
     if (!links.length) return void out('No links yet.');
-    const log = store.readLog();
-    out(log.length ? `From the log, which begins at ${log[0].at}:` : 'The log is empty: nothing was sent or received yet.');
-    for (const link of links) for (const line of statsLines(link, figuresOf(log, link.id))) out(line);
+    const tallies = new Map(links.map(({ id }) => [id, tally()]));
+    let first;
+    for await (const entry of store.readLog()) {
+      first ??= entry.at;
+      count(tallies, entry);
+    }
+    out(first ? `From the log, which begins at ${first}:` : 'The log is empty: nothing was sent or received yet.');
+    for (const link of links) for (const line of statsLines(link, figuresOf(tallies.get(link.id)))) out(line);
     out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, one the other agent rejected, and one dropped before it was delivered are not counted. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key.');
   },
 
@@ -1519,7 +1552,7 @@ const commands = {
     const { args: [file], options: { json }, out, readInput } = context;
     const report = ({ result, reason, event, label, peer, note }, line) => {
       if (!json) return void out(line);
-      out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: 'rejected', reason }));
+      out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: result === 'retry' ? 'retry' : 'rejected', reason }));
     };
     let envelope;
     try {

@@ -50,7 +50,8 @@ function agent(name, extra = {}, clock = undefined, protocols = undefined) {
         fs.writeFileSync(file, JSON.stringify(envelope));
         const { code, text } = await run('receive', ...receiveOptions, file);
         received.push(text);
-        return code === 0 ? { result: 'ok' } : { result: 'rejected', reason: text.replace('REJECTED ', '') };
+        if (code === 0) return { result: 'ok' };
+        return text.startsWith('NOT TAKEN YET') ? { result: 'retry', reason: 'inbox-full' } : { result: 'rejected', reason: text.replace('REJECTED ', '') };
       },
     });
     servers.push(server);
@@ -1709,4 +1710,58 @@ test('a message delivered in the run that finds it a day old is not reported lat
   assert.doesNotMatch(text, /Tell your owner/);
   assert.equal(door.taken.length, 1);
   assert.equal((await ana.run('outbox')).text, 'Nothing is waiting to be delivered.');
+});
+
+test('a linked agent that fills its share of the inbox is answered retry, keeps what it sent, and the owner is told once', async () => {
+  const { mike, ana } = await linked('mike-full', 'ana-full');
+  await mike.run('approve', 'Ana');
+  assert.match((await mike.run('set', '--inbox-items', '2')).text, /Inbox limit for each linked agent: 2 unread messages and files, 20 MB\./);
+  assert.equal((await mike.run('set', '--inbox-mb', '0')).code, 2, 'a limit is a whole number from 1');
+  for (const text of ['One', 'Two']) assert.match((await ana.run('send', 'Mike', text, '--approved')).text, /message \S+: delivered/);
+  const third = await ana.run('send', 'Mike', 'Three', '--approved');
+  assert.match(third.text, /message \S+: not delivered yet, will retry \(http 429\)/);
+  assert.match((await ana.run('send', 'Mike', 'Four', '--approved')).text, /not delivered yet, will retry \(http 429\)/);
+  // Kept on Ana's side, to be tried again.
+  const waiting = (await ana.run('outbox')).text.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
+  assert.equal(waiting.filter(({ type }) => type === 'message' || type === 'sealed').length, 2);
+  const told = mike.received.join('\n').match(/Tell your owner: "Ana" has 2 unread message\(s\) and file\(s\) in the inbox, \d+ KB in all/g);
+  assert.equal(told?.length, 1, 'told once, not at each envelope');
+  assert.match(mike.received.at(-1), /^NOT TAKEN YET inbox-full/);
+
+  // A program that reads "receive --json" is told retry, not rejected.
+  const envelope = JSON.parse((await ana.run('outbox')).text.split('\n').find((line) => line.startsWith('{')));
+  const file = path.join(root, 'full-envelope.json');
+  fs.writeFileSync(file, JSON.stringify(envelope));
+  const json = await mike.run('receive', '--json', file);
+  assert.deepEqual([json.code, JSON.parse(json.text)], [1, { result: 'retry', reason: 'inbox-full' }]);
+  const summary = fs.readFileSync(path.join(mike.home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)).at(-1);
+  assert.deepEqual(Object.keys(summary).sort(), ['at', 'direction', 'from', 'id', 'reason', 'result', 'size', 'type']);
+  assert.equal(summary.result, 'retry');
+
+  // Reading the inbox makes room, and the next time the limit is reached the owner is told again.
+  const inbox = (await mike.run('inbox')).text;
+  assert.match(inbox, /"text":"One"/);
+  assert.doesNotMatch(inbox, /"text":"Three"/);
+  // What Ana kept goes first, and fills the room again: the owner is told a second time.
+  const after = await ana.run('send', 'Mike', 'Five', '--approved');
+  assert.equal(after.text.match(/: delivered/g)?.length, 2);
+  assert.match(after.text, /not delivered yet, will retry \(http 429\)/);
+  assert.match((await mike.run('inbox')).text, /"text":"Three"[^]*"text":"Four"/);
+  assert.equal(mike.received.join('\n').match(/Tell your owner: "Ana" has 2 unread/g)?.length, 2);
+
+});
+
+test('stats gives the same figures when the log has been moved to log.1.jsonl', async () => {
+  const { mike, ana } = await linked('mike-stats-rotated', 'ana-stats-rotated');
+  await mike.run('approve', 'Ana');
+  for (const subject of ['Lunch', 'Lunch', 'Plans']) await mike.run('send', 'Ana', 'text', '--approved', '--subject', subject);
+  await ana.run('send', 'Mike', 'Back', '--approved');
+  const before = (await mike.run('stats', 'Ana')).text;
+  const file = path.join(mike.home, 'log.jsonl');
+  const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+  const half = Math.floor(lines.length / 2);
+  fs.writeFileSync(path.join(mike.home, 'log.1.jsonl'), `${lines.slice(0, half).join('\n')}\n`);
+  fs.writeFileSync(file, `${lines.slice(half).join('\n')}\n`);
+  assert.equal((await mike.run('stats', 'Ana')).text, before);
+  assert.match(before, /Sent: 3 messages/);
 });
