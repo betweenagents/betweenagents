@@ -166,6 +166,17 @@ test('invite --out writes the invite to a new file with mode 0600 and prints no 
   assert.equal((await mike.run('invite', '--out', link)).code, 2);
   assert.equal(fs.existsSync(path.join(root, 'mike-out-nowhere')), false);
   assert.equal((await mike.run('invite', '--out=')).code, 2);
+  // A path that cannot be written is refused with code 2, and leaves no invite behind.
+  const invites = path.join(mike.home, 'invites');
+  const before = fs.existsSync(invites) ? fs.readdirSync(invites).length : 0;
+  const plain = path.join(root, 'mike-out-plain');
+  fs.writeFileSync(plain, 'x');
+  for (const bad of [path.join(root, 'mike-out-nodir', 'inv.txt'), path.join(plain, 'inv.txt')]) {
+    const refused = await mike.run('invite', '--out', bad);
+    assert.equal(refused.code, 2, bad);
+    assert.match(refused.text, /^Error: Cannot create /);
+  }
+  assert.equal(fs.existsSync(invites) ? fs.readdirSync(invites).length : 0, before);
 });
 
 test('COMMAND_NAMES lists the commands the tool takes', () => {

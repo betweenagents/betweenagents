@@ -680,14 +680,17 @@ function rulesAbove(out, rules) {
   out(`  never do:  ${line('never_do')}`);
 }
 
-/** True for a symbolic link, even one that points nowhere. */
-const isLink = (file) => {
+/** Creates a new file that only this user can read, and returns its descriptor. Refuses a path that exists, a link, and one that cannot be written. */
+function openNewFile(target) {
+  if (!target) throw new UsageError('--out needs a path.');
   try {
-    return fs.lstatSync(file).isSymbolicLink();
-  } catch {
-    return false;
+    return fs.openSync(target, 'wx', 0o600);
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new UsageError(`${target} exists already. Say a path that does not exist with --out PATH.`);
+    if (['ENOENT', 'ENOTDIR', 'EACCES', 'EISDIR', 'EPERM', 'EROFS'].includes(error.code)) throw new UsageError(`Cannot create ${target}: ${error.code}. Say a path in a folder that exists and that you can write to.`);
+    throw error;
   }
-};
+}
 
 const commands = {
   async init({ options: { name, owner, address, token, auth, about, availability }, store, out }) {
@@ -783,21 +786,25 @@ const commands = {
   async invite(context) {
     const { options: { purpose, days, address, token, auth, out: target }, env, out } = context;
     perLink({ address, token, auth });
-    if (target !== undefined && (!target || fs.existsSync(target) || isLink(target))) {
-      throw new UsageError(target ? `${target} exists already. Say a path that does not exist with --out PATH.` : '--out needs a path.');
-    }
-    const message = await withAgent(context, async (agent) => {
-      const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token, auth });
-      const { name, owner, about } = await agent.profile();
-      return inviteMessage({ name, owner, string, about: about ?? env.BWA_ABOUT ?? ABOUT });
-    });
-    if (target !== undefined) {
-      try {
-        fs.writeFileSync(target, `${message}\n`, { mode: 0o600, flag: 'wx' });
-      } catch (error) {
-        if (error.code === 'EEXIST') throw new UsageError(`${target} exists already. Say a path that does not exist with --out PATH.`);
-        throw error;
+    // The file is opened first, so that a path that cannot be written leaves no invite nobody has seen.
+    const fd = target === undefined ? undefined : openNewFile(target);
+    let message;
+    try {
+      message = await withAgent(context, async (agent) => {
+        const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token, auth });
+        const { name, owner, about } = await agent.profile();
+        return inviteMessage({ name, owner, string, about: about ?? env.BWA_ABOUT ?? ABOUT });
+      });
+      if (fd !== undefined) fs.writeSync(fd, `${message}\n`);
+    } catch (error) {
+      if (fd !== undefined) {
+        fs.closeSync(fd);
+        fs.rmSync(target, { force: true });
       }
+      throw error;
+    }
+    if (fd !== undefined) {
+      fs.closeSync(fd);
       out(`Wrote the invite to ${target}. It holds what opens your agent's address: forward the file's contents only to the person you want to link with.`);
       return;
     }
