@@ -372,6 +372,12 @@ test('on the command line, each owner is shown what would change, and told plain
   assert.match(requests, /^\S{43} {2}short id [0-9a-f ]{24} {2}asks to make the link with "Mike" again\. Today: protocol 3, encrypted\. It would be: protocol 0\.2, not encrypted\. This takes encryption away: from then on whatever carries the envelopes between the two agents can read them\. {2}calls itself "Mike", owner "Alex" \(unverified claims\)$/m);
   assert.match((await ana.run('links')).text, /^Mike {2}active {2}\S{43} {2}protocol 3, encrypted/, 'nothing changed before the owner approved');
 
+  // The link keeps its rules: approve takes none for a request to make it again, and changes nothing.
+  const rules = (await ana.run('rules', 'Mike')).text;
+  assert.match((await ana.run('approve', 'Mike', '--do-freely', 'Anything.')).text, /^Error: Nothing was changed\. This request makes a link again, and the link keeps its rules/);
+  assert.match((await ana.run('requests')).text, /asks to make the link with "Mike" again/);
+  assert.equal((await ana.run('rules', 'Mike')).text, rules);
+
   const approved = (await ana.run('approve', 'Mike')).text;
   assert.match(approved, /^link\.accept \S+: delivered$/m);
   assert.match(approved, /^Agreed to make the link with "Mike" again, on protocol 0\.2, not encrypted\. It carries on as it is, on protocol 3, encrypted, until the other agent confirms\.$/m);
