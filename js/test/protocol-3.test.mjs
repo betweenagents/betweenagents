@@ -1098,3 +1098,121 @@ test('an envelope the other agent could not open is sealed again when the new ke
   assert.ok((await carry('mike')).some(([envelope, answer]) => envelope.id === id && answer === 'message'));
   assert.deepEqual((await run('ana').read()).map(({ text }) => text), ['Lunch on Sunday?']);
 });
+
+// --- An update that comes late takes nothing back -----------------------------------
+
+/** Takes out of `name`'s outbox what `pick` chooses, without delivering it, and returns those envelopes. */
+async function holdBack(made, name, pick) {
+  const held = [];
+  for (const item of await made.agents[name].outbox()) {
+    if (!pick(item)) continue;
+    held.push(item.envelope);
+    await made.agents[name].delivered(item.key, { ok: true });
+  }
+  return held;
+}
+
+test('an update that comes late does not take back a key that a pending link holds, before or after it is made', async () => {
+  // Mike's side: Ana accepts a new invite of Mike's over their link, with a new key, and an update she wrote before comes late.
+  const one = await world({ mike: SETTLED, ana: SETTLED });
+  await one.link();
+  assert.equal((await one.linkOf('mike')).protocol, '3');
+  const [{ key: first }] = await one.keysOf('ana');
+  one.clock.now += 29 * DAY;
+  await one.run('ana').setAvailability('Weekdays');
+  const [older] = await holdBack(one, 'ana', ({ type }) => type === 'link.update');
+  one.clock.now += 2 * DAY;
+  // The command of the day the key is due: the accept and an update on the link carry the new key.
+  const invite = (await one.run('mike').invite()).string;
+  const ana = one.run('ana');
+  await ana.renew();
+  await ana.accept(invite);
+  assert.equal(await ana.announce(), 1);
+  const [, { key: second }] = await one.keysOf('ana');
+  assert.notEqual(second, first);
+  const [newer] = await holdBack(one, 'ana', ({ type }) => type === 'link.update');
+  assert.deepEqual((await one.carry('ana')).map(([, answer]) => answer), ['link-request']);
+  assert.equal((await one.storages.mike.get(`requests/${one.agents.ana.id}`)).kept.key, second);
+  // The update from before the accept is newer than the link, and older than the pending link.
+  assert.equal((await one.agents.mike.receive(older)).event, 'link-updated');
+  assert.equal((await one.recordOf('mike')).availability, 'Weekdays', 'the link as it is takes it');
+  assert.equal((await one.storages.mike.get(`requests/${one.agents.ana.id}`)).kept.key, second, 'the pending link keeps the newer key');
+  await one.run('mike').approve('Ana');
+  assert.equal((await one.recordOf('mike')).kept.key, second);
+  await one.agents.mike.receive(newer);
+  assert.equal((await one.recordOf('mike')).kept.key, second);
+  await one.settle();
+  assert.equal((await one.recordOf('mike')).kept.key, second);
+
+  // Ana's side: Mike replaces his key while his invite waits for his owner, and an update he wrote before comes after the confirm.
+  const two = await world({ mike: SETTLED, ana: SETTLED });
+  await two.link();
+  const [{ key: old }] = await two.keysOf('mike');
+  two.clock.now += 25 * DAY;
+  await two.run('ana').accept((await two.run('mike').invite({ days: 15 })).string);
+  assert.deepEqual((await two.carry('ana')).map(([, answer]) => answer), ['link-request']);
+  two.clock.now += 2 * DAY;
+  await two.run('mike').setAvailability('Weekdays');
+  const [late] = await holdBack(two, 'mike', ({ type }) => type === 'link.update');
+  // The day the key is due, Mike also moves: the update carries both.
+  two.clock.now += 4 * DAY;
+  const mike = two.run('mike');
+  await mike.renew();
+  await mike.update({ address: 'https://mike.example/moved' });
+  const [, { key: replaced }] = await two.keysOf('mike');
+  assert.notEqual(replaced, old);
+  assert.deepEqual((await two.carry('mike')).map(([, answer]) => answer), ['link-updated']);
+  assert.equal((await two.storages.ana.get(`requests/${two.agents.mike.id}`)).kept.key, replaced);
+  await two.run('mike').approve('Ana');
+  const [confirm] = (await two.agents.mike.outbox()).filter(({ type }) => type === 'link.confirm');
+  assert.equal((await two.agents.ana.receive(confirm.envelope)).event, 'link-active');
+  await two.agents.mike.delivered(confirm.key, { ok: true });
+  assert.equal((await two.recordOf('ana')).kept.key, replaced);
+  await two.agents.ana.receive(late);
+  assert.equal((await two.recordOf('ana')).kept.key, replaced, 'the late update takes no key back');
+  assert.equal((await two.recordOf('ana')).address, 'https://mike.example/moved', 'nor moves the link back to an older address');
+  await two.settle();
+  assert.equal((await two.recordOf('ana')).kept.key, replaced);
+  assert.equal((await two.recordOf('ana')).address, 'https://mike.example/moved');
+});
+
+test('in place of an active link, an update created before the envelope that made the new link is not applied to it', async () => {
+  const made = await world({ mike: SETTLED, ana: SETTLED });
+  await made.link();
+  made.clock.now += DAY;
+  await made.run('ana').accept((await made.run('mike').invite()).string);
+  await made.carry('ana');
+  made.clock.now += MINUTE;
+  await made.run('mike').update({ address: 'https://mike.example/moved' });
+  const [between] = await holdBack(made, 'mike', ({ type }) => type === 'link.update');
+  made.clock.now += MINUTE;
+  const { updated } = await made.storages.ana.get(`requests/${made.agents.mike.id}`);
+  await made.run('mike').approve('Ana');
+  const [confirm] = (await made.agents.mike.outbox()).filter(({ type }) => type === 'link.confirm');
+  assert.equal((await made.agents.ana.receive(confirm.envelope)).event, 'link-active');
+  await made.agents.mike.delivered(confirm.key, { ok: true });
+  const link = await made.recordOf('ana');
+  assert.ok(updated < between.ts && between.ts < link.began, 'the update is newer than what the link holds, and older than the confirm');
+  assert.equal(link.address, 'https://mike.example/bwa');
+  assert.equal((await made.agents.ana.receive(between)).event, 'link-updated');
+  assert.equal((await made.recordOf('ana')).address, 'https://mike.example/bwa', 'created after the invite and before the confirm: refused');
+  // Mike tells it again on the new link, after the confirm, and that one is taken.
+  await made.settle();
+  assert.equal((await made.recordOf('ana')).address, 'https://mike.example/moved');
+});
+
+test('on a first link, an update created between the invite and the confirm is still applied', async () => {
+  const made = await world({ mike: SETTLED, ana: SETTLED });
+  await made.agents.ana.accept((await made.agents.mike.invite()).string);
+  await made.carry('ana');
+  made.clock.now += MINUTE;
+  await made.run('mike').update({ address: 'https://mike.example/moved' });
+  const [between] = await holdBack(made, 'mike', ({ type }) => type === 'link.update');
+  made.clock.now += MINUTE;
+  await made.run('mike').approve('Ana');
+  await made.carry('mike');
+  assert.equal((await made.recordOf('ana')).address, 'https://mike.example/bwa');
+  // Mike's pending link was told of the move already, so nothing tells it again: this update is what moves it.
+  assert.equal((await made.agents.ana.receive(between)).event, 'link-updated');
+  assert.equal((await made.recordOf('ana')).address, 'https://mike.example/moved');
+});

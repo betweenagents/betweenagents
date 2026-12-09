@@ -308,7 +308,9 @@ A `link.update` carries the sender's `protocols` every time, and the receiver re
 
 A `link.update` MAY carry `next`: the protocols its sender will speak once its tool has been replaced. A `next` without `3` says that the sender is about to stop speaking this protocol. The receiver then tells its owner and keeps what it would send on the link, until the link has moved to a higher protocol or the peer writes again in 3 ([protocols.md](protocols.md), section 6.1). `next` moves no link.
 
-A receiver ignores a `link.update` whose `ts` is not later than the last one it applied from that peer. Before it has applied any, it compares with the `ts` of the envelope that told it the peer's address: the `link.invite` for the acceptor, the `link.accept` for the inviter.
+A receiver ignores a `link.update` whose `ts` is not later than the last one it applied from that peer. Before it has applied any, it compares with the `ts` of the envelope that told it the peer's address: the `link.invite` for the acceptor, the `link.accept` for the inviter. In place of an active link, it compares with the envelope that established the new link if that is later ([protocols.md](protocols.md), section 4.1).
+
+So a receiver keeps, with what it holds of a peer, the `ts` of the newest envelope those values came from, and a `link.update` never puts back a `key`, an address, a `token` or an `availability` that a later envelope replaced. This holds for a pending link kept beside an active one too: an update delivered on the active link changes what the pending link holds only when its `ts` is later than that pending link's, which then becomes its `ts`. A link that becomes `active` keeps it. Only a new handshake that the owner approved replaces those values with those of an older envelope.
 
 Timestamps count whole seconds. A sender SHOULD therefore not create a `link.update` in the second that its last `link.update` to that peer carries, or that the envelope the peer compares with carries: it waits for the next second. A `ts` is always the time the envelope was created, never one set ahead.
 

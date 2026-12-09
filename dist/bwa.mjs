@@ -1621,6 +1621,14 @@ const toldAll = (mine, hello) => (mine?.protocols ?? FIRST_PROTOCOL) === hello.p
  */
 const current = (record, ts) => ts >= (record.began ?? '') && ts >= (record.updated ?? '');
 
+/**
+ * Whether a `link.update` created at `ts` is newer than everything a link or a request holds of
+ * the peer: later than `updated`, the `ts` of the newest envelope whose fields it holds, the last
+ * update applied or the envelope it rests on. An older one would put back a key or an address
+ * that a newer envelope replaced.
+ */
+const fresher = (record, ts) => ts > (record.updated ?? '');
+
 /** One short text for what is kept of a peer, such as its encryption key. */
 const keptOf = (record) => hashOf(JSON.stringify(Object.entries(record.kept ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))));
 
@@ -2804,7 +2812,8 @@ class Agent {
    * Creates one `link.update` for the peer of `held`, a link or a pending request, and returns its
    * `ts` for the caller to keep as `after`. Timestamps count whole seconds, and the peer ignores an
    * update whose `ts` is not later than the last one it applied, or than the envelope that told it
-   * this agent's address (spec section 5.4). So when the last of those this agent created carries
+   * this agent's address, or, in place of an active link, that established the new link if later
+   * (spec section 5.4). So when the last of those this agent created carries
    * the current second, it waits for the next second. A `ts` is always the true time: never set ahead.
    * Returns nothing when no update could be created, because this tool no longer speaks the protocol.
    */
@@ -3575,8 +3584,8 @@ class Agent {
     // The peer of an active link asks to make it again. Nothing changes until this agent's owner
     // approves: the request is kept, in place of any earlier one, and `requests` shows it with
     // what would change. Answered `ok` and not kept: a request from before the link as it is now,
-    // one that has run out, and one no newer than the request this agent holds. See
-    // spec/protocols.md, section 4.1.
+    // one that has run out, and one no newer than the request this agent holds or than an update
+    // that request took. See spec/protocols.md, section 4.1.
     'link.relink': async ({ from, id, ts, v, exp, secret, name, owner, address, token, auth, availability }, fields) => {
       const link = await this.#db.get(KEY.link(from));
       if (link?.state !== 'active') reject('no-link');
@@ -3623,7 +3632,8 @@ class Agent {
       const held = active ? link : (await this.#db.get(key)) ?? reject('no-link');
       const protocols = listOf(v, fields);
       const next = nextOf(fields);
-      if (ts <= (held.updated ?? '')) return 'link-updated';
+      // Not newer than what it would replace: one created before that, held back on its way, takes nothing back.
+      if (!fresher(held, ts)) return 'link-updated';
       const newer = await this.#newer(from, held.label ?? cleanLabel(held.name, from), protocols, held.newer);
       // `next` is replaced like the list: an update without it says that the peer leaves nothing.
       // It counts on an active link only, and only when it does not name the protocol the link is on.
@@ -3639,11 +3649,13 @@ class Agent {
       // Two agents that link again have a pending link beside the active one, and the update comes
       // on the active one. The pending link begins with what was kept for it, and with where the peer
       // is now, so both are kept there too.
+      // Only an update newer than what the pending link holds, which then holds this update's time:
+      // one from before its handshake, or from before an update it took already, takes nothing back.
       const request = active ? await this.#db.get(KEY.request(from)) : undefined;
-      if (request) {
+      if (request && fresher(request, ts)) {
         // Only an address the peer changed: an update that repeats the old link's leaves the one given for the new link.
         const moved = address !== held.address || token !== held.token || auth !== held.auth;
-        await this.#db.put(KEY.request(from), defined({ ...request, ...(moved && { address, token, auth }), availability, kept: { ...request.kept, ...heard } }));
+        await this.#db.put(KEY.request(from), defined({ ...request, ...(moved && { address, token, auth }), availability, kept: { ...request.kept, ...heard }, updated: ts }));
       }
       const updated = { ...rest, address, token, auth, availability, protocols, kept, newer, updated: ts, peerLeaving: leaving(rest) };
       await this.#db.put(key, updated);
@@ -3884,12 +3896,17 @@ class Agent {
     // In place of an active link on another protocol, the peer's envelopes in the old link's protocol
     // are still taken until it has used the new one: they may cross the handshake on the way.
     const crossing = before?.state === 'active' && protocolOf(before) !== protocol ? protocolOf(before) : undefined;
+    // `updated` is what an update must be later than: the newest envelope whose fields the new link
+    // holds. In place of an active link, a `link.update` from before the envelope that establishes
+    // the new link is not applied either (spec/protocols.md, section 4.1): what changed since the
+    // handshake, the peer tells again on the new link. A first link takes one from the time between.
+    const replaces = before?.state === 'active';
     // In place of an active link, what the peer wrote on that one is still accepted: it is written
     // again with its own `ts` (section 4.1). After a gap, nothing from before the new link is.
     // A link stored by a release that kept no `first` sets no bound, nor do the links that take its place.
-    const first = before?.state === 'active' ? before.first : began;
+    const first = replaces ? before.first : began;
     const link = await this.#warn(peer, defined({
-      state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
+      state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, mine, since, updated: replaces && began > (updated ?? '') ? began : updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
       protocol, heard: protocol, protocols, kept, newer, began, first, crossing, encrypted: (await this.#spoken()).wire(protocol)?.encrypted,
       // Only where to deliver: what the handshake listed stays, so that the new link offers no protocol the old one did.
       ...(toldLater && { mine: defined({ ...mine, address: toldLater.address, token: toldLater.token, auth: toldLater.auth }), owes: true }),

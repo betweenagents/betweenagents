@@ -45,6 +45,7 @@ async function world(names = ['mike', 'ana']) {
     agents[name] = new Agent({ seed: SEED(name), storage: storages[name], now: () => new Date(clock.now), wait: async (ms) => { clock.now += ms; }, protocols: PROTOCOLS });
     byAddress[`https://${name}.example/bwa`] = name;
     byAddress[`https://${name}.example/moved`] = name;
+    byAddress[`https://${name}.example/away`] = name;
   }
   /** Delivers what `name` has queued, a minute later. Returns [envelope, type, answer] for each, the answer being the event or the reason. */
   const carry = async (name, { only } = {}) => {
@@ -566,6 +567,114 @@ test('an address changed while the request waits is the one the new link starts 
   await two.settle();
   assert.equal((await two.recordOf('mike', 'ana')).address, 'https://ana.example/moved');
   assert.equal((await two.recordOf('ana', 'mike')).mine.address, 'https://ana.example/moved');
+});
+
+/** Takes out of `name`'s outbox the one update it holds, without delivering it, and returns its envelope. */
+async function holdUpdate({ agents }, name) {
+  const held = [];
+  for (const { key, envelope, type } of await agents[name].outbox()) {
+    if (type !== 'link.update') continue;
+    held.push(envelope);
+    await agents[name].delivered(key, { ok: true });
+  }
+  assert.equal(held.length, 1, `${name} holds one update`);
+  return held[0];
+}
+
+test('an update that comes late does not take back the address a request to make the link again holds', async () => {
+  const { clock, agents, storages, carry, settle, recordOf } = await onThree();
+  // Mike moves and comes back before he asks. Both updates are on their way, and come late.
+  clock.now += MINUTE;
+  await agents.mike.update({ address: 'https://mike.example/moved' });
+  const moved = await holdUpdate({ agents }, 'mike');
+  clock.now += MINUTE;
+  await agents.mike.update({ address: 'https://mike.example/bwa' });
+  const back = await holdUpdate({ agents }, 'mike');
+  clock.now += MINUTE;
+  await agents.mike.relink('Ana');
+  assert.deepEqual((await carry('mike')).map(([, , answer]) => answer), ['relink-request']);
+  const request = () => storages.ana.get(`requests/${agents.mike.id}`);
+  assert.equal((await request()).address, 'https://mike.example/bwa');
+
+  // The first update is newer than the link as it is, and older than the request: the request keeps where Mike is now.
+  assert.ok((await recordOf('ana', 'mike')).updated < moved.ts && moved.ts < (await request()).updated);
+  assert.equal((await agents.ana.receive(moved)).event, 'link-updated');
+  assert.equal((await request()).address, 'https://mike.example/bwa', 'the request keeps the newer address');
+
+  clock.now += MINUTE;
+  await agents.ana.approve('Mike');
+  assert.equal((await agents.ana.outbox()).find(({ type }) => type === 'link.accept').address, 'https://mike.example/bwa');
+  await settle();
+  assert.deepEqual([(await recordOf('ana', 'mike')).protocol, (await recordOf('ana', 'mike')).address], ['0.2', 'https://mike.example/bwa']);
+  // The second, which names the address the new link holds, comes after it is made and changes nothing.
+  await agents.ana.receive(back);
+  assert.equal((await recordOf('ana', 'mike')).address, 'https://mike.example/bwa');
+  await settle();
+  assert.equal((await recordOf('ana', 'mike')).address, 'https://mike.example/bwa');
+});
+
+test('an update that comes late does not take back the address a link made again holds', async () => {
+  const { clock, agents, storages, carry, recordOf } = await onThree();
+  clock.now += MINUTE;
+  await agents.mike.relink('Ana');
+  assert.deepEqual((await carry('mike')).map(([, , answer]) => answer), ['relink-request']);
+  const request = () => storages.ana.get(`requests/${agents.mike.id}`);
+  const { updated: asked } = await request();
+  // While the request waits, Mike moves twice. The first update comes late, the second does not.
+  clock.now += MINUTE;
+  await agents.mike.update({ address: 'https://mike.example/away' });
+  const away = await holdUpdate({ agents }, 'mike');
+  clock.now += MINUTE;
+  await agents.mike.update({ address: 'https://mike.example/moved' });
+  assert.deepEqual((await carry('mike')).map(([, , answer]) => answer), ['link-updated']);
+  assert.equal((await request()).address, 'https://mike.example/moved', 'the request takes the move');
+  assert.ok(asked < away.ts, 'the first update is newer than the request');
+
+  // Ana's owner approves, and the new link is made with the move.
+  clock.now += MINUTE;
+  await agents.ana.approve('Mike');
+  assert.deepEqual((await carry('ana', { only: (type) => type === 'link.accept' })).map(([, , answer]) => answer), ['link-relinked']);
+  assert.ok((await carry('mike', { only: (type) => type === 'link.confirm' })).some(([, , answer]) => answer === 'link-relinked'));
+  const link = await recordOf('ana', 'mike');
+  assert.deepEqual([link.state, link.protocol, link.address], ['active', '0.2', 'https://mike.example/moved']);
+  // The first update comes now. It is newer than the request was, and older than the move the new link holds.
+  assert.equal((await agents.ana.receive(away)).event, 'link-updated');
+  assert.equal((await recordOf('ana', 'mike')).address, 'https://mike.example/moved', 'the link keeps the newer address');
+});
+
+test('an update a waiting request took is what an update must be newer than, also once the link is made', async () => {
+  const { clock, agents, storages, carry, settle, recordOf } = await onThree();
+  // Ana accepts a new invite of Mike's over their link. While it waits for Mike's owner, she states
+  // an availability twice, then moves. The two availabilities come late, the move does not.
+  await agents.ana.accept((await agents.mike.invite()).string);
+  assert.deepEqual((await carry('ana', { only: (type) => type === 'link.accept' })).map(([, , answer]) => answer), ['link-request']);
+  const request = () => storages.mike.get(`requests/${agents.ana.id}`);
+  const { updated: accepted } = await request();
+  clock.now += MINUTE;
+  await agents.ana.setAvailability('Weekdays');
+  const first = await holdUpdate({ agents }, 'ana');
+  clock.now += MINUTE;
+  await agents.ana.setAvailability('Weekends');
+  const second = await holdUpdate({ agents }, 'ana');
+  clock.now += MINUTE;
+  await agents.ana.update({ address: 'https://ana.example/moved' });
+  assert.deepEqual((await carry('ana')).map(([, , answer]) => answer), ['link-updated']);
+  const { address, updated } = await request();
+  assert.equal(address, 'https://ana.example/moved', 'the request takes the move');
+  assert.ok(accepted < first.ts && first.ts < second.ts && second.ts < updated, 'and holds its time');
+
+  // While the request waits, an update from before the move is older than what the old link took
+  // with the move, so it changes neither the link nor the request.
+  await agents.mike.receive(first);
+  assert.equal((await request()).address, 'https://ana.example/moved');
+  await agents.mike.approve('Ana');
+  const link = await recordOf('mike', 'ana');
+  assert.deepEqual([link.address, link.updated], ['https://ana.example/moved', updated]);
+  // Nor once the link is made.
+  await agents.mike.receive(second);
+  assert.equal((await recordOf('mike', 'ana')).address, 'https://ana.example/moved', 'the link keeps the newer address');
+  await settle();
+  assert.equal((await recordOf('mike', 'ana')).address, 'https://ana.example/moved');
 });
 
 test('a request that ran out stands in the way of no new one', async () => {

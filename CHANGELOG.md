@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- An update from a linked agent that arrives late no longer replaces a newer address or encryption key, also while a link is being made again.
 - "bwa revoke" now also ends a new invite you accepted from that agent, and cancels what waits to be sent to it. "bwa open-file" writes only a new file: a path that exists is refused, with --out too.
 - "bwa links" shows a link that moved to protocol 3 as encrypted only once the other agent writes on protocol 3; until then what the other agent sends may still arrive in clear.
 - "bwa stats" now counts subjects on encrypted links too: your agent keeps each subject in its own log, never sent in clear. Messages sent on those links before this update still show no subject.
