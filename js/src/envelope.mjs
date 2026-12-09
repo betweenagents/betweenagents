@@ -56,8 +56,8 @@ export function idOf(seed) {
 const P = 2n ** 255n - 19n;
 
 // The y coordinates of the eight points of small order: the neutral point (1), the point of order
-// two (P - 1), the two of order four (0), and the four of order eight (Y8 and P - Y8). Anyone can
-// make a signature that checks under such a key, so none of them is an agent id.
+// two (P - 1), the two of order four (0), and the four of order eight (Y8 and P - Y8). None of them
+// is an agent id.
 const Y8 = 0x7a03ac9277fdc74ec6cc392cfa53202a0f67100d760b3cba4fd84d3d706a17c7n;
 const SMALL_ORDER_Y = new Set([0n, 1n, P - 1n, Y8, P - Y8]);
 

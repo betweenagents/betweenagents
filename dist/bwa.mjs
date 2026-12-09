@@ -73,8 +73,8 @@ function idOf(seed) {
 const P = 2n ** 255n - 19n;
 
 // The y coordinates of the eight points of small order: the neutral point (1), the point of order
-// two (P - 1), the two of order four (0), and the four of order eight (Y8 and P - Y8). Anyone can
-// make a signature that checks under such a key, so none of them is an agent id.
+// two (P - 1), the two of order four (0), and the four of order eight (Y8 and P - Y8). None of them
+// is an agent id.
 const Y8 = 0x7a03ac9277fdc74ec6cc392cfa53202a0f67100d760b3cba4fd84d3d706a17c7n;
 const SMALL_ORDER_Y = new Set([0n, 1n, P - 1n, Y8, P - Y8]);
 
@@ -1327,6 +1327,7 @@ class FileStorage {
 //                              `mine`: the address, token, auth and protocol list this agent gave
 //                              that peer, `after`: the `ts` a `link.update` to that peer has to
 //                              be later than, `protocol`: the protocol the link is on,
+//                              `heard`: the highest protocol the peer has written in on it,
 //                              `protocols`: the protocols the peer last said it speaks,
 //                              `peerLeaving`: { ts, next } while the peer has said that it is
 //                              about to stop speaking the link's protocol, and `toldLeaving`:
@@ -3868,7 +3869,8 @@ class Agent {
     const crossing = before?.state === 'active' && protocolOf(before) !== protocol ? protocolOf(before) : undefined;
     // In place of an active link, what the peer wrote on that one is still accepted: it is written
     // again with its own `ts` (section 4.1). After a gap, nothing from before the new link is.
-    const first = before?.state === 'active' ? (before.first ?? before.began) : began;
+    // A link stored by a release that kept no `first` sets no bound, nor do the links that take its place.
+    const first = before?.state === 'active' ? before.first : began;
     const link = await this.#warn(peer, defined({
       state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
       protocol, heard: protocol, protocols, kept, newer, began, first, crossing, encrypted: (await this.#spoken()).wire(protocol)?.encrypted,
@@ -3939,10 +3941,11 @@ class Agent {
    * before that link began was written for a link that is gone, and is refused as `no-link`: a link
    * that was revoked and made again later does not take what was refused while there was none.
    * What the peer wrote on a link that this one took the place of, with no gap, is still taken.
+   * A link stored by a release that kept no `first` takes any `ts`.
    */
   async #linkOf(peer, ts) {
     const link = await this.#activeLink(peer);
-    return ts >= (link.first ?? link.began ?? '') ? link : reject('no-link');
+    return link.first === undefined || ts >= link.first ? link : reject('no-link');
   }
 
   async #activePeer(reference) {
@@ -4922,7 +4925,8 @@ everything you do, on any protocol.
 
 A link that just moved to protocol 3 is shown as not encrypted until the other
 agent writes on protocol 3: until then what it sends may still arrive in clear,
-and "bwa links" says so under the link. Nothing is needed: it ends by itself.
+and "bwa links" says so under the link. No command ends it: the first message
+the other agent writes on protocol 3 does.
 
 This release marks protocol 3 unstable. Which protocols you list is your
 owner's protocol policy: "stable", the default, leaves protocol 3 out. Run this

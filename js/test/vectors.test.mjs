@@ -62,8 +62,9 @@ test('ids that are not usable keys are refused, as the vectors say', () => {
   for (const id of shared.ids.valid) assert.ok(isAgentId(id), id);
   for (const { name, id } of shared.ids.invalid) assert.equal(isAgentId(id), false, name);
   const { string, envelope } = shared.invite_from_a_key_of_small_order;
-  assert.throws(() => readInvite(string), /bad-envelope/);
-  assert.throws(() => PROTOCOL_0_2.outer(envelope), /bad-envelope/);
+  assert.equal(isAgentId(envelope.from), false, 'its id is not a usable key');
+  assert.throws(() => readInvite(string), { message: 'bad-envelope: from or sig' });
+  assert.throws(() => PROTOCOL_0_2.outer(envelope), { message: 'bad-envelope: field "from"' });
 });
 
 test('an invite written in a later protocol is found and read, with its id and its list', () => {

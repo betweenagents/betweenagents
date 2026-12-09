@@ -564,6 +564,24 @@ test('a key of small order is no key: it is not kept, not sealed to, and stops n
   await assert.rejects(ana.accept(inviteString(sign({ ...invite, key: SMALL_ORDER[0] }, SEED('mike')))), (error) => error.reason === 'bad-envelope');
 });
 
+test('an envelope whose from or to is the id of a point of small order is refused as not well formed', async () => {
+  // 01 00 .. 00: the neutral point. Checked with the form of the envelope, before any signature.
+  const small = b64u(Buffer.from(SMALL_ORDER[1], 'hex'));
+  const { agents: { mike, ana }, clock, now } = await world();
+  clock.now += MINUTE;
+  const message = { v: '0.2', type: 'message', id: 's1', from: ana.id, to: mike.id, ts: now(), text: 'Hello.' };
+  assert.equal((await mike.receive(sign({ ...message, from: small }, SEED('ana')))).reason, 'bad-envelope', 'from, 0.2');
+  assert.equal((await mike.receive(sign({ ...message, to: small }, SEED('ana')))).reason, 'bad-envelope', 'to, 0.2');
+  const sealed = await sealedWorld();
+  const [{ key }] = await sealed.keysOf('mike');
+  sealed.clock.now += MINUTE;
+  const box = PROTOCOL_3.write({ type: 'message', id: 's2', to: sealed.agents.mike.id, ts: sealed.now(), fields: { text: 'Hello.' } }, { seed: SEED('ana'), from: sealed.agents.ana.id, peer: { key } });
+  for (const name of ['from', 'to']) {
+    const { sig: _sig, ...clear } = { ...box, [name]: small };
+    assert.equal((await sealed.agents.mike.receive(sign(clear, SEED('ana')))).reason, 'bad-envelope', `${name}, 3`);
+  }
+});
+
 test('content in which a name appears twice does not open', () => {
   const twice = vectors.invalid.filter(({ name }) => name.startsWith('a name that appears twice'));
   assert.equal(twice.length, 2);
@@ -859,7 +877,7 @@ test('an envelope from before the link was made, or from before the last update,
   const [{ key: mikeKey }] = await keysOf('mike');
   const stranger = PROTOCOL_3.tend(undefined, { now: new Date() }).keys[0].key;
   const fromAna = (id, ts, key) => PROTOCOL_3.testing.seal({ type: 'message', id, to: mike.id, ts, fields: { text: 'Hello.' } }, { seed: SEED('ana'), from: ana.id, peer: { key } }, crypto.randomBytes(32));
-  // Ana signed these in protocol 3 before this link existed, and somebody kept them. A message from before the link is not taken.
+  // Ana signed these in protocol 3 before this link existed. A message dated before the link is not taken.
   assert.equal((await mike.receive(fromAna('o1', old, mikeKey))).reason, 'no-link');
   assert.equal((await mike.receive(fromAna('o2', old, stranger))).reason, 'cannot-open');
   assert.deepEqual([(await linkOf('mike')).protocol, (await recordOf('mike')).heard], ['0.2', '0.2'], 'the link stays, and Ana may still write in 0.2');
@@ -895,7 +913,7 @@ test('a message, a file or a receipt written while there was no link is not take
   clock.now += MINUTE;
   await mike.revoke('Ana');
   await carry('mike');
-  // While there is no link, somebody holds what Ana signed. Mike refuses it, and keeps no trace of it.
+  // What Ana writes while there is no link is refused, and Mike keeps no trace of it.
   clock.now += MINUTE;
   const base = { v: '0.2', from: ana.id, to: mike.id, ts: now() };
   const held = [
@@ -913,6 +931,53 @@ test('a message, a file or a receipt written while there was no link is not take
   // What Ana writes on the new link arrives, as ever.
   await ana.send('Mike', { text: 'Hello again.', ...APPROVED });
   assert.deepEqual((await carry('ana')).map(([, answer]) => answer), ['message']);
+});
+
+test('a link made again in place of an active one still takes what the peer wrote on the link it replaced', async () => {
+  const { agents: { mike, ana }, clock, link, recordOf, now } = await world();
+  await link();
+  const began = (await recordOf('mike')).began;
+  assert.equal((await recordOf('mike')).first, began, 'a new link counts from its own start');
+  // Ana writes on that link, and it arrives only after the two owners have made the link again with no gap.
+  clock.now += MINUTE;
+  const base = { v: '0.2', from: ana.id, to: mike.id, ts: now() };
+  const written = [
+    sign({ ...base, type: 'message', id: 'w1', text: 'Lunch on Sunday?' }, SEED('ana')),
+    sign({ ...base, type: 'file', id: 'w2', filename: 'a.txt', media: 'text/plain', size: '2', hash: digest(Buffer.from('hi')), data: b64u(Buffer.from('hi')) }, SEED('ana')),
+  ];
+  clock.now += MINUTE;
+  await link();
+  const again = await recordOf('mike');
+  assert.equal(again.state, 'active');
+  assert.ok(again.began > base.ts, 'the new link began after Ana wrote');
+  assert.equal(again.first, began, 'it counts from the link it took the place of');
+  assert.deepEqual([(await mike.receive(written[0])).event, (await mike.receive(written[1])).event], ['message', 'file']);
+  // A receipt Ana wrote on the replaced link, for a message Mike sent on it, is taken too.
+  const { id } = await mike.send('Ana', { text: 'See you there.', ...APPROVED });
+  const receipt = sign({ ...base, type: 'receipt', id: 'w3', re: id }, SEED('ana'));
+  assert.equal((await mike.receive(receipt)).result, 'ok');
+  // Both arrived in the same instant, so read() does not fix their order: compare them as a set.
+  assert.deepEqual((await mike.read()).map(({ text, filename }) => text ?? filename).sort(), ['Lunch on Sunday?', 'a.txt']);
+});
+
+test('a link stored without `first` takes a message of any ts, and so do the links made again in its place', async () => {
+  const { agents: { mike, ana }, clock, link, recordOf, storages, now } = await world();
+  const old = now();
+  clock.now += 60 * MINUTE;
+  await link();
+  const message = (id) => sign({ v: '0.2', type: 'message', id, from: ana.id, to: mike.id, ts: old, text: 'Lunch on Sunday?' }, SEED('ana'));
+  assert.equal((await mike.receive(message('f1'))).reason, 'no-link', 'dated before the link began');
+  // A link record as an older release stored it: it has `began`, and no `first`.
+  const { first: _first, ...stored } = await recordOf('mike');
+  assert.ok(stored.began > old);
+  await storages.mike.put(`links/${ana.id}/link`, stored);
+  assert.equal((await mike.receive(message('f2'))).event, 'message', 'no bound');
+  // Made again in place of that link, with no gap: still no `first`, and still no bound.
+  clock.now += MINUTE;
+  await link();
+  const again = await recordOf('mike');
+  assert.deepEqual([again.state, again.first], ['active', undefined]);
+  assert.equal((await mike.receive(message('f3'))).event, 'message');
 });
 
 test('an envelope the other agent could not open is kept, and sealed again when its new key arrives', async () => {

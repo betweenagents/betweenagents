@@ -20,6 +20,7 @@
 //                              `mine`: the address, token, auth and protocol list this agent gave
 //                              that peer, `after`: the `ts` a `link.update` to that peer has to
 //                              be later than, `protocol`: the protocol the link is on,
+//                              `heard`: the highest protocol the peer has written in on it,
 //                              `protocols`: the protocols the peer last said it speaks,
 //                              `peerLeaving`: { ts, next } while the peer has said that it is
 //                              about to stop speaking the link's protocol, and `toldLeaving`:
@@ -2567,7 +2568,8 @@ export class Agent {
     const crossing = before?.state === 'active' && protocolOf(before) !== protocol ? protocolOf(before) : undefined;
     // In place of an active link, what the peer wrote on that one is still accepted: it is written
     // again with its own `ts` (section 4.1). After a gap, nothing from before the new link is.
-    const first = before?.state === 'active' ? (before.first ?? before.began) : began;
+    // A link stored by a release that kept no `first` sets no bound, nor do the links that take its place.
+    const first = before?.state === 'active' ? before.first : began;
     const link = await this.#warn(peer, defined({
       state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, mine, since, updated: updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
       protocol, heard: protocol, protocols, kept, newer, began, first, crossing, encrypted: (await this.#spoken()).wire(protocol)?.encrypted,
@@ -2638,10 +2640,11 @@ export class Agent {
    * before that link began was written for a link that is gone, and is refused as `no-link`: a link
    * that was revoked and made again later does not take what was refused while there was none.
    * What the peer wrote on a link that this one took the place of, with no gap, is still taken.
+   * A link stored by a release that kept no `first` takes any `ts`.
    */
   async #linkOf(peer, ts) {
     const link = await this.#activeLink(peer);
-    return ts >= (link.first ?? link.began ?? '') ? link : reject('no-link');
+    return link.first === undefined || ts >= link.first ? link : reject('no-link');
   }
 
   async #activePeer(reference) {

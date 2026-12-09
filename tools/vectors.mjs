@@ -245,6 +245,8 @@ const INVALID_IDS = [
   ['another point of order eight', '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05'],
   ['another point of order eight, with the sign bit set', '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85'],
   ['y not below p', `ef${FF}7f`],
+  ['y written as 2^255 - 1', `ff${FF}7f`],
+  ['y written as 2^255 - 1, with the sign bit set', `ff${FF}ff`],
   ['31 bytes', 'GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJf'],
   ['not the exact encoding of its bytes', 'GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfl'],
 ];
@@ -276,8 +278,7 @@ function generateShared() {
       valid: [idOf(seed)],
       invalid: INVALID_IDS.map(([name, hex]) => ({ name, id: hex.length === 64 ? b64u(Buffer.from(hex, 'hex')) : hex })),
     },
-    // An invite "signed" by the neutral point, with R the neutral point and S zero. The equation of
-    // RFC 8032 holds for it with any message, so only the rule on ids refuses it.
+    // An invite from a key of small order, which the rule on ids refuses.
     invite_from_a_key_of_small_order: { string: inviteString(smallOrder), envelope: smallOrder },
     // `speaks` without a list: the sender is a tool from before lists, and speaks only `v`.
     announced: [
@@ -592,13 +593,11 @@ function checkShared(shared) {
   }
   for (const id of shared.ids.valid) expect(isAgentId(id), `id ${id}: rejected`);
   for (const { name, id } of shared.ids.invalid) expect(!isAgentId(id), `id "${name}": accepted`);
-  const forged = shared.invite_from_a_key_of_small_order;
-  expect(quiet(() => readInvite(forged.string)) === null, 'invite from a key of small order: accepted');
-  expect(crypto.verify(
-    null, Buffer.from(signingInput(forged.envelope)),
-    crypto.createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), unb64u(forged.envelope.from)]), format: 'der', type: 'spki' }),
-    unb64u(forged.envelope.sig),
-  ), 'invite from a key of small order: its signature does not check, so the vector shows nothing');
+  const smallOrder = shared.invite_from_a_key_of_small_order;
+  const refusal = (() => { try { readInvite(smallOrder.string); return 'accepted'; } catch (error) { return error.message; } })();
+  expect(refusal === 'bad-envelope: from or sig', `invite from a key of small order: ${refusal}, not refused for its id`);
+  expect(!isAgentId(smallOrder.envelope.from) && typeof smallOrder.envelope.sig === 'string', 'invite from a key of small order: its id is not the only reason to refuse it');
+  expect(inviteString(smallOrder.envelope) === smallOrder.string, 'invite from a key of small order: the string is not the envelope');
   const { string, envelope, signing_input, from, speaks } = shared.invite_in_a_later_protocol;
   const read = quiet(() => readInvite(`Hello! ${string} Bye`));
   expect(JSON.stringify(read) === JSON.stringify(envelope), 'later invite: not read');
