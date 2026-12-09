@@ -38,7 +38,7 @@ pending after about 20 minutes: report the CI item as `pending`, and the rest as
 
 **Never bring `main` into the branch**, even if your skill offers it. Report the base as it is:
 `base: <sha> (behind main)` when your head does not contain the current `origin/main`, and a gate
-item `blocked by: behind main` or `blocked by: conflict with main` when the pull request cannot
+item `blocked by behind main` or `blocked by conflict with main` when the pull request cannot
 merge cleanly. Bringing `main` in, and resolving its conflicts, is an implementation session's.
 
 **`main` may move during your review.** The coordinator tells you by `send_message` at every merge

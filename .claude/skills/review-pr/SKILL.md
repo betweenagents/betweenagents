@@ -432,8 +432,8 @@ has one of three values, here and everywhere this skill or `cycle.md` names one:
   merge. Settled, every run's `conclusion` is `success`, `neutral` or `skipped`, or the item is
   `blocked by` the failing runs;
 - the four checks of rule 6 ran, by you or by CI, and you said which;
-- `Fixes #N` in the description, once per issue (`Fixes #1, fixes #2`: written `Fixes #1, #2`
-  only the first closes), never only in the title;
+- `Fixes #N` in the description, with the keyword repeated for each issue: `Fixes #1, fixes #2`
+  closes both, `Fixes #1, #2` closes only #1. Never only in the title;
 - documents and the `CHANGELOG.md` line in the same pull request, where rule 1 asks for them.
 
 Any item failing: **do not merge**, and say which. Squash merge, with the SHA you checked. After

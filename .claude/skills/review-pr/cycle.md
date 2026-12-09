@@ -48,17 +48,29 @@ No fix subagent starts until all four are checked. What a failed gate does:
    `WT` names the tree you work in: this tree when it is on the branch, or else a worktree on a
    new directory in the scratchpad, made with `git worktree add "$WT" "<branch>"`, or
    `git worktree add --track -b "<branch>" "$WT" "origin/<branch>"` if the local branch does not
-   exist, with `WT` set and guarded (below) in the same command; then run the checks again in it. **Never `-B`**: it resets the local branch and loses
-   unpushed commits. If `HEAD` does not match `origin/<branch>`, the local branch diverged:
-   **stop**. A dirty tree also stops the cycle: reverting a failed batch would erase the user's
-   uncommitted work with it.
+   exist, with `WT` set and guarded (below) in the same command; then run the checks again in it.
+   **Never `-B`**: it resets the local branch and loses unpushed commits. A dirty tree stops the
+   cycle: reverting a failed batch would erase the user's uncommitted work with it.
 
-   **A shell variable does not survive between tool calls.** Every block below that uses `WT`
-   sets it in its first line and guards it in the second:
+   If `HEAD` does not match `origin/<branch>`, look at which side has the extra commits. Only
+   behind (someone else pushed to the pull request between rounds) and clean: fast-forward to the
+   pushed head, then run the checks again. This is the pull request's own head, not `main`, so it
+   does not bring `main` in:
 
    ```bash
    WT="<absolute path of the tree>"
-   [ -n "$WT" ] || { echo "WT unset"; exit 1; }
+   [ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT not on <branch>"; exit 1; }
+   git -C "$WT" merge-base --is-ancestor HEAD "origin/<branch>" && git -C "$WT" merge --ff-only "origin/<branch>"
+   ```
+
+   The local branch has commits the remote lacks (the ancestor test fails): it diverged, **stop**.
+
+   **A shell variable does not survive between tool calls.** Every block below that uses `WT`
+   sets it in its first line and guards it in the second, as above:
+
+   ```bash
+   WT="<absolute path of the tree>"
+   [ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT not on <branch>"; exit 1; }
    ```
 4. **Checks green before the first fix.** Run the four checks of rule 6. Red already at the start,
    and no fix can be blamed for it. Say so, then go on or stop, but know it.
@@ -121,7 +133,7 @@ hold.
 
 Every brief also carries, because no file of this repository reaches the subagent unless named:
 
-- the batch's files; "edit only these";
+- the batch's files, as absolute paths under `$WT` (the tree the harvest inspects); "edit only these";
 - "read `CONTRIBUTING.md` before editing": a behaviour change changes its documents in the same
   batch, and a change in `js/src` is followed by `node tools/bundle.mjs`;
 - "**no git that writes or moves `HEAD`**: no `add`, `commit`, `stash`, `checkout`, `switch`,
@@ -158,7 +170,7 @@ Before accepting any `fixed`, check what changed on disk, **per batch**:
 
 ```bash
 WT="<absolute path of the tree>"
-[ -n "$WT" ] || { echo "WT unset"; exit 1; }
+[ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT not on <branch>"; exit 1; }
 GIT_LITERAL_PATHSPECS=1 git -C "$WT" status --porcelain -- <files of the batch>   # did it change what it said?
 git -C "$WT" status --porcelain           # does everything fit the union of batches?
 ```
@@ -168,7 +180,7 @@ that ran over its neighbour. Either way, revert that batch and count the finding
 
 ```bash
 WT="<absolute path of the tree>"
-[ -n "$WT" ] || { echo "WT unset"; exit 1; }
+[ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT not on <branch>"; exit 1; }
 export GIT_LITERAL_PATHSPECS=1
 TARGETS=("<path 1>" "<path 2>")   # an array, one quoted path per entry
 [ "${#TARGETS[@]}" -gt 0 ] || { echo "TARGETS is empty: stop"; exit 1; }
@@ -192,9 +204,12 @@ file in it, the other batches' included.
 
 ## Validation and commit — yours, once per round
 
-After the whole harvest:
+After the whole harvest, in `$WT`:
 
 ```bash
+WT="<absolute path of the tree>"
+[ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT not on <branch>"; exit 1; }
+cd "$WT" || exit 1
 node tools/vectors.mjs
 node tools/bundle.mjs --check
 node tools/release.mjs --check
@@ -206,7 +221,10 @@ A round that changed only documents still runs the first three, which are quick,
 Red again after the repair ends the cycle (*regression*).
 
 One commit per round, message `Review round <N>: <what was fixed>`, ending with the session's
-attribution lines; then `git push -u origin <branch>`, with the name, never a bare `git push`.
+attribution lines, made in `$WT` (`git -C "$WT" add …`, `git -C "$WT" commit …`); then
+`git -C "$WT" push -u origin <branch>`, with the name, never a bare `git push`. Every later block
+that runs the checks, commits or pushes (the final sweep, the closing pass) sets and guards `WT`
+the same way and runs there.
 
 ## Before the verdict — the final sweep and the full suite
 

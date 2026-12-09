@@ -104,9 +104,9 @@ release is theirs (rule 7).
 
 - **The umbrella**: a `proposal` issue (rule 3) with the design, the two axes of § 2.2, the
   outline of phases and what it leaves out, with one priority and one size label (rule 5).
-- **A line in `ideas.md`** that this work came from is deleted in the same change that opens the
-  issue (rule 4), not in a later phase. If `propose` opened the umbrella, it already opened that
-  pull request; if that pull request exists, or the line is already gone from `main`, do nothing.
+- **A line in `ideas.md`** that this work came from is deleted when the issue opens (rule 4), not
+  in a later phase. This skill does it in a pull request of its own, opened with the umbrella. If
+  `propose` opened the umbrella, it already opened that pull request; if that pull request exists, or the line is already gone from `main`, do nothing.
   Otherwise, as soon as the umbrella is open, a subagent of yours (§ 4.5, in its own worktree)
   opens it, with block C of `prompt-implement.md`: a branch from `origin/main`, one commit that
   only deletes the line, a pull request that names the umbrella, without `Fixes`. It is a one-line
@@ -202,7 +202,8 @@ so it works in **its own tree**, never yours. The prompt is `prompt-implement.md
 you finish" paragraph replaced by "When you finish, or stop before the end, answer with the block
 below and nothing else". The same goes for the `ideas.md` pull request (§ 3, block C) and for
 bringing `main` into a pull request whose `mergeable_state` is `behind`, a clean merge (§ 6.3,
-block B); a subagent that meets a conflict stops, and the conflict goes to a child session.
+block B); for that one, the replaced paragraph also says "On any conflict, `git merge --abort` and
+stop with `blocked: conflict — <files>`", and the conflict goes to a child session.
 It runs in your container and dies with it, and its answer enters your context: one at a time, and a
 large phase still goes to a child session. **A review is always a session of its own**, never a
 subagent.
@@ -218,8 +219,8 @@ Then the writes: checklist, memory file, archiving, next starts.
 
 - **Archive a session as soon as it is done** (`archive_session`): an implementation when it
   reports; a review when its pull request is closed — merged, or dropped by you — or when it reports
-  a `blocked: <finding>` that you send to an implementation child (§ 6.2). A review's verdict is
-  not its end: until the merge it may still have to run a delta round on a moved head (§ 6.3).
+  a `blocked: <finding>` or a Failure that you send to an implementation child (§§ 6.2, 6.4). A
+  review's verdict is not its end: until the merge it may still have to run a delta round on a moved head (§ 6.3).
 - **Before starting a review, check the pull request's description against the request**,
   including anything you added by `send_message` halfway: an item sent mid-way may not have made
   it. Missing: send it back to the implementation.
@@ -284,20 +285,23 @@ implementation child (block B) with their review comments linked, then a new rev
 fork goes to the owner (§ 6.3).
 
 **After every merge, tell every live review of this repository** by `send_message`: "`main` moved
-to `<sha>` (merge of PR #<n>); your head no longer has the current base. Do not bring `main` in; I
-will send you the new head once it is brought in." The review does nothing on its branch for it
+to `<sha>` (merge of PR #<n>); your head no longer has the current base. Do not bring `main` in; if
+this pull request needs `main` before its merge, I will send you the new head." The review does nothing on its branch for it
 and reports again only when you send it a new head (§ 6.3). That keeps a stale report from being merged.
 
 What comes back from a review, at any report:
 
 - **A new report:** check this whole list again, from the top.
-- **A gate item `blocked by: behind main` or `blocked by: conflict with main`**, or CI `blocked by`
+- **A gate item `blocked by behind main` or `blocked by conflict with main`**, or CI `blocked by`
   red runs: § 6.3.
 - **`blocked: <finding>`**: a blocking finding in a delta round after the cycle ended (not the
   round after a design decision, which fixes). The review does not fix it; it stops. Archive the
   review session (the branch is free again), start an implementation child with block B of
   `prompt-implement.md` and the finding linked (a fork: § 6.3), then a new review cycle (§ 6.1)
   with the line saying this is a new review cycle.
+- **Failure · rounds used up** or **Failure · regression**: the same path as `blocked: <finding>`,
+  with the pending findings linked.
+- **Failure · no convergence**, **recurring point** or **design decision**: § 6.4.
 
 ### 6.3 Bringing `main` in, and CI red
 
@@ -323,16 +327,21 @@ after a `pending` report.
    delta is the merge of `main`. Then check § 6.2 again on the new report.
 4. **It reports `blocked`** (a conflict that needs a design choice): decide it as in § 6.4, or ask
    the owner.
+5. **It reports `blocked: head moved`**: fetch, see who moved the head (`list_sessions`, the pull
+   request's commits). A live session that owns the branch: wait for its report. Otherwise start
+   block B again on the new head.
 
 ### 6.4 When the cycle does not converge
 
 - **Fewer rounds do not speed it up**: they only raise the chance of not converging. Three is the
   useful floor.
-- **The same point coming back three times is a wrong design**, not a badly made fix. Decide it
-  **on the reviewer's recommendation**, write the decision in the checklist as one the owner may
-  veto, and tell them. If the code must change for it, send it first to an implementation child
-  (a new one, with the decision in its prompt); then start a new review cycle with **the decision
-  written in the prompt** and the line saying this is a new review cycle. Without it written, the
+- **The same point coming back three times is a wrong design**, not a badly made fix; so is a
+  cycle that does not converge, and one that ends asking a design decision. Decide it
+  **on the reviewer's recommendation**, or ask the owner; write the decision in the checklist as one
+  the owner may veto, and tell them. If the code must change for it, archive the review session and
+  send the decision first to an implementation child (block B of `prompt-implement.md`, the
+  decision as its item); then start a new review cycle with **the decision written in the prompt**
+  and the line saying this is a new review cycle. Without it written, the
   new cycle reopens the same discussion. A small decision may go to the same review session by
   `send_message` if it is alive: it runs one more round and reports.
 - **A blocking finding in a delta round after the cycle ended** comes as `blocked: <finding>`,

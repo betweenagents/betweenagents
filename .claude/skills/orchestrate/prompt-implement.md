@@ -15,7 +15,8 @@ Delete the other two blocks and their headings. Keep everything outside the bloc
 
 **For a subagent of yours** (`SKILL.md` § 4.5) the prompt is the same, with the "When you finish"
 paragraph replaced by "When you finish, or stop before the end, answer with the block below and
-nothing else", followed by the same block.
+nothing else", followed by the same block. For block B, the subagent also gets "On any conflict,
+`git merge --abort` and stop with `blocked: conflict — <files>`": a conflict goes to a child session.
 
 ---
 
@@ -48,6 +49,8 @@ report.
 - The pull request's description lists what was done, item by item, in the order of the issues,
   and has `Fixes #<n>` for each issue it closes: the coordinator checks it against the request
   before sending it to review.
+<- This is the last phase: the description also closes the umbrella, the keyword repeated:
+  `Fixes #<n>, fixes #<u>`.>
 
 <BLOCK B — an existing pull request>
 
@@ -62,17 +65,23 @@ tells it the head moved: you are the only writer.
 <- Fix the failing CI runs: <links to the runs>.>
 <- Fix the blocking finding: <link to the review comment, and the finding in one line>.>
 <- Address the owner's review comments: <links>.>
+<- Implement this decision: <the decision, with its reason and the review comment that asked it>.>
 
 **How to work:**
-- `git fetch origin main <branch>`, then `git checkout -B <branch> origin/<branch>` and at once
+- `git fetch origin main <branch>`. If the local branch `<branch>` does not exist,
+  `git checkout --track origin/<branch>`; if it exists, `git checkout <branch>` and
+  `git merge --ff-only origin/<branch>`, and if that fails, stop and report
+  `blocked: local branch diverged`. Never `checkout -B`. Then at once
   `git branch --unset-upstream`. Check that the head is `<sha of the head the coordinator read>`;
   if it is not, stop and report `blocked: head moved`.
 - To bring `main` in: `git merge --no-edit origin/main`. Never a rebase, never a force push.
   Resolve each conflict keeping what both sides meant; a conflict that needs a design choice is
-  not yours: `git merge --abort` and report `blocked: conflict needs a decision — <files>`.
+  not yours: `git merge --abort` and report `blocked: conflict needs a decision — <files>`. Once
+  resolved, `git add <resolved files>` and `git commit --no-edit`, with the attribution lines for
+  commits appended to the merge message, as on any commit of yours.
 - Change only what the list above asks. A defect you meet that is already on `main` goes in the
   report, not in the branch.
-- Push with `git push -u origin <branch>`.
+- The four checks of rule 6 green, then push with `git push -u origin <branch>`.
 
 <BLOCK C — the `ideas.md` line>
 
@@ -93,6 +102,10 @@ do not merge, do not make a release.
 **For every job:**
 - Never commit on `main`. Never a bare `git push`.
 - The four checks of rule 6 green before you push.
+- Rules 1 and 6 of `CONTRIBUTING.md`: a change an owner will notice adds its line under "Coming
+  release" in `CHANGELOG.md`; after changing `js/src`, run `node tools/bundle.mjs` and commit the result.
+- A weakness that could be used against people running betweenagents is never posted in public: it
+  goes in the report, for the maintainer to get privately (rule 2).
 - Nobody will answer a question here: decide the most conservative way and say so in the report.
 - Never touch what a release sets, never run the `release` workflow, never create a tag.
 - The attribution footer on every post on GitHub.
