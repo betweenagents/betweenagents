@@ -1,8 +1,8 @@
 // bwa door for an OpenAI dot.
 //
 // POST /bwa   Public. Requires "Authorization: Bearer <token>". Checks that the JSON body has
-//               the shape of an envelope, for this agent, and recent, and that no rate limit is
-//               passed, then forwards it, unchanged, to the owner's dot as the MCP event
+//               the shape of an envelope, is recent, is for this agent when BWA_AGENT_ID is
+//               set, and that no rate limit is passed, then forwards it, unchanged, to the owner's dot as the MCP event
 //               "bwa.received". The signature and the link are checked by the tool on the dot.
 // GET  /bwa   Public. Same token. 204 if the door has an active subscription, 503 if not.
 //               Does not wake the dot.
@@ -14,8 +14,11 @@
 //   BWA_OWNER_EMAIL   the ChatGPT email of the Site owner.
 //   BWA_AGENT_ID      optional. The agent's own id, as "bwa id" prints it. When set, the door
 //                     refuses an envelope addressed to any other id.
-//   BWA_LIMIT_PEER_MINUTE, BWA_LIMIT_PEER_DAY   optional. Envelopes forwarded for one token in
+//   BWA_LIMIT_PEER_MINUTE, BWA_LIMIT_PEER_DAY   optional. Envelopes counted for one token in
 //                     a minute and in a UTC day. Defaults 10 and 200. 0 turns a limit off.
+//                     An envelope is counted once it has passed the checks and there is an
+//                     active subscription, before the event is posted to ChatGPT, so it counts
+//                     even when that post fails.
 //   BWA_LIMIT_MINUTE, BWA_LIMIT_DAY             optional. The same for all tokens together.
 //                     Defaults 30 and 500.
 //   BUCKET              object storage, used to keep the one active subscription and the counts
@@ -222,8 +225,11 @@ async function readEnvelope(request) {
 // The members every envelope that reaches an address carries, in protocol 0.2 and protocol 3
 // (spec/protocol-0.2.md, section 3; spec/protocol-3.md, section 3), and the freshness of `ts`
 // (section 7.2, check 6). Returns null, or the reason to refuse. `v` is checked for its form
-// only, so that a later protocol needs no new door. The signature and the link are left to the
-// tool, which holds the keys.
+// only, not its value. Every member must be flat, a string or a boolean, and `type`, `id`,
+// `from`, `to`, `ts` and `sig` must have their forms of today, so a later protocol needs no new
+// door only if its envelopes keep those. `to` is compared with `self` only when `self` is set
+// (BWA_AGENT_ID). `ts` may be up to clockSkew ahead of `now` and up to maxAge behind it.
+// The signature and the link are left to the tool, which holds the keys.
 function checkEnvelope(envelope, self, now) {
   if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) return 'bad-envelope';
   for (const [name, value] of Object.entries(envelope)) {
@@ -275,6 +281,8 @@ function charge(stored, now, limit) {
   return { state };
 }
 
+// Charges every scope or none: nothing is written when a limit is reached. receive calls it
+// before it posts the event to ChatGPT, and the counts stay when that post fails.
 // Object storage has no atomic counter: two requests at the same instant can both pass the
 // last free place. The limits hold to within the requests that arrive together.
 async function rateLimit(env, token, now) {
@@ -337,6 +345,7 @@ async function receive(request, env) {
   const subscription = await readLock(env);
   if (!live(subscription)) return new Response(null, { status: 503 });
 
+  // The counts are written here, before the post below, and are not taken back if it fails.
   const wait = await rateLimit(env, token, now);
   if (wait) return new Response(null, { status: 429, headers: { 'Retry-After': String(wait) } });
 

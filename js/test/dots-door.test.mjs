@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, test } from 'node:test';
+import { after, test as baseTest } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // The door runs on a platform, not in Node. Its file is loaded as it is, with one line added
@@ -13,9 +14,18 @@ const source = fs.readFileSync(path.join(repo, 'adapters/dots/site/worker/index.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-dots-door-'));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const file = path.join(dir, 'door.mjs');
-fs.writeFileSync(file, source + '\nexport { checkEnvelope, limitsOf, charge };\n');
-const door = await import(pathToFileURL(file).href);
+// Not in the scratch copy that a test of a release makes: the door there is the one published at
+// the newest release, which may be from before it had `charge`, and importing it would throw at
+// load. So nothing is loaded there and every test is skipped, as relink.test.mjs and update.test.mjs
+// do for the files of the release.
+const scratch = process.env.BWA_RELEASE_SCRATCH === '1';
+let door = {};
+if (!scratch) {
+  fs.writeFileSync(file, source + '\nexport { checkEnvelope, limitsOf, charge };\n');
+  door = await import(pathToFileURL(file).href);
+}
 const { checkEnvelope, limitsOf, charge } = door;
+const test = (name, fn) => baseTest(name, { skip: scratch }, fn);
 
 const self = 'dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE';
 const peer = 'GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk';
@@ -102,8 +112,10 @@ test('the door forwards only envelopes that pass, within the limits', async (t) 
     delivered.push(JSON.parse(init.body));
     return new Response(null, { status: 200 });
   });
+  // Not hex, and not a part of any key, so that finding one in the bucket would mean it was stored.
+  const tokenOne = 'Tok_One_Qz-Xy', tokenTwo = 'Tok_Two_Qz-Xy';
   const env = {
-    BWA_BEARER_TOKEN: 'one,two', BWA_AGENT_ID: self,
+    BWA_BEARER_TOKEN: tokenOne + ',' + tokenTwo, BWA_AGENT_ID: self,
     // Counted by the day, so that a minute that ends during the test changes nothing.
     BWA_LIMIT_PEER_MINUTE: '0', BWA_LIMIT_PEER_DAY: '2', BWA_LIMIT_MINUTE: '0', BWA_LIMIT_DAY: '3',
     BUCKET: bucket(),
@@ -112,28 +124,42 @@ test('the door forwards only envelopes that pass, within the limits', async (t) 
     id: 'sub_1', url: 'https://chatgpt.com/hook', secret: 'whsec_' + Buffer.alloc(32, 1).toString('base64'),
     refreshBefore: null,
   }));
-  const ts = new Date().toISOString().slice(0, 19) + 'Z';
+  // The clock is pinned, so that a run across UTC midnight cannot start a new day's count.
+  t.mock.method(Date, 'now', () => now);
+  const ts = '2026-12-01T15:00:00Z';
   const post = (token, body) => door.default.fetch(new Request('https://door.example/bwa', {
     method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   }), env);
 
   assert.equal((await post('three', envelope({ ts }))).status, 401);
-  let response = await post('one', {});
+  let response = await post(tokenOne, {});
   assert.equal(response.status, 400);
   assert.deepEqual(await response.json(), { reason: 'bad-envelope' });
-  response = await post('one', envelope({ ts, to: peer }));
+  response = await post(tokenOne, envelope({ ts, to: peer }));
   assert.deepEqual([response.status, (await response.json()).reason], [400, 'wrong-recipient']);
   assert.equal(delivered.length, 0, 'nothing refused reaches the dot');
 
-  assert.equal((await post('one', envelope({ ts, id: 'a' }))).status, 200);
-  assert.equal((await post('one', envelope({ ts, id: 'b' }))).status, 200);
-  response = await post('one', envelope({ ts, id: 'c' }));
+  assert.equal((await post(tokenOne, envelope({ ts, id: 'a' }))).status, 200);
+  assert.equal((await post(tokenOne, envelope({ ts, id: 'b' }))).status, 200);
+  response = await post(tokenOne, envelope({ ts, id: 'c' }));
   assert.equal(response.status, 429, 'the limit for one token');
   assert.ok(Number(response.headers.get('Retry-After')) > 0);
-  assert.equal((await post('two', envelope({ ts, id: 'd' }))).status, 200);
-  assert.equal((await post('two', envelope({ ts, id: 'e' }))).status, 429, 'the limit for all tokens');
+  assert.equal((await post(tokenTwo, envelope({ ts, id: 'd' }))).status, 200);
+  assert.equal((await post(tokenTwo, envelope({ ts, id: 'e' }))).status, 429, 'the limit for all tokens');
   assert.deepEqual(delivered.map(event => event.data.envelope.id), ['a', 'b', 'd']);
-  assert.ok(![...env.BUCKET.objects.keys()].some(key => key.includes('one') || key.includes('two')),
-    'no token is stored');
+
+  // A request is counted only when every limit has room: the refused ones changed no count.
+  const peerKey = token => 'door/limit/peer-' + createHash('sha256').update(token).digest('hex').slice(0, 32);
+  const count = key => JSON.parse(env.BUCKET.objects.get(key)).perDay;
+  assert.equal(count(peerKey(tokenOne)), 2, 'the refused request of the first token was not counted');
+  assert.equal(count(peerKey(tokenTwo)), 1, 'the request of the second token that the overall limit refused was not counted');
+  assert.equal(count('door/limit/all'), 3, 'the overall count did not rise past its limit');
+
+  // No token is stored, neither in a key nor in a value.
+  for (const [key, value] of env.BUCKET.objects) {
+    for (const token of [tokenOne, tokenTwo]) {
+      assert.ok(!key.includes(token) && !String(value).includes(token), 'a token is stored in ' + key);
+    }
+  }
 });
