@@ -3763,7 +3763,8 @@ class Agent {
     const taken = [];
     for (const key of await this.#db.list('outbox')) {
       const item = await this.#db.get(`outbox/${key}`);
-      if (item?.peer !== peer || !matches(item)) continue;
+      // An envelope queued before the outbox recorded its peer says whom it is for.
+      if ((item?.peer ?? item?.envelope?.to) !== peer || !matches(item)) continue;
       await this.#db.delete(`outbox/${key}`);
       taken.push(item);
     }

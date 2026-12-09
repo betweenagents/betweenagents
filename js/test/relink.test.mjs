@@ -863,3 +863,16 @@ test('a revoke leaves in the outbox, for that peer, only the revoke itself: an u
   assert.deepEqual((await carry('mike')).map(([, type]) => type), ['link.revoke']);
   assert.deepEqual(await carry('mike'), [], 'the accept is never delivered');
 });
+
+test('a revoke takes out of the outbox what waits for that peer from before the outbox recorded the peer', async () => {
+  const { agents, storages } = await onThree();
+  const { ids: [id] } = await queueOnThree(agents, storages);
+  // A record queued before the outbox recorded its peer: only its envelope says whom it is for.
+  const [key] = (await agents.mike.outbox()).filter(({ content }) => content?.id === id).map(({ key }) => key);
+  const { peer, ...item } = await storages.mike.get(`outbox/${key}`);
+  assert.equal(item.envelope.to, peer);
+  await storages.mike.put(`outbox/${key}`, item);
+  await agents.mike.revoke('Ana');
+  assert.equal(await storages.mike.get(`outbox/${key}`), undefined);
+  assert.deepEqual((await agents.mike.outbox()).map(({ type }) => type), ['link.revoke']);
+});
