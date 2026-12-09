@@ -36,7 +36,7 @@ This skill's folder (`${CLAUDE_SKILL_DIR}` when the variable exists, otherwise t
 
 | File | Child |
 |---|---|
-| `prompt-implement.md` | implements one phase and opens its pull request |
+| `prompt-implement.md` | one job block: a phase and its pull request; work on an existing pull request (bring `main` in, fix CI or a finding, § 6.3); or the `ideas.md` line (§ 3) |
 | `prompt-review.md` | runs `review-pr` in rounds and recommends the merge; you merge (§ 6) |
 
 Read the template when you send it, never from memory: what it carries (the answer format, the
@@ -108,10 +108,11 @@ release is theirs (rule 7).
   issue (rule 4), not in a later phase. If `propose` opened the umbrella, it already opened that
   pull request; if that pull request exists, or the line is already gone from `main`, do nothing.
   Otherwise, as soon as the umbrella is open, a subagent of yours (§ 4.5, in its own worktree)
-  opens it: a branch from `origin/main`, one commit that only deletes the line, a pull request
-  that names the umbrella, without `Fixes`. It is a one-line document change. List it in the
-  checklist. The owner merges it; if the owner allowed merges (§ 2.4), it goes through `review-pr`
-  like any pull request (§ 6). You do not edit it.
+  opens it, with block C of `prompt-implement.md`: a branch from `origin/main`, one commit that
+  only deletes the line, a pull request that names the umbrella, without `Fixes`. It is a one-line
+  document change. List it in the checklist. The owner merges it; if the owner allowed merges
+  (§ 2.4), it goes through `review-pr` like any pull request (§ 6), with the `ideas.md` lines of
+  `prompt-review.md`. You do not edit it.
 - **One sub-issue per phase**, labelled `proposal` with its own priority and size, linked to the
   umbrella. The link takes the issue's id, not its number:
 
@@ -170,8 +171,9 @@ not come back to it.
 
 ### 4.3 Parallel is cheap; merging last is what costs
 
-Starting implementations in parallel costs little. The cost appears in **the review of whoever
-merges last**: it must bring in `main`, and that opens another round. So phases that touch the
+Starting implementations in parallel costs little. The cost appears in **whoever merges last**:
+its branch needs `main` brought in by an implementation session (§ 6.3), and its review then runs
+a delta round. So phases that touch the
 same files go in sequence, colliding issues go together in one pull request, and the rest runs in
 parallel freely. **Two protocol changes never run in parallel**: they both touch the specification,
 the schema and the vectors.
@@ -198,7 +200,9 @@ sub-issue, nothing to discover — may go to a **subagent of yours** instead of 
 `Agent`, `subagent_type: "general-purpose"`, `run_in_background: true`, with `isolation: "worktree"`
 so it works in **its own tree**, never yours. The prompt is `prompt-implement.md`, with the "When
 you finish" paragraph replaced by "When you finish, or stop before the end, answer with the block
-below and nothing else".
+below and nothing else". The same goes for the `ideas.md` pull request (§ 3, block C) and for
+bringing `main` into a pull request whose `mergeable_state` is `behind`, a clean merge (§ 6.3,
+block B); a subagent that meets a conflict stops, and the conflict goes to a child session.
 It runs in your container and dies with it, and its answer enters your context: one at a time, and a
 large phase still goes to a child session. **A review is always a session of its own**, never a
 subagent.
@@ -214,8 +218,8 @@ Then the writes: checklist, memory file, archiving, next starts.
 
 - **Archive a session as soon as it is done** (`archive_session`): an implementation when it
   reports; a review when its pull request is closed — merged, or dropped by you — or when it reports
-  a `blocked:` that you send to an implementation child (§ 6.2). A review's verdict is not its end:
-  until the merge it may still have to bring in `main` (§ 6.2).
+  a `blocked: <finding>` that you send to an implementation child (§ 6.2). A review's verdict is
+  not its end: until the merge it may still have to run a delta round on a moved head (§ 6.3).
 - **Before starting a review, check the pull request's description against the request**,
   including anything you added by `send_message` halfway: an item sent mid-way may not have made
   it. Missing: send it back to the implementation.
@@ -230,9 +234,12 @@ Then the writes: checklist, memory file, archiving, next starts.
 ### 6.1 Starting the review
 
 The prompt is `prompt-review.md`: the skill **`review-pr`** with the arguments **`<n> — max 3
-rounds`**, and the line **`Branch released — <sha>`** already in the prompt. The implementation
-child has reported and been archived, so you are the one who can say the branch is free, and the
-`<sha>` is the head you checked on the pull request. It answers the branch gate of `review-pr`.
+rounds`**, and the line **`Branch released — <sha>`** already in the prompt. The `<sha>` is the
+head you checked on the pull request. If an implementation child made it, that child has reported
+and been archived, so you are the one who can say the branch is free. A pull request no
+implementation session made (the `ideas.md` one, § 3, opened by `propose` or a subagent) keeps the
+line when no session of this work writes on its branch; keep the matching line of the template.
+It answers the branch gate of `review-pr`.
 
 **The review recommends; you merge.** The prompt says "Do not merge" and asks for the verdict, the
 merge gate item by item, and the final head.
@@ -241,19 +248,22 @@ merge gate item by item, and the final head.
 
 Only if the owner allowed merging (§ 2.4), and **all** of these hold at once:
 
-- the review ended in **Success**, recommended the merge and reported **every item of its merge
-  gate** (`review-pr` § 9) checked, with none "blocked by". One exception: a report whose only item
-  not checked is "CI pending" is accepted once you read CI green on that same head (next item);
+- the review ended in **Success** (a delta-round report repeats it: `Success — delta round`),
+  recommended the merge and reported **every item of its merge gate** (`review-pr` § 9) `checked`.
+  Item values are `checked`, `blocked by <detail>`, and `pending` for CI only. One exception: a
+  report whose only item not `checked` is CI `pending` is accepted once you read CI green on that
+  same head (next item);
 - the pull request's current head is the final head reported;
 - **CI green on that head, read by you.** CI is the one item you read yourself. Green means at
   least one run, every run `completed`, and each conclusion `success`, `neutral` or `skipped`.
-  Zero runs, or any run not `completed`, is pending: wait and read again. Red: do not merge;
-- **the `base:` in the report is the current `main`**: the head reported contains the head of
-  `main` now. If not, the report no longer holds: tell the review to bring in `main` and report
-  again, and wait;
-- `mergeable_state` is `clean`. `behind` and `dirty`: as for a stale base, tell the review to bring
-  in `main`. `unstable` is a check pending or red: wait, or look at why. `unknown`: read it again
-  shortly. `blocked` or `draft`: do not merge, look at why;
+  Zero runs, or any run not `completed`, is pending: wait and read again. Red: do not merge; it
+  goes to § 6.3;
+- **the `base:` in the report is the current `main`**, without `(behind main)`: the head reported
+  contains the head of `main` now. If not, the report no longer holds: bring `main` in (§ 6.3) and
+  wait for the new report;
+- `mergeable_state` is `clean`. `behind` and `dirty`: bring `main` in (§ 6.3). `unstable` is a
+  check pending or red: wait, or look at why. `unknown`: read it again shortly. `blocked` or
+  `draft`: do not merge, look at why;
 - the description has `Fixes #N` for each issue it closes.
 
 Only `gh api` (REST) works here. CI on the head:
@@ -270,26 +280,51 @@ Then **check that each issue closed**. If not, close it and say why.
 
 If the owner chose to review themselves: no merge of yours. Tell them the pull request is ready,
 with the final head and the gate item by item. If they ask for changes, start a new
-implementation child with their review comments linked, then a new review (§ 6.1).
+implementation child (block B) with their review comments linked, then a new review (§ 6.1); a
+fork goes to the owner (§ 6.3).
 
-**After every merge, tell every live review** by `send_message`: "`main` moved to `<sha>` (merge of
-PR #<n>); bring `main` into the branch, review the delta and report again with the new head." The
-review brings it in with `git fetch origin main` and `git merge --no-edit origin/main`; that delta
-round does not count against the rounds asked, and runs even after its cycle ended. That turns a
-head left behind into a new report, instead of a merge of an old head. What comes back:
+**After every merge, tell every live review of this repository** by `send_message`: "`main` moved
+to `<sha>` (merge of PR #<n>); your head no longer has the current base. Do not bring `main` in; I
+will send you the new head once it is brought in." The review does nothing on its branch for it
+and reports again only when you send it a new head (§ 6.3). That keeps a stale report from being merged.
+
+What comes back from a review, at any report:
 
 - **A new report:** check this whole list again, from the top.
-- **`blocked: conflict with main`**, with the files: the review aborted the merge.
-- **`blocked: <finding>`**: a blocking finding in the round after bringing in `main`, or in any
-  round after the cycle ended. The review does not fix it; it stops.
-- **A pull request from a fork:** the review cannot bring `main` in, and says so. Tell the owner;
-  do not merge.
+- **A gate item `blocked by: behind main` or `blocked by: conflict with main`**, or CI `blocked by`
+  red runs: § 6.3.
+- **`blocked: <finding>`**: a blocking finding in a delta round after the cycle ended (not the
+  round after a design decision, which fixes). The review does not fix it; it stops. Archive the
+  review session (the branch is free again), start an implementation child with block B of
+  `prompt-implement.md` and the finding linked (a fork: § 6.3), then a new review cycle (§ 6.1)
+  with the line saying this is a new review cycle.
 
-For both `blocked:`, archive the review session (the branch is free again), start an
-implementation child with the conflict or the finding linked, then a new review cycle (§ 6.1) with
-the line saying this is a new review cycle.
+### 6.3 Bringing `main` in, and CI red
 
-### 6.3 When the cycle does not converge
+**You decide when a pull request needs `main` brought in:** before its merge, when
+`mergeable_state` is `behind` or `dirty`, or when its reported base is not the current `main`. Not
+at every merge into `main` for every open pull request: for the one you are about to merge. A
+review never brings `main` in; it reports.
+
+**CI red** has the same path: a review whose CI item is `blocked by` red runs, or CI you read red
+after a `pending` report.
+
+1. **A fork** (`head.repo.full_name` is not `base.repo.full_name`): no child can push to it. When
+   it needs `main` or any fix (CI, a finding, the owner's comments), tell the owner what it needs,
+   write "waiting for the fork's author" in the checklist, and start no child. This case is named
+   apart from `blocked: <finding>`: it waits for the author, not for a child.
+2. **Otherwise**, only after the review has reported (never during a round: one writer per
+   branch), start an implementation child with block B of `prompt-implement.md`: `main` to bring
+   in, or the failing runs linked, or both. A `behind` with no conflict expected may go to a
+   subagent of yours (§ 4.5).
+3. **It reports `ready`** with a new head: tell the live review by `send_message`: "PR #<n>: head
+   moved to `<sha>` (<`main` `<sha>` brought in | CI fixed> by an implementation session); run the
+   delta round and report again." That round does not count against the rounds asked when its only
+   delta is the merge of `main`. Then check § 6.2 again on the new report.
+4. **It reports `blocked`** (a conflict that needs a design choice): decide it as in § 6.4, or ask
+   the owner.
+
+### 6.4 When the cycle does not converge
 
 - **Fewer rounds do not speed it up**: they only raise the chance of not converging. Three is the
   useful floor.
@@ -300,8 +335,8 @@ the line saying this is a new review cycle.
   written in the prompt** and the line saying this is a new review cycle. Without it written, the
   new cycle reopens the same discussion. A small decision may go to the same review session by
   `send_message` if it is alive: it runs one more round and reports.
-- **A blocking finding after the cycle ended** comes as `blocked: <finding>`, not as another
-  round: it goes to an implementation child and then a new review cycle (§ 6.2).
+- **A blocking finding in a delta round after the cycle ended** comes as `blocked: <finding>`,
+  not as another round: it goes to an implementation child and then a new review cycle (§ 6.2).
 - **One contract sentence written in two documents** is fixed by keeping one source and linking to
   it from the other, not by editing both.
 - **A defect that was already on `main`** before the phase, and that the review asks of the pull
@@ -310,7 +345,7 @@ the line saying this is a new review cycle.
   go-ahead covers the whole work; otherwise it waits for the owner. A defect only in the pull
   request's code is not a `bug`: it is a finding of the review.
 
-### 6.4 What the review leaves behind
+### 6.5 What the review leaves behind
 
 A note dismissed in the closing pass that is **worth doing later** becomes an issue at once, with
 one priority and one size label: `bug` only for a defect that is on `main` (rule 2), `proposal`
@@ -378,9 +413,10 @@ subagent running, checklist and memory file up to date.
 - edits a file of the repository — code, document or test — not even to unblock a child;
 - starts a phase the owner did not allow;
 - merges without the owner's permission of § 2.4, a review that did not end in Success, a pull
-  request with any gate item blocked or unchecked (except "CI pending" once you read CI green on that
+  request with any gate item not `checked` (except CI `pending` once you read CI green on that
   head), or a head whose reported base is not the current `main`;
 - merges without telling the live reviews, right after, that `main` moved;
+- lets a review bring `main` in, or starts a child to push to a fork;
 - gives a review permission to merge;
 - runs a review in a subagent;
 - makes a release, runs the `release` workflow, creates a tag, or touches what a release sets;

@@ -4,11 +4,22 @@ Fill in every `<...>` before sending. A line that does not apply goes out whole:
 the prompt becomes a literal instruction to the child. The text between the two rules is the
 prompt.
 
+The prompt has **one job block**, and you keep exactly one:
+
+- **A — a phase:** implements one phase and opens its pull request (`SKILL.md` § 4.4).
+- **B — an existing pull request:** brings `main` into it, or fixes what blocks it, on its own
+  branch (`SKILL.md` § 6.3). No new pull request.
+- **C — the `ideas.md` line:** opens the one-line pull request of `SKILL.md` § 3.
+
+Delete the other two blocks and their headings. Keep everything outside the blocks.
+
 **For a subagent of yours** (`SKILL.md` § 4.5) the prompt is the same, with the "When you finish"
 paragraph replaced by "When you finish, or stop before the end, answer with the block below and
 nothing else", followed by the same block.
 
 ---
+
+<BLOCK A — a phase>
 
 Invoke the skill `implement` (Skill tool) with the arguments `#<n><, #<m> — one pull request for both: they collide>`.
 
@@ -33,22 +44,66 @@ report.
 **How to work**, on top of the skill:
 - `git fetch origin main` first: a merge made through the API does not move your local
   `origin/main`. Then branch `claude/<short-name>` from `origin/main`; at once
-  `git branch --unset-upstream`. Push
-  always with `git push -u origin claude/<short-name>`. Never commit on `main`.
-- The four checks of rule 6 green before you push.
+  `git branch --unset-upstream`. Push always with `git push -u origin claude/<short-name>`.
 - The pull request's description lists what was done, item by item, in the order of the issues,
   and has `Fixes #<n>` for each issue it closes: the coordinator checks it against the request
   before sending it to review.
+
+<BLOCK B — an existing pull request>
+
+You are an implementation session of a piece of work coordinated by another session (the
+coordinator). Your task is on the existing PR #<n> in `betweenagents/betweenagents`, branch
+`<branch>`. Open no new pull request. Do not review, do not merge, do not make a release. A review
+session is attached to this pull request but does not write on the branch until the coordinator
+tells it the head moved: you are the only writer.
+
+**What to do**, in this order:
+<- Bring `main` into PR #<n>. The coordinator saw: <`mergeable_state` behind | dirty, with the files | reported base `<sha>` is not `main`>.>
+<- Fix the failing CI runs: <links to the runs>.>
+<- Fix the blocking finding: <link to the review comment, and the finding in one line>.>
+<- Address the owner's review comments: <links>.>
+
+**How to work:**
+- `git fetch origin main <branch>`, then `git checkout -B <branch> origin/<branch>` and at once
+  `git branch --unset-upstream`. Check that the head is `<sha of the head the coordinator read>`;
+  if it is not, stop and report `blocked: head moved`.
+- To bring `main` in: `git merge --no-edit origin/main`. Never a rebase, never a force push.
+  Resolve each conflict keeping what both sides meant; a conflict that needs a design choice is
+  not yours: `git merge --abort` and report `blocked: conflict needs a decision — <files>`.
+- Change only what the list above asks. A defect you meet that is already on `main` goes in the
+  report, not in the branch.
+- Push with `git push -u origin <branch>`.
+
+<BLOCK C — the `ideas.md` line>
+
+You are a session of a piece of work coordinated by another session (the coordinator). Your task:
+the pull request that deletes the `ideas.md` line of the umbrella #<u> (rule 4). Do not review,
+do not merge, do not make a release.
+
+**How to work:**
+- `git fetch origin main`. If the line `<the line, verbatim>` is no longer in `ideas.md` on
+  `origin/main`, change nothing and report `ready` with `PR: none — the line is already gone`.
+- Branch `claude/<short-name>` from `origin/main`; at once `git branch --unset-upstream`.
+- Delete that one line and nothing else. One commit, with the attribution lines for commits.
+- `git push -u origin claude/<short-name>`, then open the pull request with `gh api` (REST). The
+  body says "Proposal: #<u>" and that it only deletes the line. No `Fixes`: the issue stays open.
+
+<END OF THE BLOCKS>
+
+**For every job:**
+- Never commit on `main`. Never a bare `git push`.
+- The four checks of rule 6 green before you push.
 - Nobody will answer a question here: decide the most conservative way and say so in the report.
 - Never touch what a release sets, never run the `release` workflow, never create a tag.
+- The attribution footer on every post on GitHub.
 
 **When you finish**, and also whenever you stop before the end, report to the coordinator with
 `send_message(session_id="@parent")` of the `claude-code-remote` server, in this form. A stop midway
 is reported as `blocked: <reason>`: a stop not reported is work nobody knows has stopped.
 
 ```
-IMPLEMENTATION <phase N> — <ready | blocked: reason>
-PR: #<pr> · head <sha>
+IMPLEMENTATION <phase N | PR #<n> | ideas.md> — <ready | blocked: reason>
+PR: #<pr> · head <sha> · base <sha of `origin/main` it contains>
 Done: <item 1>; <item 2>; …
 Not done / differs from the request: <… or "nothing">
 Decisions I took alone: <… or "none">

@@ -34,7 +34,8 @@ No fix subagent starts until all four are checked. What a failed gate does:
 2. **Author and head are known and announced.** A fork (`head.repo` is not `base.repo`), or an
    author who is neither the user nor one of their sessions: build the fixes, and **stop before the
    push** for the user's express yes, asked in plain text. The answer holds for the whole request.
-   It never covers bringing `main` into a fork: that is the author's (`SKILL.md` § 8.6).
+   It covers the round's fixes only: the review never brings `main` in, on any branch
+   (`SKILL.md` § 8.6).
 3. **The tree is on the branch, at the pull request's head, and clean.**
 
    ```bash
@@ -44,14 +45,21 @@ No fix subagent starts until all four are checked. What a failed gate does:
    git status --porcelain                     # must be empty
    ```
 
-   `WT` names the tree you work in. On the branch, it is this tree:
-   `WT=$(git rev-parse --show-toplevel)`. Not on the branch: set `WT` to a new directory in the
-   scratchpad and make a worktree there, `git worktree add "$WT" "<branch>"`, or
+   `WT` names the tree you work in: this tree when it is on the branch, or else a worktree on a
+   new directory in the scratchpad, made with `git worktree add "$WT" "<branch>"`, or
    `git worktree add --track -b "<branch>" "$WT" "origin/<branch>"` if the local branch does not
-   exist, and run the checks again in it. **Never `-B`**: it resets the local branch and loses
+   exist, with `WT` set and guarded (below) in the same command; then run the checks again in it. **Never `-B`**: it resets the local branch and loses
    unpushed commits. If `HEAD` does not match `origin/<branch>`, the local branch diverged:
    **stop**. A dirty tree also stops the cycle: reverting a failed batch would erase the user's
-   uncommitted work with it. Bringing `main` in (`SKILL.md` § 8.6) runs these same checks first.
+   uncommitted work with it.
+
+   **A shell variable does not survive between tool calls.** Every block below that uses `WT`
+   sets it in its first line and guards it in the second:
+
+   ```bash
+   WT="<absolute path of the tree>"
+   [ -n "$WT" ] || { echo "WT unset"; exit 1; }
+   ```
 4. **Checks green before the first fix.** Run the four checks of rule 6. Red already at the start,
    and no fix can be blamed for it. Say so, then go on or stop, but know it.
 
@@ -116,7 +124,9 @@ Every brief also carries, because no file of this repository reaches the subagen
 - the batch's files; "edit only these";
 - "read `CONTRIBUTING.md` before editing": a behaviour change changes its documents in the same
   batch, and a change in `js/src` is followed by `node tools/bundle.mjs`;
-- "**no git**: no `add`, `commit`, `stash`, `checkout`. Edit files, nothing else";
+- "**no git that writes or moves `HEAD`**: no `add`, `commit`, `stash`, `checkout`, `switch`,
+  `reset`, `merge`, `worktree`, nor any other. Edit files, nothing else". The fix agents share
+  the tree, and one that moves `HEAD` moves it under every batch;
 - "do not run the whole suite and do not build; run only the test files you touched, with
   `node --test <file>`": batches run in parallel;
 - "do not widen the scope: something outside the batch is **reported**, not fixed";
@@ -147,27 +157,38 @@ construction.
 Before accepting any `fixed`, check what changed on disk, **per batch**:
 
 ```bash
-git -C "$WT" status --porcelain -- <files of the batch>   # did it change what it said?
-git -C "$WT" status --porcelain                           # does everything fit the union of batches?
+WT="<absolute path of the tree>"
+[ -n "$WT" ] || { echo "WT unset"; exit 1; }
+GIT_LITERAL_PATHSPECS=1 git -C "$WT" status --porcelain -- <files of the batch>   # did it change what it said?
+git -C "$WT" status --porcelain           # does everything fit the union of batches?
 ```
 
 The first one empty is a false clean report. A name in the second that is in no batch is an agent
 that ran over its neighbour. Either way, revert that batch and count the finding as not fixed:
 
 ```bash
+WT="<absolute path of the tree>"
+[ -n "$WT" ] || { echo "WT unset"; exit 1; }
+export GIT_LITERAL_PATHSPECS=1
 TARGETS=("<path 1>" "<path 2>")   # an array, one quoted path per entry
 [ "${#TARGETS[@]}" -gt 0 ] || { echo "TARGETS is empty: stop"; exit 1; }
 mapfile -d '' -t old < <(git -C "$WT" ls-files -z -- "${TARGETS[@]}")
 mapfile -d '' -t new < <(git -C "$WT" ls-files -z --others --exclude-standard -- "${TARGETS[@]}")
-[ "${#old[@]}" -gt 0 ] && git -C "$WT" checkout -- "${old[@]}"
-[ "${#new[@]}" -gt 0 ] && git -C "$WT" clean -fd -- "${new[@]}"
+if [ "${#old[@]}" -gt 0 ]; then git -C "$WT" checkout -- "${old[@]}"; fi
+if [ "${#new[@]}" -gt 0 ]; then git -C "$WT" clean -f -- "${new[@]}"; fi
+NEWDIRS=()   # directories the batch created, as "?? <dir>/" in status; empty if none
+if [ "${#NEWDIRS[@]}" -gt 0 ]; then git -C "$WT" clean -fd -- "${NEWDIRS[@]}"; fi
 ```
 
-`TARGETS` are the batch's paths plus any found outside it, relative to `$WT`. Arrays and `-z`
-keep a path with spaces whole. Tracked paths go back with `checkout`, which aborts entirely on an
-untracked one; new files go with `clean`. **No command here ever runs
-with an empty path list**: `ls-files` with no path lists the whole tree, and `checkout` or `clean`
-with no path touches every file in it, the other batches' included.
+`TARGETS` are the batch's paths plus any found outside it, relative to `$WT`. `NEWDIRS` are the
+directories that `git status --porcelain` shows as new (`?? <dir>/`) and that only this batch
+wrote in; a directory another batch also wrote in is not listed, its files go through `TARGETS`.
+Arrays and `-z` keep a path with spaces whole; `GIT_LITERAL_PATHSPECS=1` keeps a path with `*` or
+`?` from matching other files. Tracked paths go back with `checkout`, which aborts entirely on an
+untracked one; new files go with `clean -f`, new directories with `clean -fd`. The `if` blocks
+let the revert end with status 0 when a list is empty. **No command here ever runs with an empty path list**:
+`ls-files` with no path lists the whole tree, and `checkout` or `clean` with no path touches every
+file in it, the other batches' included.
 
 ## Validation and commit — yours, once per round
 
@@ -235,17 +256,19 @@ pass that fixed nothing also declares itself: `closing pass: nothing was worth i
 | **Success** | no blocking finding pending, and the closing pass done |
 | **Failure · no convergence** | the number of blocking findings did not fall in two rounds in a row |
 | **Failure · recurring point** | a point appears for the **third** time, in three rounds |
-| **Failure · rounds used up** | the number the user gave, counted from the start of this request (plus one after a design decision, `SKILL.md` § 4), is spent, with a blocking finding pending |
+| **Failure · rounds used up** | the number the user gave, counted from the start of this request (plus one after a design decision, `SKILL.md` § 4; a round whose only delta is a merge of `main` by someone else does not count, `SKILL.md` § 8.6), is spent, with a blocking finding pending |
 | **Failure · design decision** | the fix means choosing between two designs |
 | **Failure · regression** | a fix broke the checks and the repair batch did not recover them |
 
 When several fire in one round: design decision > regression > recurring point > success > no
 convergence > rounds used up. The closing pass belongs to Success only.
 
-A round after bringing `main` in, or any other round after the cycle ended, is outside these six:
-it fixes nothing, and a blocking finding there ends it with `blocked: <finding>` (`SKILL.md`
-§ 8.6). The one exception is the round asked after a design decision (`SKILL.md` § 4): it fixes,
-and ends with one of the six.
+The review never brings `main` in; someone else does (`SKILL.md` § 8.6). A round whose only delta
+is that merge, during the cycle, is a round like the others but does not count against the rounds
+asked. Any round after the cycle ended, that one included, is outside these six: it fixes nothing,
+its report repeats the cycle's outcome (`Success — delta round`, `SKILL.md` § 7), and a blocking
+finding there ends it with `blocked: <finding>`. The one exception is the round asked after a
+design decision (`SKILL.md` § 4): it fixes, and ends with one of the six.
 
 A **second** pass on a point is normal: the fix reached the place the finding named and not its
 neighbours. It adds one duty to the batch: list every place the question appears before editing.
