@@ -2771,7 +2771,8 @@ class Agent {
    * Creates one `link.update` for the peer of `held`, a link or a pending request, and returns its
    * `ts` for the caller to keep as `after`. Timestamps count whole seconds, and the peer ignores an
    * update whose `ts` is not later than the last one it applied, or than the envelope that told it
-   * this agent's address (spec section 5.4). So when the last of those this agent created carries
+   * this agent's address, or, in place of an active link, that established the new link if later
+   * (spec section 5.4). So when the last of those this agent created carries
    * the current second, it waits for the next second. A `ts` is always the true time: never set ahead.
    * Returns nothing when no update could be created, because this tool no longer speaks the protocol.
    */
@@ -3538,8 +3539,8 @@ class Agent {
     // The peer of an active link asks to make it again. Nothing changes until this agent's owner
     // approves: the request is kept, in place of any earlier one, and `requests` shows it with
     // what would change. Answered `ok` and not kept: a request from before the link as it is now,
-    // one that has run out, and one no newer than the request this agent holds. See
-    // spec/protocols.md, section 4.1.
+    // one that has run out, and one no newer than the request this agent holds or than an update
+    // that request took. See spec/protocols.md, section 4.1.
     'link.relink': async ({ from, id, ts, v, exp, secret, name, owner, address, token, auth, availability }, fields) => {
       const link = await this.#db.get(KEY.link(from));
       if (link?.state !== 'active') reject('no-link');

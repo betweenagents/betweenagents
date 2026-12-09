@@ -638,7 +638,7 @@ test('an update that comes late does not take back the address a link made again
   const link = await recordOf('ana', 'mike');
   assert.deepEqual([link.state, link.protocol, link.address], ['active', '0.2', 'https://mike.example/moved']);
   // The first update comes now. It is newer than the request was, and older than the move the new link holds.
-  await agents.ana.receive(away);
+  assert.equal((await agents.ana.receive(away)).event, 'link-updated');
   assert.equal((await recordOf('ana', 'mike')).address, 'https://mike.example/moved', 'the link keeps the newer address');
 });
 
