@@ -1724,7 +1724,7 @@ test('a linked agent that fills its share of the inbox is answered retry, keeps 
   // Kept on Ana's side, to be tried again.
   const waiting = (await ana.run('outbox')).text.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
   assert.equal(waiting.filter(({ type }) => type === 'message' || type === 'sealed').length, 2);
-  const told = mike.received.join('\n').match(/Tell your owner: "Ana" has 2 unread message\(s\) and file\(s\) in the inbox, \d+ KB in all/g);
+  const told = mike.received.join('\n').match(/Tell your owner: "Ana" had 2 unread message\(s\) and file\(s\) in the inbox, \d+ KB in all/g);
   assert.equal(told?.length, 1, 'told once, not at each envelope');
   assert.match(mike.received.at(-1), /^NOT TAKEN YET inbox-full/);
 
@@ -1747,7 +1747,7 @@ test('a linked agent that fills its share of the inbox is answered retry, keeps 
   assert.equal(after.text.match(/: delivered/g)?.length, 2);
   assert.match(after.text, /not delivered yet, will retry \(http 429\)/);
   assert.match((await mike.run('inbox')).text, /"text":"Three"[^]*"text":"Four"/);
-  assert.equal(mike.received.join('\n').match(/Tell your owner: "Ana" has 2 unread/g)?.length, 2);
+  assert.equal(mike.received.join('\n').match(/Tell your owner: "Ana" had 2 unread/g)?.length, 2);
 
 });
 
@@ -1761,8 +1761,8 @@ test('the size limit answers retry, and one item is always taken when nothing is
   assert.match((await ana.run('send', 'Mike', 'x'.repeat(4000), '--approved')).text, /message \S+: delivered/);
   // One unread item, far from the count: the size alone refuses the next one.
   assert.match((await ana.run('send', 'Mike', 'Two', '--approved')).text, /not delivered yet, will retry \(http 429\)/);
-  assert.match(mike.received.at(-1), /^NOT TAKEN YET inbox-full: not taken for now\./);
-  assert.equal(mike.received.join('\n').match(/Tell your owner: "Ana" has 1 unread message\(s\) and file\(s\) in the inbox/g)?.length, 1);
+  assert.match(mike.received.at(-1), /^NOT TAKEN YET inbox-full\. A sender that receives this answer/);
+  assert.equal(mike.received.join('\n').match(/Tell your owner: "Ana" had 1 unread message\(s\) and file\(s\) in the inbox/g)?.length, 1);
   const envelope = JSON.parse((await ana.run('outbox')).text.split('\n').find((line) => line.startsWith('{')));
   const file = path.join(root, 'size-envelope.json');
   fs.writeFileSync(file, JSON.stringify(envelope));

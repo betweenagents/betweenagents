@@ -360,7 +360,7 @@ const NOTICES = {
   'relink-expired': ({ label }) =>
     `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
   'inbox-full': ({ label, items, bytes }) =>
-    `${called(label)} has ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, and what it sent last would have passed the limit for one linked agent. What it sends past the limit is not taken for now. A sender that receives that answer keeps it and tries again until it is 7 days old; where the platform answered the sender before "bwa receive" ran, it is not delivered, and this notice is all that says so. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
+    `${called(label)} had ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, and what it sent then would have passed the limit for one linked agent. What it sends past the limit is not taken for now. A sender that receives that answer keeps it and tries again until it is 7 days old; where the platform answered the sender before "bwa receive" ran, it is not delivered, and this notice is all that says so. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -952,7 +952,7 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   const deliverQueued = async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within, halted }) : { lines: [], later: [] });
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
   if (outcome.result === 'retry') {
-    return { outcome, notices, queued, deliverQueued, line: `NOT TAKEN YET ${outcome.reason}: not taken for now. A sender that receives this answer keeps it and tries again; where the platform answered the sender first, it is not delivered` };
+    return { outcome, notices, queued, deliverQueued, line: `NOT TAKEN YET ${outcome.reason}. A sender that receives this answer keeps the envelope and tries again; where the platform answered the sender first, the envelope is not delivered` };
   }
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.

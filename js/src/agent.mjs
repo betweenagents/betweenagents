@@ -94,7 +94,7 @@ const MAX_AVAILABILITY_LENGTH = 200;
 // How long a request to make a link again stays open: as long as an envelope may be on its way.
 const RELINK_DAYS = 7;
 // How much of the inbox one peer may fill before the owner has read it: unread messages and files,
-// and their size as stored. Past either, a new one is answered `retry` and stays with its sender.
+// and their size as stored. Past either, a new one is answered `retry`, and stays with its sender where the sender receives that answer.
 // The owner can change both with "bwa set --inbox-items N --inbox-mb N".
 export const INBOX_ITEMS = 1000;
 export const INBOX_MB = 20;
@@ -1962,7 +1962,8 @@ export class Agent {
 
   /**
    * Applies the checks of spec section 7.2 to one envelope.
-   * Returns { result: 'ok', event, peer, label } or { result: 'rejected', reason }. `note` is true
+   * Returns { result: 'ok', event, peer, label }, { result: 'retry', reason: 'inbox-full', peer, label } or
+   * { result: 'rejected', reason }. `note` is true
    * when a message or file answers something this agent sent to that peer with a note.
    */
   async receive(envelope) {

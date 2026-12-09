@@ -237,7 +237,7 @@ test('while another process holds the lock on moving the log, a line is appended
   fs.rmSync(home, { recursive: true });
 });
 
-test('the log is read as one pair of files, also when it is moved between the two openings', async () => {
+test('the log is read as one pair of files, also when both names are one file', async () => {
   const home = temporaryHome();
   const store = new Store({ home, env: {} });
   const line = (id) => `${JSON.stringify({ at: 'x', direction: 'sent', result: 'ok', envelope: { id } })}\n`;
