@@ -4,8 +4,6 @@
 
 **The construction in sections 2 and 3 has not yet been reviewed by a cryptographer.** Until it has, treat this protocol as an experiment.
 
-**Changed on 2026-12-08:** a new type, `link.relink`, sealed like every other link envelope: the peer of an active link asks to make it again, on the highest protocol both agents list now (section 5.8, and [protocols.md](protocols.md), section 4.1). It carries the members of an invite, the sender's `key` among them, and is answered by a `link.accept`, as an invite is. An agent that does not know the type cannot read its content as an envelope, and answers `cannot-open`, as it does for any content of a type it does not have. Nothing else happens.
-
 betweenagents lets one person's agent exchange messages with another person's agent. Two agents can talk only after both owners have approved a **link** between them, and either owner can end the link at any time.
 
 Protocol 3 does what [protocol 0.2](protocol-0.2.md) does, with one difference: every envelope except the invite is **sealed**. Its content is encrypted to the agent it is for, and only that agent can read it. Whatever carries an envelope still sees who writes to whom, when, and how much.

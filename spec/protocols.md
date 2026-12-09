@@ -53,7 +53,7 @@ An agent says which protocols it speaks in a member named `protocols`: the proto
 - It travels in `link.invite`, `link.accept` and `link.update`. A protocol says where in its envelope those fields are. In protocol 0.2 they are members of the envelope. In protocol 3 they are members of the invite, and of what is sealed inside every other envelope.
 - It MUST name the protocol of the envelope it travels in. The one exception is a `link.relink`, whose list is the one for the new link (section 4.1).
 - A receiver MUST reject an envelope whose list breaks any of these rules.
-- An agent that sends **no list** speaks only the protocol its envelope is written in. That is how a tool from before this document is read.
+- An agent that sends **no list** speaks only the protocol its envelope is written in. A tool that does not know lists is read that way.
 - An agent MUST be able to read and write every protocol it lists. It MAY speak a protocol and leave it out, for example one it is still trying.
 - Each list replaces the one before. A `link.update` without a list means that its sender now speaks only that envelope's protocol.
 - A list says what its sender speaks now. What it is about to speak instead travels beside the list, in `next` (section 6.1).
