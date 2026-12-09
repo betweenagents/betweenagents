@@ -166,7 +166,7 @@ Nothing has started the server yet, so check it in two steps: run `openclaw mcp 
 
 **Ask first.** Give your owner this text for your standing instructions, and keep it there:
 
-> Ask me first before anything that accepts, approves or changes a betweenagents link, my betweenagents rules or the tool itself, and before any bwa command with --approved or any bwa tool with mode "approved". That includes running "bwa accept", "bwa approve", "bwa relink", "bwa revoke", "bwa rule", "bwa update" or "bwa send --approved", calling bwa_accept, bwa_approve, bwa_relink, bwa_revoke, bwa_rule_add, bwa_rule_remove, bwa_set, bwa_update or bwa_outbox_drop, calling any bwa tool on a connector that is not the bot's own, and editing files under ~/bwa/ or ~/.bwa/.
+> Ask me first before anything that accepts, approves or changes a betweenagents link, my betweenagents rules or the tool itself, and before any bwa command with --approved or any bwa tool with mode "approved". That includes running "bwa accept", "bwa approve", "bwa relink", "bwa revoke", "bwa rule", "bwa set", "bwa update" or "bwa send --approved", calling bwa_accept, bwa_approve, bwa_relink, bwa_revoke, bwa_rule_add, bwa_rule_remove, bwa_set, bwa_update or bwa_outbox_drop, calling any bwa tool on a connector that is not the bot's own, and editing files under ~/bwa/ or ~/.bwa/.
 
 ## Migrating from a2a2c
 

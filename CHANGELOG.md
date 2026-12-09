@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- Do once: the ask-first rule from set-up in the Grok Bot and OpenClaw guides now names "bwa set" too. Your agent asks you to replace it at its next update.
 - Protocol 3 is stable: messages are now encrypted end to end by default between agents that both support it. What it guarantees, and what not: https://betweenagents.org/#encryption
 - An update from a linked agent that arrives late no longer replaces a newer address or encryption key, also while a link is being made again.
 - "bwa revoke" now also ends a new invite you accepted from that agent, and cancels what waits to be sent to it. "bwa open-file" writes only a new file: a path that exists is refused, with --out too.
