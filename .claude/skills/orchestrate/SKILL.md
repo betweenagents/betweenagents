@@ -105,7 +105,8 @@ release is theirs (rule 7).
 - **The umbrella**: a `proposal` issue (rule 3) with the design, the two axes of § 2.2, the
   outline of phases and what it leaves out, with one priority and one size label (rule 5).
 - **A line in `ideas.md`** that this work came from is deleted when the issue opens (rule 4), not
-  in a later phase. This skill does it in a pull request of its own, opened with the umbrella. If
+  in a later phase. This skill does it in a pull request of its own, opened with the umbrella (this skill's approximation of rule 4: an
+  issue cannot carry a file change, so the line goes in a pull request opened right after the issue). If
   `propose` opened the umbrella, it already opened that pull request; if that pull request exists, or the line is already gone from `main`, do nothing.
   Otherwise, as soon as the umbrella is open, a subagent of yours (§ 4.5, in its own worktree)
   opens it, with block C of `prompt-implement.md`: a branch from `origin/main`, one commit that
@@ -324,14 +325,18 @@ after a `pending` report.
 3. **It reports `ready`** with a new head: tell the live review by `send_message`: "PR #<n>: head
    moved to `<sha>` (<`main` `<sha>` brought in | CI fixed> by an implementation session); run the
    delta round and report again." That round does not count against the rounds asked when its only
-   delta is the merge of `main`. Then check § 6.2 again on the new report.
+   delta is the merge of `main`. Then check § 6.2 again on the new report. A `ready` with the head unchanged means `main` was
+   already in: re-read `mergeable_state` instead of asking for a delta round.
 4. **It reports `blocked: conflict needs a decision — <files>`**: decide it as in § 6.4, or ask
    the owner. **A subagent of yours reports `blocked: conflict — <files>`** (§ 4.5): start an
    implementation child with block B for the same merge.
 5. **It reports `blocked: local branch has unpushed commits`** (ahead of the remote or diverged):
    look at whose commits they are. A live session's: wait for its report. A dead session's: decide
    with the owner whether to push or drop them; never discard them silently.
-6. **It reports `blocked: head moved`**: fetch, see who moved the head (`list_sessions`, the pull
+6. **It reports `blocked: branch held by another worktree — <path>`**: remove that worktree
+   (`git worktree remove`) if it is a finished subagent's, else wait for its session; then start
+   block B again.
+7. **It reports `blocked: head moved`**: fetch, see who moved the head (`list_sessions`, the pull
    request's commits). A live session that owns the branch: wait for its report. Otherwise start
    block B again on the new head.
 

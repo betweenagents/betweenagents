@@ -138,7 +138,7 @@ Get the id with `gh api repos/betweenagents/betweenagents/issues/<n> --jq .id`.
 
 **If the idea came from `ideas.md`**, rule 4 says its line goes when the issue opens. An issue
 cannot carry a file change, so do it as a pull request of its own, opened right after the issue,
-that only deletes that line. If the line is already gone, skip all of this.
+that only deletes that line. This is this skill's approximation of rule 4. If the line is already gone, skip all of this.
 
 1. `git status --porcelain` must print nothing. If it prints anything, stop and tell the person
    what is in the tree.

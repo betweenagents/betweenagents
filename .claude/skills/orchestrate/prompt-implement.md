@@ -1,6 +1,8 @@
 # Prompt template — implementation session
 
-Fill in every `<...>` before sending. A line that does not apply goes out whole: a marker left in
+Fill in every `<...>` before sending, except `<attribution line 1>`, `<attribution line 2>`,
+`<resolved files>` and `<files>` in block B: leave those as written, the child fills them, the
+attribution lines from its own attribution instructions (never the coordinator's session). A line that does not apply goes out whole: a marker left in
 the prompt becomes a literal instruction to the child. The text between the two rules is the
 prompt.
 
@@ -77,11 +79,13 @@ tells it the head moved: you are the only writer.
   `git merge-base --is-ancestor <branch> origin/<branch>`: if it fails, the local branch is ahead
   of the remote or diverged from it, so stop and report `blocked: local branch has unpushed
   commits` and touch nothing; only if it holds, `git merge --ff-only origin/<branch>`. Never
-  `checkout -B`. Then at once
+  `checkout -B`. If `git checkout <branch>` fails because another worktree holds the branch, stop
+  and report `blocked: branch held by another worktree — <path>`. Then at once
   `git branch --unset-upstream`. Check that the head is `<sha of the head the coordinator read>`;
   if it is not, stop and report `blocked: head moved`.
 - To bring `main` in: `git merge --no-ff --no-commit origin/main` (if git answers "Already up to
-  date", there is nothing to commit). Never a rebase, never a force push. Resolve each conflict
+  date", there is nothing to commit: skip the add and the commit, push nothing, and report `ready`
+  with the head unchanged). Never a rebase, never a force push. Resolve each conflict
   keeping what both sides meant; a conflict that needs a design choice is not yours:
   `git merge --abort` and report `blocked: conflict needs a decision — <files>`. Then, with or
   without a conflict, `git add <resolved files>` and
