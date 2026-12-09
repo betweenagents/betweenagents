@@ -367,7 +367,9 @@ and the verdict. Not found: **STOP and say so**. The cycle is not improvised fro
 ## 8.6 When `main` moves
 
 **The review never brings `main` into the branch.** No merge, no rebase, no push of `main`: the
-review writes nothing outside the fixes of cycle mode. Bringing `main` in, and resolving any
+review writes nothing outside the fixes of cycle mode, bar one exception: the gate-3
+fast-forward of the local branch to the pull request's own pushed head (`cycle.md` gate 3),
+which is not bringing `main` in. Bringing `main` in, and resolving any
 conflict, is the implementation side's work: an implementation session, or the author.
 
 Each round, after `git fetch origin main`, the review says where the head stands:
@@ -446,7 +448,8 @@ it, **check that each issue closed**. If one did not, close it by hand and say w
   after validation, and only with the user's express yes for someone else's pull request or a
   fork.
 - Never bring `main` into the branch: no merge, no rebase, no push of `main`, no conflict
-  resolved (§ 8.6).
+  resolved (§ 8.6). The one exception is the gate-3 fast-forward of the local branch to the pull
+  request's own pushed head (`cycle.md` gate 3), which is not bringing `main` in.
 - Never commit on `main`, never open a pull request, never rewrite someone else's history.
 - Never merge without the instruction of § 9.
 - Never make a release, never run the `release` workflow, never create a tag (rule 7).

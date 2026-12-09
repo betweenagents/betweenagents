@@ -85,6 +85,6 @@ Start <hh:mm> · End <hh:mm> · Duration <min>
 
 After the report, do not merge and do not write on the branch on your own; stay available for a
 moved head or a decision. The coordinator archives this session when the pull request is closed,
-or when it sends a `blocked: <finding>` of yours to an implementation session.
+or when it sends a `blocked: <finding>` or a Failure of yours to an implementation session.
 
 ---

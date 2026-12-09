@@ -59,18 +59,21 @@ No fix subagent starts until all four are checked. What a failed gate does:
 
    ```bash
    WT="<absolute path of the tree>"
-   [ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT not on <branch>"; exit 1; }
-   git -C "$WT" merge-base --is-ancestor HEAD "origin/<branch>" && git -C "$WT" merge --ff-only "origin/<branch>"
+   [ -n "$WT" ] && [ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT unset or not on <branch>"; exit 1; }
+   [ -z "$(git -C "$WT" status --porcelain)" ] || { echo "dirty tree: stop"; exit 1; }
+   git -C "$WT" merge-base --is-ancestor HEAD "origin/<branch>" || { echo "local has commits origin lacks: stop"; exit 1; }
+   git -C "$WT" merge --ff-only "origin/<branch>"
    ```
 
-   The local branch has commits the remote lacks (the ancestor test fails): it diverged, **stop**.
+   The local branch has commits the remote lacks (the ancestor test fails): it is ahead or
+   diverged, **stop**.
 
    **A shell variable does not survive between tool calls.** Every block below that uses `WT`
    sets it in its first line and guards it in the second, as above:
 
    ```bash
    WT="<absolute path of the tree>"
-   [ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT not on <branch>"; exit 1; }
+   [ -n "$WT" ] && [ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT unset or not on <branch>"; exit 1; }
    ```
 4. **Checks green before the first fix.** Run the four checks of rule 6. Red already at the start,
    and no fix can be blamed for it. Say so, then go on or stop, but know it.
@@ -170,7 +173,7 @@ Before accepting any `fixed`, check what changed on disk, **per batch**:
 
 ```bash
 WT="<absolute path of the tree>"
-[ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT not on <branch>"; exit 1; }
+[ -n "$WT" ] && [ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT unset or not on <branch>"; exit 1; }
 GIT_LITERAL_PATHSPECS=1 git -C "$WT" status --porcelain -- <files of the batch>   # did it change what it said?
 git -C "$WT" status --porcelain           # does everything fit the union of batches?
 ```
@@ -180,7 +183,7 @@ that ran over its neighbour. Either way, revert that batch and count the finding
 
 ```bash
 WT="<absolute path of the tree>"
-[ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT not on <branch>"; exit 1; }
+[ -n "$WT" ] && [ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT unset or not on <branch>"; exit 1; }
 export GIT_LITERAL_PATHSPECS=1
 TARGETS=("<path 1>" "<path 2>")   # an array, one quoted path per entry
 [ "${#TARGETS[@]}" -gt 0 ] || { echo "TARGETS is empty: stop"; exit 1; }
@@ -208,7 +211,7 @@ After the whole harvest, in `$WT`:
 
 ```bash
 WT="<absolute path of the tree>"
-[ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT not on <branch>"; exit 1; }
+[ -n "$WT" ] && [ "$(git -C "$WT" branch --show-current)" = "<branch>" ] || { echo "WT unset or not on <branch>"; exit 1; }
 cd "$WT" || exit 1
 node tools/vectors.mjs
 node tools/bundle.mjs --check

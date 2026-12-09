@@ -13,6 +13,10 @@ The prompt has **one job block**, and you keep exactly one:
 
 Delete the other two blocks and their headings. Keep everything outside the blocks.
 
+In block A, keep the line that closes the umbrella only for the phase whose merge completes it,
+every other phase already merged, as you decide when writing the prompt (`SKILL.md` § 7);
+otherwise delete it, and the description has no `fixes #<u>`.
+
 **For a subagent of yours** (`SKILL.md` § 4.5) the prompt is the same, with the "When you finish"
 paragraph replaced by "When you finish, or stop before the end, answer with the block below and
 nothing else", followed by the same block. For block B, the subagent also gets "On any conflict,
@@ -49,8 +53,8 @@ report.
 - The pull request's description lists what was done, item by item, in the order of the issues,
   and has `Fixes #<n>` for each issue it closes: the coordinator checks it against the request
   before sending it to review.
-<- This is the last phase: the description also closes the umbrella, the keyword repeated:
-  `Fixes #<n>, fixes #<u>`.>
+<- This phase's merge completes the umbrella (every other phase is already merged): the
+  description also closes it, the keyword repeated: `Fixes #<n>, fixes #<u>`.>
 
 <BLOCK B — an existing pull request>
 
@@ -69,16 +73,20 @@ tells it the head moved: you are the only writer.
 
 **How to work:**
 - `git fetch origin main <branch>`. If the local branch `<branch>` does not exist,
-  `git checkout --track origin/<branch>`; if it exists, `git checkout <branch>` and
-  `git merge --ff-only origin/<branch>`, and if that fails, stop and report
-  `blocked: local branch diverged`. Never `checkout -B`. Then at once
+  `git checkout --track origin/<branch>`; if it exists, `git checkout <branch>`, then
+  `git merge-base --is-ancestor <branch> origin/<branch>`: if it fails, the local branch is ahead
+  of the remote or diverged from it, so stop and report `blocked: local branch has unpushed
+  commits` and touch nothing; only if it holds, `git merge --ff-only origin/<branch>`. Never
+  `checkout -B`. Then at once
   `git branch --unset-upstream`. Check that the head is `<sha of the head the coordinator read>`;
   if it is not, stop and report `blocked: head moved`.
-- To bring `main` in: `git merge --no-edit origin/main`. Never a rebase, never a force push.
-  Resolve each conflict keeping what both sides meant; a conflict that needs a design choice is
-  not yours: `git merge --abort` and report `blocked: conflict needs a decision — <files>`. Once
-  resolved, `git add <resolved files>` and `git commit --no-edit`, with the attribution lines for
-  commits appended to the merge message, as on any commit of yours.
+- To bring `main` in: `git merge --no-ff --no-commit origin/main` (if git answers "Already up to
+  date", there is nothing to commit). Never a rebase, never a force push. Resolve each conflict
+  keeping what both sides meant; a conflict that needs a design choice is not yours:
+  `git merge --abort` and report `blocked: conflict needs a decision — <files>`. Then, with or
+  without a conflict, `git add <resolved files>` and
+  `git commit --no-edit --cleanup=strip --trailer "<attribution line 1>" --trailer "<attribution line 2>"`,
+  the two attribution lines for commits, as on any commit of yours: every merge commit carries them.
 - Change only what the list above asks. A defect you meet that is already on `main` goes in the
   report, not in the branch.
 - The four checks of rule 6 green, then push with `git push -u origin <branch>`.

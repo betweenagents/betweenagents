@@ -325,9 +325,13 @@ after a `pending` report.
    moved to `<sha>` (<`main` `<sha>` brought in | CI fixed> by an implementation session); run the
    delta round and report again." That round does not count against the rounds asked when its only
    delta is the merge of `main`. Then check § 6.2 again on the new report.
-4. **It reports `blocked`** (a conflict that needs a design choice): decide it as in § 6.4, or ask
-   the owner.
-5. **It reports `blocked: head moved`**: fetch, see who moved the head (`list_sessions`, the pull
+4. **It reports `blocked: conflict needs a decision — <files>`**: decide it as in § 6.4, or ask
+   the owner. **A subagent of yours reports `blocked: conflict — <files>`** (§ 4.5): start an
+   implementation child with block B for the same merge.
+5. **It reports `blocked: local branch has unpushed commits`** (ahead of the remote or diverged):
+   look at whose commits they are. A live session's: wait for its report. A dead session's: decide
+   with the owner whether to push or drop them; never discard them silently.
+6. **It reports `blocked: head moved`**: fetch, see who moved the head (`list_sessions`, the pull
    request's commits). A live session that owns the branch: wait for its report. Otherwise start
    block B again on the new head.
 
