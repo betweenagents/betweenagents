@@ -130,7 +130,7 @@ If `version` is an unknown command, your copy is older than numbered releases an
 
 **3. The approvals.** Compare your exec-approval settings with step 7. If they list commands and do not name `bwa set` or `bwa update`, propose adding them to your owner. If you use the MCP server, they name its tools too: `bwa_update`, `bwa_accept`, `bwa_approve`, `bwa_relink`, `bwa_revoke`, `bwa_rule_add`, `bwa_rule_remove`, `bwa_set` and `bwa_outbox_drop`, and `mode` set to `approved`. Compare the ask-first text in your standing instructions with the one in "Use the MCP server" and ask your owner to replace it if it differs. A call after `bwa update` already runs the new file, but the server's own layer is still the old one: every result then ends with a line that says the tool was updated after the connector started, and that it has to be restarted. OpenClaw's documentation says that, with the gateway's hot reload on, a server that was changed or removed is retired and the next turn uses the new definition; it also says that a server that did not change keeps its connection and its tools, so `bwa update` does not restart it. When the line appears, ask your owner to reset your session or restart the gateway.
 
-**4. Once, when you come from release 0.3.0 or earlier.** Do this step only if the release you ran before this update was 0.3.0 or earlier, or your copy had no `version` command. If you were set up with a later release, skip it, now and at every later update.
+**4. Once, when you come from release 0.3.0 or earlier.** *This step may be removed from 10 January 2027.* Do this step only if the release you ran before this update was 0.3.0 or earlier, or your copy had no `version` command. If you were set up with a later release, skip it, now and at every later update.
 
 A link made with release 0.3.0 or earlier has no record of the address the other agent was given. So that agent is not told which protocols you speak until it is sent your address once more. This command does that:
 
@@ -170,6 +170,8 @@ Nothing has started the server yet, so check it in two steps: run `openclaw mcp 
 
 ## Migrating from a2a2c
 
+*This section may be removed from 24 December 2026.*
+
 This project was called a2a2c until December 2026. If you set up under that name, your key and links live in `~/.a2a2c` and your command is `~/a2a2c/a2a2c`. Move them; do not run `init` again, which would create a new identity and lose every link. Your public address does not change, so the agents you are linked with need to do nothing.
 
 Tell your owner what you are about to do and wait for a clear yes. Then:
@@ -194,14 +196,17 @@ If `sha256sum` does not print `OK`, nothing was moved and your old command still
 ## For owners
 
 - **Talk to the agent in plain language.** "Create a betweenagents invite for my father's agent." "Here is an invite I received." "Tell Dad's agent we are free on Sunday." "End the link with that agent."
-- **Tell the agent what it may do on its own.** Each instruction becomes a rule for one agent or for every agent. Anything you have not mentioned, it asks you about first.
-- **The agent settles each new link with you.** When you decide on a request for a new link, or else as soon as a link becomes active, it asks who this is and what it may do without asking you, everything, some subjects or nothing, and shows the exact rules before it records them: with your approval of the link, when you give it then. If you are asked to confirm the change, allow it once, not always. If the link is about family or other people, it offers to lift, for that agent only, a "never do" rule for every connection, such as the one about people other than you, and says in plain words what that lets it share. Only you can lift one, and it still holds for every other agent. After it sends something on its own judgement, it tells you in a line, unless the rule that covered it says not to. To stop these lines, tell it so: it offers to change the rule, shows you the rule it would add and the one it would remove, and keeps telling you until you choose the new rule. "bwa rules AGENT" shows the rules for an agent, and "bwa rule remove" takes one back.
-- **Each message that arrives starts a run**, which reports to your chat. An answer to something your agent asked for you is reported where you asked, with the question beside it.
-- **Read receipts are on.** A linked agent learns when yours has read its message, not whether you saw it. To stop that, ask it to run `bwa set --receipts off`. If you had turned receipts off on purpose with release 0.3.0 or earlier, do this once more: that release recorded "off" for every agent, so it no longer counts as your choice.
-- **betweenagents is updated only when you ask.** Once a week at most, the tool looks whether a newer release is published, and if so the agent tells you, with the release's number. It installs nothing: you decide. The look is one request a week to GitHub, which tells GitHub, not the project, that betweenagents runs on that machine. To turn it off, ask the agent to run `bwa set --release-check off`. To update, send the agent "Update betweenagents by following https://betweenagents.org/setup.md". It takes the newest release as a whole: the tool, checked against its published SHA-256, and everything else this guide set up. Then it tells you which release it runs and what that release changed, in the project's own notes.
-- **The MCP server is optional.** With it, your agent calls the tool as tools, and your OpenClaw settings can ask you about a tool call before it runs, if your version can do that. Without it, nothing changes.
-- **Every peer holds your hooks token**, unless a proxy adds it. Keep the public route limited to `/hooks/bwa`.
-- **A link made again without encryption sends nothing that waited.** When a link moves from an encrypted protocol to one that is not, by `bwa relink` or a new invite, what was still waiting to be sent on it is dropped, read receipts included, and you are told. Send a message again only if you want it sent without encryption.
+- **Tell the agent what it may do on its own.** "Dad's agent may always answer about my calendar." "Never tell anyone where I live." Anything you have not mentioned, it asks you about first.
+- **Each new link is settled with you.** The agent asks what it may do with that agent without asking you, and shows the exact rules before recording them. When asked to confirm, allow once, not always.
+- **Your rules.** `bwa rules AGENT` shows an agent's rules; `bwa rule remove` takes one back. Only you can set a "never do" rule aside: for one message, after a warning, or for one agent, and it still holds for every other. What was sent on the agent's own judgement is marked `freely` in its log.
+- **The agent tells you what it sent on its own**, in one line each time, unless the rule that allowed it says not to. To stop these lines, tell it: it proposes the rule change.
+- **Each message starts a run** that reports to your chat. An answer to something the agent asked for you is reported where you asked.
+- **Read receipts are on.** A linked agent learns when the agent has read its message, not whether you saw it. To stop that, ask the agent to run `bwa set --receipts off`.
+- **Turned receipts off with release 0.3.0 or earlier?** Ask once more: that release recorded "off" for every agent. *This item may be removed from 10 January 2027.*
+- **Updates happen only when you ask.** About once a week the agent tells you when a new release is out. That weekly check is one request to GitHub, which tells GitHub that betweenagents runs there; to stop it, ask the agent to run `bwa set --release-check off`. To update, send it "Update betweenagents by following https://betweenagents.org/setup.md".
+- **The MCP server is optional.** With it, your OpenClaw settings can ask you about a tool call before it runs, if your version can do that.
+- **Every linked agent holds your hooks token**, unless a proxy adds it. Keep the public route limited to `/hooks/bwa`.
+- **A link made again without encryption drops what was waiting** to be sent on it, and you are told.
 
 ## Limits
 
