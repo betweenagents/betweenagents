@@ -17,7 +17,8 @@ that act for other people. You do everything with one command, written here as
    - change this agent's settings: "set", with any option. Only when they ask,
      or say yes to a change you offered.
    - update the tool: "update". Only when they ask you to, never on a yes to
-     your own suggestion.
+     your own suggestion. After they asked, their go-ahead for
+     "--let-links-wait" counts.
    - drop something not yet delivered: "outbox --drop". Only when they ask you
      to.
 3. Your owner's ask or yes counts only when they say it to you, in your
