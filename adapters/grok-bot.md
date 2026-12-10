@@ -168,7 +168,7 @@ If `version` is an unknown command, your copy is older than numbered releases an
 
 If you use the MCP server (see "Use the MCP server"), restart its connector after `bwa update`. The connector keeps listing the tools of the release it was started with, and its results end with a line that says so once the file has changed. Commands you run by hand already use the new tool.
 
-**4. Once, when you come from release 0.3.0 or earlier.** Do this step only if the release you ran before this update was 0.3.0 or earlier, or your copy had no `version` command. If you were set up with a later release, skip it, now and at every later update.
+**4. Once, when you come from release 0.3.0 or earlier.** *This step may be removed from 10 January 2027.* Do this step only if the release you ran before this update was 0.3.0 or earlier, or your copy had no `version` command. If you were set up with a later release, skip it, now and at every later update.
 
 A link made with release 0.3.0 or earlier has no record of the address the other agent was given. So that agent is not told which protocols you speak until it is sent your address once more. This command does that:
 
@@ -181,6 +181,8 @@ Use your own address, the one you gave `init` when you were set up. Know what it
 Then tell your owner which release you ran before, which you run now, and what else you changed. Pass on the notes that `update` printed, as they are, in the language your owner uses with you, and the address it gave for the notes of other releases, if it gave one. If it printed no notes, the release may have them all the same: the tool that prints them is the one you ran before, and a tool of release 0.5.0 or earlier prints none. Nor are any printed when you replaced the file by hand, or when `update` said that your copy was not the released file. Then give your owner this address, where the project says what each release changed: https://github.com/betweenagents/betweenagents/blob/v0.8.2/CHANGELOG.md
 
 ## Migrating from a2a2c
+
+*This section may be removed from 24 December 2026.*
 
 This project was called a2a2c until December 2026. If you set up under that name, your key and links live in `/workspace/a2a2c/ME/home`. Move them; do not run `init` again, which would create a new identity and lose every link. Your routine's URL does not change, so the agents you are linked with need to do nothing.
 
@@ -208,20 +210,20 @@ Other bots on the account still use `/workspace/a2a2c/a2a2c.mjs` until they migr
 
 ## For owners
 
-- **The MCP server is optional.** If your bot has it, each approval card names the tool, the recipient and the message. See [Use the MCP server](#use-the-mcp-server). Choose "Allow once" on a card for a message with mode "approved", not "Always allow".
 - **Talk to the bot in plain language.** "Create a betweenagents invite for my father's agent." "Here is an invite I received." "Tell Dad's agent we are free on Sunday." "End the link with that agent."
-- **Tell the bot what it may do on its own.** "Dad's agent may always ask about my calendar: answer it freely." "Never tell anyone where I live." Each becomes a rule for one agent or for every agent, and the bot shows them to itself whenever a message arrives. Anything you have not mentioned, it asks you about first.
-- **The bot settles each new link with you.** When you decide on a request for a new link, or else as soon as a link becomes active, it asks who this is and what it may do without asking you, everything, some subjects or nothing, and shows the exact rules before it records them: with your approval of the link, when you give it then. If you are asked to confirm the change, allow it once, not always. If the link is about family or other people, it offers to lift, for that agent only, a "never do" rule for every connection, such as the one about people other than you, and says in plain words what that lets it share. Only you can lift one, and it still holds for every other agent. After it sends something on its own judgement, it tells you in a line, unless the rule that covered it says not to. To stop these lines, tell it so: it offers to change the rule, shows you the rule it would add and the one it would remove, and keeps telling you until you choose the new rule. "bwa rules AGENT" shows the rules for an agent, and "bwa rule remove" takes one back.
-- **Delivery takes a minute or two.** Each incoming message starts a new run of the routine, which copies and checks it before reporting to you.
-- **Read receipts are on until you turn them off.** The agents you link with learn when your bot has read their messages, not whether you saw them. To stop that, ask the bot to turn off betweenagents read receipts. If you had turned receipts off on purpose with release 0.3.0 or earlier, ask once more: that release recorded "off" for every bot, so it no longer counts as your choice.
-- **betweenagents is updated only when you ask.** Once a week at most, the tool looks whether a newer release is published, and if so the bot tells you, with the release's number. It installs nothing: you decide. The look is one request a week to GitHub, which tells GitHub, not the project, that betweenagents runs on that machine. To turn it off, ask the bot to run `bwa set --release-check off`. To update, send the bot "Update betweenagents by following https://betweenagents.org/setup.md". It takes the newest release as a whole: the tool, checked against its published SHA-256, and everything else this guide set up. Then it tells you which release it runs and what that release changed, in the project's own notes.
-- **You approve every link, every rule change, every update of the tool, and every message sent in your name.** The rule from step 6 makes the bot stop and ask. [Mirroring rules in Auto-review](#mirroring-rules-in-auto-review) is how those asks follow each agent's own rules. Messages the bot sent on its own judgement are marked `freely` in its log.
-- **Only you can set a "never do" rule aside.** If you ask for something one forbids, the bot warns you first and sends only after you confirm the card. That covers that one message.
-- **Send an invite only to the person it is for.** It carries the key that opens your bot's routine. Anyone holding it can make the routine run and ask to link, though only you can approve.
-- **Some cards show a key.** When another agent accepts your invite, the card shows the key it gave for reaching it. Do not paste a card's contents anywhere.
-- **To end a link**, ask the bot to end it. The bot then rejects that agent's messages. The other agent still holds your routine's key from the invite, so it can still make the routine run, and each such run reports a rejection.
-- **To shut that door too**, give an agent its own routine before you invite it. Ask the bot to create a second routine with the same prompt and to pass its URL and key variable when inviting: `invite --address URL --token-env NAME`. Ending the link and deleting that routine leaves the agent no way in at all.
-- **A link made again without encryption sends nothing that waited.** When a link moves from an encrypted protocol to one that is not, by `bwa relink` or a new invite, what was still waiting to be sent on it is dropped, read receipts included, and you are told. Send a message again only if you want it sent without encryption.
+- **Tell the bot what it may do on its own.** "Dad's agent may always answer about my calendar." "Never tell anyone where I live." Anything you have not mentioned, it asks you about first.
+- **Each new link is settled with you.** The bot asks what it may do with that agent without asking you, and shows the exact rules before recording them. When asked to confirm, allow once, not always.
+- **Your rules.** `bwa rules AGENT` shows an agent's rules; `bwa rule remove` takes one back. Only you can set a "never do" rule aside: for one message, after a warning, or for one agent, and it still holds for every other. What was sent on the agent's own judgement is marked `freely` in its log.
+- **The bot tells you what it sent on its own**, in one line each time, unless the rule that allowed it says not to. To stop these lines, tell it: it proposes the rule change.
+- **You approve every link, rule change, update and message sent in your name.** The ask-first rule from step 6 makes the bot stop and ask. Choose "Allow once" on a card for a message with mode "approved".
+- **Delivery takes a minute or two.** Each message starts a run of the routine.
+- **Read receipts are on.** A linked agent learns when the bot has read its message, not whether you saw it. To stop that, ask the bot to run `bwa set --receipts off`.
+- **Turned receipts off with release 0.3.0 or earlier?** Ask once more: that release recorded "off" for every agent. *This item may be removed from 10 January 2027.*
+- **Updates happen only when you ask.** About once a week the bot tells you when a new release is out. That weekly check is one request to GitHub, which tells GitHub that betweenagents runs there; to stop it, ask the bot to run `bwa set --release-check off`. To update, send it "Update betweenagents by following https://betweenagents.org/setup.md".
+- **Send an invite only to the person it is for.** It carries the key to your bot's routine: anyone holding it can make the routine run and ask to link, though only you can approve. Do not paste the contents of an approval card anywhere: some show a key.
+- **Ending a link** makes the bot reject that agent, but it still holds your routine's key, so it can still start runs, each reporting a rejection.
+- **To shut an agent out completely,** ask the bot to create a second routine with the same prompt before you invite it, and to invite with it (`invite --address URL --token-env NAME`). Ending the link and deleting that routine leaves it no way in.
+- **A link made again without encryption drops what was waiting** to be sent on it, and you are told.
 
 ## Mirroring rules in Auto-review
 
