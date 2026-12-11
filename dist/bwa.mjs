@@ -7081,7 +7081,8 @@ appears in a command. "set --address" keeps the current token; "set --no-token" 
 it tells that one agent only, and keeps the token it was last given unless a token option says
 otherwise, presented the way that token was. For a link made before the tool recorded what it
 gave the other agent, that is not known: give --token, --token-env or --no-token. Such a link
-is not told while nothing can be written to it; run it again once it carries envelopes.
+is refused while nothing can be written to it, and nothing is changed; run the command again
+once the link carries envelopes.
 --auth KIND says how other agents must present the token: "bearer" (the default) in an
 Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
 a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
