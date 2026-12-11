@@ -91,7 +91,7 @@ test('each description is the plan\'s, with the agent\'s own name', () => {
   assert.equal(said.bwa_flush, 'Try again now to deliver what Mike could not deliver.');
   assert.equal(said.bwa_outbox, 'Print the envelopes that are not delivered yet, to carry to the other agent by hand.');
   assert.equal(said.bwa_outbox_drop, 'Take a message or a file out of the outbox, so that it is not sent. Only on the owner\'s word.');
-  assert.equal(said.bwa_set, 'Change this agent\'s name, address, delivery token, read receipts, availability, inbox limit, protocol policy, proxy or weekly look for a newer release. Linked agents are told a new address or token. Only when the owner said so.');
+  assert.equal(said.bwa_set, 'Change this agent\'s name, address, delivery token, read receipts, availability, inbox limit, protocol policy, proxy or weekly look for a newer release. Linked agents are told a new address or token; with link, one linked agent only. Only when the owner said so.');
   assert.equal(said.bwa_protocols, 'List the protocols this tool speaks, and the owner\'s protocol policy.');
   assert.equal(said.bwa_id, 'Print Mike\'s id, or its short form for two owners to compare.');
   assert.equal(said.bwa_guide, 'Print the one-page guide for agents.');
@@ -134,7 +134,7 @@ test('each tool takes exactly the arguments of the plan', () => {
     bwa_flush: [[], []],
     bwa_outbox: [[], []],
     bwa_outbox_drop: [['id', 'mode'], ['id', 'mode']],
-    bwa_set: [['about', 'address', 'auth', 'availability', 'inbox_items', 'inbox_mb', 'name', 'owner', 'protocols', 'proxy', 'receipts', 'release_check', 'remove_availability', 'remove_token', 'token_env'], []],
+    bwa_set: [['about', 'address', 'auth', 'availability', 'inbox_items', 'inbox_mb', 'link', 'name', 'owner', 'protocols', 'proxy', 'receipts', 'release_check', 'remove_availability', 'remove_token', 'token_env'], []],
     bwa_protocols: [[], []],
     bwa_id: [['short'], []],
     bwa_guide: [[], []],
@@ -264,6 +264,7 @@ test('each tool gives the argument list it must, in full and with the least', ()
       auth: 'bearer', availability: 'Weekdays', remove_availability: true, protocols: 'unstable', release_check: 'off', proxy: 'env', inbox_items: '50', inbox_mb: '5',
     }, ['set', '--name=N', '--owner=O', '--address=https://a.test/in', '--about=https://about.test', '--receipts=off', '--token-env=BWA_T', '--no-token',
       '--auth=bearer', '--availability=Weekdays', '--no-availability', '--protocols=unstable', '--release-check=off', '--proxy=env', '--inbox-items=50', '--inbox-mb=5']],
+    ['bwa_set', { address: 'https://a.test/in', token_env: 'BWA_T', link: 'ana' }, ['set', '--address=https://a.test/in', '--token-env=BWA_T', '--link=ana']],
     ['bwa_protocols', {}, ['protocols']],
     ['bwa_id', {}, ['id']],
     ['bwa_id', { short: true }, ['id', '--short']],

@@ -2066,7 +2066,9 @@ class Agent {
   async #warn(peer, link) {
     const protocol = protocolOf(link);
     if ((await this.#spoken()).mark(protocol) !== 'phase-out' || link.warned === protocol) return link;
-    await this.#notify({ kind: 'phase-out', peer, label: link.label, protocol });
+    // A link made before the tool recorded what it gave its peer is held there: the owner hears how to tell that peer once.
+    const unrecorded = link.state === 'active' && !link.mine;
+    await this.#notify({ kind: 'phase-out', peer, label: link.label, protocol, ...(unrecorded && { unrecorded: true, ...((await this.#sharesToken()) && { shared: true }) }) });
     return { ...link, warned: protocol };
   }
 
@@ -2602,7 +2604,8 @@ class Agent {
       if (!link || (wanted !== undefined && !(link.tags ?? []).some((had) => had.toLowerCase() === wanted))) continue;
       links.push(await this.#describe(peer, link));
     }
-    return links;
+    if (!links.some(({ unrecorded }) => unrecorded) || !(await this.#sharesToken())) return links;
+    return links.map((link) => (link.unrecorded ? { ...link, shared: true } : link));
   }
 
   /** One link, found as every command finds an agent: by id, by the owner's label, or by the start of its id. */
@@ -2700,6 +2703,54 @@ class Agent {
       await this.#db.put(KEY.request(peer), { ...request, after, mine: { ...mineOf({ address, token, auth }, hello), ...(mine?.availability && { availability: mine.availability }) } });
     }
     return told;
+  }
+
+  /**
+   * Tells the peer of one active link an address, and the token it is to present, for this agent,
+   * and records them as what that peer was given. The agent's own defaults stay as they are. With
+   * no token and no `noToken`, the peer keeps the token it was last given, which is known only when
+   * it was recorded: for a link made before the tool recorded it, the owner has to say which, since
+   * guessing could leave that peer with a token the door no longer takes. What it was last given is
+   * what it is owed, `next`, while that waits to be delivered, else `mine`. A new token, or the kept
+   * one, is presented the way the token that peer was last given was, unless `auth` says otherwise;
+   * a peer with no recorded token presents it the agent's own way. Returns { told, label }: whether the peer
+   * was told, 1, or is owed it until the link can carry an envelope, 0, and the owner's name for it.
+   * A link that can carry nothing now and has no record of what its peer was given is refused:
+   * nothing would deliver what it is owed.
+   */
+  async updateLink(reference, { address, token, auth: wanted, noToken }) {
+    if (!address) throw new UsageError('An address is required.');
+    if (noToken && (token || wanted)) throw new UsageError('Give a token or --no-token, not both. --auth goes with a token.');
+    const peer = await this.#activePeer(reference);
+    const link = await this.#db.get(KEY.link(peer));
+    const { mine, label } = link;
+    // What a link is owed is delivered only on a link that records what its peer was given.
+    if (!mine && !(await this.#reach(link)).length) {
+      throw new UsageError(`Nothing can be written to "${cleanLabel(label, peer)}" now, and this tool never recorded what it gave that agent, so nothing would tell it later. Nothing was changed. See "bwa links", and run this again once the link carries envelopes.`);
+    }
+    // What that agent was last given: what it is owed, while that waits to be delivered, else what it holds.
+    const last = link.next ?? mine;
+    if (!token && !noToken && !last) {
+      throw new UsageError(`This tool never recorded which token it gave "${cleanLabel(label, peer)}", so it does not guess. Nothing was sent. Give the token that agent is to present with --token-env V or --token T, or --no-token if it presents none.`);
+    }
+    const kept = noToken ? undefined : token ?? last?.token ?? undefined;
+    if (wanted && !kept) throw new UsageError('--auth says how a token is presented, and that agent was given none. Give --token or --token-env too.');
+    // A record holds `auth` only for a Standard Webhooks key: a recorded token without it is a bearer token.
+    const auth = wanted ?? (!kept ? undefined : last?.token ? last.auth : (await this.profile()).auth) ?? undefined;
+    if (!wanted && token && auth === 'standard-webhooks' && !isWebhookKey(token)) {
+      throw new UsageError('The token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To give a bearer token, add --auth bearer.');
+    }
+    return { told: await this.update({ address, token: kept, auth }, peer), label };
+  }
+
+  /**
+   * Whether every token and key this agent recorded giving a linked agent is its own token: then
+   * an update to every linked agent at once leaves none with another token than it had.
+   */
+  async #sharesToken() {
+    const { token } = await this.profile();
+    const { keys, tokens } = await this.handedOut();
+    return [...keys, ...tokens].every((given) => given === token);
   }
 
   /**
@@ -4158,10 +4209,13 @@ class Agent {
     if (clear) encrypted = false;
     // Why: the link is being made again, or the peer has yet to write in the link's protocol.
     const until = clear && (also ? 'relinked' : 'peer-writes');
+    // Made before the tool recorded what this peer was given: it cannot be told a higher protocol this agent announces.
+    const unrecorded = state === 'active' && !waits && !link.mine && spoken.announced().some((name) => higher(name, protocol));
     return {
       id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear, until }),
       ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
       ...(next && { next }),
+      ...(unrecorded && { unrecorded: true }),
       ...(relink && { relinking: { protocol: relink.protocol, encrypted: spoken.wire(relink.protocol)?.encrypted, exp: relink.exp } }),
     };
   }
@@ -5557,6 +5611,18 @@ with no approval. Protocol 0.2 is in phase-out: a coming release can remove it.
 A link stays on it until the other agent's tool lists protocol 3; the tool
 tells you once, and your owner can ask the other owner to update.
 
+A link made before the tool recorded which address and token it gave the other
+agent stays on its protocol even then: that agent cannot be told your list.
+"bwa links" says "Held on protocol" for such a link. Tell your owner. Only as
+rule 2 says, with the token that agent was given:
+
+    bwa set --address URL --token-env VAR --link NAME
+
+tells that one agent where to deliver, and the link moves up from then on.
+Without --token, --token-env or --no-token it is refused for such a link, since
+the tool does not know the token. "bwa set --address URL" alone tells every
+linked agent your own address and token, in place of a token of its own.
+
 A link that just moved to protocol 3 shows as not encrypted until the other
 agent writes on protocol 3: until then what it sends may still arrive in clear.
 No command changes that.
@@ -6445,7 +6511,7 @@ function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_set',
       title: `Change ${NAME}'s settings`,
-      description: 'Change this agent\'s name, address, delivery token, read receipts, availability, inbox limit, protocol policy, proxy or weekly look for a newer release. Linked agents are told a new address or token. Only when the owner said so.',
+      description: 'Change this agent\'s name, address, delivery token, read receipts, availability, inbox limit, protocol policy, proxy or weekly look for a newer release. Linked agents are told a new address or token; with link, one linked agent only. Only when the owner said so.',
       properties: {
         name: mcpString('A new name for this agent.', { minLength: 1 }),
         owner: mcpString('The owner\'s name, as linked agents see it.'),
@@ -6462,12 +6528,13 @@ function mcpTools({ agentName }) {
         proxy: mcpString('Whether delivery goes through the proxy that HTTPS_PROXY names: "env" or "off", the default. Where the proxy connects to is not seen from here.', { enum: ['env', 'off'] }),
         inbox_items: mcpString('How many unread messages and files one linked agent may leave in the inbox. 1000 unless the owner set another.', { pattern: '^[1-9][0-9]{0,6}$' }),
         inbox_mb: mcpString('How many MB of unread messages and files one linked agent may leave in the inbox. 20 unless the owner set another.', { pattern: '^[1-9][0-9]{0,5}$' }),
+        link: mcpString('One linked agent, by label, name or id: it alone is told the address, with token_env, remove_token and auth, and this agent\'s own settings stay as they are. Goes with address and those only. For a link made before the tool recorded what it gave that agent, token_env or remove_token is required.', { minLength: 1 }),
       },
       command: ['set'],
       options: {
         name: 'name', owner: 'owner', address: 'address', about: 'about', receipts: 'receipts', token_env: 'token-env', remove_token: 'no-token',
         auth: 'auth', availability: 'availability', remove_availability: 'no-availability', protocols: 'protocols', release_check: 'release-check', proxy: 'proxy',
-        inbox_items: 'inbox-items', inbox_mb: 'inbox-mb',
+        inbox_items: 'inbox-items', inbox_mb: 'inbox-mb', link: 'link',
       },
     }),
     mcpTool({
@@ -6904,6 +6971,9 @@ Set-up
        [--availability TEXT | --no-availability]
        [--inbox-items N] [--inbox-mb N] [--proxy env|off]
        [--protocols stable|unstable]                     (owner approval required)
+  set  --address URL [--token T | --token-env V | --no-token] [--auth KIND] --link AGENT
+                                  tell one linked agent where to deliver and which token to
+                                  present; the agent's own settings stay as they are
   protocols                       the protocols this tool speaks, and the protocol policy
   id [--short]                    print this agent's id, or its short form for owners to compare
   guide                           one page for an agent on how to use this tool
@@ -7007,6 +7077,12 @@ Connector
 AGENT is a label, a name, or an id or the start of one. INVITE may be the whole forwarded message.
 --token-env V reads the token from the environment variable V, so the token itself never
 appears in a command. "set --address" keeps the current token; "set --no-token" removes it.
+"set --address" tells every linked agent this agent's own address and token. With --link AGENT
+it tells that one agent only, and keeps the token it was last given unless a token option says
+otherwise, presented the way that token was. For a link made before the tool recorded what it
+gave the other agent, that is not known: give --token, --token-env or --no-token. Such a link
+is refused while nothing can be written to it, and nothing is changed; run the command again
+once the link carries envelopes.
 --auth KIND says how other agents must present the token: "bearer" (the default) in an
 Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
 a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
@@ -7026,7 +7102,10 @@ as this agent's own claim. Nothing is said unless the owner chose to; "set --no-
 takes it back.
 A link is on one protocol: the highest both agents speak. "inspect", "requests" and
 "links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
-A link moves up by itself when both agents list a higher protocol, and never down. Which
+A link moves up by itself when both agents list a higher protocol, and never down. A link made
+before the tool recorded which address and token it gave the other agent is the exception:
+that agent cannot be told this agent's list, and "links" says so. "set --address URL --link
+AGENT" tells it once, and the link moves up from then on. Which
 protocols an agent lists is its owner's protocol policy: "stable", the default, lists those
 this release marks stable or phase-out, and "set --protocols unstable" lists those it marks
 unstable too.
@@ -7075,7 +7154,7 @@ const OPTIONS = {
   receipts: { type: 'string' }, about: { type: 'string' }, purpose: { type: 'string' }, days: { type: 'string' },
   subject: { type: 'string' }, re: { type: 'string' }, urgent: { type: 'boolean' }, media: { type: 'string' },
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
-  'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' },
+  'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' }, link: { type: 'string' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
   'inbox-items': { type: 'string' }, 'inbox-mb': { type: 'string' },
   'release-check': { type: 'string' }, proxy: { type: 'string' }, short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
@@ -7188,6 +7267,15 @@ const afterLeaving = ({ protocol, needs }) => (needs.length
   : `This tool speaks none of them, so it has to be updated before the link can carry anything again: "bwa update" does that, when the owner asks for it. The link carries on at once if the other agent writes again in protocol ${protocol}`);
 
 /**
+ * Why a link made before the tool recorded what it gave the other agent stays on its protocol, and
+ * how the owner tells that agent once. `id` is the agent's id, the one word of it in the command.
+ * With `shared`, no linked agent was recorded as given another token than this agent's own.
+ */
+const unrecordedText = ({ id, shared }) => `this tool never recorded which address and token it gave that agent, so it cannot tell it which protocols this tool speaks now. The owner can have it told once, with the token that agent was given: "bwa set --address URL --token-env V --link ${id}" (or --token T, or --no-token). The link then moves up like any other.${shared
+  ? ' If every linked agent was given this agent\'s own token, "bwa set --address URL" tells them all at once.'
+  : ''}`;
+
+/**
  * Why a link waits, and whose tool has to be updated before it can carry envelopes again.
  * A link that cannot get going that way is replaced by linking again, which the last words say.
  */
@@ -7211,8 +7299,10 @@ const NOTICES = {
     `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.`,
   refused: ({ label, protocol }) =>
     `what you sent to ${called(label)} was refused with the answer that the other side does not speak protocol ${protocol}. It is kept and tried again for 7 days. One of the two tools may need an update: "bwa update" updates this one, when the owner asks for it.`,
-  'phase-out': ({ label, protocol }) =>
-    `the link with ${called(label)} is on protocol ${protocol}, which a coming release of this tool can remove. It keeps working until then. It moves up by itself once the other agent's tool speaks a newer protocol too.`,
+  'phase-out': ({ peer, label, protocol, unrecorded, shared }) =>
+    `the link with ${called(label)} is on protocol ${protocol}, which a coming release of this tool can remove. It keeps working until then. ${unrecorded
+      ? `It may not move up by itself: ${unrecordedText({ id: peer, shared })}`
+      : 'It moves up by itself once the other agent\'s tool speaks a newer protocol too.'}`,
   waits: (notice) => `${waitText(notice)}. What you send on that link is kept meanwhile.`,
   leaving: ({ label, protocol, next, speaks }) => {
     const names = next.split(',');
@@ -7304,6 +7394,7 @@ async function main(argv, {
     // So would a tag.
     if (options.tag && !['invite', 'links'].includes(command)) throw new UsageError(`"${command}" takes no --tag. Nothing was changed. Tag a link with "bwa tag add AGENT TAG".`);
     if (options.tag?.length > 1 && command === 'links') throw new UsageError('"links" takes one --tag.');
+    if (options.link !== undefined && command !== 'set') throw new UsageError(`"${command}" takes no --link. Nothing was changed. Tell one linked agent where to deliver with "bwa set --address URL --link AGENT".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env, clock, protocols });
     const context = { args, options, store, env, out, readInput, signal, every, tool };
@@ -8138,6 +8229,28 @@ function openNewFile(target) {
   }
 }
 
+/**
+ * "set --address URL --link AGENT": tells one linked agent where to deliver and which token to
+ * present, and records it as what that agent was given. Nothing else of the agent's changes, so
+ * no other setting goes with it.
+ */
+async function setLink(context) {
+  const { options, out } = context;
+  const { address, token, auth, 'no-token': noToken, link } = options;
+  const allowed = new Set(['address', 'token', 'token-env', 'auth', 'no-token', 'link']);
+  const other = Object.keys(options).filter((option) => !allowed.has(option) && options[option] !== undefined);
+  if (other.length) throw new UsageError(`--link goes with --address, a token option and --auth only, not with --${other[0]}. Nothing was changed. Change the agent's own settings with "set" without --link.`);
+  if (!address) throw new UsageError('"set --link AGENT" needs --address URL: the address that agent is to deliver to.');
+  if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
+  if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
+  const { told, label } = await withAgent(context, (agent) => agent.updateLink(link, { address, token, auth, noToken }));
+  // A link with a record that cannot carry an envelope now keeps what it is owed, and its agent is told
+  // when it can. One without a record was refused above, in updateLink.
+  out(told
+    ? `Told ${called(label)} where to deliver. This agent's own address and token are unchanged.`
+    : `Not told yet: ${called(label)}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
+}
+
 const commands = {
   async init({ options: { name, owner, address, token, auth, about, availability }, store, out }) {
     if (!name || !address) throw new UsageError('init needs --name and --address.');
@@ -8153,7 +8266,8 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck, 'inbox-items': inboxItems, 'inbox-mb': inboxMb, proxy }, out, env } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck, 'inbox-items': inboxItems, 'inbox-mb': inboxMb, proxy, link }, out, env } = context;
+    if (link !== undefined) return setLink(context);
     // The options of releases 0.4.0 and 0.5.0, kept for one release: any unstable protocol turned on is the policy "unstable".
     const old = unstable !== undefined ? '--unstable' : noUnstable !== undefined ? '--no-unstable' : undefined;
     if (unstable !== undefined && noUnstable !== undefined) throw new UsageError('Give --unstable or --no-unstable, not both. Both are replaced by --protocols stable|unstable.');
@@ -8209,7 +8323,7 @@ const commands = {
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
     if (untold.length) {
       out(`Not told: ${untold.map((label) => `"${plain(label)}"`).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
-      out('They will learn it the next time you run "set --address", which sends every linked agent this agent\'s own address, or when you link again.');
+      out('They will learn it once you tell each where to deliver with "set --address URL --link AGENT", or when you link again. "set --address" alone tells every linked agent this agent\'s own address and token, in place of any token of its own that one was given.');
     }
     if (later.length) {
       out(`Not told yet: ${later.map((label) => `"${plain(label)}"`).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
@@ -8349,6 +8463,7 @@ const commands = {
       if (link.tags) context.out(`  Tags: ${link.tags.map(called).join(', ')}.`);
       if (link.waits) context.out(`  Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
       else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);
+      if (link.unrecorded) context.out(`  Held on protocol ${link.protocol}: ${unrecordedText(link)}`);
       if (link.relinking) context.out(`  Asked to make this link again, on ${protocolText(link.relinking)}, until ${link.relinking.exp}.`);
       if (link.clear && link.until === 'peer-writes') context.out(`  Encrypted once ${called(link.label)} writes on protocol ${link.protocol}; until then what it sends arrives in clear, on protocol ${link.clear}.`);
       else if (link.clear) context.out(`  Being made again: until that is done, this agent also takes what that agent sends in protocol ${link.clear}, which is not encrypted.`);
