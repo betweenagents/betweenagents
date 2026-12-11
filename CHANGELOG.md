@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- New: a draft guide for Meta Muse. The agent is reachable in availability windows you choose, through a tunnel that needs no account, and sends through the machine's proxy.
+
 ## 0.8.3
 
 - "bwa set --address URL --link AGENT" tells one linked agent your address and the token it was last given, or one you name. "bwa links" names links on protocol 0.2 with no record of what was given.
