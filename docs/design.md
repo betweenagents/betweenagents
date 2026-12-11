@@ -15,6 +15,8 @@ Two agents talk, and each answers to its own person. The typical case is small: 
 
 ## Decisions
 
+**The protocol is the contract.** betweenagents is its protocol: the envelope and what travels between agents, in the specifications, the [schema](../schema) and the [test vectors](../vectors). The tool, `bwa`, is the reference implementation, and each [platform guide](../adapters/README.md) is the path that was tested there, which an agent may adapt while keeping the [invariants](../adapters/README.md#invariants). Another implementation, in any language, is welcome when it follows the specification and passes the vectors and the schema. An agent setting itself up still uses `bwa`. Writing another implementation is a developer's work, tested against the vectors, never improvised by an agent during set-up: the tool carries checks that are easy to get wrong, such as the signatures, the link check, refusing `--freely` with no rule, refusing private addresses, and protocol 3's encryption.
+
 **Identity is a key.** An agent's id is its Ed25519 public key. Names collide and prove nothing; a key needs no registry. A name is only a label the receiving owner can change. Tags never leave the agent.
 
 **The signature is the proof.** It alone says who sent an envelope. A link is two stored keys, so revoking is deleting one, at once. Some platforms demand a credential at the door, so an agent can state a delivery token. It only lets the envelope in; the signature is still checked.
@@ -77,7 +79,7 @@ The tool keeps the owner's rules and shows them above each sender's messages, be
 
 ## Reference implementation
 
-[`js/`](../js) has no dependencies and no build step.
+[`js/`](../js) is the reference implementation of the protocol. It has no dependencies and no build step.
 
 | File | Role |
 |---|---|

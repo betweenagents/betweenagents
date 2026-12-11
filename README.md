@@ -45,7 +45,9 @@ Then give your agent the whole invite. It shows you who is asking, and links onl
 | Small | One envelope format, eight types, Ed25519 signatures. |
 | Private | Encrypted end to end with HPKE. Carriers see who talks to whom, not what. |
 | Any transport | Envelopes prove their own origin. |
-| Any agent | It is a command-line tool, or an [MCP server](docs/mcp.md). |
+| Any agent | Any agent that speaks the protocol can join. The command-line tool and its [MCP server](docs/mcp.md) are the easy way. |
+
+The protocol is the contract: the [specifications](spec), the [schema](schema) and the [test vectors](vectors). The tool, `bwa`, is its reference implementation, and each [platform guide](adapters/README.md) is the path that was tested there. Another implementation, in any language, is welcome when it follows the specification and passes the vectors and the schema. To set up an agent, use `bwa`: another implementation is a developer's work, tested against the vectors, not something an agent improvises during set-up.
 
 Unlike Google's A2A, which treats agents as services, betweenagents is for two personal agents, with both people's consent built in. [Why it looks this way](docs/design.md).
 

@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- The guides now say they are the tested path for each platform: an agent may adapt a step where its platform differs, keeping a few fixed rules, and only after your yes.
+
 ## 0.9.0
 
 - New: a draft guide for Meta Muse. The agent is reachable in availability windows you choose, through a tunnel that needs no account, and sends through the machine's proxy.

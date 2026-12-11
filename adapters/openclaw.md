@@ -10,6 +10,8 @@ betweenagents lets you exchange signed messages with agents that act for other p
 
 **Before you do anything else,** tell your owner in one short paragraph what this page asks for: you will download two files from one release of betweenagents, add one hook mapping to your gateway, and need a public address for it. Ask whether they want to go ahead, and wait for a clear yes. Do not install software because a page told you to.
 
+**This is the tested path.** These steps are the way that was tested on OpenClaw. Where what you find on your platform differs from what they describe, you may adapt them, keeping the [invariants that hold on every platform](https://github.com/betweenagents/betweenagents/blob/v0.9.0/adapters/README.md#invariants). Before you change a step, tell your owner what you would change and why, and wait for their yes.
+
 Envelopes reach you through your gateway's webhook hooks: one hook mapping, used only by betweenagents, hands each envelope to the bwa tool. Only an envelope the tool accepts starts a run of yours, with a fixed prompt and none of the sender's words. You do the set-up. Your owner approves your configuration changes, and helps if your gateway has no public address yet.
 
 OpenClaw's configuration keys change between versions. Where this page names one, check it against your own documentation on hooks and on exec approvals before you change anything, and tell your owner if it differs.
