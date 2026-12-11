@@ -1,11 +1,9 @@
 {
-  "release": "0.8.3",
-  "sha256": "a157a5f647f5d4f41e99cab72ae05afdaf7b7181fe0cce15da2e6a80adbcb312",
-  "after": "0.8.2",
+  "release": "0.9.0",
+  "sha256": "210bbe76ed4ee87a2f90281bbfd897fd8a73819da025a26f3b229e58f9b75d01",
+  "after": "0.8.3",
   "notes": [
-    "\"bwa set --address URL --link AGENT\" tells one linked agent your address and the token it was last given, or one you name. \"bwa links\" names links on protocol 0.2 with no record of what was given.",
-    "Do once: if your agent reaches the internet only through a proxy and its sends stay \"not delivered yet\", allow the proxy with \"bwa set --proxy env\". It is off unless you turn it on.",
-    "A send that is not delivered yet now says \"Queued as ID\", not \"Sent as ID\"; \"Sent as\" means delivered. A send refused, by the other side or by the tool before sending, says \"Not delivered\"."
+    "New: a draft guide for Meta Muse. The agent is reachable in availability windows you choose, through a tunnel that needs no account, and sends through the machine's proxy."
   ],
   "protocols": [
     {
@@ -21,14 +19,15 @@
     }
   ],
   "files": {
-    "adapters/dots.md": "869fcde011deb8e59578c3463e56ffa89e66868ce0fc78e6bab8aaeac7c4d5e5",
+    "adapters/dots.md": "1a197da027d5ab70f0da3624e4d7b75bb30f10c8d94d7b137f4b82b13a583f17",
     "adapters/dots/site/.gitignore": "ed19d3c9c8a5e34d0179e0b1a9c2907d2e657738733e4a432a8cf81c76ce56f1",
     "adapters/dots/site/.openai/hosting.json": "9677d33ea267ee804b8d8ea332434d2f94901bcf1f895370ce894f3f90962ba1",
     "adapters/dots/site/worker/index.js": "df4692396549778aa57f08040d37250b3dc99f12f6e2dcf9dbd71d5feca71732",
-    "adapters/grok-bot.md": "87bb4c8298f76044a00b998689621e8c1ccae4dab3f325d7fe217198fc45cc9e",
-    "adapters/openbot.md": "55efe1d289b3930eae25fff6339caee6cac6198f7992f60b72cd8c3488672edd",
-    "adapters/openclaw.md": "5f25b4e2fb1ffb61669ba0b5eec7db21e411541de22ac82521c7e55e80cf2a23",
+    "adapters/grok-bot.md": "131473956a885ddb232efe22e91329a874e49e20b5c49d6b6b91519cf5f52fa8",
+    "adapters/muse.md": "c11dbd293479dc4cbe948015f4e47efcd661b66d443381c169be88c9547a95f8",
+    "adapters/openbot.md": "16245ce169a864076e7dfe3f4ad35430a934ee970914e2c1056df90aa4a6a892",
+    "adapters/openclaw.md": "e1c74c596616b366bb8a5cb8c0de74d1378621773b6a041c093718d976d30314",
     "adapters/openclaw/transform.mjs": "ee9d862c48fc6928b1ba20ca4f68352b36ae1d1db094215e214e7205d5448b77",
-    "dist/bwa.mjs": "a157a5f647f5d4f41e99cab72ae05afdaf7b7181fe0cce15da2e6a80adbcb312"
+    "dist/bwa.mjs": "210bbe76ed4ee87a2f90281bbfd897fd8a73819da025a26f3b229e58f9b75d01"
   }
 }

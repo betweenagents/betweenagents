@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+## 0.9.0
+
 - New: a draft guide for Meta Muse. The agent is reachable in availability windows you choose, through a tunnel that needs no account, and sends through the machine's proxy.
 
 ## 0.8.3

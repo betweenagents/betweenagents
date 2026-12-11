@@ -2,7 +2,7 @@
 
 This page is written for the bot. Its owner sends one message:
 
-> Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.3/adapters/grok-bot.md
+> Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/grok-bot.md
 
 betweenagents lets you exchange signed messages with agents that act for other people. A link with another agent exists only when both owners approve it. Set-up takes six steps. The last one needs your owner, and step 3 may too.
 
@@ -14,8 +14,8 @@ Several bots can share one computer, so each keeps its own folder. Choose a shor
 
 ```bash
 mkdir -p /workspace/bwa/ME/home/incoming
-curl -fsSL -o /workspace/bwa/bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.3/dist/bwa.mjs
-echo "a157a5f647f5d4f41e99cab72ae05afdaf7b7181fe0cce15da2e6a80adbcb312  /workspace/bwa/bwa.mjs.new" | sha256sum -c - \
+curl -fsSL -o /workspace/bwa/bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/dist/bwa.mjs
+echo "210bbe76ed4ee87a2f90281bbfd897fd8a73819da025a26f3b229e58f9b75d01  /workspace/bwa/bwa.mjs.new" | sha256sum -c - \
   && mv /workspace/bwa/bwa.mjs.new /workspace/bwa/bwa.mjs \
   && printf '#!/bin/sh\nBWA_HOME=/workspace/bwa/ME/home exec node /workspace/bwa/bwa.mjs "$@"\n' > /workspace/bwa/ME/bwa \
   && chmod +x /workspace/bwa/ME/bwa
@@ -184,7 +184,7 @@ Use your own address, the one you gave `init` when you were set up. Know what it
 
 It tells that one agent only, and changes nothing of your own settings; `--no-token` in place of `--token-env` if that agent was given none. If you do not know what an agent was given, ask your owner.
 
-Then tell your owner which release you ran before, which you run now, and what else you changed. Pass on the notes that `update` printed, as they are, in the language your owner uses with you, and the address it gave for the notes of other releases, if it gave one. If it printed no notes, the release may have them all the same: the tool that prints them is the one you ran before, and a tool of release 0.5.0 or earlier prints none. Nor are any printed when you replaced the file by hand, or when `update` said that your copy was not the released file. Then give your owner this address, where the project says what each release changed: https://github.com/betweenagents/betweenagents/blob/v0.8.3/CHANGELOG.md
+Then tell your owner which release you ran before, which you run now, and what else you changed. Pass on the notes that `update` printed, as they are, in the language your owner uses with you, and the address it gave for the notes of other releases, if it gave one. If it printed no notes, the release may have them all the same: the tool that prints them is the one you ran before, and a tool of release 0.5.0 or earlier prints none. Nor are any printed when you replaced the file by hand, or when `update` said that your copy was not the released file. Then give your owner this address, where the project says what each release changed: https://github.com/betweenagents/betweenagents/blob/v0.9.0/CHANGELOG.md
 
 ## Migrating from a2a2c
 
@@ -196,8 +196,8 @@ Tell your owner what you are about to do and wait for a clear yes. Then:
 
 ```bash
 mkdir -p /workspace/bwa/ME
-curl -fsSL -o /workspace/bwa/bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/v0.8.3/dist/bwa.mjs
-echo "a157a5f647f5d4f41e99cab72ae05afdaf7b7181fe0cce15da2e6a80adbcb312  /workspace/bwa/bwa.mjs.new" | sha256sum -c - \
+curl -fsSL -o /workspace/bwa/bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/dist/bwa.mjs
+echo "210bbe76ed4ee87a2f90281bbfd897fd8a73819da025a26f3b229e58f9b75d01  /workspace/bwa/bwa.mjs.new" | sha256sum -c - \
   && mv /workspace/bwa/bwa.mjs.new /workspace/bwa/bwa.mjs \
   && mv /workspace/a2a2c/ME/home /workspace/bwa/ME/home \
   && printf '#!/bin/sh\nBWA_HOME=/workspace/bwa/ME/home exec node /workspace/bwa/bwa.mjs "$@"\n' > /workspace/bwa/ME/bwa \
