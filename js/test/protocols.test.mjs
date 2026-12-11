@@ -802,6 +802,56 @@ test('one link without a record of what its peer was given is told its address a
   await assert.rejects(mike.updateLink('Ana', { address: 'https://mike.example/moved', auth: 'bearer' }), /--auth says how a token is presented/);
 });
 
+test('a token told to one link is presented the way that link\'s token was, never the agent\'s own way', async () => {
+  const { agents, link, storages } = await world({ mike: OLD, ana: OLD });
+  await link();
+  const mike = agents.mike;
+  const key = `links/${agents.ana.id}/link`;
+  const given = async () => { const { token, auth } = (await storages.mike.get(key)).mine; return [token, auth]; };
+  // Ana is given a bearer token of its own; then the agent's own kind becomes Standard Webhooks.
+  await mike.updateLink('Ana', { address: 'https://mike.example/bwa', token: 'for-ana' });
+  const whsec = `whsec_${Buffer.from('k'.repeat(32)).toString('base64')}`;
+  await mike.configure({ token: whsec, auth: 'standard-webhooks' });
+  const self = await mike.profile();
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved' }), { told: 1, label: 'Ana' }, 'the kept token stays bearer');
+  assert.deepEqual(await given(), ['for-ana', undefined]);
+  await mike.updateLink('Ana', { address: 'https://mike.example/moved', token: 'new-for-ana' });
+  assert.deepEqual(await given(), ['new-for-ana', undefined], 'a new token without --auth is bearer as the one it replaces');
+  // Given none: a new token is presented the agent's own way, and must then be a key.
+  await mike.updateLink('Ana', { address: 'https://mike.example/moved', noToken: true });
+  await assert.rejects(mike.updateLink('Ana', { address: 'https://mike.example/moved', token: 'plain' }), /presented as a Standard Webhooks key/);
+  await mike.updateLink('Ana', { address: 'https://mike.example/moved', token: whsec });
+  assert.deepEqual(await given(), [whsec, 'standard-webhooks']);
+  // A key kept stays a key, and a new token for it must be one, unless --auth says otherwise.
+  await mike.configure({ token: null, auth: null });
+  await mike.updateLink('Ana', { address: 'https://mike.example/bwa' });
+  assert.deepEqual(await given(), [whsec, 'standard-webhooks'], 'kept as a key, whatever the agent\'s own kind');
+  await assert.rejects(mike.updateLink('Ana', { address: 'https://mike.example/bwa', token: 'plain' }), /presented as a Standard Webhooks key/);
+  await mike.updateLink('Ana', { address: 'https://mike.example/bwa', token: 'plain', auth: 'bearer' });
+  assert.deepEqual(await given(), ['plain', undefined], '--auth wins');
+  assert.deepEqual([(await mike.profile()).token, (await mike.profile()).auth], [null, null], 'the agent\'s own settings are its own');
+  assert.ok(self.auth === 'standard-webhooks');
+});
+
+test('a link that waits and has no record of what its peer was given is not told an update nothing would deliver', async () => {
+  const { agents, release, link, storages, clock } = await world({ mike: OLD, ana: OLD });
+  await link();
+  await withoutMine(storages, agents, [['mike', 'ana']]);
+  clock.now += MINUTE;
+  // Keyed protocol 3, and the two never exchanged what it needs: Mike can write nothing to Ana.
+  const mike = release('mike', ONLY3);
+  await mike.announce();
+  const key = `links/${agents.ana.id}/link`;
+  const before = await storages.mike.get(key);
+  const self = await mike.profile();
+  await assert.rejects(mike.updateLink('Ana', { address: 'https://mike.example/moved', token: 'for-ana' }),
+    /"Ana" waits for a protocol both tools speak.*Nothing was changed\. See "bwa links", and run this again once the link carries envelopes\./);
+  assert.equal((await mike.outbox()).length, 0, 'nothing was sent');
+  assert.deepEqual(await storages.mike.get(key), before, 'nothing was stored: no owed update that nothing would deliver');
+  assert.deepEqual(await mike.profile(), self);
+  assert.deepEqual(await mike.owed(), []);
+});
+
 test('an update that cannot be written to a waiting link is not counted as told, and is sent when the link moves', async () => {
   // Keyed protocol 3, and the two never exchanged what it needs: Mike can write nothing to Ana.
   const { agents, release, link, storages, clock } = await world({ mike: OLD, ana: OLD });

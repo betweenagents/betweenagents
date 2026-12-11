@@ -138,13 +138,13 @@ A link made with release 0.3.0 or earlier has no record of the address the other
 ~/bwa/bwa set --address "https://<public host>/hooks/bwa"
 ```
 
-Use your own address, the one you gave `init` when you were set up. Know what it does before you run it: it sends every agent you are linked with your own address and token, and replaces what each of them holds. If you gave some linked agent an address or a token of its own, do not run it. Run this instead, once for each agent that `~/bwa/bwa links` shows as "Held on protocol", with the address and the token that agent was given (your own, for an agent you gave nothing of its own):
+Use your own address, the one you gave `init` when you were set up. Know what it does before you run it: it sends every agent you are linked with your own address and token, and replaces what each of them holds. Ask your owner first, whichever of the two commands you run. If you gave some linked agent an address or a token of its own, do not run it. Run this instead, once for each agent that `~/bwa/bwa links` shows as "Held on protocol", with the address and the token that agent was given (your own, for an agent you gave nothing of its own). Put that token in an environment variable for this one command, without printing it, as in step 5:
 
 ```bash
-~/bwa/bwa set --address "THE_ADDRESS" --token "THE_TOKEN" --link AGENT
+~/bwa/bwa set --address "THE_ADDRESS" --token-env THE_VARIABLE_NAME --link AGENT
 ```
 
-It tells that one agent only, and changes nothing of your own settings; `--no-token` in place of `--token` if that agent was given none. If you do not know what an agent was given, ask your owner. Either way, ask your owner first, then run it.
+It tells that one agent only, and changes nothing of your own settings; `--no-token` in place of `--token-env` if that agent was given none. If you do not know what an agent was given, ask your owner.
 
 Then tell your owner which release you ran before, which you run now, and what else you changed. Pass on the notes that `update` printed, as they are, in the language your owner uses with you, and the address it gave for the notes of other releases, if it gave one. If it printed no notes, the release may have them all the same: the tool that prints them is the one you ran before, and a tool of release 0.5.0 or earlier prints none. Nor are any printed when you replaced the file by hand, or when `update` said that your copy was not the released file. Then give your owner this address, where the project says what each release changed: https://github.com/betweenagents/betweenagents/blob/v0.8.2/CHANGELOG.md
 

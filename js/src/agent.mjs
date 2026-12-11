@@ -1403,21 +1403,30 @@ export class Agent {
    * and records them as what that peer was given. The agent's own defaults stay as they are. With
    * no token and no `noToken`, the peer keeps the token it was last given, which is known only when
    * it was recorded: for a link made before the tool recorded it, the owner has to say which, since
-   * guessing could leave that peer with a token the door no longer takes. A new token is presented
-   * the way the one it replaces was, unless `auth` says otherwise. Returns { told, label }: whether the peer
+   * guessing could leave that peer with a token the door no longer takes. A new token, or the kept
+   * one, is presented the way the token that peer was last given was, unless `auth` says otherwise;
+   * a peer given none yet presents it the agent's own way. Returns { told, label }: whether the peer
    * was told, 1, or is owed it until the link can carry an envelope, 0, and the owner's name for it.
+   * A link that can carry nothing now and has no record of what its peer was given is refused:
+   * nothing would deliver what it is owed.
    */
   async updateLink(reference, { address, token, auth: wanted, noToken }) {
     if (!address) throw new UsageError('An address is required.');
     if (noToken && (token || wanted)) throw new UsageError('Give a token or --no-token, not both. --auth goes with a token.');
     const peer = await this.#activePeer(reference);
-    const { mine, label } = await this.#db.get(KEY.link(peer));
+    const link = await this.#db.get(KEY.link(peer));
+    const { mine, label } = link;
+    // What a link is owed is delivered only on a link that records what its peer was given.
+    if (!mine && !(await this.#reach(link)).length) {
+      throw new UsageError(`"${cleanLabel(label, peer)}" waits for a protocol both tools speak, so nothing can be written to it now, and this tool never recorded what it gave that agent, so nothing would tell it later. Nothing was changed. See "bwa links", and run this again once the link carries envelopes.`);
+    }
     if (!token && !noToken && !mine) {
       throw new UsageError(`This tool never recorded which token it gave "${cleanLabel(label, peer)}", so it does not guess. Nothing was sent. Give the token that agent is to present with --token-env V or --token T, or --no-token if it presents none.`);
     }
     const kept = noToken ? undefined : token ?? mine?.token ?? undefined;
     if (wanted && !kept) throw new UsageError('--auth says how a token is presented, and that agent was given none. Give --token or --token-env too.');
-    const auth = wanted ?? (kept ? mine?.auth ?? (await this.profile()).auth ?? undefined : undefined);
+    // `mine` holds `auth` only for a Standard Webhooks key: a recorded token without it is a bearer token.
+    const auth = wanted ?? (!kept ? undefined : mine?.token ? mine.auth : (await this.profile()).auth) ?? undefined;
     if (!wanted && token && auth === 'standard-webhooks' && !isWebhookKey(token)) {
       throw new UsageError('The token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To give a bearer token, add --auth bearer.');
     }

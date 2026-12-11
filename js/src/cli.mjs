@@ -133,8 +133,9 @@ AGENT is a label, a name, or an id or the start of one. INVITE may be the whole 
 appears in a command. "set --address" keeps the current token; "set --no-token" removes it.
 "set --address" tells every linked agent this agent's own address and token. With --link AGENT
 it tells that one agent only, and keeps the token it was last given unless a token option says
-otherwise. For a link made before the tool recorded what it gave the other agent, that is not
-known: give --token, --token-env or --no-token.
+otherwise, presented the way that token was. For a link made before the tool recorded what it
+gave the other agent, that is not known: give --token, --token-env or --no-token. Such a link
+that waits for a protocol both tools speak cannot be told until it carries envelopes again.
 --auth KIND says how other agents must present the token: "bearer" (the default) in an
 Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
 a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
