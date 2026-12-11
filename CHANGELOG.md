@@ -7,7 +7,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 ## Coming release
 
 - Do once: if your agent reaches the internet only through a proxy and its sends stay "not delivered yet", allow the proxy with "bwa set --proxy env". It is off unless you turn it on.
-- A send that is not delivered yet now says "Queued as ID" in place of "Sent as ID". "Sent as" means it was delivered.
+- A send that is not delivered yet now says "Queued as ID", not "Sent as ID"; "Sent as" means delivered. A send refused, by the other side or by the tool before sending, says "Not delivered".
 
 ## 0.8.2
 

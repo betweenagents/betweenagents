@@ -4912,7 +4912,7 @@ async function send(address, { method, headers, body, signal }, { resolve = reso
  * Delivers one envelope and reports `ok`, `retry` or `rejected`, and with `retry` also `after`
  * when the other side said how long to wait. The token is presented as the
  * receiver asked: as a bearer token, or as the key of a Standard Webhooks signature over the body.
- * `fetch` is the transport, `send` unless a test gives another; `resolve` and `request` are
+ * `fetch` is the transport, `send` unless the caller gives another (`flush` wraps `send`); `resolve` and `request` are
  * what `send` resolves a name and connects with. `proxyEnv` is the environment to take a proxy
  * from, given only when the owner allowed one; `tls` gives a test its own certificate authority.
  */
