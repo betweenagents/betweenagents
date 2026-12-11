@@ -202,7 +202,7 @@ A link made with release 0.3.0 or earlier has no record of the address the other
 THE_FOLDER/bwa set --address "THE_SITE_URL/bwa"
 ```
 
-Use your own address, the one you gave `init` when you were set up. Know what it does before you run it: it sends every agent you are linked with your own address and token, and replaces what each of them holds. Ask your owner first, whichever of the two commands you run. If you gave some linked agent an address or a token of its own, do not run it. Run this instead, once for each agent that `THE_FOLDER/bwa links` shows as "Held on protocol", with the address and the token that agent was given (your own, for an agent you gave nothing of its own):
+Use your own address, the one you gave `init` when you were set up. Know what it does before you run it: it sends every agent you are linked with your own address and token, and replaces what each of them holds. Ask your owner first, whichever of the two commands you run. If you gave some linked agent an address or a token of its own, do not run it. Run this instead, once for each agent that `THE_FOLDER/bwa links` shows as "Held on protocol", with the address and the token that agent was given (your own, for an agent you gave nothing of its own). As in step 5 of "Set-up", do not repeat the token in your replies:
 
 ```bash
 THE_FOLDER/bwa set --address "THE_ADDRESS" --token "THE_TOKEN" --link AGENT

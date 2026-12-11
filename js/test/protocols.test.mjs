@@ -845,11 +845,29 @@ test('a link that waits and has no record of what its peer was given is not told
   const before = await storages.mike.get(key);
   const self = await mike.profile();
   await assert.rejects(mike.updateLink('Ana', { address: 'https://mike.example/moved', token: 'for-ana' }),
-    /"Ana" waits for a protocol both tools speak.*Nothing was changed\. See "bwa links", and run this again once the link carries envelopes\./);
+    /Nothing can be written to "Ana" now.*Nothing was changed\. See "bwa links", and run this again once the link carries envelopes\./);
   assert.equal((await mike.outbox()).length, 0, 'nothing was sent');
   assert.deepEqual(await storages.mike.get(key), before, 'nothing was stored: no owed update that nothing would deliver');
   assert.deepEqual(await mike.profile(), self);
   assert.deepEqual(await mike.owed(), []);
+});
+
+test('a second --link on a link that waits keeps the token the owner gave it last, not the one the peer holds', async () => {
+  // Keyed protocol 3, and the two never exchanged what it needs: Mike can write nothing to Ana.
+  const { agents, release, link, storages, clock } = await world({ mike: OLD, ana: OLD });
+  await link();
+  clock.now += MINUTE;
+  const mike = release('mike', ONLY3);
+  await mike.announce();
+  const key = `links/${agents.ana.id}/link`;
+  const held = (await storages.mike.get(key)).mine;
+  const whsec = `whsec_${Buffer.from('k'.repeat(32)).toString('base64')}`;
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved', token: whsec, auth: 'standard-webhooks' }), { told: 0, label: 'Ana' });
+  assert.deepEqual((await storages.mike.get(key)).mine, held, 'Ana holds what it held');
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/again' }), { told: 0, label: 'Ana' });
+  const { next, owes } = await storages.mike.get(key);
+  assert.equal(owes, true);
+  assert.deepEqual([next.address, next.token, next.auth], ['https://mike.example/again', whsec, 'standard-webhooks'], 'the token and its kind the owner gave last');
 });
 
 test('an update that cannot be written to a waiting link is not counted as told, and is sent when the link moves', async () => {

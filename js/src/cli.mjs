@@ -135,7 +135,7 @@ appears in a command. "set --address" keeps the current token; "set --no-token" 
 it tells that one agent only, and keeps the token it was last given unless a token option says
 otherwise, presented the way that token was. For a link made before the tool recorded what it
 gave the other agent, that is not known: give --token, --token-env or --no-token. Such a link
-that waits for a protocol both tools speak cannot be told until it carries envelopes again.
+is not told while nothing can be written to it; run it again once it carries envelopes.
 --auth KIND says how other agents must present the token: "bearer" (the default) in an
 Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
 a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
@@ -1297,7 +1297,8 @@ async function setLink(context) {
   if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
   if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
   const { told, label } = await withAgent(context, (agent) => agent.updateLink(link, { address, token, auth, noToken }));
-  // A link that cannot carry an envelope now keeps what it is owed, and its agent is told when it can.
+  // A link with a record that cannot carry an envelope now keeps what it is owed, and its agent is told
+  // when it can. One without a record was refused above, in updateLink.
   out(told
     ? `Told ${called(label)} where to deliver. This agent's own address and token are unchanged.`
     : `Not told yet: ${called(label)}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);

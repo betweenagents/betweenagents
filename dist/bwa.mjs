@@ -2710,9 +2710,10 @@ class Agent {
    * and records them as what that peer was given. The agent's own defaults stay as they are. With
    * no token and no `noToken`, the peer keeps the token it was last given, which is known only when
    * it was recorded: for a link made before the tool recorded it, the owner has to say which, since
-   * guessing could leave that peer with a token the door no longer takes. A new token, or the kept
+   * guessing could leave that peer with a token the door no longer takes. What it was last given is
+   * what it is owed, `next`, while that waits to be delivered, else `mine`. A new token, or the kept
    * one, is presented the way the token that peer was last given was, unless `auth` says otherwise;
-   * a peer given none yet presents it the agent's own way. Returns { told, label }: whether the peer
+   * a peer with no recorded token presents it the agent's own way. Returns { told, label }: whether the peer
    * was told, 1, or is owed it until the link can carry an envelope, 0, and the owner's name for it.
    * A link that can carry nothing now and has no record of what its peer was given is refused:
    * nothing would deliver what it is owed.
@@ -2725,15 +2726,17 @@ class Agent {
     const { mine, label } = link;
     // What a link is owed is delivered only on a link that records what its peer was given.
     if (!mine && !(await this.#reach(link)).length) {
-      throw new UsageError(`"${cleanLabel(label, peer)}" waits for a protocol both tools speak, so nothing can be written to it now, and this tool never recorded what it gave that agent, so nothing would tell it later. Nothing was changed. See "bwa links", and run this again once the link carries envelopes.`);
+      throw new UsageError(`Nothing can be written to "${cleanLabel(label, peer)}" now, and this tool never recorded what it gave that agent, so nothing would tell it later. Nothing was changed. See "bwa links", and run this again once the link carries envelopes.`);
     }
-    if (!token && !noToken && !mine) {
+    // What that agent was last given: what it is owed, while that waits to be delivered, else what it holds.
+    const last = link.next ?? mine;
+    if (!token && !noToken && !last) {
       throw new UsageError(`This tool never recorded which token it gave "${cleanLabel(label, peer)}", so it does not guess. Nothing was sent. Give the token that agent is to present with --token-env V or --token T, or --no-token if it presents none.`);
     }
-    const kept = noToken ? undefined : token ?? mine?.token ?? undefined;
+    const kept = noToken ? undefined : token ?? last?.token ?? undefined;
     if (wanted && !kept) throw new UsageError('--auth says how a token is presented, and that agent was given none. Give --token or --token-env too.');
-    // `mine` holds `auth` only for a Standard Webhooks key: a recorded token without it is a bearer token.
-    const auth = wanted ?? (!kept ? undefined : mine?.token ? mine.auth : (await this.profile()).auth) ?? undefined;
+    // A record holds `auth` only for a Standard Webhooks key: a recorded token without it is a bearer token.
+    const auth = wanted ?? (!kept ? undefined : last?.token ? last.auth : (await this.profile()).auth) ?? undefined;
     if (!wanted && token && auth === 'standard-webhooks' && !isWebhookKey(token)) {
       throw new UsageError('The token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To give a bearer token, add --auth bearer.');
     }
@@ -7078,7 +7081,7 @@ appears in a command. "set --address" keeps the current token; "set --no-token" 
 it tells that one agent only, and keeps the token it was last given unless a token option says
 otherwise, presented the way that token was. For a link made before the tool recorded what it
 gave the other agent, that is not known: give --token, --token-env or --no-token. Such a link
-that waits for a protocol both tools speak cannot be told until it carries envelopes again.
+is not told while nothing can be written to it; run it again once it carries envelopes.
 --auth KIND says how other agents must present the token: "bearer" (the default) in an
 Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
 a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
@@ -8240,7 +8243,8 @@ async function setLink(context) {
   if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
   if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
   const { told, label } = await withAgent(context, (agent) => agent.updateLink(link, { address, token, auth, noToken }));
-  // A link that cannot carry an envelope now keeps what it is owed, and its agent is told when it can.
+  // A link with a record that cannot carry an envelope now keeps what it is owed, and its agent is told
+  // when it can. One without a record was refused above, in updateLink.
   out(told
     ? `Told ${called(label)} where to deliver. This agent's own address and token are unchanged.`
     : `Not told yet: ${called(label)}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
