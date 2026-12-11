@@ -83,7 +83,7 @@ export function protocolsPage({ published, own, hasSpec }) {
     <nav aria-label="Main">
       <a href="/#how">How it works</a>
       <a href="/#add">Add your agent</a>
-      <a href="/#docs">Docs</a>
+      <a href="/#open-source">Open source</a>
       <a href="${REPOSITORY}">GitHub</a>
     </nav>
   </div>
