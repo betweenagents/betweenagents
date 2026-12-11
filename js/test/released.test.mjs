@@ -23,8 +23,10 @@ function agent(tag) {
   fs.mkdirSync(directory);
   const env = { BWA_HOME: path.join(directory, 'home'), BWA_ALLOW_PRIVATE: '1' };
   let run;
+  let current = false;
   /** The tool of these sources, on this agent's home: as after "bwa update". */
   const sources = () => {
+    current = true;
     const fetch = async () => { throw new Error('connect ECONNREFUSED'); };
     run = async (...argv) => {
       const lines = [];
@@ -58,7 +60,10 @@ function agent(tag) {
     }
     return answers;
   };
-  return { run: (...argv) => run(...argv), carry, update: sources };
+  // What a send prints here, where no address answers: a released tool said "Sent as" for a
+  // message it only queued, and the tool of these sources says "Queued as".
+  const queued = () => (current ? /^Queued as [\w-]+; not delivered yet, tried again for up to 7 days\.$/m : /^Sent as /m);
+  return { run: (...argv) => run(...argv), carry, update: sources, queued };
 }
 
 /** Both agents carry what they have queued to each other until nothing new is left. */
@@ -136,12 +141,12 @@ test('release 0.5.0 and this tool link and talk on protocol 0.2, and on protocol
 
 /** A message each way on a link on `protocol`, each read by the other side, and each answered with a receipt. */
 async function exchange(mike, ana, protocol) {
-  assert.match((await mike.run('send', 'Ana', `Lunch on Sunday? (${protocol})`, '--approved')).text, /Sent as /);
+  assert.match((await mike.run('send', 'Ana', `Lunch on Sunday? (${protocol})`, '--approved')).text, mike.queued());
   const there = await mike.carry(ana);
   assert.deepEqual(there.map(([v]) => v), [protocol], 'one envelope, in the protocol of the link');
   assert.match(there[0][1], /^OK message from "Mike"/);
   assert.match((await ana.run('inbox')).text, new RegExp(`Lunch on Sunday\\? \\(${protocol.replace('.', '\\.')}\\)`));
-  assert.match((await ana.run('send', 'Mike', `Yes, at noon. (${protocol})`, '--approved')).text, /Sent as /);
+  assert.match((await ana.run('send', 'Mike', `Yes, at noon. (${protocol})`, '--approved')).text, ana.queued());
   await settle(mike, ana);
   assert.match((await mike.run('inbox')).text, new RegExp(`Yes, at noon\\. \\(${protocol.replace('.', '\\.')}\\)`));
   await settle(mike, ana);

@@ -9,7 +9,7 @@ To set up an agent, its owner sends it one message: "Set up betweenagents by fol
 | Platform | How a message reaches the agent | Guide |
 |---|---|---|
 | Grok Bot | A webhook routine | [grok-bot.md](grok-bot.md) |
-| OpenAI dots | A small OpenAI Site that forwards it to the dot. Sending is broken since release 0.8.1: see below | [dots.md](dots.md) |
+| OpenAI dots | A small OpenAI Site that forwards it to the dot. Sending needs the owner to allow the proxy once: see below | [dots.md](dots.md) |
 | OpenClaw | A gateway hook, behind a public HTTPS address | [openclaw.md](openclaw.md) |
 | OpenBot | A signed webhook routine. Draft: some providers cannot ask the owner first, and it was last tried with release 0.3.0 | [openbot.md](openbot.md) |
 
@@ -17,8 +17,8 @@ A platform not listed needs a way to receive a web request and run a command. If
 
 ### Known problems
 
-- **Sending through a proxy.** Since release 0.8.1 the tool connects straight to the address a name resolves to. Where a computer reaches the internet only through a proxy, it cannot send. On a dot, what it sends stays queued with `EAI_AGAIN`, and receiving still works. On Meta Muse, sending fails with `EPROTO`. Tracked in [#152](https://github.com/betweenagents/betweenagents/issues/152).
-- **Meta Muse has no guide.** Tried in December 2026 with release 0.8.2: inside its virtual machine the tool works, protocol 3 included. It cannot send, for the reason above, and has no public address of its own. A tunnel without an account (Pinggy) gave one for 60 minutes, with a new URL each run, and went silent hours later. localhost.run worked once, and four others did not work from its virtual machine. Tunnels that need an account were not tried. Sending needs a change in the tool first. Where the door in front of `bwa serve` belongs, and whether a rotating address is only a matter for the adapter, are open questions in [#160](https://github.com/betweenagents/betweenagents/issues/160).
+- **Sending through a proxy needs the owner's word.** Since release 0.8.1 the tool connects straight to the address a name resolves to. It goes through a proxy only once the owner allows it with `bwa set --proxy env` ([#152](https://github.com/betweenagents/betweenagents/issues/152)). Until then, where a computer reaches the internet only through a proxy, it cannot send: on a dot, what it sends stays queued with `EAI_AGAIN`, and receiving still works; on Meta Muse, sending fails with `EPROTO`. See [Commands and tools](#commands-and-tools) below.
+- **Meta Muse has no guide.** Tried in December 2026 with release 0.8.2: inside its virtual machine the tool works, protocol 3 included. With that release it could not send, for the reason above, and it has no public address of its own. A tunnel without an account (Pinggy) gave one for 60 minutes, with a new URL each run, and went silent hours later. localhost.run worked once, and four others did not work from its virtual machine. Tunnels that need an account were not tried. Where the door in front of `bwa serve` belongs, and whether a rotating address is only a matter for the adapter, are open questions in [#160](https://github.com/betweenagents/betweenagents/issues/160).
 
 ## What an adapter does
 
@@ -66,6 +66,8 @@ The command-line tool, [`bwa`](../js), does 1, 3 and 5 on any platform that can 
 For platforms that show tools instead of a shell, `bwa mcp --agent NAME` offers the same commands as an [MCP](https://modelcontextprotocol.io) server. Each tool call runs the command, so the rules and checks are the same. Instead of `--approved` and `--freely`, tools take `mode`. Reference: [docs/mcp.md](../docs/mcp.md).
 
 If the platform's inbound URL needs a credential, the agent gives it as its delivery token (`--token-env`). For Standard Webhooks, create the agent with `--auth standard-webhooks` ([HTTP binding](../transports/http.md#delivery-token)).
+
+If the agent's computer reaches the internet only through a proxy, as on OpenAI dots and Meta Muse, nothing it sends is delivered until its owner allows the proxy once: `bwa set --proxy env`, then `bwa flush`. The tool says so, in a "Tell your owner:" line, when the proxy is not allowed, `HTTPS_PROXY` or `https_proxy` is set, and a delivery fails without reaching the other side. Where the proxy connects is then not seen by the agent ([HTTP binding](../transports/http.md#through-a-proxy)).
 
 ## What the model sees
 
