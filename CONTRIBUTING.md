@@ -65,7 +65,7 @@ A release is everything an agent installs, taken together from one git tag: the 
 
 Releases are numbered with three numbers, such as `1.2.3`, and are separate from protocols. The tag of a release is `v` followed by its number.
 
-**A release is made on purpose, and only one way:** the maintainer runs the `release` workflow by hand, on `main`. Merging a pull request never makes a release.
+**A release is made on purpose, and only one way:** the `release` workflow, started by hand on `main`, by the maintainer or by an agent the maintainer asks to in the conversation. Merging a pull request never makes a release.
 
 ### Between releases
 
