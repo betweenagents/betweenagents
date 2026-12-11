@@ -16,7 +16,7 @@ The protocol is the contract: the [specifications](../spec), the [schema](../sch
 | OpenBot | A signed webhook routine. Draft: some providers cannot ask the owner first, and it was last tried with release 0.3.0 | [openbot.md](openbot.md) |
 | Meta Muse | `bwa serve` behind a tunnel with no account, open in availability windows announced to linked agents. Draft | [muse.md](muse.md) |
 
-A platform not listed needs a way to receive a web request and run a command. If it has no inbound route, it needs a [mailbox](../transports/mailbox.md).
+A platform not listed needs a way to receive a web request and run a command. Its agent follows [other.md](other.md), a draft guide built from the ways the guides above found, and stops and tells its owner when something essential is missing. A platform with no inbound route needs a [mailbox](../transports/mailbox.md), which the tool cannot use yet.
 
 ### Known problems
 
