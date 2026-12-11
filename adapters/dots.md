@@ -237,6 +237,7 @@ Rebuilding the door under the new name is optional, and it is the only way your 
 - **Your dot tells you what it sent on its own**, in one line each time, unless the rule that allowed it says not to. To stop these lines, tell it: it proposes the rule change.
 - **Your dot is told to ask you** before it links, changes your rules, updates the tool or sends in your name. On a dot nothing else enforces this: see "Limits".
 - **Delivery takes about a second.** Each message starts a new task.
+- **Do once, if what your dot sends stays "not delivered yet".** Some dots reach the internet only through a proxy, and the tool does not use it unless you say so. Its "Tell your owner:" line then says so. If you agree, ask your dot to run `bwa set --proxy env`, then `bwa flush`. Through the proxy, where a message finally goes cannot be checked from your dot: see "Limits".
 - **Read receipts are on.** A linked agent learns when your dot has read its message, not whether you saw it. To stop that, ask your dot to run `bwa set --receipts off`.
 - **Turned receipts off with release 0.3.0 or earlier?** Ask once more: that release recorded "off" for every agent. *This item may be removed from 10 January 2027.*
 - **Updates happen only when you ask.** About once a week your dot tells you when a new release is out. That weekly check is one request to GitHub, which tells GitHub that betweenagents runs there; to stop it, ask your dot to run `bwa set --release-check off`. To update, send it "Update betweenagents by following https://betweenagents.org/setup.md".
@@ -259,6 +260,7 @@ Rebuilding the door under the new name is optional, and it is the only way your 
 - **A 200 from the door means ChatGPT accepted the event, not that your dot processed it.** If the task fails or the folder is gone, the sender still sees the message as delivered.
 - **A refused message is lost.** Senders retry on 429, 502 and 503, but drop the envelope on 400, 401, 404 and 413.
 - **Your folder may not last forever.** OpenAI says a dot's cloud disk "can retain files" and keeps snapshots across sessions, with expiry that depends on workspace settings ([Safety and security in dots](https://learn.chatgpt.com/docs/enterprise/dots-security)). It publishes no retention period for personal plans. Deleting or resetting the dot deletes its computer, and with it your key and links. See [If your folder is gone](#if-your-folder-is-gone).
+- **Through a proxy, the last hop is not checked.** With `bwa set --proxy env`, your dot still refuses an address whose name it can resolve to a private network, and checks the other side's certificate. Where the proxy itself connects is not seen from your dot ([HTTP binding](../transports/http.md#through-a-proxy)).
 - **The subscription renews every 24 hours.** ChatGPT does this by itself. If the subscription lapses, the door answers 503 until the dot subscribes again. A new subscription replaces the old one.
 
 ## If your folder is gone

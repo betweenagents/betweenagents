@@ -205,6 +205,46 @@ test('COMMAND_NAMES lists the commands the tool takes', () => {
   assert.ok(!COMMAND_NAMES.includes('help'));
 });
 
+test('a send that is not delivered says "Queued as", and one that is says "Sent as"', async () => {
+  const { mike, ana } = await linked('mike-queued', 'ana-queued');
+  await mike.run('approve', 'Ana');
+  assert.match((await mike.run('send', 'Ana', 'Here?', '--approved')).text, /^message \S+: delivered\nSent as [\w-]+\.$/);
+  // Ana's address stops answering.
+  await ana.run('set', '--address', 'http://127.0.0.1:9/nobody-listens');
+  const { text } = await mike.run('send', 'Ana', 'Still here?', '--approved');
+  assert.match(text, /^message (\S+): not delivered yet, will retry \(\w+\)\nQueued as \1; not delivered yet, tried again for up to 7 days\.$/);
+  assert.doesNotMatch(text, /Sent as/);
+});
+
+test('the owner allows a proxy with "set --proxy env", and the tool says so when one seems needed', async () => {
+  const mike = agent('mike-proxy', { HTTPS_PROXY: 'http://127.0.0.1:9' });
+  const ana = agent('ana-proxy');
+  await mike.run('init', '--name', 'Mike', '--address', await mike.listen());
+  await ana.run('init', '--name', 'Ana', '--address', 'http://127.0.0.1:9/nobody-listens');
+  await ana.run('accept', (await mike.run('invite')).text);
+  // Mode off, the default, with HTTPS_PROXY set: the failure gets the hint, once.
+  const off = (await mike.run('approve', 'Ana')).text;
+  const hint = 'Tell your owner: this computer seems to reach the internet only through a proxy (HTTPS_PROXY is set), and delivery does not use it. The owner can allow it with "bwa set --proxy env".';
+  assert.match(off, /link\.confirm \S+: not delivered yet, will retry \(ECONNREFUSED\)/);
+  assert.equal(off.split('\n').filter((line) => line === hint).length, 1);
+
+  assert.equal((await mike.run('set', '--proxy', 'sometimes')).code, 2);
+  const on = (await mike.run('set', '--proxy', 'env')).text;
+  assert.match(on, /^Proxy: env\. Delivery goes through the proxy that HTTPS_PROXY names, except to loopback/m);
+  // Loopback never goes through the proxy, and with the mode on there is no hint.
+  const flushed = (await mike.run('flush')).text;
+  assert.match(flushed, /link\.confirm \S+: not delivered yet, will retry \(ECONNREFUSED\)/);
+  assert.doesNotMatch(flushed, /Tell your owner: this computer/);
+  assert.match((await mike.run('set', '--proxy', 'off')).text, /^Proxy: off\./m);
+  assert.match((await mike.run('flush')).text, /this computer seems to reach the internet only through a proxy/);
+
+  // Without HTTPS_PROXY, no hint.
+  assert.doesNotMatch((await ana.run('flush')).text, /proxy/);
+  const plain = agent('mike-proxy-none');
+  await plain.run('init', '--name', 'Mike', '--address', 'https://hooks.example/run/1');
+  assert.match((await plain.run('set', '--proxy', 'env')).text, /HTTPS_PROXY is not set where this command ran/);
+});
+
 test('a delivery token can come from the environment and is offered to the peer', async () => {
   const mike = agent('mike4');
   const env = { BWA_HOME: path.join(root, 'mike4'), HOOK_KEY: 'k-123' };
@@ -601,7 +641,7 @@ test('an answer comes back with the question and the note, and reply finds the s
   const { mike, ana } = await linked('mike-note', 'ana-note');
   await mike.run('approve', 'Ana');
 
-  const asked = /Sent as (\S+)\./.exec((await mike.run('send', 'Ana', 'Is Sam free on Thursday?', '--approved', '--context', 'Alex asked in the "family" chat'))?.text)[1];
+  const asked = /(?:Sent as|Queued as|Not delivered:) ([\w-]+)/.exec((await mike.run('send', 'Ana', 'Is Sam free on Thursday?', '--approved', '--context', 'Alex asked in the "family" chat'))?.text)[1];
   const question = JSON.parse((await ana.run('inbox')).text.split('\n').at(-1));
   assert.deepEqual([question.id, question.context, question.answers], [asked, undefined, undefined], 'the note is not sent');
 
@@ -631,7 +671,7 @@ test('receive --json reports the result for a program, and says when an answer h
   assert.deepEqual(JSON.parse(mike.received.at(-1)), { result: 'ok', event: 'link-request', from: 'Ana' });
   await mike.run('approve', 'Ana');
 
-  const sentId = async (...argv) => /Sent as (\S+)\./.exec((await mike.run(...argv)).text)[1];
+  const sentId = async (...argv) => /(?:Sent as|Queued as|Not delivered:) ([\w-]+)/.exec((await mike.run(...argv)).text)[1];
   const plainQuestion = await sentId('send', 'Ana', 'Lunch?', '--approved');
   const notedQuestion = await sentId('send', 'Ana', 'Thursday?', '--approved', '--context', 'for Alex');
   await ana.run('reply', plainQuestion, 'Yes.', '--approved');
@@ -759,7 +799,7 @@ test('stats counts a send once it is delivered, dated by the delivery, and never
 
   // One that never arrived, and that the owner then dropped, was not sent.
   down = true;
-  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'two', '--approved', '--subject', 'Dropped')).text)[1];
+  const id = /(?:Sent as|Queued as|Not delivered:) ([\w-]+)/.exec((await ana.run('send', 'Mike', 'two', '--approved', '--subject', 'Dropped')).text)[1];
   assert.match((await ana.run('outbox', '--drop', id, '--approved')).text, /^Dropped the message/);
   text = (await ana.run('stats', 'Mike')).text;
   assert.match(text, /\n {2}Sent: 1 message, the last at \S+; no file\.\n {2}Of these 1: 1 approved/);
@@ -1653,7 +1693,7 @@ const runAt = async ({ home }, ahead, ...argv) => {
 test('a message not delivered a day after it was sent gives its owner one notice, and only the owner can have it dropped', async () => {
   const HOUR = 3_600_000;
   const { ana, door } = await behindDoor('late', () => { throw new Error('not now'); });
-  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'Lunch on Sunday?', '--approved')).text)[1];
+  const id = /(?:Sent as|Queued as|Not delivered:) ([\w-]+)/.exec((await ana.run('send', 'Mike', 'Lunch on Sunday?', '--approved')).text)[1];
   assert.doesNotMatch((await runAt(ana, 23 * HOUR, 'sent')).text, /Tell your owner/, 'not before a day has passed');
   const { text } = await runAt(ana, 25 * HOUR, 'sent');
   const told = text.split('\n').filter((line) => line.startsWith('Tell your owner:'));
@@ -1698,7 +1738,7 @@ test('a "receive --json" does not use up the notice of what is late: the next co
   const { mike, ana, door } = await behindDoor('latej', () => { throw new Error('not now'); });
   await ana.run('send', 'Mike', 'Lunch on Sunday?', '--approved');
   // An envelope from Mike, which Ana's listener took in. It comes again a day later, to a program.
-  const id = /Sent as (\S+)\./.exec((await mike.run('send', 'Ana', 'Hello', '--approved')).text)[1];
+  const id = /(?:Sent as|Queued as|Not delivered:) ([\w-]+)/.exec((await mike.run('send', 'Ana', 'Hello', '--approved')).text)[1];
   const file = path.join(root, `ana-latej-${id}.json`);
   const quiet = await runAt(ana, 25 * HOUR, 'receive', '--json', file);
   assert.deepEqual(JSON.parse(quiet.text), { result: 'ok', event: 'duplicate', from: 'Mike' });
@@ -1863,7 +1903,7 @@ const sentLines = (home) => {
 test('an answer that keeps the envelope, unsupported-protocol or cannot-open, adds a short line without the envelope', async () => {
   for (const reason of ['unsupported-protocol', 'cannot-open']) {
     const { ana } = await behindDoor(`short-${reason}`, () => ({ result: 'rejected', reason }));
-    const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'hello', '--approved')).text)[1];
+    const id = /(?:Sent as|Queued as|Not delivered:) ([\w-]+)/.exec((await ana.run('send', 'Mike', 'hello', '--approved')).text)[1];
     const lines = sentLines(ana.home).filter((line) => line.id === id || line.envelope?.id === id);
     assert.equal(lines.length, 1, reason);
     assert.deepEqual(Object.keys(lines[0]).sort(), ['at', 'direction', 'id', 'reason', 'result'], reason);
@@ -1874,7 +1914,7 @@ test('an answer that keeps the envelope, unsupported-protocol or cannot-open, ad
 
 test('a send refused for good writes one full line with its envelope, and stats does not count it', async () => {
   const { ana } = await behindDoor('refused', () => ({ result: 'rejected', reason: 'no-link' }));
-  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'hello', '--approved')).text)[1];
+  const id = /(?:Sent as|Queued as|Not delivered:) ([\w-]+)/.exec((await ana.run('send', 'Mike', 'hello', '--approved')).text)[1];
   await ana.run('flush');
   const lines = sentLines(ana.home).filter((line) => line.id === id || line.envelope?.id === id);
   assert.equal(lines.length, 1);
@@ -1885,7 +1925,7 @@ test('a send refused for good writes one full line with its envelope, and stats 
 test('a send let go after 7 days is written to sent.jsonl in full once, as expired, and stats does not count it', async () => {
   const DAY = 86_400_000;
   const { ana } = await behindDoor('expired', () => { throw new Error('not now'); });
-  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'Lunch?', '--subject', 'Sunday', '--approved')).text)[1];
+  const id = /(?:Sent as|Queued as|Not delivered:) ([\w-]+)/.exec((await ana.run('send', 'Mike', 'Lunch?', '--subject', 'Sunday', '--approved')).text)[1];
   assert.equal(sentLines(ana.home).filter((line) => line.envelope?.id === id).length, 0, 'not while it is tried');
   await runAt(ana, 8 * DAY, 'links');
   assert.equal((await runAt(ana, 8 * DAY, 'outbox')).text, 'Nothing is waiting to be delivered.');
@@ -1898,7 +1938,7 @@ test('a send let go after 7 days is written to sent.jsonl in full once, as expir
 
 test('what waits for a link the owner revokes is written to sent.jsonl in full once, as revoked, and stats does not count it', async () => {
   const { ana } = await behindDoor('revoked', () => { throw new Error('not now'); });
-  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'hello', '--approved')).text)[1];
+  const id = /(?:Sent as|Queued as|Not delivered:) ([\w-]+)/.exec((await ana.run('send', 'Mike', 'hello', '--approved')).text)[1];
   await ana.run('revoke', 'Mike');
   await ana.run('flush');
   const full = sentLines(ana.home).filter((line) => line.envelope?.id === id);
@@ -1932,7 +1972,7 @@ test('of two messages on one link, one delivered and one that ends when the link
   await ana.run('send', 'Mike', 'delivered', '--approved');
   assert.equal(door.taken.length, 1);
   answer = () => { throw new Error('not now'); };
-  const id = /Sent as (\S+)\./.exec((await ana.run('send', 'Mike', 'not delivered', '--approved')).text)[1];
+  const id = /(?:Sent as|Queued as|Not delivered:) ([\w-]+)/.exec((await ana.run('send', 'Mike', 'not delivered', '--approved')).text)[1];
   await ana.run('revoke', 'Mike');
   const full = sentLines(ana.home).filter((line) => line.envelope?.id === id);
   assert.deepEqual(full.map(({ result, reason }) => [result, reason]), [['ended', 'link-revoked']]);
@@ -1954,7 +1994,7 @@ test('an envelope the other side could not open, on a link that is over by then,
   servers.push(door);
   await records.put(key, { ...(await records.get(key)), address: `http://127.0.0.1:${door.address().port}/in` });
   const text = (await ana.run('send', 'Mike', 'hello', '--approved')).text;
-  const id = /Sent as (\S+)\./.exec(text)[1];
+  const id = /(?:Sent as|Queued as|Not delivered:) ([\w-]+)/.exec(text)[1];
   const lines = sentLines(ana.home).filter((line) => line.id === id || line.envelope?.id === id);
   assert.deepEqual(lines.map(({ envelope, result, reason }) => [Boolean(envelope), result, reason]), [[false, 'rejected', 'cannot-open'], [true, 'ended', 'link-ended']]);
   assert.doesNotMatch((await ana.run('outbox')).text, new RegExp(id));

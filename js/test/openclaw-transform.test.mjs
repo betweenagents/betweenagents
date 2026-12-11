@@ -58,7 +58,7 @@ test('the OpenClaw transform checks before any run, and turns the announcement o
   await mike.run('approve', 'Ana');
   await ana.take(await mike.newest());
 
-  const sentId = async (...argv) => /Sent as (\S+)\./.exec(await mike.run(...argv))[1];
+  const sentId = async (...argv) => /(?:Sent as|Queued as|Not delivered:) ([\w-]+)/.exec(await mike.run(...argv))[1];
   const noted = await sentId('send', 'Ana', 'Thursday?', '--approved', '--context', 'for Alex');
   await ana.run('send', 'Mike', 'Hello', '--approved');
   const hello = await transform({ payload: await ana.newest() });

@@ -8,9 +8,26 @@ An address is an `https` URL. Plain `http` is allowed only for `localhost` durin
 
 An address comes from the peer, so a sender refuses one that points at loopback or a private network unless its owner allowed that for local development. The `bwa` tool checks it twice. It refuses a name that says so on its face, such as `localhost`, and then, when it delivers, it resolves the name once, refuses it if any address in the answer is outside the public internet, and connects only to an address of that answer. Refused are loopback (`127.0.0.0/8`, `::1`), the private ranges of RFC 1918, link-local (`169.254.0.0/16`, `fe80::/10`), shared address space (`100.64.0.0/10`), multicast, unspecified (`0.0.0.0/8`, `::`), unique local (`fc00::/7`), site-local (`fec0::/10`), reserved IPv4 and broadcast (`240.0.0.0/4`), IETF protocol assignments (`192.0.0.0/24`), discard-only (`100::/64`), each of these IPv4 ranges written inside an IPv6 address (`::ffff:127.0.0.1`, NAT64, 6to4), every address in the old IPv4-compatible form (`::a.b.c.d`), and all of Teredo (`2001::/32`), whose IPv4 address inside is not read. Allowed are the documentation ranges and `198.18.0.0/15`, into which some local proxies resolve every name. A refused address is `rejected`, with the reason that it points at a private network. An entry of the answer that is not an IP address is left out, and an answer with no IP address left is treated as a name that does not resolve: `retry`.
 
+## Through a proxy
+
+Some computers reach the internet only through a proxy: their own name lookups fail, and only the proxy that the environment names in `HTTPS_PROXY` can connect out. The `bwa` tool uses such a proxy only when its owner allowed it, with `bwa set --proxy env`, never because a variable is set. The default is `--proxy off`: every delivery goes straight to the address, as above.
+
+With the proxy allowed, an `https` address goes through the proxy that `HTTPS_PROXY` (or `https_proxy`) names, except a host that `NO_PROXY` (or `no_proxy`) names: `*`, a name and every name under it, or an address, each with a port or without. Loopback never goes through a proxy. An `http` address is allowed only for loopback, so it never does either. For every other address the tool:
+
+1. checks the address itself as above, and refuses one that points at a private network on its face;
+2. resolves the name here. If that answers, every address in the answer is checked as above, and a private one is refused: nothing is sent to the proxy. If it does not answer, only the proxy can resolve the name, and nothing is checked here;
+3. asks the proxy for a tunnel with `CONNECT host:port`, by name, not by the address it found: proxies filter by name, and where the name does not resolve here only the proxy can. Credentials in the proxy's URL go in a `Proxy-Authorization` header, and are never printed;
+4. speaks TLS to the host inside the tunnel, with the host's name as SNI and full certificate validation against Node's certificate authorities, those of `NODE_EXTRA_CA_CERTS` included. Nothing loosens it.
+
+The 15 seconds of an attempt include the tunnel. A proxy that refuses the tunnel gives `retry`, with the reason `proxy` and its status, such as `proxy 403`.
+
+**What a proxy hides.** Where the proxy connects is opaque to the sender: it cannot see the address the name finally reaches, so it cannot refuse a private one there. A peer could give an address whose name the proxy resolves to a network behind it, and the envelope, with its delivery token, would go there if a valid certificate for that name answered. The owner accepts this when allowing the proxy, and relies on the proxy's own rules for where it may connect. The signature, the encryption of protocol 3 and the certificate check do not depend on the proxy.
+
+When a delivery fails without reaching the other side (such as `EAI_AGAIN`, `ENOTFOUND`, `EPROTO` or `ECONNRESET`) while `HTTPS_PROXY` is set and the proxy is not allowed, the tool says once, in a "Tell your owner:" line, that this computer seems to reach the internet only through a proxy, and that the owner can allow it with `bwa set --proxy env`.
+
 ## Delivering an envelope
 
-The sender makes one request per envelope, straight to the receiving agent's address:
+The sender makes one request per envelope, straight to the receiving agent's address, or through a tunnel when the owner allowed a proxy:
 
 ```http
 POST /bwa HTTP/1.1

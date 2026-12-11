@@ -5,6 +5,7 @@ import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import tls from 'node:tls';
 import { Readable } from 'node:stream';
 
 const TIMEOUT_MS = 15_000;
@@ -194,14 +195,143 @@ function withinSignal(promise, signal) {
   });
 }
 
+// --- A proxy, when the owner allowed one ------------------------------------------------------
+
+/** Thrown when the proxy cannot be used or does not open the tunnel. `reason` names the proxy, never its address. */
+class ProxyProblem extends Error {
+  constructor(reason) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
+/** Whether `NO_PROXY` names this host and port: "*", a name and every name under it, or an address, each with a port or not. */
+function bypassed(hostname, port, noProxy) {
+  const host = hostname.toLowerCase();
+  return String(noProxy ?? '').split(/[\s,]+/).filter(Boolean).some((entry) => {
+    if (entry === '*') return true;
+    const [, name, entryPort] = /^\[?(.*?)\]?(?::(\d+))?$/.exec(entry.toLowerCase());
+    if (entryPort && entryPort !== String(port)) return false;
+    const bare = name.replace(/^\*?\./, '');
+    return bare !== '' && (host === bare || host.endsWith(`.${bare}`));
+  });
+}
+
+/**
+ * The proxy a delivery to `url` goes through, from `env`, or null when it goes straight there.
+ * An https address takes HTTPS_PROXY (or https_proxy), an http one HTTP_PROXY (or http_proxy).
+ * Loopback never goes through a proxy, and neither does a host that NO_PROXY names.
+ */
+export function proxyFor(url, env) {
+  if (!env) return null;
+  const hostname = url.hostname.replace(/^\[(.*)\]$/, '$1');
+  if (isLoopback(url.hostname) || hostname === '::1') return null;
+  const port = url.port || (url.protocol === 'http:' ? 80 : 443);
+  if (bypassed(hostname, port, env.NO_PROXY ?? env.no_proxy)) return null;
+  const given = url.protocol === 'http:' ? env.HTTP_PROXY ?? env.http_proxy : env.HTTPS_PROXY ?? env.https_proxy;
+  if (!given) return null;
+  // A proxy given without a scheme, as some environments write it, is a plain http one.
+  const text = /^[a-z][a-z0-9+.-]*:\/\//i.test(given) ? given : `http://${given}`;
+  if (!URL.canParse(text)) throw new ProxyProblem('proxy not a URL');
+  const proxy = new URL(text);
+  if (!['http:', 'https:'].includes(proxy.protocol)) throw new ProxyProblem('proxy not http');
+  return proxy;
+}
+
+/** Waits for a socket's event, or fails with its error or the signal's reason. */
+function once(emitter, event, signal) {
+  return withinSignal(new Promise((done, fail) => {
+    emitter.once(event, (...args) => done(args));
+    emitter.once('error', fail);
+  }), signal);
+}
+
+/**
+ * Opens a tunnel to `hostname:port` through `proxy` with CONNECT, by name, and TLS inside it to
+ * that name, with Node's own certificate authorities and full validation. Gives back the TLS socket.
+ */
+async function tunnel(proxy, hostname, port, { signal, ca }) {
+  const target = `${net.isIPv6(hostname) ? `[${hostname}]` : hostname}:${port}`;
+  const headers = { host: target };
+  if (proxy.username) {
+    const user = `${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`;
+    headers['proxy-authorization'] = `Basic ${Buffer.from(user).toString('base64')}`;
+  }
+  const asking = (proxy.protocol === 'https:' ? https : http).request({
+    hostname: proxy.hostname.replace(/^\[(.*)\]$/, '$1'),
+    port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80),
+    method: 'CONNECT',
+    path: target,
+    headers,
+    agent: false,
+    signal,
+  });
+  asking.end();
+  const [answer, socket] = await once(asking, 'connect', signal).catch((error) => {
+    asking.destroy();
+    throw error;
+  });
+  if (answer.statusCode !== 200) {
+    socket.destroy();
+    throw new ProxyProblem(`proxy ${answer.statusCode}`);
+  }
+  // A name is checked against the certificate and sent as SNI; an address is checked only.
+  const secure = tls.connect({ socket, host: hostname, ...(!net.isIP(hostname) && { servername: hostname }), ALPNProtocols: ['http/1.1'], ...(ca && { ca }) });
+  try {
+    await once(secure, 'secureConnect', signal);
+  } catch (error) {
+    secure.destroy();
+    throw error;
+  }
+  return secure;
+}
+
+/** Turns an incoming response into what `fetch` gives back. */
+function answered(incoming) {
+  const names = new Headers();
+  for (const [name, value] of Object.entries(incoming.headers)) names.set(name, Array.isArray(value) ? value.join(', ') : value);
+  return { status: incoming.statusCode, headers: names, body: Readable.toWeb(incoming) };
+}
+
 /**
  * Sends one request the way `fetch` would, with no redirect followed, and gives back its status,
  * headers and body. The name is resolved once, the answer is checked, and the connection can go
  * only to an address of that answer: a name that answers differently later is not asked again.
+ *
+ * With `proxyEnv`, the environment the owner allowed a proxy from ("bwa set --proxy env"), and a
+ * proxy in it for this address, the request goes through that proxy instead, by name. If the name
+ * resolves here, every address it resolves to is checked first, as without a proxy. If it does not,
+ * the proxy alone resolves it. Where the proxy then connects is not seen from here.
  */
-export async function send(address, { method, headers, body, signal }, { resolve = resolveName, request, allowPrivate = false } = {}) {
+export async function send(address, { method, headers, body, signal }, { resolve = resolveName, request, allowPrivate = false, proxyEnv, tls: { ca } = {} } = {}) {
   const url = new URL(address);
   const hostname = url.hostname.replace(/^\[(.*)\]$/, '$1');
+  const proxy = proxyFor(url, proxyEnv);
+  if (proxy) {
+    // The local answer, when there is one, is checked: a private address is refused here too.
+    // When the name does not resolve here, only the proxy can resolve it.
+    await withinSignal(checkedAddresses(hostname, { resolve, allowPrivate }), signal).catch((error) => {
+      if (error instanceof PrivateAddress || signal?.aborted) throw error;
+    });
+    signal?.throwIfAborted();
+    const port = Number(url.port || (url.protocol === 'http:' ? 80 : 443));
+    const socket = await tunnel(proxy, hostname, port, { signal, ca });
+    return new Promise((done, fail) => {
+      const outgoing = http.request({
+        host: hostname,
+        path: `${url.pathname}${url.search}`,
+        method,
+        headers: { ...headers, host: url.host, 'content-length': String(Buffer.byteLength(body)) },
+        createConnection: () => socket,
+        signal,
+      }, (incoming) => done(answered(incoming)));
+      outgoing.on('error', (error) => {
+        socket.destroy();
+        fail(error);
+      });
+      outgoing.end(body);
+    });
+  }
   // The signal bounds the whole attempt, the name's resolution included. An answer that comes
   // after it fired is not used, so no connection follows it.
   const addresses = await withinSignal(checkedAddresses(hostname, { resolve, allowPrivate }), signal);
@@ -224,11 +354,8 @@ export async function send(address, { method, headers, body, signal }, { resolve
       lookup,
       agent: false,
       signal,
-    }, (incoming) => {
-      const names = new Headers();
-      for (const [name, value] of Object.entries(incoming.headers)) names.set(name, Array.isArray(value) ? value.join(', ') : value);
-      done({ status: incoming.statusCode, headers: names, body: Readable.toWeb(incoming) });
-    });
+      ...(ca && { ca }),
+    }, (incoming) => done(answered(incoming)));
     outgoing.on('error', fail);
     outgoing.end(body);
   });
@@ -239,11 +366,12 @@ export async function send(address, { method, headers, body, signal }, { resolve
  * when the other side said how long to wait. The token is presented as the
  * receiver asked: as a bearer token, or as the key of a Standard Webhooks signature over the body.
  * `fetch` is the transport, `send` unless a test gives another; `resolve` and `request` are
- * what `send` resolves a name and connects with.
+ * what `send` resolves a name and connects with. `proxyEnv` is the environment to take a proxy
+ * from, given only when the owner allowed one; `tls` gives a test its own certificate authority.
  */
 export async function deliver({ envelope, address, token, auth }, {
-  allowPrivate = false, timeout = TIMEOUT_MS, resolve, request,
-  fetch = (target, init) => send(target, init, { resolve, request, allowPrivate }),
+  allowPrivate = false, timeout = TIMEOUT_MS, resolve, request, proxyEnv, tls: secure,
+  fetch = (target, init) => send(target, init, { resolve, request, allowPrivate, proxyEnv, tls: secure }),
 } = {}) {
   const problem = addressProblem(address, { allowPrivate });
   if (problem) return { result: 'rejected', reason: `address ${problem}` };
@@ -266,6 +394,7 @@ export async function deliver({ envelope, address, token, auth }, {
     });
   } catch (error) {
     if (error instanceof PrivateAddress) return { result: 'rejected', reason: 'address points at a private network' };
+    if (error instanceof ProxyProblem) return { result: 'retry', reason: error.reason };
     if (signal.aborted) return { result: 'retry', reason: signal.reason?.name ?? 'TimeoutError' };
     const code = [error.cause?.code, error.code].find((given) => typeof given === 'string');
     return { result: 'retry', reason: code ?? error.name };
