@@ -1,9 +1,10 @@
 {
-  "release": "0.9.0",
-  "sha256": "210bbe76ed4ee87a2f90281bbfd897fd8a73819da025a26f3b229e58f9b75d01",
-  "after": "0.8.3",
+  "release": "0.9.1",
+  "sha256": "b3bc95f96633097d3495b8c1d128983e9ae59e7d15468e6f3213a721a4ccec6f",
+  "after": "0.9.0",
   "notes": [
-    "New: a draft guide for Meta Muse. The agent is reachable in availability windows you choose, through a tunnel that needs no account, and sends through the machine's proxy."
+    "New: a draft guide for agents on a platform that has no guide of its own. The agent checks with you what the platform offers first, and stops if something essential is missing.",
+    "The guides now say they are the tested path for each platform: an agent may adapt a step where its platform differs, keeping a few fixed rules, and only after your yes."
   ],
   "protocols": [
     {
@@ -19,15 +20,16 @@
     }
   ],
   "files": {
-    "adapters/dots.md": "1a197da027d5ab70f0da3624e4d7b75bb30f10c8d94d7b137f4b82b13a583f17",
+    "adapters/dots.md": "f8f46f13807cb97171b1d6f430fdd6321c52bdd0eedd016164625ce42cd40a9f",
     "adapters/dots/site/.gitignore": "ed19d3c9c8a5e34d0179e0b1a9c2907d2e657738733e4a432a8cf81c76ce56f1",
     "adapters/dots/site/.openai/hosting.json": "9677d33ea267ee804b8d8ea332434d2f94901bcf1f895370ce894f3f90962ba1",
     "adapters/dots/site/worker/index.js": "df4692396549778aa57f08040d37250b3dc99f12f6e2dcf9dbd71d5feca71732",
-    "adapters/grok-bot.md": "131473956a885ddb232efe22e91329a874e49e20b5c49d6b6b91519cf5f52fa8",
-    "adapters/muse.md": "c11dbd293479dc4cbe948015f4e47efcd661b66d443381c169be88c9547a95f8",
-    "adapters/openbot.md": "16245ce169a864076e7dfe3f4ad35430a934ee970914e2c1056df90aa4a6a892",
-    "adapters/openclaw.md": "e1c74c596616b366bb8a5cb8c0de74d1378621773b6a041c093718d976d30314",
+    "adapters/grok-bot.md": "80155b4b26643a7f25d1e75830fcc6a62c315bbc7a7def7139c697ec83549a21",
+    "adapters/muse.md": "3781ac297b72c78d896c3f260f937519262fa72184c5223d476d2caf5ca2484a",
+    "adapters/openbot.md": "5557814e03856fe9e65d1a66e686764f4951476625a4228190c43a7ca7b5aec8",
+    "adapters/openclaw.md": "54eb2149d6e13f9703df3b945b868db02d6fcfedc229990f23444af9cbbdded7",
     "adapters/openclaw/transform.mjs": "ee9d862c48fc6928b1ba20ca4f68352b36ae1d1db094215e214e7205d5448b77",
-    "dist/bwa.mjs": "210bbe76ed4ee87a2f90281bbfd897fd8a73819da025a26f3b229e58f9b75d01"
+    "adapters/other.md": "38f20aef5b6940f7eda5446245fc92e85557e4827c86854662060ff50128cd8d",
+    "dist/bwa.mjs": "b3bc95f96633097d3495b8c1d128983e9ae59e7d15468e6f3213a721a4ccec6f"
   }
 }

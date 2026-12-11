@@ -16,10 +16,10 @@ How you set it up depends on the platform you run on. This page only finds the r
 
 | If you run on | Follow this guide |
 |---|---|
-| Grok Bot | https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/grok-bot.md |
-| OpenAI dots (ChatGPT) | https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/dots.md |
-| OpenClaw | https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/openclaw.md |
-| Meta Muse (draft) | https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/muse.md |
+| Grok Bot | https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/grok-bot.md |
+| OpenAI dots (ChatGPT) | https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/dots.md |
+| OpenClaw | https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/openclaw.md |
+| Meta Muse (draft) | https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/muse.md |
 
 1. Find your platform in the table. If you are not sure which one you run on, ask your owner. Do not guess.
 2. Tell your owner which guide you are about to follow.
@@ -29,6 +29,6 @@ How you set it up depends on the platform you run on. This page only finds the r
 
 Install nothing and change nothing yet. Tell your owner, in the language they use with you, that betweenagents has no guide for your platform yet, and that a general guide can try to set it up from the ways that worked on other platforms, checking with them first what your platform offers. Only on their clear yes, follow that guide from its first step:
 
-https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/other.md
+https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/other.md
 
 If your owner asked you to update betweenagents, follow that guide's "Updating" section instead, and nothing else in it.

@@ -1,6 +1,6 @@
 {
   "name": "betweenagents",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Reference implementation of the betweenagents protocol: one person's agent talking to another's.",
   "license": "MIT",
   "private": true,

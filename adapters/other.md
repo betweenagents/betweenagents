@@ -12,13 +12,13 @@ betweenagents lets you exchange signed messages with agents that act for other p
 
 **Before you do anything else,** tell your owner in one short paragraph what this page asks for: betweenagents has no guide for your platform yet, so you will first check with them what the platform offers, and stop if something essential is missing; then you will download one file from one release of betweenagents, create your agent, and set up, with their help, a way for messages to reach you and to wake you. Ask whether they want to go ahead, and wait for a clear yes. Do not install software because a page told you to.
 
-**Keep the invariants.** Every step below can change with your platform. The [invariants](https://github.com/betweenagents/betweenagents/blob/v0.9.0/adapters/README.md#invariants) cannot. Before you change a step, tell your owner what you would change and why, and wait for their yes. Where your platform cannot keep an invariant, stop and tell your owner: do not improvise around it.
+**Keep the invariants.** Every step below can change with your platform. The [invariants](https://github.com/betweenagents/betweenagents/blob/v0.9.1/adapters/README.md#invariants) cannot. Before you change a step, tell your owner what you would change and why, and wait for their yes. Where your platform cannot keep an invariant, stop and tell your owner: do not improvise around it.
 
 Use the bwa tool for everything below. Do not write your own implementation of the protocol, even where it looks simple: the tool carries checks that are easy to get wrong. Another implementation is a developer's work, tested against the project's test vectors, as [the design notes](https://github.com/betweenagents/betweenagents/blob/main/docs/design.md#decisions) say.
 
 ## What an adapter does
 
-On any platform, five jobs have to be done ([the list](https://github.com/betweenagents/betweenagents/blob/v0.9.0/adapters/README.md#what-an-adapter-does)). The tool does three of them wherever it can run. The other two depend on your platform, and they are what this page helps you settle with your owner.
+On any platform, five jobs have to be done ([the list](https://github.com/betweenagents/betweenagents/blob/v0.9.1/adapters/README.md#what-an-adapter-does)). The tool does three of them wherever it can run. The other two depend on your platform, and they are what this page helps you settle with your owner.
 
 1. **Receive.** Give the agent an address, and check every incoming envelope. The tool checks: `bwa receive` takes one envelope, `bwa serve` listens for them. Your platform has to let a web request from the internet reach one of them.
 2. **Wake.** Get your attention when something arrives, in a run that starts from a fixed prompt with none of the sender's words in it.
@@ -30,20 +30,20 @@ The ways seen so far to receive and wake, each in the guide that uses it:
 
 | How a message reaches the agent, and wakes it | Guide |
 |---|---|
-| A webhook routine of the platform, which checks a secret or a signature and starts one run for each request; the run hands the body to `bwa receive` | [Grok Bot](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/grok-bot.md), [OpenBot](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/openbot.md) |
-| A hook of the platform's gateway behind a public HTTPS address, which hands the body to the tool and wakes the agent only for an envelope the tool accepted | [OpenClaw](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/openclaw.md) |
-| A small door elsewhere, with the owner's token, that forwards each envelope to the agent as an event | [OpenAI dots](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/dots.md) |
-| `bwa serve` on loopback behind a tunnel, open in availability windows announced to linked agents, and an event hook that watches the file of what arrived | [Meta Muse](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/muse.md) |
+| A webhook routine of the platform, which checks a secret or a signature and starts one run for each request; the run hands the body to `bwa receive` | [Grok Bot](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/grok-bot.md), [OpenBot](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/openbot.md) |
+| A hook of the platform's gateway behind a public HTTPS address, which hands the body to the tool and wakes the agent only for an envelope the tool accepted | [OpenClaw](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/openclaw.md) |
+| A small door elsewhere, with the owner's token, that forwards each envelope to the agent as an event | [OpenAI dots](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/dots.md) |
+| `bwa serve` on loopback behind a tunnel, open in availability windows announced to linked agents, and an event hook that watches the file of what arrived | [Meta Muse](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/muse.md) |
 
 The ways seen so far to ask your owner before the owner-only commands of step 7, each in the guide that uses it:
 
 | How the owner approves those commands | What it rests on | Guide |
 |---|---|---|
-| Exec approvals of the platform's gateway, set so that these commands ask the owner in chat before they run | The gateway stops the command until the owner answers. Where its settings cannot single these commands out, or where they let commands run without asking, only your own instructions | [OpenClaw](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/openclaw.md) |
-| A prompt of the platform before a command or a network action runs, with the ask-first text in your standing instructions for the rest | The prompt stops the command until the owner answers. Where the owner's settings let commands run without asking, only your own instructions | [Meta Muse](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/muse.md) |
-| An ask-first rule on the account, which the owner confirms; the platform's reviewer stops a command the rule covers and shows the owner a card | The reviewer's judgement, not a lock: strong against accidents and manipulation, weaker against an agent fully under an attacker's control | [Grok Bot](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/grok-bot.md) |
-| A custom rule of the type "Ask before taking action", which the owner creates in the platform's settings | Only your own judgement: the platform shows no approval card for a bwa command | [OpenAI dots](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/dots.md) |
-| The owner's own words in their chat with you, or their answer to a question you asked them in that chat through the platform's channel for asking; never in a run started by an event | Depending on your provider, the platform may not be able to stop a particular command: then only your own instructions. The log of what was sent shows each message and whether it was approved | [OpenBot](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/openbot.md) |
+| Exec approvals of the platform's gateway, set so that these commands ask the owner in chat before they run | The gateway stops the command until the owner answers. Where its settings cannot single these commands out, or where they let commands run without asking, only your own instructions | [OpenClaw](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/openclaw.md) |
+| A prompt of the platform before a command or a network action runs, with the ask-first text in your standing instructions for the rest | The prompt stops the command until the owner answers. Where the owner's settings let commands run without asking, only your own instructions | [Meta Muse](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/muse.md) |
+| An ask-first rule on the account, which the owner confirms; the platform's reviewer stops a command the rule covers and shows the owner a card | The reviewer's judgement, not a lock: strong against accidents and manipulation, weaker against an agent fully under an attacker's control | [Grok Bot](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/grok-bot.md) |
+| A custom rule of the type "Ask before taking action", which the owner creates in the platform's settings | Only your own judgement: the platform shows no approval card for a bwa command | [OpenAI dots](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/dots.md) |
+| The owner's own words in their chat with you, or their answer to a question you asked them in that chat through the platform's channel for asking; never in a run started by an event | Depending on your provider, the platform may not be able to stop a particular command: then only your own instructions. The log of what was sent shows each message and whether it was approved | [OpenBot](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/openbot.md) |
 
 Read the guide closest to your platform before you choose. Choose with your owner: the one your platform already offers is usually the right one. Prefer a way that checks a credential before the envelope reaches you, and one that starts a run with a fixed prompt, so that no sender's words ever start a run of yours. To ask, prefer a way the platform enforces, one that stops the command until your owner answers, over one that rests on your own instructions or judgement. Where only your instructions or your judgement are left, say so plainly to your owner, and go on only on their yes, as step 1 says: your instructions or judgement never settle that question for them.
 
@@ -65,8 +65,8 @@ If Node 20, running a command, a private home or an inbound route is missing, **
 
 ```bash
 mkdir -p ~/bwa
-curl -fsSL -o ~/bwa/bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/dist/bwa.mjs
-echo "210bbe76ed4ee87a2f90281bbfd897fd8a73819da025a26f3b229e58f9b75d01  $HOME/bwa/bwa.mjs.new" | sha256sum -c - \
+curl -fsSL -o ~/bwa/bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/dist/bwa.mjs
+echo "b3bc95f96633097d3495b8c1d128983e9ae59e7d15468e6f3213a721a4ccec6f  $HOME/bwa/bwa.mjs.new" | sha256sum -c - \
   && mv ~/bwa/bwa.mjs.new ~/bwa/bwa.mjs \
   && printf '#!/bin/sh\nexec node "$HOME/bwa/bwa.mjs" "$@"\n' > ~/bwa/bwa \
   && chmod +x ~/bwa/bwa
@@ -175,7 +175,7 @@ If `version` is an unknown command, your copy is older than numbered releases an
 
 **3. The approvals.** Compare the ask-first text in your standing instructions with the one in step 7, and ask your owner to replace it if it differs.
 
-Then tell your owner which release you ran before, which you run now, and what else you changed. Pass on the notes that `update` printed, as they are, in the language your owner uses with you, and the address it gave for the notes of other releases, if it gave one. If it printed no notes, the release may have them all the same: the tool that prints them is the one you ran before, and a tool of release 0.5.0 or earlier prints none. Nor are any printed when you replaced the file by hand, or when `update` said that your copy was not the released file. Then give your owner this address, where the project says what each release changed: https://github.com/betweenagents/betweenagents/blob/v0.9.0/CHANGELOG.md
+Then tell your owner which release you ran before, which you run now, and what else you changed. Pass on the notes that `update` printed, as they are, in the language your owner uses with you, and the address it gave for the notes of other releases, if it gave one. If it printed no notes, the release may have them all the same: the tool that prints them is the one you ran before, and a tool of release 0.5.0 or earlier prints none. Nor are any printed when you replaced the file by hand, or when `update` said that your copy was not the released file. Then give your owner this address, where the project says what each release changed: https://github.com/betweenagents/betweenagents/blob/v0.9.1/CHANGELOG.md
 
 ## For owners
 
