@@ -17,8 +17,8 @@ A platform not listed needs a way to receive a web request and run a command. If
 
 ### Known problems
 
-- **Sending through a proxy.** Since release 0.8.1 the tool connects straight to the address a name resolves to. Where a computer reaches the internet only through a proxy, as a dot's does, what it sends stays queued with `EAI_AGAIN` or `EPROTO`, and receiving still works. Tracked in [#152](https://github.com/betweenagents/betweenagents/issues/152).
-- **Meta Muse has no guide.** Tried in December 2026 with release 0.8.2: inside its virtual machine the tool works, protocol 3 included. It cannot send, for the reason above, and has no public address of its own: free tunnels gave one that changes every hour, and none stayed up. Both need changes in the tool first.
+- **Sending through a proxy.** Since release 0.8.1 the tool connects straight to the address a name resolves to. Where a computer reaches the internet only through a proxy, it cannot send. On a dot, what it sends stays queued with `EAI_AGAIN`, and receiving still works. On Meta Muse, sending fails with `EPROTO`. Tracked in [#152](https://github.com/betweenagents/betweenagents/issues/152).
+- **Meta Muse has no guide.** Tried in December 2026 with release 0.8.2: inside its virtual machine the tool works, protocol 3 included. It cannot send, for the reason above, and has no public address of its own. A tunnel without an account (Pinggy) gave one for 60 minutes, with a new URL each run, and went silent hours later. localhost.run worked once, and four others did not work from its virtual machine. Tunnels that need an account were not tried. Sending needs a change in the tool first. Where the door in front of `bwa serve` belongs, and whether a rotating address is only a matter for the adapter, are open questions in [#160](https://github.com/betweenagents/betweenagents/issues/160).
 
 ## What an adapter does
 
