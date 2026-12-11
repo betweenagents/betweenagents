@@ -67,8 +67,8 @@ export const RELEASE_FILES = [TOOL, ...GUIDES, ...SIDE_FILES].sort();
 const POINTERS = ['README.md', 'js/README.md', 'adapters/README.md', 'adapters/setup.md', 'site/index.html'];
 const NAMING_THE_TAG = [...POINTERS, ...GUIDES];
 const PUBLISHED = 'dist/release.json';
-// Made from dist/release.json by tools/bundle.mjs, so a release writes it again.
-const PAGE = 'site/protocols.html';
+// Made from dist/release.json by tools/bundle.mjs, so a release writes them again.
+const PAGES = ['site/protocols.html', 'site/protocol/latest/index.html'];
 // The last release made before a release published its protocols. Every later one has the list.
 const LAST_WITHOUT_PROTOCOLS = '0.3.0';
 // What each release changed, for owners. Not a file of the release: nothing installs it.
@@ -454,9 +454,9 @@ function release(part) {
     const protocols = publishedProtocols();
     writeFileSync(new URL(PUBLISHED, root), `${JSON.stringify({ release: next, sha256: recorded[TOOL], after: published.release, notes, protocols, files: recorded }, null, 2)}\n`);
     console.log(`wrote ${PUBLISHED}: release ${next}, ${RELEASE_FILES.length} files, ${notes.length} note(s), protocols ${protocols.map(({ protocol, mark }) => `${protocol} (${mark})`).join(', ')}`);
-    // The page of protocols is made from what was just written.
-    written.add(PAGE);
-    step('Rebuild the page of protocols', process.execPath, ['tools/bundle.mjs']);
+    // The pages of protocols are made from what was just written.
+    for (const page of PAGES) written.add(page);
+    step('Rebuild the pages of protocols', process.execPath, ['tools/bundle.mjs']);
 
     // Every check, on exactly what will be committed.
     step('Check the test vectors', process.execPath, ['tools/vectors.mjs']);

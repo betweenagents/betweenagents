@@ -5,6 +5,9 @@
 //   docs/for-agents.md    the guide that "bwa guide" prints
 //   site/protocols.html   the website's page of protocols: the tool's list in js/src/protocols.mjs
 //                         beside the one the newest release published in dist/release.json
+//   site/protocol/latest/index.html
+//                         a link to the newest protocol that does not age: the highest protocol
+//                         the newest release in dist/release.json marks stable, at its tag
 //
 //   node tools/bundle.mjs           write them
 //   node tools/bundle.mjs --check   fail if they are out of date
@@ -14,7 +17,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { GUIDE } from '../js/src/guide.mjs';
 import { publishedProtocols } from '../js/src/protocols.mjs';
-import { protocolsPage } from './site.mjs';
+import { latestProtocolPage, protocolsPage } from './site.mjs';
 
 const root = new URL('..', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
@@ -65,12 +68,13 @@ function bundle() {
   ].join('\n');
 }
 
+const published = JSON.parse(read('dist/release.json'));
 const page = protocolsPage({
-  published: JSON.parse(read('dist/release.json')),
+  published,
   own: publishedProtocols(),
   hasSpec: (protocol) => existsSync(new URL(`spec/protocol-${protocol}.md`, root)),
 });
-const outputs = { 'dist/bwa.mjs': bundle(), 'docs/for-agents.md': GUIDE, 'site/protocols.html': page };
+const outputs = { 'dist/bwa.mjs': bundle(), 'docs/for-agents.md': GUIDE, 'site/protocols.html': page, 'site/protocol/latest/index.html': latestProtocolPage({ published }) };
 
 if (process.argv.includes('--check')) {
   const stale = Object.entries(outputs).filter(([path, content]) => {
@@ -81,7 +85,7 @@ if (process.argv.includes('--check')) {
   process.exit(stale.length ? 1 : 0);
 }
 
-mkdirSync(new URL('dist/', root), { recursive: true });
+for (const path of Object.keys(outputs)) mkdirSync(new URL('.', new URL(path, root)), { recursive: true });
 for (const [path, content] of Object.entries(outputs)) {
   writeFileSync(new URL(path, root), content, path.startsWith('dist/') ? { mode: 0o755 } : undefined);
   console.log(`wrote ${path}`);
