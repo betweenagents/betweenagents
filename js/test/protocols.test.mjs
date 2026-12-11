@@ -1306,3 +1306,21 @@ test('the page of protocols shows a mark that the sources change for the next re
   assert.ok(protocolsPage({ published: stays, own: publishedProtocols(), hasSpec: () => true }).includes('<td role="cell" data-label="In release 0.8.1"><code>stable</code></td>'), 'a mark that stays is shown alone');
   assert.ok(!protocolsPage({ published, own: published.protocols, hasSpec: () => true }).includes('the next release'), 'nothing more once a release published it');
 });
+
+test('the link to the newest protocol sends the reader to the highest stable protocol of the newest release, at its tag', async () => {
+  const { latestProtocol, latestProtocolPage } = await import('../../tools/site.mjs');
+  const release = (protocols) => ({ release: '0.9.0', protocols });
+  assert.equal(latestProtocol(release([{ protocol: '0.2', mark: 'phase-out', since: '2026-12-10' }, { protocol: '3', mark: 'stable' }])), '3');
+  // A higher protocol that is only unstable, or being phased out, is not the newest stable one.
+  assert.equal(latestProtocol(release([{ protocol: '3', mark: 'stable' }, { protocol: '4', mark: 'unstable' }])), '3');
+  assert.equal(latestProtocol(release([{ protocol: '0.2', mark: 'stable' }, { protocol: '3', mark: 'stable' }, { protocol: '10', mark: 'stable' }])), '10', 'protocols compare as numbers, not as text');
+  assert.equal(latestProtocol(release([{ protocol: '0.2', mark: 'phase-out' }, { protocol: '3', mark: 'unstable' }])), '0.2', 'with nothing stable, the highest that is not unstable');
+  assert.throws(() => latestProtocol(release([{ protocol: '3', mark: 'unstable' }])), /marks no protocol stable/);
+  assert.equal(latestProtocol({ release: '0.3.0' }), '0.2', 'a release from before releases listed their protocols speaks the first one');
+
+  const page = latestProtocolPage({ published: release([{ protocol: '3', mark: 'stable' }]) });
+  const url = 'https://github.com/betweenagents/betweenagents/blob/v0.9.0/spec/protocol-3.md';
+  assert.ok(page.includes(`<meta http-equiv="refresh" content="0; url=${url}">`));
+  assert.ok(page.includes(`<link rel="canonical" href="${url}">`));
+  assert.ok(page.includes(`<a href="${url}">`), 'a visible link, for a reader whose browser does not follow the refresh');
+});

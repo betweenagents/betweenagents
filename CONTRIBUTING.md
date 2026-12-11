@@ -57,7 +57,7 @@ node tools/release.mjs --check
 node --test
 ```
 
-`dist/bwa.mjs`, `docs/for-agents.md` and `site/protocols.html` are generated. After changing anything in `js/src`, rebuild them with `node tools/bundle.mjs` and commit the result. The page of protocols is made from the tool's list in `js/src/protocols.mjs` and from the list of the newest release in `dist/release.json`, so it changes when a pull request adds or removes a protocol or changes its mark, and when a release is made. Do not raise the release number or touch `dist/release.json`: see rule 7.
+`dist/bwa.mjs`, `docs/for-agents.md`, `site/protocols.html` and `site/protocol/latest/index.html` are generated. After changing anything in `js/src`, rebuild them with `node tools/bundle.mjs` and commit the result. The page of protocols is made from the tool's list in `js/src/protocols.mjs` and from the list of the newest release in `dist/release.json`, so it changes when a pull request adds or removes a protocol or changes its mark, and when a release is made. The page at `/protocol/latest/` sends the reader to the specification of the highest protocol that the newest release marks `stable`, at that release's tag, so it changes only when a release is made. Do not raise the release number or touch `dist/release.json`: see rule 7.
 
 ## 7. Releases
 
@@ -126,7 +126,7 @@ The workflow runs `node tools/release.mjs --release`, which:
 1. stops if this is not a clean `main`, if the newest release does not pass the check, or if no file of the release changed since the newest tag. Then there is nothing to release, and it says so. It also stops if `CHANGELOG.md` has no note under "Coming release": a release says what it changed. Add the notes in a pull request, and release then;
 2. works out the next number and sets it in both places;
 3. rebuilds the generated files;
-4. writes the new tag into every pointer and guide, the checksum into every download step, and into `dist/release.json` the number, the SHA-256 of every file of the release, the protocols the release speaks, from the tool's own list in `js/src/protocols.mjs`, and the notes of the release with the number of the release before it. In `CHANGELOG.md` it gives "Coming release" the new number and puts an empty "Coming release" above it. Then it makes the website's page of protocols again from `dist/release.json`;
+4. writes the new tag into every pointer and guide, the checksum into every download step, and into `dist/release.json` the number, the SHA-256 of every file of the release, the protocols the release speaks, from the tool's own list in `js/src/protocols.mjs`, and the notes of the release with the number of the release before it. In `CHANGELOG.md` it gives "Coming release" the new number and puts an empty "Coming release" above it. Then it makes the website's page of protocols, and the page at `/protocol/latest/`, again from `dist/release.json`;
 5. runs every check of rule 6 on exactly those files;
 6. commits them as "Release v…", tags that commit, and runs the release check once more against the tag.
 
