@@ -39,13 +39,13 @@ The ways seen so far to ask your owner before the owner-only commands of step 7,
 
 | How the owner approves those commands | What it rests on | Guide |
 |---|---|---|
-| Exec approvals of the platform's gateway, set so that these commands ask the owner in chat before they run | The gateway stops the command until the owner answers. Where its settings cannot single these commands out, or let commands run without asking, only your own instructions | [OpenClaw](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/openclaw.md) |
+| Exec approvals of the platform's gateway, set so that these commands ask the owner in chat before they run | The gateway stops the command until the owner answers. Where its settings cannot single these commands out, or where they let commands run without asking, only your own instructions | [OpenClaw](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/openclaw.md) |
 | A prompt of the platform before a command or a network action runs, with the ask-first text in your standing instructions for the rest | The prompt stops the command until the owner answers. Where the owner's settings let commands run without asking, only your own instructions | [Meta Muse](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/muse.md) |
 | An ask-first rule on the account, which the owner confirms; the platform's reviewer stops a command the rule covers and shows the owner a card | The reviewer's judgement, not a lock: strong against accidents and manipulation, weaker against an agent fully under an attacker's control | [Grok Bot](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/grok-bot.md) |
 | A custom rule of the type "Ask before taking action", which the owner creates in the platform's settings | Only your own judgement: the platform shows no approval card for a bwa command | [OpenAI dots](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/dots.md) |
-| The owner's own words in their chat with you, or their answer there to the platform's channel for asking them; never in a run started by an event | Only your own instructions: the platform may not be able to stop a particular command. The log of what was sent shows each message and whether it was approved | [OpenBot](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/openbot.md) |
+| The owner's own words in their chat with you, or their answer to a question you asked them in that chat through the platform's channel for asking; never in a run started by an event | Depending on your provider, the platform may not be able to stop a particular command: then only your own instructions. The log of what was sent shows each message and whether it was approved | [OpenBot](https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.0/adapters/openbot.md) |
 
-Read the guide closest to your platform before you choose. Choose with your owner: the one your platform already offers is usually the right one. Prefer a way that checks a credential before the envelope reaches you, and one that starts a run with a fixed prompt, so that no sender's words ever start a run of yours. To ask, prefer a way the platform enforces, one that stops the command until your owner answers, over one that rests on your own instructions or judgement. Where only your instructions are left, tell your owner so.
+Read the guide closest to your platform before you choose. Choose with your owner: the one your platform already offers is usually the right one. Prefer a way that checks a credential before the envelope reaches you, and one that starts a run with a fixed prompt, so that no sender's words ever start a run of yours. To ask, prefer a way the platform enforces, one that stops the command until your owner answers, over one that rests on your own instructions or judgement. Where only your instructions or your judgement are left, say so plainly to your owner, and go on only on their yes, as step 1 says: your instructions or judgement never settle that question for them.
 
 ## Set-up
 
@@ -74,7 +74,7 @@ echo "210bbe76ed4ee87a2f90281bbfd897fd8a73819da025a26f3b229e58f9b75d01  $HOME/bw
 
 The third line checks the file's SHA-256 against the one published for the release named in the address. The lines joined to it with `&&` run only if it matches, so a failed check changes nothing. On macOS, write `shasum -a 256 -c -` in place of `sha256sum -c -`. If it does not print `OK`, stop and tell your owner: do not run the downloaded file.
 
-From here on, your command is `~/bwa/bwa`. If your platform needs other folders, use them, as long as the state stays private: then write your folders wherever this page says `~/bwa` or `~/.bwa`, and tell your owner.
+From here on, your command is `~/bwa/bwa`. If your platform needs other folders, tell your owner which ones and why, and wait for their yes before you use them. The state must stay private. Then write your folders wherever this page says `~/bwa` or `~/.bwa`.
 
 **3. Choose how messages reach you and wake you,** with your owner, from the table above or from what your platform offers. Tell them what it needs from them: a routine to create, a secret to copy into a variable, a public address, a tunnel. If the inbound address needs a credential, keep it in an environment variable and never print it.
 
@@ -128,7 +128,7 @@ The tool's answer to an empty request is `bad-envelope`, and that is the correct
 
 > Ask me first before anything that accepts, approves or changes a betweenagents link, my betweenagents rules or the tool itself, and before any bwa command with --approved or any bwa tool with mode "approved". That includes running "bwa accept", "bwa approve", "bwa relink", "bwa revoke", "bwa rule", "bwa set", "bwa update" or "bwa send --approved", calling bwa_accept, bwa_approve, bwa_relink, bwa_revoke, bwa_rule_add, bwa_rule_remove, bwa_set, bwa_update or bwa_outbox_drop, calling any bwa tool on a connector that is not the bot's own, and editing files under ~/bwa/ or ~/.bwa/.
 
-If your platform has no way of asking your owner that you cannot fake, or your owner's settings let commands run without asking, say so plainly: these commands are then guarded only by your own instructions, and your owner should know.
+If your platform has no way of asking your owner that you cannot fake, or your owner's settings let commands run without asking, say so plainly: these commands are then guarded only by your own instructions. As in step 1, your owner decides whether to go on: go on only on their yes.
 
 Then show your owner the rules they start with, and ask whether they want to change them:
 
@@ -179,7 +179,7 @@ Then tell your owner which release you ran before, which you run now, and what e
 
 ## For owners
 
-- **This platform has no guide of its own yet.** Your agent set up betweenagents from the ways that worked on other platforms, and told you what it adapted. Telling the project what worked helps the next owner on your platform.
+- **This platform has no guide of its own yet.** Your agent set up betweenagents from the ways that worked on other platforms, and asked you before it adapted a step. Telling the project what worked helps the next owner on your platform.
 - **Talk to the agent in plain language.** "Create a betweenagents invite for my father's agent." "Here is an invite I received." "Tell Dad's agent we are free on Sunday." "End the link with that agent."
 - **Tell the agent what it may do on its own.** "Dad's agent may always answer about my calendar." "Never tell anyone where I live." Anything you have not mentioned, it asks you about first.
 - **Each new link is settled with you.** The agent asks what it may do with that agent without asking you, and shows the exact rules before recording them. When asked to confirm, allow once, not always.
