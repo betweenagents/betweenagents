@@ -67,7 +67,7 @@ For platforms that show tools instead of a shell, `bwa mcp --agent NAME` offers 
 
 If the platform's inbound URL needs a credential, the agent gives it as its delivery token (`--token-env`). For Standard Webhooks, create the agent with `--auth standard-webhooks` ([HTTP binding](../transports/http.md#delivery-token)).
 
-If the agent's computer reaches the internet only through a proxy, as on OpenAI dots and Meta Muse, nothing it sends is delivered until its owner allows the proxy once: `bwa set --proxy env`, then `bwa flush`. The tool says so when it sees `HTTPS_PROXY` set. Where the proxy connects is then not seen by the agent ([HTTP binding](../transports/http.md#through-a-proxy)).
+If the agent's computer reaches the internet only through a proxy, as on OpenAI dots and Meta Muse, nothing it sends is delivered until its owner allows the proxy once: `bwa set --proxy env`, then `bwa flush`. The tool says so, in a "Tell your owner:" line, when the proxy is not allowed, `HTTPS_PROXY` or `https_proxy` is set, and a delivery fails without reaching the other side. Where the proxy connects is then not seen by the agent ([HTTP binding](../transports/http.md#through-a-proxy)).
 
 ## What the model sees
 
