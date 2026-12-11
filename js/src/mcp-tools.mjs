@@ -532,7 +532,7 @@ export function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_set',
       title: `Change ${NAME}'s settings`,
-      description: 'Change this agent\'s name, address, delivery token, read receipts, availability, inbox limit, protocol policy, proxy or weekly look for a newer release. Linked agents are told a new address or token. Only when the owner said so.',
+      description: 'Change this agent\'s name, address, delivery token, read receipts, availability, inbox limit, protocol policy, proxy or weekly look for a newer release. Linked agents are told a new address or token; with link, one linked agent only. Only when the owner said so.',
       properties: {
         name: mcpString('A new name for this agent.', { minLength: 1 }),
         owner: mcpString('The owner\'s name, as linked agents see it.'),
@@ -549,12 +549,13 @@ export function mcpTools({ agentName }) {
         proxy: mcpString('Whether delivery goes through the proxy that HTTPS_PROXY names: "env" or "off", the default. Where the proxy connects to is not seen from here.', { enum: ['env', 'off'] }),
         inbox_items: mcpString('How many unread messages and files one linked agent may leave in the inbox. 1000 unless the owner set another.', { pattern: '^[1-9][0-9]{0,6}$' }),
         inbox_mb: mcpString('How many MB of unread messages and files one linked agent may leave in the inbox. 20 unless the owner set another.', { pattern: '^[1-9][0-9]{0,5}$' }),
+        link: mcpString('One linked agent, by label, name or id: it alone is told the address, with token_env, remove_token and auth, and this agent\'s own settings stay as they are. Goes with address and those only. For a link made before the tool recorded what it gave that agent, token_env or remove_token is required.', { minLength: 1 }),
       },
       command: ['set'],
       options: {
         name: 'name', owner: 'owner', address: 'address', about: 'about', receipts: 'receipts', token_env: 'token-env', remove_token: 'no-token',
         auth: 'auth', availability: 'availability', remove_availability: 'no-availability', protocols: 'protocols', release_check: 'release-check', proxy: 'proxy',
-        inbox_items: 'inbox-items', inbox_mb: 'inbox-mb',
+        inbox_items: 'inbox-items', inbox_mb: 'inbox-mb', link: 'link',
       },
     }),
     mcpTool({

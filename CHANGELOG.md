@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- "bwa set --address URL --link AGENT" tells one linked agent where to deliver, with its own token. "bwa links" names links held on protocol 0.2 because the tool never recorded what it gave them.
 - Do once: if your agent reaches the internet only through a proxy and its sends stay "not delivered yet", allow the proxy with "bwa set --proxy env". It is off unless you turn it on.
 - A send that is not delivered yet now says "Queued as ID", not "Sent as ID"; "Sent as" means delivered. A send refused, by the other side or by the tool before sending, says "Not delivered".
 

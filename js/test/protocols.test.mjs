@@ -743,6 +743,65 @@ test('a link without a record of what its peer was given moves, and nothing its 
   assert.equal((await linkOf('ana')).protocol, '3', 'Ana follows the first envelope Mike sends');
 });
 
+/** Takes `mine` off both sides of a link, as on links made with release 0.3.0 or earlier. */
+async function withoutMine(storages, agents, pairs) {
+  for (const [name, other] of pairs) {
+    const key = `links/${agents[other].id}/link`;
+    const { mine: _mine, ...old } = await storages[name].get(key);
+    await storages[name].put(key, old);
+  }
+}
+
+test('one link without a record of what its peer was given is told its address and its own token, and moves up; no other link hears', async () => {
+  const LEAVING = [{ wire: PROTOCOL_0_2, mark: 'phase-out', since: '2026-12-01' }, ...OPEN3];
+  const { agents, release, link, settle, storages, clock } = await world({ mike: OLD, ana: OLD, eve: OLD });
+  await link();
+  await link('mike', 'eve');
+  await withoutMine(storages, agents, [['mike', 'ana'], ['ana', 'mike'], ['mike', 'eve'], ['eve', 'mike']]);
+  clock.now += MINUTE;
+  const mike = release('mike', LEAVING);
+  const ana = release('ana', OLD_AND_OPEN3);
+  release('eve', OLD_AND_OPEN3);
+  await mike.announce();
+  await ana.announce();
+  await settle();
+  const held = (name) => mike.links().then((links) => links.find(({ label }) => label === name));
+  assert.deepEqual([(await held('Ana')).protocol, (await held('Ana')).unrecorded, (await held('Ana')).shared], ['0.2', true, true], 'held on 0.2, and nobody holds a token of its own');
+  assert.deepEqual((await mike.notices()).filter(({ kind }) => kind === 'phase-out').map(({ label, unrecorded, shared }) => [label, unrecorded, shared]).sort(),
+    [['Ana', true, true], ['Eve', true, true]], 'the warning says why the link does not move up by itself');
+  assert.equal((await mike.outbox()).length, 0);
+
+  await assert.rejects(mike.updateLink('Ana', { address: 'https://mike.example/bwa' }), /never recorded which token/, 'no guessing');
+  assert.equal((await mike.outbox()).length, 0, 'and nothing was sent');
+
+  const self = await mike.profile();
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/bwa', token: 'for-ana' }), { told: 1, label: 'Ana' });
+  const queued = await mike.outbox();
+  assert.deepEqual(queued.map(({ envelope }) => [envelope.to, envelope.type]), [[ana.id, 'link.update']], 'Ana only');
+  const key = `links/${ana.id}/link`;
+  assert.deepEqual([(await storages.mike.get(key)).mine.address, (await storages.mike.get(key)).mine.token], ['https://mike.example/bwa', 'for-ana'], 'recorded as what Ana was given');
+  assert.equal((await storages.mike.get(`links/${agents.eve.id}/link`)).mine, undefined, 'Eve\'s link is as it was');
+  assert.deepEqual(await mike.profile(), self, 'the agent\'s own address and token are unchanged');
+  assert.equal((await held('Ana')).shared, undefined, 'Ana now holds a token of its own');
+  assert.equal((await held('Eve')).unrecorded, true);
+
+  await settle();
+  assert.equal((await ana.links())[0].protocol, '3', 'Ana moved on the update');
+  await ana.send('Mike', { text: 'on 3', ...APPROVED });
+  await settle();
+  assert.deepEqual([(await held('Ana')).protocol, (await held('Ana')).unrecorded], ['3', undefined], 'and Mike followed');
+  assert.deepEqual((await mike.read()).map(({ text }) => text), ['on 3']);
+  assert.equal((await held('Eve')).protocol, '0.2', 'Eve was told nothing');
+
+  // Told again without a token option: Ana keeps the token it was given.
+  clock.now += MINUTE;
+  await mike.updateLink('Ana', { address: 'https://mike.example/moved' });
+  assert.deepEqual([(await storages.mike.get(key)).mine.address, (await storages.mike.get(key)).mine.token], ['https://mike.example/moved', 'for-ana']);
+  await mike.updateLink('Ana', { address: 'https://mike.example/moved', noToken: true });
+  assert.equal((await storages.mike.get(key)).mine.token, undefined, '--no-token takes it away');
+  await assert.rejects(mike.updateLink('Ana', { address: 'https://mike.example/moved', auth: 'bearer' }), /--auth says how a token is presented/);
+});
+
 test('an update that cannot be written to a waiting link is not counted as told, and is sent when the link moves', async () => {
   // Keyed protocol 3, and the two never exchanged what it needs: Mike can write nothing to Ana.
   const { agents, release, link, storages, clock } = await world({ mike: OLD, ana: OLD });

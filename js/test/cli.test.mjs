@@ -370,6 +370,49 @@ test('the owner sets, changes and clears availability, and peers see it as a cla
   assert.doesNotMatch(untold.text, /link\.update/);
 });
 
+test('"set --address --link" tells one agent held on its protocol where to deliver, with its own token', async () => {
+  const mike = agent('mike-held', {}, undefined, CLEAR);
+  const ana = agent('ana-held', {}, undefined, CLEAR);
+  await mike.run('init', '--name', 'Mike', '--address', await mike.listen());
+  const anaAddress = await ana.listen();
+  await ana.run('init', '--name', 'Ana', '--address', anaAddress);
+  await ana.run('accept', (await mike.run('invite')).text);
+  await mike.run('approve', 'Ana');
+  // Both links as made before the tool recorded what each agent was given.
+  const fileOf = (one) => path.join(one.home, 'links', fs.readdirSync(path.join(one.home, 'links'))[0], 'link.json');
+  for (const one of [mike, ana]) {
+    const { mine: _mine, ...older } = JSON.parse(fs.readFileSync(fileOf(one), 'utf8'));
+    fs.writeFileSync(fileOf(one), JSON.stringify(older));
+  }
+  await mike.run('set', '--protocols', 'unstable');
+  await ana.run('set', '--protocols', 'unstable');
+  const mikeId = (await mike.run('id')).text;
+  const held = (await ana.run('links')).text;
+  assert.match(held, /protocol 0\.2, not encrypted/);
+  assert.ok(held.includes(`  Held on protocol 0.2: this tool never recorded which address and token it gave that agent`), held);
+  assert.ok(held.includes(`"bwa set --address URL --token-env V --link ${mikeId}"`), 'names the agent by its id in the command');
+  assert.ok(held.includes('"bwa set --address URL" tells them all at once'), 'nobody holds a token of its own');
+
+  // Refused: no token option for a link with no record of one, another setting, no address, another command.
+  const guessed = await ana.run('set', '--address', anaAddress, '--link', 'Mike');
+  assert.equal(guessed.code, 2);
+  assert.match(guessed.text, /never recorded which token it gave "Mike", so it does not guess\. Nothing was sent\./);
+  assert.equal((await ana.run('set', '--address', anaAddress, '--token', 't', '--name', 'Anna', '--link', 'Mike')).code, 2);
+  assert.equal((await ana.run('set', '--token', 't', '--link', 'Mike')).code, 2);
+  assert.equal((await ana.run('links', '--link', 'Mike')).code, 2);
+  assert.equal((await ana.run('id')).code, 0);
+
+  const told = await ana.run('set', '--address', anaAddress, '--token', 'for-mike', '--link', 'Mike');
+  assert.equal(told.code, 0);
+  assert.match(told.text, /link\.update \S+: delivered\nTold "Mike" where to deliver\. This agent's own address and token are unchanged\./);
+  const atMike = JSON.parse(fs.readFileSync(fileOf(mike), 'utf8'));
+  assert.deepEqual([atMike.address, atMike.token, atMike.protocol], [anaAddress, 'for-mike', '3'], 'Mike holds the token and moved up');
+  const atAna = JSON.parse(fs.readFileSync(fileOf(ana), 'utf8'));
+  assert.equal(atAna.mine.token, 'for-mike');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(ana.home, 'self.json'), 'utf8')).token, undefined, 'Ana\'s own token is unchanged');
+  assert.doesNotMatch((await ana.run('links')).text, /Held on protocol/);
+});
+
 test('commands run one after the other in the same second each reach the peer', async () => {
   // A clock that stands still unless the tool waits. Every command is a run of its own, as on a
   // command line, so what one run sent is known to the next only through the home directory.

@@ -759,7 +759,9 @@ export class Agent {
   async #warn(peer, link) {
     const protocol = protocolOf(link);
     if ((await this.#spoken()).mark(protocol) !== 'phase-out' || link.warned === protocol) return link;
-    await this.#notify({ kind: 'phase-out', peer, label: link.label, protocol });
+    // A link made before the tool recorded what it gave its peer is held there: the owner hears how to tell that peer once.
+    const unrecorded = link.state === 'active' && !link.mine;
+    await this.#notify({ kind: 'phase-out', peer, label: link.label, protocol, ...(unrecorded && { unrecorded: true, ...((await this.#sharesToken()) && { shared: true }) }) });
     return { ...link, warned: protocol };
   }
 
@@ -1295,7 +1297,8 @@ export class Agent {
       if (!link || (wanted !== undefined && !(link.tags ?? []).some((had) => had.toLowerCase() === wanted))) continue;
       links.push(await this.#describe(peer, link));
     }
-    return links;
+    if (!links.some(({ unrecorded }) => unrecorded) || !(await this.#sharesToken())) return links;
+    return links.map((link) => (link.unrecorded ? { ...link, shared: true } : link));
   }
 
   /** One link, found as every command finds an agent: by id, by the owner's label, or by the start of its id. */
@@ -1393,6 +1396,42 @@ export class Agent {
       await this.#db.put(KEY.request(peer), { ...request, after, mine: { ...mineOf({ address, token, auth }, hello), ...(mine?.availability && { availability: mine.availability }) } });
     }
     return told;
+  }
+
+  /**
+   * Tells the peer of one active link an address, and the token it is to present, for this agent,
+   * and records them as what that peer was given. The agent's own defaults stay as they are. With
+   * no token and no `noToken`, the peer keeps the token it was last given, which is known only when
+   * it was recorded: for a link made before the tool recorded it, the owner has to say which, since
+   * guessing could leave that peer with a token the door no longer takes. A new token is presented
+   * the way the one it replaces was, unless `auth` says otherwise. Returns { told, label }: whether the peer
+   * was told, 1, or is owed it until the link can carry an envelope, 0, and the owner's name for it.
+   */
+  async updateLink(reference, { address, token, auth: wanted, noToken }) {
+    if (!address) throw new UsageError('An address is required.');
+    if (noToken && (token || wanted)) throw new UsageError('Give a token or --no-token, not both. --auth goes with a token.');
+    const peer = await this.#activePeer(reference);
+    const { mine, label } = await this.#db.get(KEY.link(peer));
+    if (!token && !noToken && !mine) {
+      throw new UsageError(`This tool never recorded which token it gave "${cleanLabel(label, peer)}", so it does not guess. Nothing was sent. Give the token that agent is to present with --token-env V or --token T, or --no-token if it presents none.`);
+    }
+    const kept = noToken ? undefined : token ?? mine?.token ?? undefined;
+    if (wanted && !kept) throw new UsageError('--auth says how a token is presented, and that agent was given none. Give --token or --token-env too.');
+    const auth = wanted ?? (kept ? mine?.auth ?? (await this.profile()).auth ?? undefined : undefined);
+    if (!wanted && token && auth === 'standard-webhooks' && !isWebhookKey(token)) {
+      throw new UsageError('The token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To give a bearer token, add --auth bearer.');
+    }
+    return { told: await this.update({ address, token: kept, auth }, peer), label };
+  }
+
+  /**
+   * Whether every token and key this agent recorded giving a linked agent is its own token: then
+   * an update to every linked agent at once leaves none with another token than it had.
+   */
+  async #sharesToken() {
+    const { token } = await this.profile();
+    const { keys, tokens } = await this.handedOut();
+    return [...keys, ...tokens].every((given) => given === token);
   }
 
   /**
@@ -2851,10 +2890,13 @@ export class Agent {
     if (clear) encrypted = false;
     // Why: the link is being made again, or the peer has yet to write in the link's protocol.
     const until = clear && (also ? 'relinked' : 'peer-writes');
+    // Made before the tool recorded what this peer was given: it cannot be told a higher protocol this agent announces.
+    const unrecorded = state === 'active' && !waits && !link.mine && spoken.announced().some((name) => higher(name, protocol));
     return {
       id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear, until }),
       ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
       ...(next && { next }),
+      ...(unrecorded && { unrecorded: true }),
       ...(relink && { relinking: { protocol: relink.protocol, encrypted: spoken.wire(relink.protocol)?.encrypted, exp: relink.exp } }),
     };
   }

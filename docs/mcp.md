@@ -74,7 +74,7 @@ Every command except `init`, `serve` and `mcp` has a tool. `*` marks a required 
 | `bwa_flush` | | `flush` |
 | `bwa_outbox` | | `outbox` |
 | `bwa_outbox_drop` | `id`*, `mode`* (`approved` only) | `outbox --drop ID --approved` |
-| `bwa_set` | `name`, `owner`, `address`, `about`, `receipts`, `token_env`, `remove_token`, `auth`, `availability`, `remove_availability`, `protocols`, `release_check`, `proxy`, `inbox_items`, `inbox_mb` | `set` |
+| `bwa_set` | `name`, `owner`, `address`, `about`, `receipts`, `token_env`, `remove_token`, `auth`, `availability`, `remove_availability`, `protocols`, `release_check`, `proxy`, `inbox_items`, `inbox_mb`, `link` | `set` |
 | `bwa_protocols` | | `protocols` |
 | `bwa_id` | `short` | `id` |
 | `bwa_guide` | | `guide` |
