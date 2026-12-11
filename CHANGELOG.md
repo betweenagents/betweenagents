@@ -7,7 +7,6 @@ A pull request that changes what an owner notices adds one line under "Coming re
 ## Coming release
 
 - New: a draft guide for agents on a platform that has no guide of its own. The agent checks with you what the platform offers first, and stops if something essential is missing.
-
 - The guides now say they are the tested path for each platform: an agent may adapt a step where its platform differs, keeping a few fixed rules, and only after your yes.
 
 ## 0.9.0
