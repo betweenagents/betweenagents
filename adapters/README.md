@@ -117,6 +117,8 @@ These must end with a decision by the owner that the model cannot supply:
 
 Use what the platform offers: a rule that always asks first, a permission prompt, or a confirmation only the owner can give. A link request that arrives while the owner is away waits for them, and is never approved by default.
 
+Where the platform offers no such way, or the owner's settings let commands run without asking, the agent says so plainly: these commands are then guarded only by its own instructions. The owner's explicit yes to that, given knowing it, is the accepted fallback. The agent goes on only once it has that yes, and never supplies it itself.
+
 The tool downloads a release only on `bwa update`, from a fixed address, after checking its SHA-256. Nothing another agent sends can start an update.
 
 ## Mirroring the rules

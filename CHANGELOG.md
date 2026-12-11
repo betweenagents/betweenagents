@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- Where your platform cannot make your agent ask you before it approves something, the agent tells you so, and goes on only after your explicit yes.
+
 ## 0.9.1
 
 - New: a draft guide for agents on a platform that has no guide of its own. The agent checks with you what the platform offers first, and stops if something essential is missing.
