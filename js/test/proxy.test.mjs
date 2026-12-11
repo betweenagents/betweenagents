@@ -99,6 +99,21 @@ test('the proxy is taken from the environment only for addresses that may use it
   assert.notEqual(via('eer.example'), null, 'a name matches whole labels only');
   assert.equal(via('93.184.216.34', 'https://93.184.216.34/in'), null);
   assert.equal(proxyFor(at('https://hooks.peer.example/in'), { HTTPS_PROXY: 'http://proxy.example:3128', no_proxy: 'peer.example' }), null);
+  assert.equal(via('93.184.216.34:443', 'https://93.184.216.34/in'), null);
+  assert.notEqual(via('93.184.216.34:8443', 'https://93.184.216.34/in'), null);
+  // An IPv6 address: bare, its last group is not a port; in brackets, with a port or not.
+  const v6 = 'https://[2001:db8::1234]/in';
+  assert.equal(via('2001:db8::1234', v6), null);
+  assert.equal(via('2001:DB8:0:0:0:0:0:1234', v6), null, 'another spelling of the same address');
+  assert.equal(via('[2001:db8::1234]', v6), null);
+  assert.equal(via('[2001:db8::1234]:443', v6), null);
+  assert.notEqual(via('[2001:db8::1234]:8443', v6), null);
+  assert.notEqual(via('2001:db8::1', v6), null, 'not a prefix of the address with a port after it');
+  assert.notEqual(via('2001:db8:', v6), null);
+  assert.equal(via('2001:db8::1', 'https://[2001:db8::1]:1234/in'), null, 'a bare address matches on every port');
+  assert.notEqual(via('::1', 'https://[2001:db8::1]/in'), null);
+  // Credentials that cannot be decoded make the proxy URL unusable, and are not repeated.
+  assert.throws(() => proxyFor(at('https://peer.example/in'), { HTTPS_PROXY: 'http://ana:50%off@proxy.example:3128' }), (error) => error.reason === 'proxy not a URL' && !error.message.includes('50%off'));
 });
 
 test('with a proxy allowed, a name that does not resolve here is delivered through the proxy, by name, with its certificate checked', async () => {
@@ -158,10 +173,53 @@ test('a proxy that refuses the tunnel gives a retry that names the proxy and its
     const user = relay.url.replace('http://', 'http://ana:secret@');
     assert.deepEqual(await deliver(item, { resolve: unresolved, proxyEnv: { HTTPS_PROXY: user }, tls: secure }), { result: 'retry', reason: 'proxy 403' });
     assert.deepEqual(await deliver(item, { resolve: unresolved, proxyEnv: { HTTPS_PROXY: 'http://[not a url' } }), { result: 'retry', reason: 'proxy not a URL' });
+    // A raw "%" in the credentials: the same reason, never the credentials, and the proxy is not asked.
+    const raw = relay.url.replace('http://', 'http://ana:50%off@');
+    assert.deepEqual(await deliver(item, { resolve: unresolved, proxyEnv: { HTTPS_PROXY: raw }, tls: secure }), { result: 'retry', reason: 'proxy not a URL' });
+    assert.equal(relay.asked.length, 1);
   } finally {
     relay.close();
   }
 });
+
+/**
+ * A proxy that takes the connection and then stays silent: it never answers the CONNECT, or with
+ * `established` it answers 200 and then never takes part in the TLS handshake. `closed` resolves
+ * once every connection it took has been closed by the other side.
+ */
+async function silentProxy({ established = false } = {}) {
+  const sockets = [];
+  const server = http.createServer();
+  server.on('connect', (request, socket) => {
+    // The server keeps its side half open, so the other side's end is what is waited for.
+    sockets.push(new Promise((resolve) => { socket.on('end', resolve); socket.on('close', resolve); }));
+    socket.on('error', () => {});
+    socket.resume();
+    if (established) socket.write('HTTP/1.1 200 Connection established\r\n\r\n');
+  });
+  const own = await listening(server);
+  return { url: `http://127.0.0.1:${own}`, count: () => sockets.length, closed: () => Promise.all(sockets), close: () => server.close() };
+}
+
+/** `promise`, or a failure after `ms`, so a socket left open fails the test instead of hanging it. */
+const within = (promise, ms, what) => Promise.race([promise, new Promise((resolve, reject) => setTimeout(() => reject(new Error(`${what} still open`)), ms).unref())]);
+
+for (const [stage, established] of [['the CONNECT is never answered', false], ['the TLS handshake never comes', true]]) {
+  test(`through a proxy, the time limit covers the tunnel: ${stage}`, async () => {
+    const relay = await silentProxy({ established });
+    try {
+      const started = Date.now();
+      const outcome = await deliver(item, { resolve: unresolved, proxyEnv: { HTTPS_PROXY: relay.url }, tls: secure, timeout: 300 });
+      assert.deepEqual(outcome, { result: 'retry', reason: 'TimeoutError' });
+      assert.ok(Date.now() - started < 2000, 'within the limit');
+      assert.equal(relay.count(), 1);
+      // The connection to the proxy is closed from this side: nothing keeps the process alive.
+      await within(relay.closed(), 2000, 'the connection to the proxy');
+    } finally {
+      relay.close();
+    }
+  });
+}
 
 test('without the owner\'s word, or for a host NO_PROXY names, delivery goes straight there whatever HTTPS_PROXY says', async () => {
   const relay = await proxy(9);

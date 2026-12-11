@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import http from 'node:http';
 import net from 'node:net';
 import { after, test } from 'node:test';
 import { COMMAND_NAMES, loadedFiles, main } from '../src/cli.mjs';
@@ -214,6 +215,65 @@ test('a send that is not delivered says "Queued as", and one that is says "Sent 
   const { text } = await mike.run('send', 'Ana', 'Still here?', '--approved');
   assert.match(text, /^message (\S+): not delivered yet, will retry \(\w+\)\nQueued as \1; not delivered yet, tried again for up to 7 days\.$/);
   assert.doesNotMatch(text, /Sent as/);
+});
+
+test('a send refused by the other side and one this tool refused before sending each say what is true', async () => {
+  const { mike, ana } = await linked('mike-refused', 'ana-refused');
+  await mike.run('approve', 'Ana');
+  const refusing = await serve({ port: 0, handle: async () => ({ result: 'rejected', reason: 'no-link' }) });
+  servers.push(refusing);
+  await ana.run('set', '--address', `http://127.0.0.1:${refusing.address().port}/in`);
+  const there = (await mike.run('send', 'Ana', 'Here?', '--approved')).text;
+  assert.match(there, /^message (\S+): rejected by the other side \(no-link\)\nNot delivered: \1 was refused by the other side, as the line above with \1 says\.$/);
+
+  // The same home, where private addresses are not allowed: Ana's address on loopback is refused
+  // here, and nothing reaches the other side.
+  let asked = 0;
+  const counting = await serve({ port: 0, handle: async () => { asked += 1; return { result: 'rejected', reason: 'no-link' }; } });
+  servers.push(counting);
+  await ana.run('set', '--address', `http://127.0.0.1:${counting.address().port}/in`);
+  const strict = agent('mike-refused', { BWA_ALLOW_PRIVATE: '0' });
+  const here = (await strict.run('send', 'Ana', 'Still here?', '--approved')).text;
+  assert.match(here, /^message (\S+): not sent: this tool refused to send it \(address points at a private network\), and does not try again\nNot delivered: \1 was not sent, because this tool refused to send it, as the line above with \1 says\.$/);
+  assert.doesNotMatch(here, /other side|Sent as|Queued as/);
+  assert.equal(asked, 0);
+});
+
+test('delivery goes through the proxy only once the owner allowed it, whatever HTTPS_PROXY holds', async () => {
+  // A CONNECT proxy that refuses every tunnel, and says which it was asked for.
+  const asked = [];
+  const relay = http.createServer((request, response) => { response.writeHead(405); response.end(); });
+  relay.on('connect', (request, socket) => {
+    asked.push(request.url);
+    socket.end('HTTP/1.1 403 No\r\n\r\n');
+  });
+  await new Promise((resolve) => relay.listen(0, '127.0.0.1', resolve));
+  servers.push(relay);
+  const mike = agent('mike-optin', { HTTPS_PROXY: `http://127.0.0.1:${relay.address().port}` });
+  const ana = agent('ana-optin');
+  await mike.run('init', '--name', 'Mike', '--address', await mike.listen());
+  // Ana's address is on the internet, under a name that does not resolve here: only a proxy could reach it.
+  await ana.run('init', '--name', 'Ana', '--address', 'https://peer.example/in');
+  await ana.run('accept', (await mike.run('invite')).text);
+  await mike.run('approve', 'Ana');
+  const queued = /^Queued as [\w-]+; not delivered yet, tried again for up to 7 days\.$/m;
+
+  // The default: straight there, and the proxy is not asked.
+  const before = (await mike.run('send', 'Ana', 'one', '--approved')).text;
+  assert.match(before, queued);
+  assert.match(before, /this computer seems to reach the internet only through a proxy/);
+  assert.deepEqual(asked, []);
+
+  await mike.run('set', '--proxy', 'env');
+  const through = (await mike.run('send', 'Ana', 'two', '--approved')).text;
+  assert.match(through, /^message \S+: not delivered yet, will retry \(proxy 403\)$/m);
+  assert.match(through, queued);
+  assert.ok(asked.length > 0 && asked.every((target) => target === 'peer.example:443'), asked.join(', '));
+
+  await mike.run('set', '--proxy', 'off');
+  const count = asked.length;
+  assert.match((await mike.run('send', 'Ana', 'three', '--approved')).text, queued);
+  assert.equal(asked.length, count);
 });
 
 test('the owner allows a proxy with "set --proxy env", and the tool says so when one seems needed', async () => {

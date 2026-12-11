@@ -4732,12 +4732,25 @@ class ProxyProblem extends Error {
   }
 }
 
+/** An IPv6 address written the way a URL writes it, so two spellings of one address compare equal. */
+// One a URL cannot hold, such as one with a zone, is kept as given.
+const ipv6Written = (ip) => (URL.canParse(`http://[${ip}]`) ? new URL(`http://[${ip}]`).hostname.slice(1, -1) : ip.toLowerCase());
+
+/** The name and port of one NO_PROXY entry. A bare IPv6 address has no port: its last group is not one. */
+function noProxyEntry(entry) {
+  if (net.isIPv6(entry)) return [ipv6Written(entry), undefined];
+  const bracketed = /^\[([^\]]*)\](?::(\d+))?$/.exec(entry);
+  if (bracketed) return [net.isIPv6(bracketed[1]) ? ipv6Written(bracketed[1]) : bracketed[1], bracketed[2]];
+  const [, name, port] = /^(.*?)(?::(\d+))?$/.exec(entry);
+  return [name, port];
+}
+
 /** Whether `NO_PROXY` names this host and port: "*", a name and every name under it, or an address, each with a port or not. */
 function bypassed(hostname, port, noProxy) {
-  const host = hostname.toLowerCase();
+  const host = net.isIPv6(hostname) ? ipv6Written(hostname) : hostname.toLowerCase();
   return String(noProxy ?? '').split(/[\s,]+/).filter(Boolean).some((entry) => {
     if (entry === '*') return true;
-    const [, name, entryPort] = /^\[?(.*?)\]?(?::(\d+))?$/.exec(entry.toLowerCase());
+    const [name, entryPort] = noProxyEntry(entry.toLowerCase());
     if (entryPort && entryPort !== String(port)) return false;
     const bare = name.replace(/^\*?\./, '');
     return bare !== '' && (host === bare || host.endsWith(`.${bare}`));
@@ -4762,6 +4775,13 @@ function proxyFor(url, env) {
   if (!URL.canParse(text)) throw new ProxyProblem('proxy not a URL');
   const proxy = new URL(text);
   if (!['http:', 'https:'].includes(proxy.protocol)) throw new ProxyProblem('proxy not http');
+  // Credentials that cannot be decoded, such as a raw "%", make the URL unusable. They are not repeated.
+  try {
+    decodeURIComponent(proxy.username);
+    decodeURIComponent(proxy.password);
+  } catch {
+    throw new ProxyProblem('proxy not a URL');
+  }
   return proxy;
 }
 
@@ -5392,10 +5412,13 @@ encrypted copy put at the URL:
     bwa send-file NAME path/to/file --url https://... --approved
 
 The last line of a send says what became of it. "Sent as ID." means it was
-delivered: the line before it says "message ID: delivered". "Queued as ID; not
-delivered yet, tried again for up to 7 days." means it waits in the outbox: do
-not tell your owner it was sent. "Not delivered: ID was refused" means the other
-side refused it: tell your owner the reason on the line above.
+delivered: a line above it with the same ID says "delivered", such as "message
+ID: delivered" or "file ID: delivered". "Queued as ID; not delivered yet, tried
+again for up to 7 days." means it waits in the outbox: do not tell your owner it
+was sent. "Not delivered: ID was refused by the other side" means the other side
+refused it, and "Not delivered: ID was not sent" means this tool refused to send
+it, such as to an address on a private network. Neither is tried again; the line
+above with the same ID gives the reason, for your owner.
 
 ## Reading
 
@@ -7761,7 +7784,8 @@ async function flush({ store, env, only, tell = true, within, halted }) {
   // A proxy only when the owner allowed one: never because a variable is set.
   const proxyEnv = proxy === 'env' ? env : undefined;
   const lines = [];
-  // What became of each envelope this run tried: delivered, or refused for good.
+  // What became of each envelope this run tried: delivered, refused for good by the other side, or
+  // not sent at all because this tool refused it.
   const delivered = new Map();
   let unreached = false;
   const finished = [];
@@ -7778,7 +7802,17 @@ async function flush({ store, env, only, tell = true, within, halted }) {
       lines.push(`${type} ${item.envelope.id}: not delivered yet, will retry (no time left)`);
       continue;
     }
-    const outcome = await deliver(item, { allowPrivate: env.BWA_ALLOW_PRIVATE === '1', proxyEnv, ...(until && { timeout: until - Date.now() }) });
+    const allowPrivate = env.BWA_ALLOW_PRIVATE === '1';
+    // Whether the other side answered at all: a refusal without an answer is this tool's own,
+    // such as for an address that points at a private network, and nothing was sent.
+    let answered = false;
+    const post = async (target, init) => {
+      const response = await send(target, init, { allowPrivate, proxyEnv });
+      answered = true;
+      return response;
+    };
+    const outcome = await deliver(item, { allowPrivate, proxyEnv, fetch: post, ...(until && { timeout: until - Date.now() }) });
+    const unsent = outcome.result === 'rejected' && !answered;
     if (outcome.result === 'ok') delivered.set(item.envelope.id, 'delivered');
     if (outcome.result === 'retry' && UNREACHED.has(outcome.reason)) unreached = true;
     // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
@@ -7798,7 +7832,7 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v, key, address: item.address });
     else if (sealedOut) unopened.push({ key, sig: item.envelope.sig, address: item.address });
     else if (outcome.result !== 'retry') {
-      if (outcome.result === 'rejected') delivered.set(item.envelope.id, 'rejected');
+      if (outcome.result === 'rejected') delivered.set(item.envelope.id, unsent ? 'unsent' : 'rejected');
       finished.push({ key, ok: outcome.result === 'ok', sig: item.envelope.sig, address: item.address });
     }
     // A request to make a link again that the other side refused: its owner hears why that may be, and nothing more is done.
@@ -7817,7 +7851,8 @@ async function flush({ store, env, only, tell = true, within, halted }) {
       ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
       rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again`
         : sealedOut ? 'not delivered: the other side answered that it could not open it. Kept, and sealed again when that agent\'s new key arrives'
-          : `rejected by the other side (${plain(outcome.reason ?? '')})`,
+          : unsent ? `not sent: this tool refused to send it (${plain(outcome.reason ?? '')}), and does not try again`
+            : `rejected by the other side (${plain(outcome.reason ?? '')})`,
     };
     lines.push(`${type} ${item.envelope.id}: ${detail[outcome.result]}`);
   }
@@ -8000,13 +8035,17 @@ function perLink({ address, token, auth }) {
 
 /**
  * What a send answers: "Sent as" only when this run delivered it; when the link waits for a common
- * protocol, that it is kept and why; otherwise that it is queued and tried again.
+ * protocol, that it is kept and why; when it was refused, by the other side or by this tool before
+ * anything was sent, that it was not delivered; otherwise that it is queued and tried again. The
+ * line that says why is the one above that names the id: the lines between may be about other
+ * envelopes, or the proxy.
  */
 const sentLine = ({ id, ...sent }, delivered) => {
   if (sent.held) return `Kept as ${id}, not sent yet: ${waitText(sent)}.`;
   const outcome = delivered?.get(id);
   if (outcome === 'delivered') return `Sent as ${id}.`;
-  if (outcome === 'rejected') return `Not delivered: ${id} was refused by the other side, as the line above says.`;
+  if (outcome === 'rejected') return `Not delivered: ${id} was refused by the other side, as the line above with ${id} says.`;
+  if (outcome === 'unsent') return `Not delivered: ${id} was not sent, because this tool refused to send it, as the line above with ${id} says.`;
   return `Queued as ${id}; not delivered yet, tried again for up to 7 days.`;
 };
 

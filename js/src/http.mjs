@@ -205,12 +205,25 @@ class ProxyProblem extends Error {
   }
 }
 
+/** An IPv6 address written the way a URL writes it, so two spellings of one address compare equal. */
+// One a URL cannot hold, such as one with a zone, is kept as given.
+const ipv6Written = (ip) => (URL.canParse(`http://[${ip}]`) ? new URL(`http://[${ip}]`).hostname.slice(1, -1) : ip.toLowerCase());
+
+/** The name and port of one NO_PROXY entry. A bare IPv6 address has no port: its last group is not one. */
+function noProxyEntry(entry) {
+  if (net.isIPv6(entry)) return [ipv6Written(entry), undefined];
+  const bracketed = /^\[([^\]]*)\](?::(\d+))?$/.exec(entry);
+  if (bracketed) return [net.isIPv6(bracketed[1]) ? ipv6Written(bracketed[1]) : bracketed[1], bracketed[2]];
+  const [, name, port] = /^(.*?)(?::(\d+))?$/.exec(entry);
+  return [name, port];
+}
+
 /** Whether `NO_PROXY` names this host and port: "*", a name and every name under it, or an address, each with a port or not. */
 function bypassed(hostname, port, noProxy) {
-  const host = hostname.toLowerCase();
+  const host = net.isIPv6(hostname) ? ipv6Written(hostname) : hostname.toLowerCase();
   return String(noProxy ?? '').split(/[\s,]+/).filter(Boolean).some((entry) => {
     if (entry === '*') return true;
-    const [, name, entryPort] = /^\[?(.*?)\]?(?::(\d+))?$/.exec(entry.toLowerCase());
+    const [name, entryPort] = noProxyEntry(entry.toLowerCase());
     if (entryPort && entryPort !== String(port)) return false;
     const bare = name.replace(/^\*?\./, '');
     return bare !== '' && (host === bare || host.endsWith(`.${bare}`));
@@ -235,6 +248,13 @@ export function proxyFor(url, env) {
   if (!URL.canParse(text)) throw new ProxyProblem('proxy not a URL');
   const proxy = new URL(text);
   if (!['http:', 'https:'].includes(proxy.protocol)) throw new ProxyProblem('proxy not http');
+  // Credentials that cannot be decoded, such as a raw "%", make the URL unusable. They are not repeated.
+  try {
+    decodeURIComponent(proxy.username);
+    decodeURIComponent(proxy.password);
+  } catch {
+    throw new ProxyProblem('proxy not a URL');
+  }
   return proxy;
 }
 

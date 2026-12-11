@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { Agent, RETENTION_MS, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, cleanLabel, inviteMessage } from './agent.mjs';
 import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, shortId, timestamp, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
-import { bearerOf, deliver, sameSecret, serve, webhookPlausible, webhookVerifies } from './http.mjs';
+import { bearerOf, deliver, sameSecret, send, serve, webhookPlausible, webhookVerifies } from './http.mjs';
 import { serveMcp } from './mcp.mjs';
 import { mcpTools } from './mcp-tools.mjs';
 import { Spoken, reasonNow } from './protocols.mjs';
@@ -905,7 +905,8 @@ async function flush({ store, env, only, tell = true, within, halted }) {
   // A proxy only when the owner allowed one: never because a variable is set.
   const proxyEnv = proxy === 'env' ? env : undefined;
   const lines = [];
-  // What became of each envelope this run tried: delivered, or refused for good.
+  // What became of each envelope this run tried: delivered, refused for good by the other side, or
+  // not sent at all because this tool refused it.
   const delivered = new Map();
   let unreached = false;
   const finished = [];
@@ -922,7 +923,17 @@ async function flush({ store, env, only, tell = true, within, halted }) {
       lines.push(`${type} ${item.envelope.id}: not delivered yet, will retry (no time left)`);
       continue;
     }
-    const outcome = await deliver(item, { allowPrivate: env.BWA_ALLOW_PRIVATE === '1', proxyEnv, ...(until && { timeout: until - Date.now() }) });
+    const allowPrivate = env.BWA_ALLOW_PRIVATE === '1';
+    // Whether the other side answered at all: a refusal without an answer is this tool's own,
+    // such as for an address that points at a private network, and nothing was sent.
+    let answered = false;
+    const post = async (target, init) => {
+      const response = await send(target, init, { allowPrivate, proxyEnv });
+      answered = true;
+      return response;
+    };
+    const outcome = await deliver(item, { allowPrivate, proxyEnv, fetch: post, ...(until && { timeout: until - Date.now() }) });
+    const unsent = outcome.result === 'rejected' && !answered;
     if (outcome.result === 'ok') delivered.set(item.envelope.id, 'delivered');
     if (outcome.result === 'retry' && UNREACHED.has(outcome.reason)) unreached = true;
     // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
@@ -942,7 +953,7 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v, key, address: item.address });
     else if (sealedOut) unopened.push({ key, sig: item.envelope.sig, address: item.address });
     else if (outcome.result !== 'retry') {
-      if (outcome.result === 'rejected') delivered.set(item.envelope.id, 'rejected');
+      if (outcome.result === 'rejected') delivered.set(item.envelope.id, unsent ? 'unsent' : 'rejected');
       finished.push({ key, ok: outcome.result === 'ok', sig: item.envelope.sig, address: item.address });
     }
     // A request to make a link again that the other side refused: its owner hears why that may be, and nothing more is done.
@@ -961,7 +972,8 @@ async function flush({ store, env, only, tell = true, within, halted }) {
       ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
       rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again`
         : sealedOut ? 'not delivered: the other side answered that it could not open it. Kept, and sealed again when that agent\'s new key arrives'
-          : `rejected by the other side (${plain(outcome.reason ?? '')})`,
+          : unsent ? `not sent: this tool refused to send it (${plain(outcome.reason ?? '')}), and does not try again`
+            : `rejected by the other side (${plain(outcome.reason ?? '')})`,
     };
     lines.push(`${type} ${item.envelope.id}: ${detail[outcome.result]}`);
   }
@@ -1144,13 +1156,17 @@ function perLink({ address, token, auth }) {
 
 /**
  * What a send answers: "Sent as" only when this run delivered it; when the link waits for a common
- * protocol, that it is kept and why; otherwise that it is queued and tried again.
+ * protocol, that it is kept and why; when it was refused, by the other side or by this tool before
+ * anything was sent, that it was not delivered; otherwise that it is queued and tried again. The
+ * line that says why is the one above that names the id: the lines between may be about other
+ * envelopes, or the proxy.
  */
 const sentLine = ({ id, ...sent }, delivered) => {
   if (sent.held) return `Kept as ${id}, not sent yet: ${waitText(sent)}.`;
   const outcome = delivered?.get(id);
   if (outcome === 'delivered') return `Sent as ${id}.`;
-  if (outcome === 'rejected') return `Not delivered: ${id} was refused by the other side, as the line above says.`;
+  if (outcome === 'rejected') return `Not delivered: ${id} was refused by the other side, as the line above with ${id} says.`;
+  if (outcome === 'unsent') return `Not delivered: ${id} was not sent, because this tool refused to send it, as the line above with ${id} says.`;
   return `Queued as ${id}; not delivered yet, tried again for up to 7 days.`;
 };
 

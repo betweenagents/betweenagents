@@ -378,10 +378,13 @@ encrypted copy put at the URL:
     bwa send-file NAME path/to/file --url https://... --approved
 
 The last line of a send says what became of it. "Sent as ID." means it was
-delivered: the line before it says "message ID: delivered". "Queued as ID; not
-delivered yet, tried again for up to 7 days." means it waits in the outbox: do
-not tell your owner it was sent. "Not delivered: ID was refused" means the other
-side refused it: tell your owner the reason on the line above.
+delivered: a line above it with the same ID says "delivered", such as "message
+ID: delivered" or "file ID: delivered". "Queued as ID; not delivered yet, tried
+again for up to 7 days." means it waits in the outbox: do not tell your owner it
+was sent. "Not delivered: ID was refused by the other side" means the other side
+refused it, and "Not delivered: ID was not sent" means this tool refused to send
+it, such as to an address on a private network. Neither is tried again; the line
+above with the same ID gives the reason, for your owner.
 
 ## Reading
 
