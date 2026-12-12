@@ -1048,8 +1048,9 @@ async function reportCut({ store }, claims, bytes, { tell = false } = {}) {
       return (await agent.notices()).map(noticeLine);
     });
   } catch {
-    // The refusal is said already, and the record written.
-    return [];
+    // The refusal is said already, and the record written. With `tell`, the owner still hears of it now: nothing stays queued.
+    const { id, from, type } = claims;
+    return tell ? [noticeLine({ kind: 'truncated', count: 1, id, from, type })] : [];
   }
 }
 

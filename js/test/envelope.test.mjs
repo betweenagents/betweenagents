@@ -36,8 +36,13 @@ test('a cut body keeps finished id, from and type, and nothing that was not a fi
 
   assert.deepEqual(cut('{"id":"first-id","id":"second-id"').claims, {}, 'a name whose finished value appears twice is left out');
   assert.deepEqual(cut('{"id":"not a valid id"').claims, {}, 'a value of the wrong shape is left out');
-  assert.deepEqual(cut('{"from":"not-an-agent"}').claims, {});
-  assert.equal(cut('{"type":"Message"}').claims.type, undefined);
+  assert.deepEqual(cut('{"from":"not-an-agent",'), { truncated: true, claims: {} }, 'a from of the wrong shape is left out');
+  const wrongType = cut('{"type":"Message",');
+  assert.equal(wrongType.truncated, true);
+  assert.equal(wrongType.claims.type, undefined, 'a type of the wrong shape is left out');
+  for (const body of ['{"x":{"id":"nested-id"', '{"x":[{"id":"n"', '{"x":{"id":"nested-id",', '{"x":["a",{"id":"n",']) {
+    assert.deepEqual(cut(body), { truncated: true, claims: {} }, `${body}: an id inside a nested value is no claim`);
+  }
 
   // About the length that arrived cut on Grok Bot: the fields before the long text are still there.
   const long = JSON.stringify({ v: '3', type: 'sealed', id: 'env-1', from, to: from, ts: '2026-12-12T16:00:00Z', box: 'A'.repeat(5000) });
