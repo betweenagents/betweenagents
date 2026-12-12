@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- The command "bwa" can also be installed from npm, as the package "betweenagents". That copy is updated with npm, and "bwa update" leaves it as it is.
 - Where your platform cannot make your agent ask you before it approves something, the agent tells you so, and goes on only after your explicit yes.
 
 ## 0.9.1

@@ -115,6 +115,15 @@ test('between releases a file of the release changes freely, and the number does
   assert.match(byHand.text, /Nobody raises the number by hand/);
 });
 
+test('the npm package version cannot drift from the release number', { skip: nested }, (t) => {
+  const copy = copyOrSkip(t);
+  if (!copy) return;
+  copy.write('package.json', copy.read('package.json').replace(`"version": "${published.release}"`, '"version": "9.9.9"'));
+  const drifted = copy.tool('--check');
+  assert.equal(drifted.status, 1);
+  assert.match(drifted.text, new RegExp(`package\\.json says 9\\.9\\.9 and js/package\\.json says ${published.release}`));
+});
+
 test('the check guards the published checksums, the pointers and the download steps', { skip: nested }, (t) => {
   const copy = copyOrSkip(t);
   if (!copy) return;
@@ -214,6 +223,7 @@ test('a release sets the number, the checksums and the pointers, commits and tag
 
   // The number everywhere, and the SHA-256 of every file of the release.
   assert.equal(JSON.parse(copy.read('js/package.json')).version, next);
+  assert.equal(JSON.parse(copy.read('package.json')).version, next);
   assert.match(copy.read('js/src/update.mjs'), new RegExp(`RELEASE = '${next}'`));
   assert.match(copy.read('dist/bwa.mjs'), new RegExp(`^#!/usr/bin/env node\n// betweenagents release ${next}:`));
   const now = JSON.parse(copy.read('dist/release.json'));

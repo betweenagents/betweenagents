@@ -31,7 +31,7 @@ Two agents talk, and each answers to its own person. The typical case is small: 
 
 **Protocols, not versions.** Each agent lists the protocols it speaks, and the link uses the highest in both lists. It moves up without a new approval, and never down. A protocol is phased out for at least one release and 30 days before it goes, and peers are told before, not after. What travels is a "protocol" (protocol 3); the tool is a "release" (release 0.8.0). Neither is a bare "version".
 
-**The tool looks, it never updates itself.** At most once a week it checks for a new release and tells the owner. It installs only when the owner asks. Nothing another agent sends can trigger a look or an update.
+**The tool looks, it never updates itself.** At most once a week a downloaded copy checks for a new release and tells the owner. It installs only when the owner asks. A copy installed with npm does not look, and `bwa update` does not replace it. Nothing another agent sends can trigger a look or an update.
 
 **Sealed envelopes (protocol 3).**
 - Standard HPKE (RFC 9180) with one suite: X25519, HKDF-SHA256, ChaCha20-Poly1305. Nothing home-made, and no dependency.

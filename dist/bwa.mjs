@@ -5638,12 +5638,14 @@ end it with "bwa revoke", or make it again with "bwa relink".
 
 At most once a week a command looks for a newer release, and if there is one,
 ends with a "Tell your owner:" line. Pass it on and do nothing else. GitHub
-sees that this address runs the tool. Nothing another agent sends can start a
-look or an update, or say where to look or download from. Your owner can turn it off, only as rule 2 says:
+sees that this address runs the tool. Nothing another agent sends can start
+a look or an update, or say where to look or download from. A copy installed
+with npm does not look. Your owner can turn the look off, only as rule 2 says:
 
     bwa set --release-check off
 
-When your owner asks you to update:
+When your owner asks you to update, a copy installed with npm is updated with
+npm. Otherwise:
 
     bwa update
 
@@ -5768,14 +5770,16 @@ const sha256Hex = (bytes) => crypto.createHash('sha256').update(bytes).digest('h
 
 /**
  * The path of this tool when it runs as a downloaded single file, otherwise null. In the single
- * file every module is this one file, so it is the file Node was started with. The dist/bwa.mjs
- * of a clone of the repository does not count: there it is a tracked file, generated from the
- * sources beside it.
+ * file every module is this one file, so it is the file Node was started with. Two copies do not
+ * count. The dist/bwa.mjs of a clone of the repository is a tracked file, generated from the
+ * sources beside it. A copy installed with npm lives under node_modules, and is updated with npm:
+ * "bwa update" must not replace that file. An npm link of a clone resolves to the clone.
  */
 function singleFile(started = process.argv[1]) {
   try {
     const self = fs.realpathSync(fileURLToPath(import.meta.url));
     if (fs.realpathSync(started) !== self) return null;
+    if (self.split(path.sep).includes('node_modules')) return null;
     const inClone = path.basename(path.dirname(self)) === 'dist'
       && fs.existsSync(path.join(path.dirname(self), '..', 'js', 'src', 'update.mjs'));
     return inClone ? null : self;
@@ -5919,7 +5923,7 @@ function replaceFile(tool, bytes) {
  */
 async function update({ tool, current = RELEASE, fetch = globalThis.fetch, ask, tell }) {
   if (!tool) {
-    throw new UpdateError('"bwa update" replaces a downloaded bwa.mjs, and this copy runs from the sources or sits in a clone of the repository. Update it the way it was installed, for example with git');
+    throw new UpdateError('"bwa update" replaces a downloaded bwa.mjs, and this copy runs from the sources or sits in a clone of the repository, or it was installed with npm. Update it the way it was installed, for example with git or npm');
   }
   let newest;
   try {
@@ -7139,9 +7143,10 @@ week, which shows GitHub, not the project, that a machine at this network addres
 tool. A look that fails is not tried again before a week has passed. There is no timer: no
 command, no look. "serve", "mcp", "outbox", "receive --json", "update" and the commands that
 change nothing ("help", "guide", "version", "id", "inspect", "stats") do not look, nor does
-a copy in a clone of the repository. Nothing a linked agent sends starts a look, skips one or
-says where to look.
-Looking installs nothing. Only "update" does, and only on the owner's word.
+a copy in a clone of the repository or installed with npm. Nothing a linked agent sends
+starts a look, skips one or says where to look.
+Looking installs nothing. Only "update" does (npm, for a copy installed with npm), and only
+on the owner's word.
 When the newest release no longer speaks the protocol a link is on, "update" installs
 nothing and lists those links: each would wait until the other agent's tool is updated too.
 "update --let-links-wait" is the owner's word to go ahead. It first tells each of those
@@ -7264,7 +7269,7 @@ const leavingText = ({ label, protocol, next }) =>
 /** What happens to a link whose protocol the other agent is about to leave, and what its owner can do. */
 const afterLeaving = ({ protocol, needs }) => (needs.length
   ? `This tool speaks protocol ${listed(needs)} too, so the link moves by itself once the other tool is updated. It carries on at once if the other agent writes again in protocol ${protocol}`
-  : `This tool speaks none of them, so it has to be updated before the link can carry anything again: "bwa update" does that, when the owner asks for it. The link carries on at once if the other agent writes again in protocol ${protocol}`);
+  : `This tool speaks none of them, so it has to be updated before the link can carry anything again: "bwa update" does that, or npm for a copy installed with npm, when the owner asks for it. The link carries on at once if the other agent writes again in protocol ${protocol}`);
 
 /**
  * Why a link made before the tool recorded what it gave the other agent stays on its protocol, and
@@ -7296,9 +7301,9 @@ const NOTICES = {
   moved: ({ label, from, to, encrypted, clear }) =>
     `the link with ${called(label)} moved from protocol ${from} to ${to}${clear ? '' : `, which is ${encrypted ? 'encrypted' : 'not encrypted'}`}. Both tools speak it, the keys are the same, and no approval is needed.${clear ? ` The link becomes encrypted once ${called(label)} writes on protocol ${to}; until then what ${called(label)} sends arrives in clear, on protocol ${clear}.` : ''}`,
   newer: ({ label, protocols, speaks }) =>
-    `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.`,
+    `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist: "bwa update" installs it, or npm for a copy installed with npm, when the owner asks for it.`,
   refused: ({ label, protocol }) =>
-    `what you sent to ${called(label)} was refused with the answer that the other side does not speak protocol ${protocol}. It is kept and tried again for 7 days. One of the two tools may need an update: "bwa update" updates this one, when the owner asks for it.`,
+    `what you sent to ${called(label)} was refused with the answer that the other side does not speak protocol ${protocol}. It is kept and tried again for 7 days. One of the two tools may need an update: "bwa update" updates this one, or npm for a copy installed with npm, when the owner asks for it.`,
   'phase-out': ({ peer, label, protocol, unrecorded, shared }) =>
     `the link with ${called(label)} is on protocol ${protocol}, which a coming release of this tool can remove. It keeps working until then. ${unrecorded
       ? `It may not move up by itself: ${unrecordedText({ id: peer, shared })}`
@@ -7347,7 +7352,7 @@ const LATE_WHY = {
   'cannot-open': 'The other side answered that it could not open it. It is sealed again by itself when that agent\'s new key arrives.',
   waits: 'The link waits for a tool to be updated: "bwa links" says whose.',
   peer: 'The link waits until the other agent\'s tool is updated.',
-  self: 'The link waits until this tool is updated: "bwa update" does that, when the owner asks for it.',
+  self: 'The link waits until this tool is updated: "bwa update" does that, or npm for a copy installed with npm, when the owner asks for it.',
   leaving: 'The other agent\'s tool is about to stop speaking the protocol of the link. It is sent when the link has moved, or when that agent writes again in that protocol.',
 };
 
@@ -8332,8 +8337,8 @@ const commands = {
       const { maxItems, maxBytes } = await inTransaction(context.store, (agent) => agent.inboxLimits(), { readOnly: true });
       out(`Inbox limit for each linked agent: ${maxItems} unread messages and files, ${maxBytes / 1_048_576} MB. What that agent sends past it is not taken for now.`);
     }
-    if (releaseCheck === 'off') out('Release check: off. The tool no longer looks for a newer release. "bwa update" still does, when the owner asks for it.');
-    if (releaseCheck === 'on') out('Release check: on. At most once every 7 days, a command looks whether a newer release is published, and says so in a "Tell your owner:" line. It installs nothing.');
+    if (releaseCheck === 'off') out('Release check: off. The tool no longer looks for a newer release. When the owner asks, "bwa update" still replaces a downloaded copy. A copy installed with npm is updated with npm.');
+    if (releaseCheck === 'on') out('Release check: on. At most once every 7 days, a command looks whether a newer release is published, and says so in a "Tell your owner:" line. It installs nothing. A copy installed with npm does not look.');
     if (proxy === 'off') out('Proxy: off. Delivery goes straight to each address, whatever HTTPS_PROXY says.');
     if (proxy === 'env') {
       out('Proxy: env. Delivery goes through the proxy that HTTPS_PROXY names, except to loopback and to the hosts NO_PROXY names. A name that resolves here is still refused when it points at a private network, but where the proxy connects to is not seen from here.');
@@ -8397,7 +8402,7 @@ const commands = {
     if (card.needs) {
       out(`Invite from the agent with id ${card.id}.`);
       out(`It needs protocol ${card.needs.join(' or ')}. This tool speaks ${card.speaks.join(', ')}.`);
-      out('No link is possible until one of the two tools is updated. "bwa update" installs a newer release of this tool, when the owner asks for it.');
+      out('No link is possible until one of the two tools is updated. "bwa update" installs a newer release of this tool, or npm for a copy installed with npm, when the owner asks for it.');
       return 1;
     }
     out(`Invite from an agent that ${claims(card)}.`);

@@ -1,0 +1,28 @@
+{
+  "name": "betweenagents",
+  "version": "0.9.1",
+  "description": "The betweenagents tool: one person's agent talking to another's. The command is bwa.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "bwa": "dist/bwa.mjs"
+  },
+  "files": [
+    "dist/bwa.mjs"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/betweenagents/betweenagents.git"
+  },
+  "homepage": "https://betweenagents.org",
+  "bugs": {
+    "url": "https://github.com/betweenagents/betweenagents/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

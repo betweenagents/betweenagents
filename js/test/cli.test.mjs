@@ -1554,7 +1554,7 @@ test('what the tool has to tell the owner about protocols is printed once, in fi
   const { text } = await mike.run('links');
   assert.deepEqual(text.split('\n').slice(1), [
     'Tell your owner: the link with "Ana" moved from protocol 0.2 to 3, which is encrypted. Both tools speak it, the keys are the same, and no approval is needed.',
-    'Tell your owner: "Ana" speaks protocol 4, 5, which this tool does not. This tool speaks 0.2. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.',
+    'Tell your owner: "Ana" speaks protocol 4, 5, which this tool does not. This tool speaks 0.2. A newer release of this tool may exist: "bwa update" installs it, or npm for a copy installed with npm, when the owner asks for it.',
     'Tell your owner: the link with "Ana" is on protocol 0.2, which a coming release of this tool can remove. It keeps working until then. It moves up by itself once the other agent\'s tool speaks a newer protocol too.',
     'Tell your owner: this tool no longer speaks protocol 0.2, which the link with "Ana" is on. The other agent\'s tool has to be updated to one that speaks protocol 3 or 4. If both tools are up to date and the link still waits, link again with a new invite. What you send on that link is kept meanwhile.',
   ]);
@@ -1603,7 +1603,7 @@ test('an invite that needs a protocol this tool does not speak is refused in the
   assert.equal(inspected.text, [
     `Invite from the agent with id ${idOf(seed)}.`,
     'It needs protocol 4 or 5. This tool speaks 0.2, 3.',
-    'No link is possible until one of the two tools is updated. "bwa update" installs a newer release of this tool, when the owner asks for it.',
+    'No link is possible until one of the two tools is updated. "bwa update" installs a newer release of this tool, or npm for a copy installed with npm, when the owner asks for it.',
   ].join('\n'));
   assert.deepEqual(await ana.run('accept', inviteString(invite)), {
     code: 2,
@@ -1621,7 +1621,7 @@ test('an invite that needs a protocol this tool does not speak is refused in the
 });
 
 test('a notice goes to whoever reads the output, and waits for the next command when a program does', async () => {
-  const newer = 'Tell your owner: "Ana" speaks protocol 4, which this tool does not. This tool speaks 0.2, 3. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.';
+  const newer = 'Tell your owner: "Ana" speaks protocol 4, which this tool does not. This tool speaks 0.2, 3. A newer release of this tool may exist: "bwa update" installs it, or npm for a copy installed with npm, when the owner asks for it.';
   for (const [name, options, expected] of [['mike-r', [], [newer]], ['mike-j', ['--json'], []]]) {
     const mike = agent(name);
     await mike.run('init', '--name', 'Mike', '--address', 'https://mike.example/in');
@@ -1656,7 +1656,7 @@ test('an envelope refused because the other side does not speak its protocol is 
 
   const sent = (await mike.run('send', 'Ana', 'hello', '--approved')).text.split('\n');
   assert.match(sent[0], /^message \S+: not delivered: the other side answered that it does not speak protocol 0\.2\. Kept, and tried again$/);
-  assert.equal(sent[2], 'Tell your owner: what you sent to "Ana" was refused with the answer that the other side does not speak protocol 0.2. It is kept and tried again for 7 days. One of the two tools may need an update: "bwa update" updates this one, when the owner asks for it.');
+  assert.equal(sent[2], 'Tell your owner: what you sent to "Ana" was refused with the answer that the other side does not speak protocol 0.2. It is kept and tried again for 7 days. One of the two tools may need an update: "bwa update" updates this one, or npm for a copy installed with npm, when the owner asks for it.');
   assert.match((await mike.run('outbox')).text, /"type":"message"/, 'still there');
   reason = 'unsupported-protocol';
   const again = (await mike.run('flush')).text;
