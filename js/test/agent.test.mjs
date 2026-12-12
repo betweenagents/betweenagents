@@ -540,6 +540,48 @@ test('a small file travels inline and a tampered one is rejected', async () => {
   await assert.rejects(mike.sendFile('Ana', { filename: 'big.bin', bytes: Buffer.alloc(100_000), ...APPROVED }), /too large/);
 });
 
+test('a second read takes nothing while the first holds the inbox, and a stopped run leaves each message and what opens its files', async () => {
+  const { clock, mike, ana, carry, link } = await world();
+  await link();
+  const inline = Buffer.from('Soup\nPasta\n');
+  const remote = Buffer.from('report-bytes');
+  const url = 'https://files.example/report.pdf';
+  await mike.send('Ana', { text: 'Hold this', ...APPROVED });
+  await mike.sendFile('Ana', { filename: 'note.txt', media: 'text/plain', bytes: inline, ...APPROVED });
+  await mike.sealFile('Ana', remote);
+  await mike.sendFile('Ana', { filename: 'report.pdf', media: 'application/pdf', bytes: remote, url, ...APPROVED });
+  await carry(mike);
+
+  const held = await ana.read({ hold: true });
+  const names = (items) => items.map(({ text, filename }) => text ?? filename).sort();
+  assert.deepEqual(names(held.items), ['Hold this', 'note.txt', 'report.pdf']);
+  const note = held.items.find(({ filename }) => filename === 'note.txt');
+  const report = held.items.find(({ filename }) => filename === 'report.pdf');
+  assert.equal(Buffer.from(note.data, 'base64url').toString(), 'Soup\nPasta\n');
+  assert.equal(note.size, String(inline.length));
+  assert.equal(report.url, url);
+  assert.equal(report.size, String(remote.length));
+  assert.equal(report.hash, crypto.createHash('sha256').update(remote).digest('base64url'));
+  assert.equal(typeof report.filekey, 'string');
+  assert.ok(report.filekey);
+  assert.equal((await ana.read({ hold: true })).items.length, 0, 'the run that holds the inbox is the only one that has it');
+
+  // The process that took it has stopped: the next read is the one that shows it, once.
+  const stopped = new Agent({ seed: ana.seed, storage: ana.storage, now: () => new Date(clock.now), claimLive: () => false });
+  const shown = await stopped.read();
+  assert.deepEqual(names(shown), ['Hold this', 'note.txt', 'report.pdf']);
+  const opened = shown.find(({ filename }) => filename === 'note.txt');
+  const sealed = shown.find(({ filename }) => filename === 'report.pdf');
+  assert.equal(Buffer.from(opened.data, 'base64url').toString(), 'Soup\nPasta\n');
+  assert.equal(opened.size, String(inline.length));
+  assert.equal(sealed.filekey, report.filekey);
+  assert.equal(sealed.hash, report.hash);
+  assert.equal(sealed.size, report.size);
+  assert.equal(sealed.url, url);
+  assert.equal((await ana.read()).length, 0);
+  assert.equal((await ana.storage.list('reading')).length, 0);
+});
+
 test('old ids and dead invites are forgotten, at most once a day', async () => {
   const { clock, mike, ana, carry, link } = await world();
   await link();

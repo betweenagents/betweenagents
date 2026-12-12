@@ -420,13 +420,15 @@ export const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.
  * `protocols` is a list of protocols in place of this release's own, for tests.
  * `signal` is an AbortSignal that ends "serve", and `every` is how many milliseconds pass between
  * two looks it takes at the outbox.
+ * `afterTake` is for tests: it runs once "inbox" has taken what arrived and before those lines
+ * are printed.
  * `input`, `output` and `log` are what "mcp" serves on: JSON-RPC in and out, and the lines that
  * are not JSON-RPC, which go to standard error. `limits` are its limits on each call, in place of
  * the engine's own.
  */
 export async function main(argv, {
   env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(), clock, protocols,
-  signal, every, input = process.stdin, output = process.stdout, log = (line) => process.stderr.write(`${line}\n`), limits,
+  signal, every, input = process.stdin, output = process.stdout, log = (line) => process.stderr.write(`${line}\n`), limits, afterTake,
 } = {}) {
   let command;
   try {
@@ -451,7 +453,7 @@ export async function main(argv, {
     if (options.link !== undefined && command !== 'set') throw new UsageError(`"${command}" takes no --link. Nothing was changed. Tell one linked agent where to deliver with "bwa set --address URL --link AGENT".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env, clock, protocols });
-    const context = { args, options, store, env, out, readInput, signal, every, tool };
+    const context = { args, options, store, env, out, readInput, signal, every, tool, afterTake };
     const code = (await run(context)) ?? 0;
     const looked = LOOKS(command, options) ? await lookForRelease({ store, tool, fetch, clock }) : [];
     // Last, so that a command's own answer keeps its first line.
@@ -890,8 +892,12 @@ function logSent(store, { basis, ...item }, outcome) {
   store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...(sealed && subject) });
 }
 
-/** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
-async function withAgent(context, use, { quiet = false } = {}) {
+/**
+ * Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued.
+ * `beforeFlush` runs after the save and before that delivery. "inbox" prints there: what it took
+ * stays kept until the lines are printed, and delivery is not where a stopped run loses them.
+ */
+async function withAgent(context, use, { quiet = false, beforeFlush } = {}) {
   const { store, env, out } = context;
   const result = await inTransaction(store, async (agent) => {
     // First, so that what the command writes carries a key that was due to be replaced no longer.
@@ -902,6 +908,7 @@ async function withAgent(context, use, { quiet = false } = {}) {
     await agent.announce();
     return { value, notices: await agent.notices() };
   });
+  if (beforeFlush) await beforeFlush(result.value);
   const report = await flush({ store, env });
   if (!quiet) for (const line of report.lines) out(line);
   context.delivered = report.delivered;
@@ -1638,26 +1645,37 @@ const commands = {
   /** Prints what arrived, grouped by sender, each group under the owner's rules for that sender. */
   async inbox(context) {
     const { store, out } = context;
-    const { items, rules } = await withAgent(context, async (agent) => {
-      const arrived = await agent.read();
-      const senders = new Map();
-      for (const { peer } of arrived) if (!senders.has(peer)) senders.set(peer, await agent.rulesFor(peer));
-      return { items: arrived, rules: senders };
-    }, { quiet: true });
-    if (!items.length) return void out('Nothing new.');
-    out(`${items.length} new. ${UNTRUSTED}`);
-    for (const [sender, applied] of rules) {
-      const own = items.filter(({ peer }) => peer === sender);
-      rulesAbove(out, applied);
-      for (const { peer, kind, data, answers, ...item } of own) {
-        if (answers) {
-          out(`The next item answers what you sent at ${answers.ts}: ${quoted(answers.text)}`);
-          if (answers.note) out(`Your own note on it: ${quoted(answers.note)}`);
+    // Printed before the take is forgotten, so the lines and the saved file are what the run has,
+    // and a second run does not take them while this one still has them.
+    const show = ({ items, rules }) => {
+      if (!items.length) return void out('Nothing new.');
+      out(`${items.length} new. ${UNTRUSTED}`);
+      for (const [sender, applied] of rules) {
+        const own = items.filter(({ peer }) => peer === sender);
+        rulesAbove(out, applied);
+        for (const { peer, kind, data, answers, ...item } of own) {
+          if (answers) {
+            out(`The next item answers what you sent at ${answers.ts}: ${quoted(answers.text)}`);
+            if (answers.note) out(`Your own note on it: ${quoted(answers.note)}`);
+          }
+          const saved = data === undefined ? {} : { path: store.saveFile(item.hash, item.filename, unb64u(data)) };
+          out(JSON.stringify({ ...(kind === 'file' && { kind }), ...item, ...saved }));
         }
-        const saved = data === undefined ? {} : { path: store.saveFile(item.hash, item.filename, unb64u(data)) };
-        out(JSON.stringify({ ...(kind === 'file' && { kind }), ...item, ...saved }));
       }
-    }
+    };
+    await withAgent(context, async (agent) => {
+      const held = await agent.read({ hold: true });
+      const senders = new Map();
+      for (const { peer } of held.items) if (!senders.has(peer)) senders.set(peer, await agent.rulesFor(peer));
+      return { ...held, rules: senders };
+    }, {
+      quiet: true,
+      beforeFlush: async (held) => {
+        if (context.afterTake) await context.afterTake(held);
+        show(held);
+        if (held.claim) await inTransaction(store, (agent) => agent.shown(held.claim));
+      },
+    });
   },
 
   async sent(context) {

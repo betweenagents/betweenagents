@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- Two "bwa inbox" runs at once show each message to one run, with what is needed to open its files. If that run stops before the lines are printed, the next "bwa inbox" shows them.
 - Where your platform cannot make your agent ask you before it approves something, the agent tells you so, and goes on only after your explicit yes.
 
 ## 0.9.1
