@@ -53,6 +53,86 @@ const timestamp = (date) => `${date.toISOString().slice(0, 19)}Z`;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const isTimestamp = (value) => TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value)) && timestamp(new Date(value)) === value;
 
+// --- Structured availability ------------------------------------------------
+// Recurring local windows, the time zone they are in, and an optional next opening.
+// Flat strings, like every other field. See each protocol's section 5.7.
+
+const DAY_INDEX = { mon: 0, tue: 1, wed: 2, thu: 3, fri: 4, sat: 5, sun: 6 };
+const CLOCK = /^([01]\d|2[0-3]):([0-5]\d)$/;
+/** `UTC`, or Area/Place[/Place] as the IANA names are spelled. A pattern, not the database. */
+const TIMEZONE = /^(?:UTC|[A-Z][A-Za-z0-9_+-]{0,13}(?:\/[A-Za-z0-9_+-]{1,20}){1,2})$/;
+
+/** How many characters `windows` may hold, the same limit as the free-text hint. */
+const MAX_WINDOWS_LENGTH = 200;
+
+const isTimezone = (value) => typeof value === 'string' && value.length <= 64 && TIMEZONE.test(value);
+
+/** Minutes since midnight for `HH:MM`, or null. */
+const clock = (text) => {
+  const match = CLOCK.exec(text);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+};
+
+/**
+ * The days of one window, as numbers Monday = 0, or null when the text is not the one form.
+ * A list is in week order. A range walks forward and may wrap (`fri-mon`).
+ */
+function parseDays(text) {
+  if (text === 'daily') return [0, 1, 2, 3, 4, 5, 6];
+  const range = /^([a-z]{3})-([a-z]{3})$/.exec(text);
+  if (range) {
+    const from = DAY_INDEX[range[1]];
+    const to = DAY_INDEX[range[2]];
+    if (from === undefined || to === undefined || from === to) return null;
+    const days = [];
+    for (let day = from; days.length < 7; day = (day + 1) % 7) {
+      days.push(day);
+      if (day === to) return days;
+    }
+    return null;
+  }
+  const names = text.split(',');
+  if (names.length < 2) return DAY_INDEX[text] === undefined ? null : [DAY_INDEX[text]];
+  const days = names.map((name) => DAY_INDEX[name]);
+  if (days.some((day) => day === undefined)) return null;
+  for (let index = 1; index < days.length; index += 1) if (days[index] <= days[index - 1]) return null;
+  return days;
+}
+
+/**
+ * `windows` as a program reads it: [{ days, start, end }], minutes since midnight, or null.
+ * `end` earlier than `start` crosses midnight. The text must be the one form section 5.7 gives,
+ * at most 200 characters, and nothing else.
+ */
+function parseWindows(value) {
+  if (typeof value !== 'string' || value.length < 1 || [...value].length > MAX_WINDOWS_LENGTH) return null;
+  const parts = value.split('; ');
+  const windows = [];
+  for (const part of parts) {
+    const match = /^(\S+) (\d{2}:\d{2})-(\d{2}:\d{2})$/.exec(part);
+    if (!match) return null;
+    const days = parseDays(match[1]);
+    const start = clock(match[2]);
+    const end = clock(match[3]);
+    if (!days || start === null || end === null || start === end) return null;
+    windows.push({ days, start, end });
+  }
+  return windows;
+}
+
+const isWindows = (value) => parseWindows(value) !== null;
+
+/**
+ * `windows` without `timezone`, or the reverse. The name of the field that is missing, or
+ * undefined when the two travel together or not at all. The form of each is checked apart.
+ */
+function scheduleGap(object) {
+  const windows = Object.hasOwn(object, 'windows');
+  const timezone = Object.hasOwn(object, 'timezone');
+  if (windows === timezone) return undefined;
+  return windows ? 'timezone' : 'windows';
+}
+
 // --- Identity --------------------------------------------------------------
 
 const PKCS8_ED25519 = Buffer.from('302e020100300506032b657004220420', 'hex');
@@ -280,6 +360,9 @@ const PROTOCOL_0_2 = (() => {
     owner: text(64),
     purpose: text(200),
     availability: text(200),
+    windows: isWindows,
+    timezone: isTimezone,
+    opens: isTimestamp,
     address: isUrl,
     token: (value) => /^[\x21-\x7e]{1,512}$/.test(value),
     auth: (value) => AUTH_KINDS.includes(value),
@@ -303,14 +386,14 @@ const PROTOCOL_0_2 = (() => {
 
   /** The fields of each type, beyond the common ones. `oneOf` means exactly one of them. */
   const TYPES = {
-    'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'auth', 'availability', 'protocols'], addressed: false },
-    'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'] },
+    'link.invite': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'purpose', 'token', 'auth', 'availability', 'windows', 'timezone', 'opens', 'protocols'], addressed: false },
+    'link.accept': { required: ['re', 'name', 'address', 'proof'], optional: ['owner', 'token', 'auth', 'availability', 'windows', 'timezone', 'opens', 'protocols'] },
     'link.confirm': { required: ['re'] },
-    'link.update': { required: ['address'], optional: ['token', 'auth', 'availability', 'protocols', 'next'] },
+    'link.update': { required: ['address'], optional: ['token', 'auth', 'availability', 'windows', 'timezone', 'opens', 'protocols', 'next'] },
     'link.revoke': {},
     // A request to make an active link again: the members of an invite, sent to the peer's address. Section 5.8.
     // Its list is the one for the new link, and need not name the protocol the request is written in.
-    'link.relink': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'], anyList: true },
+    'link.relink': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'token', 'auth', 'availability', 'windows', 'timezone', 'opens', 'protocols'], anyList: true },
     message: { required: ['text'], optional: ['subject', 're', 'priority'] },
     file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },
     receipt: { required: ['re'] },
@@ -351,6 +434,10 @@ const PROTOCOL_0_2 = (() => {
       if (name in envelope) need(name, FIELD_RULES[name]);
     }
     // Only where these are fields of the type. Elsewhere they are fields this protocol does not know.
+    if (type.optional?.includes('windows')) {
+      const gap = scheduleGap(envelope);
+      if (gap) fail('bad-envelope', `field "${gap}"`);
+    }
     if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
     if (type.optional?.includes('protocols') && !type.anyList) protocolsOf(envelope);
     if (type.anyList && 'protocols' in envelope && !parseProtocols(envelope.protocols)) fail('bad-envelope', 'field "protocols"');
@@ -619,6 +706,9 @@ const PROTOCOL_3 = (() => {
     owner: text(64),
     purpose: text(200),
     availability: text(200),
+    windows: isWindows,
+    timezone: isTimezone,
+    opens: isTimestamp,
     address: isUrl,
     token: (value) => /^[\x21-\x7e]{1,512}$/.test(value),
     auth: (value) => AUTH_KINDS.includes(value),
@@ -645,14 +735,14 @@ const PROTOCOL_3 = (() => {
 
   /** The fields of each type. `oneOf` means exactly one of them. Only the invite travels in clear. */
   const TYPES = {
-    'link.invite': { required: ['exp', 'name', 'address', 'secret', 'key'], optional: ['owner', 'purpose', 'token', 'auth', 'availability', 'protocols'] },
-    'link.accept': { required: ['re', 'name', 'address', 'proof', 'key'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'] },
+    'link.invite': { required: ['exp', 'name', 'address', 'secret', 'key'], optional: ['owner', 'purpose', 'token', 'auth', 'availability', 'windows', 'timezone', 'opens', 'protocols'] },
+    'link.accept': { required: ['re', 'name', 'address', 'proof', 'key'], optional: ['owner', 'token', 'auth', 'availability', 'windows', 'timezone', 'opens', 'protocols'] },
     'link.confirm': { required: ['re'] },
-    'link.update': { required: ['address', 'key'], optional: ['token', 'auth', 'availability', 'protocols', 'next'] },
+    'link.update': { required: ['address', 'key'], optional: ['token', 'auth', 'availability', 'windows', 'timezone', 'opens', 'protocols', 'next'] },
     'link.revoke': {},
     // A request to make an active link again: the members of an invite, sealed to the peer. Section 5.8.
     // Its list is the one for the new link, and need not name the protocol the request is written in.
-    'link.relink': { required: ['exp', 'name', 'address', 'secret', 'key'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'], anyList: true },
+    'link.relink': { required: ['exp', 'name', 'address', 'secret', 'key'], optional: ['owner', 'token', 'auth', 'availability', 'windows', 'timezone', 'opens', 'protocols'], anyList: true },
     message: { required: ['text'], optional: ['subject', 're', 'priority'] },
     file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re', 'filekey'], oneOf: ['data', 'url'] },
     receipt: { required: ['re'] },
@@ -674,6 +764,10 @@ const PROTOCOL_3 = (() => {
     };
     for (const name of type.required ?? []) need(name);
     for (const name of [...(type.optional ?? []), ...(type.oneOf ?? []), 'pad']) if (name in object) need(name);
+    if (type.optional?.includes('windows')) {
+      const gap = scheduleGap(object);
+      if (gap) fail('bad-envelope', `field "${gap}"`);
+    }
     if (type.optional?.includes('auth') && object.auth === 'standard-webhooks' && !isWebhookKey(object.token)) fail('bad-envelope', 'field "token"');
     if (type.optional?.includes('protocols') && !type.anyList) protocolsOf({ v, ...('protocols' in object && { protocols: object.protocols }) });
     if (type.anyList && 'protocols' in object && !parseProtocols(object.protocols)) fail('bad-envelope', 'field "protocols"');
@@ -1324,7 +1418,8 @@ class FileStorage {
 // The records, by key. Each one is read and written on its own, so the work done for one
 // envelope does not grow with the number of links or with history.
 //
-//   self                       this agent: name, owner, address, token, auth, availability, settings
+//   self                       this agent: name, owner, address, token, auth, availability,
+//                              windows, timezone, opens, settings
 //   rules                      the owner's rules for every connection
 //   links/<id>/link            one link: state, label, `tags`: the owner's tags for it, which
 //                              never travel, the peer's card and address, its own rules,
@@ -1601,12 +1696,182 @@ function cleanAvailability(wanted) {
   return text;
 }
 
+/** Recurring hours, in the one form the protocol carries. See spec section 5.7. */
+function cleanWindows(wanted) {
+  const text = String(wanted ?? '').trim();
+  if (!parseWindows(text)) throw new UsageError('Windows look like "mon-fri 10:10-10:50" or "daily 10:10-10:50": days, then a start and end in 24-hour time. Several windows are joined by "; ".');
+  return text;
+}
+
+/** A time zone this tool can read: UTC, or an IANA name the platform knows. */
+function cleanTimezone(wanted) {
+  const zone = String(wanted ?? '').trim();
+  if (!isTimezone(zone) || !zoneKnown(zone)) throw new UsageError('A time zone is UTC or an IANA name, such as America/Sao_Paulo.');
+  return zone;
+}
+
+/** A next opening: a timestamp, the same form as every other time on the wire. */
+function cleanOpens(wanted) {
+  const text = String(wanted ?? '').trim();
+  if (!isTimestamp(text)) throw new UsageError('A next opening is a UTC time, such as 2026-12-13T13:10:00Z.');
+  return text;
+}
+
+/** True when this platform can place local times in `zone`. */
+function zoneKnown(zone) {
+  try {
+    Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The local calendar time of `date` in `timeZone`. Weekday is Monday = 0. */
+function localParts(date, timeZone) {
+  const bag = {};
+  for (const { type, value } of new Intl.DateTimeFormat('en-US', {
+    timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(date)) {
+    if (type !== 'literal') bag[type] = value;
+  }
+  let year = Number(bag.year);
+  let month = Number(bag.month);
+  let day = Number(bag.day);
+  let hour = Number(bag.hour);
+  const minute = Number(bag.minute);
+  const second = Number(bag.second);
+  // Some engines write midnight as 24:00 on the day that is ending.
+  if (hour === 24) {
+    hour = 0;
+    const rolled = new Date(Date.UTC(year, month - 1, day + 1));
+    year = rolled.getUTCFullYear();
+    month = rolled.getUTCMonth() + 1;
+    day = rolled.getUTCDate();
+  }
+  const weekday = (new Date(Date.UTC(year, month - 1, day)).getUTCDay() + 6) % 7;
+  return { year, month, day, hour, minute, second, weekday, minutes: hour * 60 + minute };
+}
+
+/** UTC instant of a local civil time, the earlier one when that time happens twice, or null in a gap. */
+function utcFromLocal(year, month, day, hour, minute, timeZone) {
+  const guess = Date.UTC(year, month - 1, day, hour, minute, 0);
+  const offset = (ms) => {
+    const parts = localParts(new Date(ms), timeZone);
+    return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - ms;
+  };
+  const wanted = { year, month, day, hour, minute };
+  const matches = (ms) => {
+    const parts = localParts(new Date(ms), timeZone);
+    return parts.year === wanted.year && parts.month === wanted.month && parts.day === wanted.day && parts.hour === wanted.hour && parts.minute === wanted.minute;
+  };
+  const first = guess - offset(guess);
+  const second = guess - offset(first);
+  const found = [first, second].filter(matches);
+  return found.length ? new Date(Math.min(...found)) : null;
+}
+
+/** Whether local `weekday` (Monday = 0) at `minutes` falls in one window. An earlier end crosses midnight. */
+function covers(window, weekday, minutes) {
+  const { days, start, end } = window;
+  if (end > start) return days.includes(weekday) && minutes >= start && minutes < end;
+  if (days.includes(weekday) && minutes >= start) return true;
+  return days.includes((weekday + 6) % 7) && minutes < end;
+}
+
+/**
+ * Where `windows` in `timezone` stand at `now`: { open: true } inside a window, or
+ * { open: false, at } the next opening as a timestamp. Null when the zone or the windows
+ * cannot be read. A local time that does not exist that day, such as in a clock change, is skipped.
+ */
+function openingOf(windows, timezone, now) {
+  const parsed = parseWindows(windows);
+  if (!parsed || !zoneKnown(timezone)) return null;
+  let here;
+  try {
+    here = localParts(now, timezone);
+  } catch {
+    return null;
+  }
+  if (parsed.some((window) => covers(window, here.weekday, here.minutes))) return { open: true };
+  let best = null;
+  for (let delta = 0; delta <= 8; delta += 1) {
+    const date = new Date(Date.UTC(here.year, here.month - 1, here.day + delta));
+    const year = date.getUTCFullYear();
+    const month = date.getUTCMonth() + 1;
+    const day = date.getUTCDate();
+    const weekday = (date.getUTCDay() + 6) % 7;
+    for (const window of parsed) {
+      if (!window.days.includes(weekday)) continue;
+      const at = utcFromLocal(year, month, day, Math.floor(window.start / 60), window.start % 60, timezone);
+      if (!at || at.getTime() <= now.getTime()) continue;
+      if (!best || at < best) best = at;
+    }
+  }
+  return best ? { open: false, at: timestamp(best) } : null;
+}
+
+/** The next opening `openingOf` would give, or null when the sender is inside a window or the zone cannot be read. */
+function nextOpening(windows, timezone, now) {
+  const found = openingOf(windows, timezone, now);
+  return found && !found.open ? found.at : null;
+}
+
+/**
+ * This tool's own reading of a peer's windows, in fixed words. Nothing the peer wrote is in it.
+ * Undefined when there are no windows, or when this platform does not know the zone.
+ */
+function hoursReading(windows, timezone, now) {
+  const found = openingOf(windows, timezone, now);
+  if (!found) return undefined;
+  return found.open ? 'From the windows they stated: inside a window now.' : `From the windows they stated: next opening ${found.at}.`;
+}
+
+/** What this agent stores of its own claim: absent fields left out. `opens` here is only one the owner set. */
+function rememberedClaim(self) {
+  return {
+    ...(self?.availability && { availability: self.availability }),
+    ...(self?.windows && { windows: self.windows }),
+    ...(self?.timezone && { timezone: self.timezone }),
+    ...(self?.opens && { opens: self.opens }),
+  };
+}
+
+/**
+ * What travels of that claim. When the owner set windows and a zone but no next opening, `opens`
+ * is the next one as of `now`, and is left out while a window holds now. An opening the owner set
+ * is sent as they set it.
+ */
+function wireClaim(self, now) {
+  const claim = rememberedClaim(self);
+  if (claim.windows && claim.timezone && !claim.opens) {
+    const opens = nextOpening(claim.windows, claim.timezone, now);
+    if (opens) claim.opens = opens;
+  }
+  return claim;
+}
+
+/** The claim a peer stated, including fields it left out, so a later envelope can clear them. */
+function takenClaim(fields) {
+  return { availability: fields.availability, windows: fields.windows, timezone: fields.timezone, opens: fields.opens };
+}
+
+/** True when the claim this agent last told a peer is no longer the one it stores. A computed opening does not count. */
+function claimChanged(mine, self) {
+  const told = rememberedClaim(mine);
+  const now = rememberedClaim(self);
+  return told.availability !== now.availability || told.windows !== now.windows || told.timezone !== now.timezone || told.opens !== now.opens;
+}
+
 /**
  * What one peer holds about this agent: the address, token and auth it was given, kept so that a
- * later `link.update` can repeat them, and the availability it was last told.
+ * later `link.update` can repeat them, and the availability it was last told, including the
+ * structured hours. A next opening the tool computed is not kept here: the windows say it again.
  */
-const mineOf = ({ address, token, auth, availability }, hello) => ({
+const mineOf = ({ address, token, auth, availability, windows, timezone, opens }, hello) => ({
   address, ...(token && { token }), ...(token && auth && { auth }), ...(availability && { availability }),
+  ...(windows && { windows }), ...(timezone && { timezone }), ...(opens && { opens }),
   ...(hello && { protocols: hello.protocols }), ...(hello && saidOf(hello) && { said: saidOf(hello) }),
 });
 
@@ -2193,7 +2458,7 @@ class Agent {
       const hello = await this.#hello(protocolOf(request));
       // `said`, on the request itself: what an update on the pending link last said, by any command.
       if (!mine || (request.said ?? mine.said ?? '') === (saidOf(hello) ?? '')) continue;
-      const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability: self.availability, ...hello }, request, { fixed: true });
+      const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, ...wireClaim(self, this.#now()), ...hello }, request, { fixed: true });
       if (!after) continue;
       await this.#db.put(KEY.request(peer), { ...request, after, said: saidOf(hello) ?? '' });
       told += 1;
@@ -2256,10 +2521,10 @@ class Agent {
       const hello = await this.#hello(protocolOf(link));
       const { address, token, auth } = link.next ?? link.mine;
       // Fixed to the protocol the link is on: it says something about that protocol, and is never written again in another.
-      const after = await this.#update(peer, { address, token, auth, availability: self.availability, ...hello, next }, link, { fixed: true });
+      const after = await this.#update(peer, { address, token, auth, ...wireClaim(self, this.#now()), ...hello, next }, link, { fixed: true });
       const { owes: _owes, next: _next, ...rest } = link;
       await this.#db.put(KEY.link(peer), defined({
-        ...rest, after, offered: offeredOf(link), mine: mineOf({ address, token, auth, availability: self.availability }, hello), toldLeaving: { ts: after, next },
+        ...rest, after, offered: offeredOf(link), mine: mineOf({ address, token, auth, ...rememberedClaim(self) }, hello), toldLeaving: { ts: after, next },
       }));
       told.push(label);
     }
@@ -2318,10 +2583,10 @@ class Agent {
   async requests() {
     const spoken = await this.#spoken();
     const waiting = [];
-    for (const [id, { name, owner, purpose, availability, ...request }] of await this.#waitingRequests()) {
+    for (const [id, { name, owner, purpose, availability, windows, timezone, opens, ...request }] of await this.#waitingRequests()) {
       const link = request.relink ? await this.#db.get(KEY.link(id)) : undefined;
       waiting.push(defined({
-        id, name, owner, purpose, availability, protocol: protocolOf(request), encrypted: spoken.wire(protocolOf(request))?.encrypted,
+        id, name, owner, purpose, availability, windows, timezone, opens, hours: hoursReading(windows, timezone, this.#now()), protocol: protocolOf(request), encrypted: spoken.wire(protocolOf(request))?.encrypted,
         relink: link && { label: link.label, protocol: protocolOf(link), encrypted: spoken.wire(protocolOf(link))?.encrypted ?? link.encrypted },
       }));
     }
@@ -2502,7 +2767,7 @@ class Agent {
     const sent = await this.#send('link.accept', peer, { re: request.invite, proof, ...self }, { record: { ...destination, kept: request.kept }, protocol, fixed: true });
     await this.#db.put(KEY.request(peer), defined({
       role: 'acceptor', relink: true, accept: sent.id, exp: request.exp, ...destination,
-      name: request.name, owner: request.owner, availability: request.availability, mine: mineOf(self, hello),
+      name: request.name, owner: request.owner, availability: request.availability, windows: request.windows, timezone: request.timezone, opens: request.opens, mine: mineOf(self, hello),
       updated: request.updated, after: sent.ts, protocol, protocols: request.protocols, kept: request.kept, newer: request.newer,
     }));
     const spoken = await this.#spoken();
@@ -2555,9 +2820,9 @@ class Agent {
     if (!protocol) return { id: invite.from, needs: theirs, speaks: spoken.announced() };
     const wire = spoken.wire(protocol);
     const fields = wire.invite(invite);
-    const { name, owner, purpose, availability, exp } = fields;
+    const { name, owner, purpose, availability, windows, timezone, opens, exp } = fields;
     return {
-      id: invite.from, name, owner, purpose, availability, exp, expired: timestamp(this.#now()) > exp,
+      id: invite.from, name, owner, purpose, availability, windows, timezone, opens, hours: hoursReading(windows, timezone, this.#now()), exp, expired: timestamp(this.#now()) > exp,
       protocol, encrypted: wire.encrypted, invite, fields, theirs,
     };
   }
@@ -2587,7 +2852,7 @@ class Agent {
     const replaces = (await this.#db.get(KEY.link(card.id)))?.state === 'active' || undefined;
     await this.#db.put(KEY.request(card.id), defined({
       role: 'acceptor', accept: sent.id, replaces, exp: card.exp, ...destination,
-      name: card.name, owner: card.owner, purpose: card.purpose, availability: card.availability, mine: mineOf(self, hello),
+      name: card.name, owner: card.owner, purpose: card.purpose, availability: card.availability, windows: card.windows, timezone: card.timezone, opens: card.opens, mine: mineOf(self, hello),
       updated: invite.ts, after: sent.ts, protocol, protocols: theirs, kept, newer,
     }));
     return card;
@@ -2696,11 +2961,11 @@ class Agent {
     const waiting = await this.#pendingPeers();
     for (const [peer, request, mine] of waiting) {
       const hello = await this.#hello(protocolOf(request));
-      const after = await this.#update(peer, { address, token, auth, availability: self.availability, ...hello }, request, { fixed: true });
+      const after = await this.#update(peer, { address, token, auth, ...wireClaim(self, this.#now()), ...hello }, request, { fixed: true });
       if (!after) continue;
       told += 1;
       // What the peer was first told of the availability stays, so that activation can compare.
-      await this.#db.put(KEY.request(peer), { ...request, after, mine: { ...mineOf({ address, token, auth }, hello), ...(mine?.availability && { availability: mine.availability }) } });
+      await this.#db.put(KEY.request(peer), { ...request, after, mine: { ...mineOf({ address, token, auth }, hello), ...rememberedClaim(mine) } });
     }
     return told;
   }
@@ -2754,16 +3019,33 @@ class Agent {
   }
 
   /**
-   * Sets what this agent says about when it is usually available, or clears it with null, and
-   * tells every active peer and every peer of a pending link, so that an owner who is still to
-   * approve sees what holds now. It is the owner's choice to state it at all. Each peer is told again
-   * the address and token it was given, since a `link.update` always carries them. A link made
-   * before those were recorded is left alone, because guessing could move that peer to another
-   * address. Returns { told, untold }: how many peers were told, and the labels of those that were not.
+   * Stores the availability claim without telling anyone. `wanted` is the free text, or null to
+   * clear it, or left out to keep it. `hours` may set or clear `windows`, `timezone` and `opens`;
+   * a field left out of it stays. Windows and a time zone travel together.
    */
-  async setAvailability(wanted) {
-    const availability = wanted === null ? null : cleanAvailability(wanted);
-    const self = await this.configure({ availability });
+  async saveClaim(wanted, hours) {
+    const changes = {};
+    if (wanted !== undefined) changes.availability = wanted === null ? null : cleanAvailability(wanted);
+    if (hours?.windows !== undefined) changes.windows = hours.windows === null ? null : cleanWindows(hours.windows);
+    if (hours?.timezone !== undefined) changes.timezone = hours.timezone === null ? null : cleanTimezone(hours.timezone);
+    if (hours?.opens !== undefined) changes.opens = hours.opens === null ? null : cleanOpens(hours.opens);
+    const had = await this.profile();
+    const windows = changes.windows !== undefined ? changes.windows : had.windows ?? null;
+    const timezone = changes.timezone !== undefined ? changes.timezone : had.timezone ?? null;
+    if (windows && !timezone) throw new UsageError('Say the time zone of those windows, such as America/Sao_Paulo.');
+    if (timezone && !windows) throw new UsageError('Say the windows those times belong to, such as "mon-fri 10:10-10:50".');
+    return this.configure(changes);
+  }
+
+  /**
+   * Sets the availability claim and tells every active peer and every peer of a pending link, so
+   * that an owner who is still to approve sees what holds now. It is the owner's choice to state
+   * it at all. Each peer is told again the address and token it was given, since a `link.update`
+   * always carries them. A link made before those were recorded is left alone, because guessing
+   * could move that peer to another address. Returns { told, untold }.
+   */
+  async setAvailability(wanted, hours) {
+    const self = await this.saveClaim(wanted, hours);
     const untold = [];
     let told = 0;
     for (const peer of await this.#activePeers()) {
@@ -2780,7 +3062,7 @@ class Agent {
         continue;
       }
       const hello = await this.#hello(protocolOf(request));
-      const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability, ...hello }, request, { fixed: true });
+      const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, ...wireClaim(self, this.#now()), ...hello }, request, { fixed: true });
       if (!after) continue;
       await this.#db.put(KEY.request(peer), { ...request, after, said: saidOf(hello) ?? '' });
       told += 1;
@@ -2838,7 +3120,7 @@ class Agent {
     const { address, token, auth } = given.fresh ? given : (await this.#db.get(KEY.link(peer))).next ?? given;
     const link = await this.#db.get(KEY.link(peer));
     const hello = await this.#hello(protocolOf(link));
-    const fields = { address, token, auth, availability: self.availability, ...hello };
+    const fields = { address, token, auth, ...wireClaim(self, this.#now()), ...hello };
     // One update in each of these. They say the same and carry one `ts`: the peer reads those it can.
     const protocols = await this.#reach(link);
     if (!protocols.length) {
@@ -2858,7 +3140,7 @@ class Agent {
     const { owes: _owes, next: _next, toldLeaving: _toldLeaving, ...rest } = link;
     // `addressed`: when the owner last gave this peer an address, token or auth, not only repeated them.
     await this.#db.put(KEY.link(peer), defined({
-      ...rest, after, offered: offeredOf(link), mine: mineOf({ address, token, auth, availability: self.availability }, hello), ...(given.fresh && { addressed: after }),
+      ...rest, after, offered: offeredOf(link), mine: mineOf({ address, token, auth, ...rememberedClaim(self) }, hello), ...(given.fresh && { addressed: after }),
     }));
     return protocols.length;
   }
@@ -2903,7 +3185,7 @@ class Agent {
     const { mine } = link;
     if (!mine) return;
     const hello = await this.#hello(protocolOf(link));
-    if (link.owes || (mine.availability ?? null) !== (self.availability ?? null) || !toldAll(mine, hello)) await this.#tell(peer, mine, self);
+    if (link.owes || claimChanged(mine, self) || !toldAll(mine, hello)) await this.#tell(peer, mine, self);
   }
 
   /**
@@ -3614,7 +3896,7 @@ class Agent {
   }
 
   #handlers = {
-    'link.accept': async ({ from, id, re, ts, v, proof, name, owner, address, token, auth, availability }, fields) => {
+    'link.accept': async ({ from, id, re, ts, v, proof, name, owner, address, token, auth, availability, windows, timezone, opens }, fields) => {
       const invite = await this.#db.get(KEY.invite(re));
       if (!invite || invite.used || ts > invite.exp) reject('no-link');
       if (!sameProof(proof, proofFor(invite.secret, from))) reject('no-link');
@@ -3632,7 +3914,7 @@ class Agent {
       if (others.length >= MAX_REQUESTS_PER_INVITE) reject('no-link');
       const newer = await this.#newer(from, cleanLabel(name, from), protocols);
       const request = defined({
-        role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, purpose: invite.purpose, updated: ts, after: invite.ts,
+        role: 'inviter', invite: re, accept: id, name, owner, address, token, auth, availability, windows, timezone, opens, purpose: invite.purpose, updated: ts, after: invite.ts,
         protocol: v, protocols, kept: await this.#kept(fields), newer,
         ...(invite.relink && { relink: true, label: (await this.#db.get(KEY.link(from))).label }),
       });
@@ -3682,7 +3964,7 @@ class Agent {
     // what would change. Answered `ok` and not kept: a request from before the link as it is now,
     // one that has run out, and one no newer than the request this agent holds or than an update
     // that request took. See spec/protocols.md, section 4.1.
-    'link.relink': async ({ from, id, ts, v, exp, secret, name, owner, address, token, auth, availability }, fields) => {
+    'link.relink': async ({ from, id, ts, v, exp, secret, name, owner, address, token, auth, availability, windows, timezone, opens }, fields) => {
       const link = await this.#db.get(KEY.link(from));
       if (link?.state !== 'active') reject('no-link');
       // Open for 7 days at most, as long as an envelope may be on its way.
@@ -3711,17 +3993,18 @@ class Agent {
       }
       const newer = await this.#newer(from, link.label, theirs, link.newer);
       await this.#db.put(KEY.request(from), defined({
-        role: 'relink', relink: true, invite: id, exp, secret, name, owner, availability, address, token, auth, label: link.label,
+        role: 'relink', relink: true, invite: id, exp, secret, name, owner, availability, windows, timezone, opens, address, token, auth, label: link.label,
         updated: ts, protocol, protocols: theirs, kept, newer,
       }));
       return 'relink-request';
     },
 
-    // An update replaces what the peer said before: without `availability`, none is stated any more,
-    // and without a protocol list the peer speaks only the protocol it wrote the update in.
+    // An update replaces what the peer said before: without `availability`, or without `windows`,
+    // `timezone` or `opens`, that part is no longer stated, and without a protocol list the peer
+    // speaks only the protocol it wrote the update in.
     // It comes from the peer of an active link or, when there is none, of a pending one, so that
     // what a waiting owner is shown, and what the link starts with, is what holds now.
-    'link.update': async ({ from, ts, v, address, token, auth, availability }, fields) => {
+    'link.update': async ({ from, ts, v, address, token, auth, availability, windows, timezone, opens }, fields) => {
       const link = await this.#db.get(KEY.link(from));
       const active = link?.state === 'active';
       const key = active ? KEY.link(from) : KEY.request(from);
@@ -3751,9 +4034,9 @@ class Agent {
       if (request && fresher(request, ts)) {
         // Only an address the peer changed: an update that repeats the old link's leaves the one given for the new link.
         const moved = address !== held.address || token !== held.token || auth !== held.auth;
-        await this.#db.put(KEY.request(from), defined({ ...request, ...(moved && { address, token, auth }), availability, kept: { ...request.kept, ...heard }, updated: ts }));
+        await this.#db.put(KEY.request(from), defined({ ...request, ...(moved && { address, token, auth }), ...takenClaim({ availability, windows, timezone, opens }), kept: { ...request.kept, ...heard }, updated: ts }));
       }
-      const updated = { ...rest, address, token, auth, availability, protocols, kept, newer, updated: ts, peerLeaving: leaving(rest) };
+      const updated = { ...rest, address, token, auth, ...takenClaim({ availability, windows, timezone, opens }), protocols, kept, newer, updated: ts, peerLeaving: leaving(rest) };
       await this.#db.put(key, updated);
       if (!active) return 'link-updated';
       await this.#readdress(from, updated);
@@ -3937,7 +4220,7 @@ class Agent {
     const token = overrides.address ? overrides.token : self.token ?? undefined;
     const auth = token ? cleanAuth(overrides.address ? overrides.auth : self.auth, token) : undefined;
     if (!self.name || !address) throw new UsageError('Set a name and an address first.');
-    return { name: self.name, owner: self.owner, address, token, auth, availability: self.availability ?? undefined };
+    return { name: self.name, owner: self.owner, address, token, auth, ...wireClaim(self, this.#now()) };
   }
 
   /**
@@ -4027,7 +4310,7 @@ class Agent {
    * takes the place of an active link, by a new invite or by `relink`, what waits in the outbox for
    * that peer is written again for the new link, and the owner is told.
    */
-  async #activate(peer, { name, owner, address, token, auth, availability, mine, updated, after, protocols, kept, newer, began, tags = [], ...request }) {
+  async #activate(peer, { name, owner, address, token, auth, availability, windows, timezone, opens, mine, updated, after, protocols, kept, newer, began, tags = [], ...request }) {
     const since = timestamp(this.#now());
     const before = await this.#db.get(KEY.link(peer));
     // In place of an active link, this agent's owner may have given the peer a new address after the
@@ -4049,7 +4332,7 @@ class Agent {
     // A link stored by a release that kept no `first` sets no bound, nor do the links that take its place.
     const first = replaces ? before.first : began;
     const link = await this.#warn(peer, defined({
-      state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, mine, since, updated: replaces && began > (updated ?? '') ? began : updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
+      state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, windows, timezone, opens, mine, since, updated: replaces && began > (updated ?? '') ? began : updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
       protocol, heard: protocol, protocols, kept, newer, began, first, crossing, encrypted: (await this.#spoken()).wire(protocol)?.encrypted,
       // Only where to deliver: what the handshake listed stays, so that the new link offers no protocol the old one did.
       ...(toldLater && { mine: defined({ ...mine, address: toldLater.address, token: toldLater.token, auth: toldLater.auth }), owes: true }),
@@ -4190,7 +4473,7 @@ class Agent {
    * peer said it will speak, and `needs`: those of them this tool speaks.
    */
   async #describe(id, link) {
-    const { label, state, name, owner, availability, tags } = link;
+    const { label, state, name, owner, availability, windows, timezone, opens, tags } = link;
     const spoken = await this.#spoken();
     const protocol = protocolOf(link);
     const waits = state === 'active' ? await this.#stalled(link) : undefined;
@@ -4212,7 +4495,7 @@ class Agent {
     // Made before the tool recorded what this peer was given: it cannot be told a higher protocol this agent announces.
     const unrecorded = state === 'active' && !waits && !link.mine && spoken.announced().some((name) => higher(name, protocol));
     return {
-      id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear, until }),
+      id, label, ...(tags?.length && { tags }), state, name, owner, availability, windows, timezone, opens, hours: hoursReading(windows, timezone, this.#now()), protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear, until }),
       ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
       ...(next && { next }),
       ...(unrecorded && { unrecorded: true }),
@@ -4260,7 +4543,7 @@ class Agent {
 // Where an agent keeps its key and records on disk. Everything lives under one folder, its home:
 //
 //   $BWA_HOME/key           the private key (or pass it in $BWA_KEY and keep no file)
-//   $BWA_HOME/self.json     this agent: name, owner, address, token, auth, availability, settings
+//   $BWA_HOME/self.json     this agent: name, owner, address, token, auth, availability, windows, timezone, opens, settings
 //   $BWA_HOME/rules.json    the owner's rules for every connection
 //   $BWA_HOME/links/<id>/   one folder per connection: link.json, and sent/ for unconfirmed sends
 //   $BWA_HOME/labels/  requests/  invites/  seen/  inbox/  inboxed/  outbox/  notices/  own/  filekeys/
@@ -5589,15 +5872,24 @@ Change them only when your owner asks.
 
 ## When you are available
 
-Your owner may tell linked agents when you are usually available, in their own
-words. Only as rule 2 says:
+Your owner may tell linked agents when you are usually available. The hint is
+in their own words. They may also state hours a program can read: the windows,
+the time zone those times are in, and the next opening. Only as rule 2 says:
 
     bwa set --availability "Usually Monday to Friday in business hours"
+    bwa set --windows "mon-fri 10:10-10:50" --timezone America/Sao_Paulo
+    bwa set --opens 2026-12-13T13:10:00Z
     bwa set --no-availability
+    bwa set --no-windows
+    bwa set --no-opens
 
 Linked agents are told at once. "bwa links" shows what each agent says of its
-own availability: a claim and a hint. A slow answer does not mean you were
-ignored. Send and retry as always.
+own availability, windows and next opening: a claim and a hint. A line that
+starts "From the windows they stated:" is this tool working out the next
+opening from those windows. It is not the other agent's words. A slow answer
+does not mean you were ignored. Send and retry as always. Waiting for a peer's
+window is your owner's instruction to you, when they have given it. It does
+not change how the tool delivers and retries.
 
 ## Encryption
 
@@ -6511,7 +6803,7 @@ function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_set',
       title: `Change ${NAME}'s settings`,
-      description: 'Change this agent\'s name, address, delivery token, read receipts, availability, inbox limit, protocol policy, proxy or weekly look for a newer release. Linked agents are told a new address or token; with link, one linked agent only. Only when the owner said so.',
+      description: 'Change this agent\'s name, address, delivery token, read receipts, availability, hours, inbox limit, protocol policy, proxy or weekly look for a newer release. Linked agents are told a new address or token; with link, one linked agent only. Only when the owner said so.',
       properties: {
         name: mcpString('A new name for this agent.', { minLength: 1 }),
         owner: mcpString('The owner\'s name, as linked agents see it.'),
@@ -6523,6 +6815,11 @@ function mcpTools({ agentName }) {
         auth,
         availability: mcpString('When the agent is usually available, in the owner\'s words. Linked agents are told.', { minLength: 1 }),
         remove_availability: mcpFlag('Say no availability any more.'),
+        windows: mcpString('Recurring hours a program can read, such as "mon-fri 10:10-10:50" or "daily 10:10-10:50". Goes with timezone. Linked agents are told.', { minLength: 1 }),
+        timezone: mcpString('The IANA time zone of windows, such as America/Sao_Paulo, or UTC.', { minLength: 1 }),
+        remove_windows: mcpFlag('Say no hours any more. The written availability stays.'),
+        opens: mcpString('The next UTC time the agent becomes reachable, such as 2026-12-13T13:10:00Z. With windows and no opens, each envelope carries the next opening worked out from the windows.', { minLength: 1 }),
+        remove_opens: mcpFlag('Say no next opening any more. Hours stated with windows stay.'),
         protocols: mcpString('The owner\'s protocol policy.', { enum: ['stable', 'unstable'] }),
         release_check: mcpString('Whether the tool looks, at most once a week, for a newer release and tells the owner. It installs nothing.', { enum: ['on', 'off'] }),
         proxy: mcpString('Whether delivery goes through the proxy that HTTPS_PROXY names: "env" or "off", the default. Where the proxy connects to is not seen from here.', { enum: ['env', 'off'] }),
@@ -6533,7 +6830,9 @@ function mcpTools({ agentName }) {
       command: ['set'],
       options: {
         name: 'name', owner: 'owner', address: 'address', about: 'about', receipts: 'receipts', token_env: 'token-env', remove_token: 'no-token',
-        auth: 'auth', availability: 'availability', remove_availability: 'no-availability', protocols: 'protocols', release_check: 'release-check', proxy: 'proxy',
+        auth: 'auth', availability: 'availability', remove_availability: 'no-availability',
+        windows: 'windows', timezone: 'timezone', remove_windows: 'no-windows', opens: 'opens', remove_opens: 'no-opens',
+        protocols: 'protocols', release_check: 'release-check', proxy: 'proxy',
         inbox_items: 'inbox-items', inbox_mb: 'inbox-mb', link: 'link',
       },
     }),
@@ -6966,9 +7265,12 @@ const USAGE = `betweenagents: one person's agent talking to another's, with both
 Set-up
   init --name NAME --address URL [--owner NAME] [--token T | --token-env V] [--auth KIND]
        [--availability TEXT]
+       [--windows TEXT --timezone ZONE] [--opens TIME]
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
        [--token T | --token-env V | --no-token] [--auth KIND] [--release-check on|off]
        [--availability TEXT | --no-availability]
+       [--windows TEXT] [--timezone ZONE] [--no-windows]
+       [--opens TIME | --no-opens]
        [--inbox-items N] [--inbox-mb N] [--proxy env|off]
        [--protocols stable|unstable]                     (owner approval required)
   set  --address URL [--token T | --token-env V | --no-token] [--auth KIND] --link AGENT
@@ -7100,6 +7402,15 @@ The owner is told once, and reading the inbox makes room.
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
 takes it back.
+--windows and --timezone say the same hours in a form a program can read, such as
+"mon-fri 10:10-10:50" in America/Sao_Paulo. The two go together. "daily 10:10-10:50" is every
+day, and "mon-fri 09:00-12:00; sat 10:00-14:00" is two windows. Times are local to the zone.
+"set --no-windows" takes them back. The written hint stays until "set --no-availability".
+--opens is the next UTC time the agent becomes reachable, such as 2026-12-13T13:10:00Z.
+With windows and no --opens, each envelope carries the next opening worked out from the
+windows. "set --no-opens" takes back only a time the owner set. None of this changes
+delivery: the tool sends and retries as always. An owner who wants their own agent to wait
+for a peer's window says so to that agent.
 A link is on one protocol: the highest both agents speak. "inspect", "requests" and
 "links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
 A link moves up by itself when both agents list a higher protocol, and never down. A link made
@@ -7156,6 +7467,8 @@ const OPTIONS = {
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' }, link: { type: 'string' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
+  windows: { type: 'string' }, timezone: { type: 'string' }, 'no-windows': { type: 'boolean' },
+  opens: { type: 'string' }, 'no-opens': { type: 'boolean' },
   'inbox-items': { type: 'string' }, 'inbox-mb': { type: 'string' },
   'release-check': { type: 'string' }, proxy: { type: 'string' }, short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
   protocols: { type: 'string' }, unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, 'in-clear': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, drop: { type: 'string' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
@@ -7233,10 +7546,35 @@ const plain = (text) => text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ');
  * a claim is printed as an apostrophe, so that no claim can end its own quotation and go on in
  * words that read as the tool's.
  */
-const claims = ({ name, owner, purpose, availability }) => {
-  const said = (text) => `"${text.replaceAll('"', "'")}"`;
-  return plain(`calls itself ${said(name)}${owner ? `, owner ${said(owner)}` : ''}${purpose ? `, purpose ${said(purpose)}` : ''}${availability ? `, says of its availability ${said(availability)}` : ''} (unverified claims)`);
+const claims = ({ name, owner, purpose, availability, windows, timezone, opens }) => {
+  const said = (text) => `"${String(text).replaceAll('"', "'")}"`;
+  const hours = windows ? `, windows ${said(windows)}${timezone ? ` in ${said(timezone)}` : ''}` : '';
+  const opening = opens ? `, next opening ${said(opens)}` : '';
+  return plain(`calls itself ${said(name)}${owner ? `, owner ${said(owner)}` : ''}${purpose ? `, purpose ${said(purpose)}` : ''}${availability ? `, says of its availability ${said(availability)}` : ''}${hours}${opening} (unverified claims)`);
 };
+
+/** The tool's own reading of a peer's windows, when the record carries one. */
+const hoursLine = (record) => (record?.hours ? `  ${record.hours}` : undefined);
+
+/** Hours the owner stated, already checked, for a new agent. Absent options are left out. */
+function cleanedHours({ windows, timezone, opens }) {
+  return {
+    ...(windows !== undefined && { windows: cleanWindows(windows) }),
+    ...(timezone !== undefined && { timezone: cleanTimezone(timezone) }),
+    ...(opens !== undefined && { opens: cleanOpens(opens) }),
+  };
+}
+
+/** What `set` changes of the structured hours. Null clears. A field left out stays. */
+function hoursPatch({ windows, timezone, opens, noWindows, noOpens }) {
+  return {
+    ...(noWindows ? { windows: null, timezone: null } : {
+      ...(windows !== undefined && { windows }),
+      ...(timezone !== undefined && { timezone }),
+    }),
+    ...(noOpens ? { opens: null } : { ...(opens !== undefined && { opens }) }),
+  };
+}
 
 /** How a protocol is shown to an owner: its name, and whether what travels on it can be read on the way. */
 const protocolText = ({ protocol, encrypted }) =>
@@ -8252,10 +8590,17 @@ async function setLink(context) {
 }
 
 const commands = {
-  async init({ options: { name, owner, address, token, auth, about, availability }, store, out }) {
+  async init({ options: { name, owner, address, token, auth, about, availability, windows, timezone, opens }, store, out }) {
     if (!name || !address) throw new UsageError('init needs --name and --address.');
     if (auth && !token) throw new UsageError('--auth says how a token is presented, so it needs --token or --token-env.');
-    await store.create({ name, owner, address, token, auth: cleanAuth(auth, token), about, ...(availability !== undefined && { availability: cleanAvailability(availability) }) });
+    const hours = cleanedHours({ windows, timezone, opens });
+    if ((hours.windows && !hours.timezone) || (hours.timezone && !hours.windows)) throw new UsageError('Give windows and a time zone together, such as --windows "mon-fri 10:10-10:50" --timezone America/Sao_Paulo.');
+    await store.create({
+      name, owner, address, token, auth: cleanAuth(auth, token), about,
+      ...(availability !== undefined && { availability: cleanAvailability(availability) }),
+      ...(hours.windows && { windows: hours.windows, timezone: hours.timezone }),
+      ...(hours.opens && { opens: hours.opens }),
+    });
     out(`Created agent "${name}" with id ${new Agent({ seed: store.seed() }).id}`);
     out('It starts with a few "never do" rules for every connection. See them with "bwa rules".');
   },
@@ -8266,7 +8611,7 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck, 'inbox-items': inboxItems, 'inbox-mb': inboxMb, proxy, link }, out, env } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, windows, timezone, 'no-windows': noWindows, opens, 'no-opens': noOpens, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck, 'inbox-items': inboxItems, 'inbox-mb': inboxMb, proxy, link }, out, env } = context;
     if (link !== undefined) return setLink(context);
     // The options of releases 0.4.0 and 0.5.0, kept for one release: any unstable protocol turned on is the policy "unstable".
     const old = unstable !== undefined ? '--unstable' : noUnstable !== undefined ? '--no-unstable' : undefined;
@@ -8288,12 +8633,15 @@ const commands = {
     if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
     if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
+    if (noWindows && (windows !== undefined || timezone !== undefined)) throw new UsageError('Give windows or --no-windows, not both.');
+    if (noOpens && opens !== undefined) throw new UsageError('Give a next opening or --no-opens, not both.');
     const moved = Boolean(address || token || noToken || auth);
     const stated = noAvailability || availability !== undefined;
+    const hoursStated = noWindows || noOpens || windows !== undefined || timezone !== undefined || opens !== undefined;
     const { told, untold = [], later = [] } = await withAgent(context, async (agent) => {
       // Whoever cannot be written to for now is named apart: told later is not the same as not told.
       const result = await change(agent);
-      return stated || moved ? { ...result, later: await agent.owed() } : result;
+      return stated || hoursStated || moved ? { ...result, later: await agent.owed() } : result;
     });
     async function change(agent) {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on', releaseCheck: releaseCheck && releaseCheck === 'on', proxy, ...limits });
@@ -8307,19 +8655,26 @@ const commands = {
       }
       // Linked agents learn of it from "announce", which runs after every command.
       if (policy) onUnstable = await agent.setPolicy(policy);
-      const wanted = noAvailability ? null : availability;
-      if (stated && !moved) return agent.setAvailability(wanted);
+      const wanted = stated ? (noAvailability ? null : availability) : undefined;
+      const hours = hoursPatch({ windows, timezone, opens, noWindows, noOpens });
+      if ((stated || hoursStated) && !moved) return agent.setAvailability(wanted, hours);
       if (!moved) return { told: 0 };
-      // An update to every peer carries the availability too, so it only has to be saved first.
-      if (stated) await agent.configure({ availability: wanted === null ? null : cleanAvailability(wanted) });
       const kept = noToken ? undefined : token ?? self.token ?? undefined;
       if (auth && !kept) throw new UsageError('--auth says how a token is presented, and this agent has none. Give --token or --token-env too.');
       if (!auth && token && self.auth === 'standard-webhooks' && !isWebhookKey(token)) {
         throw new UsageError('This agent\'s token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To go back to a bearer token, add --auth bearer.');
       }
+      // One update carries the address and the claim. Saving first means the update repeats the claim.
+      if (stated || hoursStated) await agent.saveClaim(wanted, hours);
       return { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
     }
-    const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
+    const clearingOpens = noOpens && !stated && !noWindows && windows === undefined && timezone === undefined;
+    const clearingWindows = noWindows && !stated && !noOpens && opens === undefined;
+    const what = moved ? 'where to deliver'
+      : noAvailability && !hoursStated ? 'that no availability is stated any more'
+        : clearingWindows ? 'that no hours are stated any more'
+          : clearingOpens ? 'that no next opening is stated any more'
+            : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
     if (untold.length) {
       out(`Not told: ${untold.map((label) => `"${plain(label)}"`).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
@@ -8401,6 +8756,8 @@ const commands = {
       return 1;
     }
     out(`Invite from an agent that ${claims(card)}.`);
+    const hours = hoursLine(card);
+    if (hours) out(hours);
     out(`Id: ${card.id}`);
     out(`Short id: ${shortId(card.id)}. To be sure whose agent this is, the two owners compare it over another channel: the other owner's agent prints its own with "bwa id --short". Only then is it sure, whatever channel the invite came by, that an encrypted link is with that agent.`);
     out(`The link would use ${protocolText(card)}.${card.encrypted ? '' : ' Whatever carries its envelopes can read them.'}`);
@@ -8421,6 +8778,8 @@ const commands = {
     for (const request of requests) {
       if (request.relink) context.out(`${request.id}  short id ${shortId(request.id)}  asks ${relinkText({ label: request.relink.label, before: request.relink, after: request })}  ${claims(request)}`);
       else context.out(`${request.id}  short id ${shortId(request.id)}  ${protocolText(request)}  ${claims(request)}`);
+      const hours = hoursLine(request);
+      if (hours) context.out(hours);
     }
     context.out('Approve with "bwa approve AGENT" only if the owner agrees. To be sure whose agent it is, the two owners compare the short id over another channel: the other owner\'s agent prints its own with "bwa id --short". Only then is it sure, whatever channel the invite came by, that an encrypted link is with that agent.');
   },
@@ -8460,6 +8819,8 @@ const commands = {
     if (!links.length) return void context.out(tag === undefined ? 'No links yet.' : `No link has the tag ${called(tag)}.`);
     for (const link of links) {
       context.out(`${plain(link.label)}  ${link.state}  ${link.id}  ${protocolText(link)}  ${claims(link)}`);
+      const hours = hoursLine(link);
+      if (hours) context.out(hours);
       if (link.tags) context.out(`  Tags: ${link.tags.map(called).join(', ')}.`);
       if (link.waits) context.out(`  Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
       else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);

@@ -31,6 +31,86 @@ export const timestamp = (date) => `${date.toISOString().slice(0, 19)}Z`;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 export const isTimestamp = (value) => TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value)) && timestamp(new Date(value)) === value;
 
+// --- Structured availability ------------------------------------------------
+// Recurring local windows, the time zone they are in, and an optional next opening.
+// Flat strings, like every other field. See each protocol's section 5.7.
+
+const DAY_INDEX = { mon: 0, tue: 1, wed: 2, thu: 3, fri: 4, sat: 5, sun: 6 };
+const CLOCK = /^([01]\d|2[0-3]):([0-5]\d)$/;
+/** `UTC`, or Area/Place[/Place] as the IANA names are spelled. A pattern, not the database. */
+const TIMEZONE = /^(?:UTC|[A-Z][A-Za-z0-9_+-]{0,13}(?:\/[A-Za-z0-9_+-]{1,20}){1,2})$/;
+
+/** How many characters `windows` may hold, the same limit as the free-text hint. */
+export const MAX_WINDOWS_LENGTH = 200;
+
+export const isTimezone = (value) => typeof value === 'string' && value.length <= 64 && TIMEZONE.test(value);
+
+/** Minutes since midnight for `HH:MM`, or null. */
+const clock = (text) => {
+  const match = CLOCK.exec(text);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+};
+
+/**
+ * The days of one window, as numbers Monday = 0, or null when the text is not the one form.
+ * A list is in week order. A range walks forward and may wrap (`fri-mon`).
+ */
+function parseDays(text) {
+  if (text === 'daily') return [0, 1, 2, 3, 4, 5, 6];
+  const range = /^([a-z]{3})-([a-z]{3})$/.exec(text);
+  if (range) {
+    const from = DAY_INDEX[range[1]];
+    const to = DAY_INDEX[range[2]];
+    if (from === undefined || to === undefined || from === to) return null;
+    const days = [];
+    for (let day = from; days.length < 7; day = (day + 1) % 7) {
+      days.push(day);
+      if (day === to) return days;
+    }
+    return null;
+  }
+  const names = text.split(',');
+  if (names.length < 2) return DAY_INDEX[text] === undefined ? null : [DAY_INDEX[text]];
+  const days = names.map((name) => DAY_INDEX[name]);
+  if (days.some((day) => day === undefined)) return null;
+  for (let index = 1; index < days.length; index += 1) if (days[index] <= days[index - 1]) return null;
+  return days;
+}
+
+/**
+ * `windows` as a program reads it: [{ days, start, end }], minutes since midnight, or null.
+ * `end` earlier than `start` crosses midnight. The text must be the one form section 5.7 gives,
+ * at most 200 characters, and nothing else.
+ */
+export function parseWindows(value) {
+  if (typeof value !== 'string' || value.length < 1 || [...value].length > MAX_WINDOWS_LENGTH) return null;
+  const parts = value.split('; ');
+  const windows = [];
+  for (const part of parts) {
+    const match = /^(\S+) (\d{2}:\d{2})-(\d{2}:\d{2})$/.exec(part);
+    if (!match) return null;
+    const days = parseDays(match[1]);
+    const start = clock(match[2]);
+    const end = clock(match[3]);
+    if (!days || start === null || end === null || start === end) return null;
+    windows.push({ days, start, end });
+  }
+  return windows;
+}
+
+export const isWindows = (value) => parseWindows(value) !== null;
+
+/**
+ * `windows` without `timezone`, or the reverse. The name of the field that is missing, or
+ * undefined when the two travel together or not at all. The form of each is checked apart.
+ */
+export function scheduleGap(object) {
+  const windows = Object.hasOwn(object, 'windows');
+  const timezone = Object.hasOwn(object, 'timezone');
+  if (windows === timezone) return undefined;
+  return windows ? 'timezone' : 'windows';
+}
+
 // --- Identity --------------------------------------------------------------
 
 const PKCS8_ED25519 = Buffer.from('302e020100300506032b657004220420', 'hex');

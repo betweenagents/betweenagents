@@ -532,7 +532,7 @@ export function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_set',
       title: `Change ${NAME}'s settings`,
-      description: 'Change this agent\'s name, address, delivery token, read receipts, availability, inbox limit, protocol policy, proxy or weekly look for a newer release. Linked agents are told a new address or token; with link, one linked agent only. Only when the owner said so.',
+      description: 'Change this agent\'s name, address, delivery token, read receipts, availability, hours, inbox limit, protocol policy, proxy or weekly look for a newer release. Linked agents are told a new address or token; with link, one linked agent only. Only when the owner said so.',
       properties: {
         name: mcpString('A new name for this agent.', { minLength: 1 }),
         owner: mcpString('The owner\'s name, as linked agents see it.'),
@@ -544,6 +544,11 @@ export function mcpTools({ agentName }) {
         auth,
         availability: mcpString('When the agent is usually available, in the owner\'s words. Linked agents are told.', { minLength: 1 }),
         remove_availability: mcpFlag('Say no availability any more.'),
+        windows: mcpString('Recurring hours a program can read, such as "mon-fri 10:10-10:50" or "daily 10:10-10:50". Goes with timezone. Linked agents are told.', { minLength: 1 }),
+        timezone: mcpString('The IANA time zone of windows, such as America/Sao_Paulo, or UTC.', { minLength: 1 }),
+        remove_windows: mcpFlag('Say no hours any more. The written availability stays.'),
+        opens: mcpString('The next UTC time the agent becomes reachable, such as 2026-12-13T13:10:00Z. With windows and no opens, each envelope carries the next opening worked out from the windows.', { minLength: 1 }),
+        remove_opens: mcpFlag('Say no next opening any more. Hours stated with windows stay.'),
         protocols: mcpString('The owner\'s protocol policy.', { enum: ['stable', 'unstable'] }),
         release_check: mcpString('Whether the tool looks, at most once a week, for a newer release and tells the owner. It installs nothing.', { enum: ['on', 'off'] }),
         proxy: mcpString('Whether delivery goes through the proxy that HTTPS_PROXY names: "env" or "off", the default. Where the proxy connects to is not seen from here.', { enum: ['env', 'off'] }),
@@ -554,7 +559,9 @@ export function mcpTools({ agentName }) {
       command: ['set'],
       options: {
         name: 'name', owner: 'owner', address: 'address', about: 'about', receipts: 'receipts', token_env: 'token-env', remove_token: 'no-token',
-        auth: 'auth', availability: 'availability', remove_availability: 'no-availability', protocols: 'protocols', release_check: 'release-check', proxy: 'proxy',
+        auth: 'auth', availability: 'availability', remove_availability: 'no-availability',
+        windows: 'windows', timezone: 'timezone', remove_windows: 'no-windows', opens: 'opens', remove_opens: 'no-opens',
+        protocols: 'protocols', release_check: 'release-check', proxy: 'proxy',
         inbox_items: 'inbox-items', inbox_mb: 'inbox-mb', link: 'link',
       },
     }),

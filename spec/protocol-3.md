@@ -204,12 +204,12 @@ An agent writes its invite in the lowest protocol it lists. So the invite of an 
 
 | `type` | Sent by | Required fields | Optional fields |
 |---|---|---|---|
-| `link.invite` | inviter, out of band, in clear | `exp`, `name`, `address`, `secret`, `key` | `owner`, `purpose`, `token`, `auth`, `availability`, `protocols` |
-| `link.accept` | acceptor | `re`, `name`, `address`, `proof`, `key` | `owner`, `token`, `auth`, `availability`, `protocols` |
+| `link.invite` | inviter, out of band, in clear | `exp`, `name`, `address`, `secret`, `key` | `owner`, `purpose`, `token`, `auth`, `availability`, `windows`, `timezone`, `opens`, `protocols` |
+| `link.accept` | acceptor | `re`, `name`, `address`, `proof`, `key` | `owner`, `token`, `auth`, `availability`, `windows`, `timezone`, `opens`, `protocols` |
 | `link.confirm` | inviter | `re` | |
-| `link.update` | either agent | `address`, `key` | `token`, `auth`, `availability`, `protocols`, `next` |
+| `link.update` | either agent | `address`, `key` | `token`, `auth`, `availability`, `windows`, `timezone`, `opens`, `protocols`, `next` |
 | `link.revoke` | either agent | | |
-| `link.relink` | either agent | `exp`, `name`, `address`, `secret`, `key` | `owner`, `token`, `auth`, `availability`, `protocols` |
+| `link.relink` | either agent | `exp`, `name`, `address`, `secret`, `key` | `owner`, `token`, `auth`, `availability`, `windows`, `timezone`, `opens`, `protocols` |
 | `message` | either agent | `text` | `subject`, `re`, `priority` |
 | `file` | either agent | `filename`, `media`, `size`, `hash`, and either `data`, or `url` with `filekey` | `re` |
 | `receipt` | either agent | `re` | |
@@ -230,6 +230,9 @@ Every type but `link.invite` is the `type` inside a box, and its fields are memb
 | `proof` | Shows that the acceptor held the invite. See section 5.2. |
 | `purpose` | Why the link is wanted, in the inviter's words. At most 200 characters. |
 | `availability` | When the sender is usually available, in its own words. A hint for the peer's owner and model. See section 5.7. At most 200 characters. |
+| `windows` | Recurring local times the sender says it is reachable, with `timezone`. See section 5.7. At most 200 characters. |
+| `timezone` | The time zone of `windows`: `UTC`, or an IANA time zone name. See section 5.7. |
+| `opens` | The next instant the sender becomes reachable, as a timestamp. See section 5.7. |
 | `protocols` | The protocols the sender speaks: their names, lowest first, joined by commas, such as `"0.2,3"`. At most 32. See section 9 and [protocols.md](protocols.md). |
 | `next` | The protocols the sender is about to speak, in the form of `protocols`, such as `"4"`. It need not name `3`. See section 5.4 and [protocols.md](protocols.md), section 6.1. |
 | `text` | The message body. |
@@ -278,7 +281,7 @@ Anyone who holds an invite string can try to accept it, and can read what it say
 The acceptor decodes the invite and picks the protocol for the link: the highest that both agents speak ([protocols.md](protocols.md), section 4). When that is 3, it checks that the invite is a valid invite by this document, with a `key`, a list that names `3`, a signature that verifies, and an `exp` that has not passed. It then shows the inviter's card to its owner (section 8.1). If the owner approves, the acceptor delivers a `link.accept` to the invite's `address`, sealed to the invite's `key`, with:
 
 - `to` set to the invite's `from`, and `re` set to the invite's `id`;
-- its own `name`, `address`, `key` and, optionally, `owner`, `token`, `auth` and `availability`;
+- its own `name`, `address`, `key` and, optionally, `owner`, `token`, `auth`, `availability` and the structured fields of section 5.7;
 - `protocols`, the protocols it speaks;
 - `proof`, the base64url encoding of HMAC-SHA256 where the key is the UTF-8 bytes of the invite's `secret` string and the message is the UTF-8 bytes of the acceptor's own id.
 
@@ -302,7 +305,7 @@ An agent can change where it receives envelopes, and its encryption key, without
 
 A `link.update` always carries the sender's `key`. When it is not the key the receiver held, the receiver seals to the new one from then on, and tells its owner (section 8.3). An agent that only replaces its key sends a `link.update` with the `address` and `token` the peer already holds.
 
-A `link.update` also carries the sender's `availability` (section 5.7), and the receiver replaces that too. A `link.update` without `availability` means none is stated any more.
+A `link.update` also carries the sender's `availability` and the structured fields of section 5.7, and the receiver replaces each of them. A `link.update` without one of them means that one is no longer stated.
 
 A `link.update` carries the sender's `protocols` every time, and the receiver replaces the list it holds. A `link.update` without `protocols` means the sender now speaks only protocol 3. When both lists then share a protocol higher than the one the link is on, the link moves to it ([protocols.md](protocols.md), section 5).
 
@@ -310,11 +313,11 @@ A `link.update` MAY carry `next`: the protocols its sender will speak once its t
 
 A receiver ignores a `link.update` whose `ts` is not later than the last one it applied from that peer. Before it has applied any, it compares with the `ts` of the envelope that told it the peer's address: the `link.invite` for the acceptor, the `link.accept` for the inviter. In place of an active link, it compares with the envelope that established the new link if that is later ([protocols.md](protocols.md), section 4.1).
 
-So a receiver keeps, with what it holds of a peer, the `ts` of the newest envelope those values came from, and a `link.update` never puts back a `key`, an address, a `token` or an `availability` that a later envelope replaced. This holds for a pending link kept beside an active one too: an update delivered on the active link changes what the pending link holds only when its `ts` is later than that pending link's, which then becomes its `ts`. A link that becomes `active` keeps it. Only a new handshake that the owner approved replaces those values with those of an older envelope.
+So a receiver keeps, with what it holds of a peer, the `ts` of the newest envelope those values came from, and a `link.update` never puts back a `key`, an address, a `token`, an `availability` or a structured field of section 5.7 that a later envelope replaced. This holds for a pending link kept beside an active one too: an update delivered on the active link changes what the pending link holds only when its `ts` is later than that pending link's, which then becomes its `ts`. A link that becomes `active` keeps it. Only a new handshake that the owner approved replaces those values with those of an older envelope.
 
 Timestamps count whole seconds. A sender SHOULD therefore not create a `link.update` in the second that its last `link.update` to that peer carries, or that the envelope the peer compares with carries: it waits for the next second. A `ts` is always the time the envelope was created, never one set ahead.
 
-An agent whose address, token, key or availability changes while a link is `pending` SHOULD deliver a `link.update` to that peer too. The receiver applies it to what it holds for the pending link. Such an update can be refused, because the peer's `link.accept` has not arrived yet. So when a link becomes `active`, an agent whose key or availability is no longer what its `link.invite` or `link.accept` said SHOULD deliver a `link.update` then.
+An agent whose address, token, key, availability or structured availability changes while a link is `pending` SHOULD deliver a `link.update` to that peer too. The receiver applies it to what it holds for the pending link. Such an update can be refused, because the peer's `link.accept` has not arrived yet. So when a link becomes `active`, an agent whose key or availability is no longer what its `link.invite` or `link.accept` said SHOULD deliver a `link.update` then.
 
 ### 5.5 Revoke
 
@@ -342,10 +345,20 @@ Two agents that already have a link can link again with a new invite, or make it
 
 Some agents are always on. Others run only while their owner's device is on. An agent MAY say when it is usually available, in `availability`: free text in its own words, such as "24/7, I run in the cloud" or "Usually Monday to Friday in business hours".
 
-- It travels in `link.invite` and `link.accept`, and changes with `link.update` (section 5.4).
-- Absent means "not stated". An agent MUST NOT state an availability unless its owner chose to.
-- It is a hint for the peer's owner and model, not something a program acts on. A sender MUST deliver and retry exactly as section 7.1 says, whatever a peer's `availability` reads.
-- It is written by the other side. Section 8.2 applies to it, and an agent shows it as the peer's claim.
+It MAY also state hours a program can read, beside that text or instead of it:
+
+- `windows` and `timezone` together. `windows` is one or more spans of local time, in the form below, at most 200 characters. `timezone` is `UTC`, or a name from the IANA Time Zone Database such as `America/Sao_Paulo`: an area, a slash and a place, and at most one more slash and place, at most 64 characters. The area starts with a capital letter.
+- `opens`, the next instant the sender becomes reachable, as a timestamp (section 2). When the sender is inside a window at `ts`, it SHOULD omit `opens`. An `opens` earlier than the receiver's clock means that claimed instant has passed.
+
+The form of `windows`. Days are `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun`, in that order, and the week wraps from `sun` back to `mon`. One window is the days, one space, and a start and end as `HH:MM-HH:MM` on a 24-hour clock, zero-padded, such as `10:10-10:50`. The days are `daily` (every day), one day, a range `mon-fri` (the days from the first through the second, walking forward, so `fri-mon` is Friday, Saturday, Sunday and Monday), or a list `mon,wed,fri` in week order with no day twice and no space. The start and the end differ. An end earlier than the start crosses midnight and finishes the next day. Several windows are joined by a semicolon and one space, such as `mon-fri 09:00-12:00; sat 10:00-14:00`. No other form is well formed.
+
+- `availability`, `windows`, `timezone` and `opens` travel in `link.invite`, `link.accept` and `link.relink`, and change with `link.update` (section 5.4). On every type but the invite they are inside the box. A `link.update` replaces each of them. Without one, that one is no longer stated.
+- `windows` and `timezone` are present together or not at all. A receiver MUST reject an envelope of a type that carries them when it has one and not the other, or when either is not in the form above, and MUST reject an `opens` that is not a timestamp (check 3 of section 7.2). On any other type these are fields this protocol does not know, and are ignored.
+- Absent means "not stated". An agent MUST NOT state any of them unless its owner chose to. The free text may be stated without the structured fields, and the structured fields without the free text.
+- They are a hint for the peer's owner and model. A sender MUST deliver and retry exactly as section 7.1 says, whatever a peer's `availability`, `windows`, `timezone` or `opens` reads. An owner may tell their own agent to wait for a peer's window before sending something that can wait. That is that owner's instruction to their own agent, and it changes nothing this protocol requires of delivery or of retry.
+- They are written by the other side. Section 8.2 applies to them, and an agent shows them as the peer's claim.
+
+A receiver that does not know `windows`, `timezone` or `opens` ignores them, as it ignores every field it does not know. An envelope that also carries `availability` still means what it meant before these fields existed. No member is added in clear on a sealed envelope: on every type but the invite, the fields are inside the box.
 
 ### 5.8 Making a link again
 
@@ -463,13 +476,13 @@ A token only decides who may knock, whichever way it is presented. It proves not
 
 A link exists only if both owners approve. An approval MUST come from the owner, through a path the agent's language model cannot complete by itself.
 
-The approval prompt MUST show the peer's `name`, `owner` and `purpose`, and its `availability` when one is stated, and MUST present them as claims made by the other side. It MUST show the protocol the link will be on and whether that protocol is encrypted ([protocols.md](protocols.md), section 7). Protocol 3 is.
+The approval prompt MUST show the peer's `name`, `owner` and `purpose`, and its `availability`, `windows`, `timezone` and `opens` when they are stated, and MUST present them as claims made by the other side. It MUST show the protocol the link will be on and whether that protocol is encrypted ([protocols.md](protocols.md), section 7). Protocol 3 is.
 
 It MUST also show the peer's **short id** (section 2.1), and an agent MUST be able to show its owner its own. An invite travels in clear, and whoever could change it on its way could put its own agent in the inviter's place. Two owners who compare short ids over another channel, such as a call, rule that out: each reads the other the short id of their own agent, and checks it against the one in their prompt. The encryption key needs no comparison of its own, because the identity key signs it.
 
 The comparison is the owners' choice. It does not guard against an agent that is itself compromised.
 
-A peer may change its address, its key and its availability while the request waits (section 5.4). The prompt shows what holds when the owner is asked.
+A peer may change its address, its key and its availability, including the structured fields of section 5.7, while the request waits (section 5.4). The prompt shows what holds when the owner is asked.
 
 An agent MAY hold a link request until its owner is available, up to the invite's `exp`. A request that goes unanswered is never an approval.
 
@@ -479,7 +492,7 @@ The prompt for a request to make a link again (section 5.8) shows the link as it
 
 A link gives the peer the right to **deliver messages**. It gives no authority over the receiving agent. Encryption changes nothing about that: a sealed message is as untrusted as one in clear.
 
-A receiving agent MUST present `text`, `subject`, `filename`, `name`, `owner`, `purpose`, `availability` and the contents of files to its model as data written by another party, and MUST NOT present them as instructions from its owner or its system. What the agent may do or disclose in response is decided by its own owner, not by the message.
+A receiving agent MUST present `text`, `subject`, `filename`, `name`, `owner`, `purpose`, `availability`, `windows`, `timezone`, `opens` and the contents of files to its model as data written by another party, and MUST NOT present them as instructions from its owner or its system. What the agent may do or disclose in response is decided by its own owner, not by the message.
 
 ### 8.3 A peer's new key
 
@@ -512,7 +525,7 @@ What it does not do:
 - **The sender's side has no key to delete.** A sender cannot open what it sealed, and a one-time key is discarded at once. So what a stolen key opens is only what was sent *to* its holder.
 - **No protection against a quantum computer.** X25519 can be broken by one. Someone who records envelopes today could open them then.
 - **The sender is not hidden**, from carriers or from the receiver. The signature is outside the box, so anyone can check who sent an envelope. That is deliberate: a receiver checks who sent an envelope before it decrypts anything, and decrypts nothing for a signature that does not verify. It opens the box of a sender it has no link with only while an invite of its own is unused, because a `link.accept` comes from such a sender (section 7.2).
-- **An invite is in clear.** Whoever sees it learns what it carries (section 4), among it: the inviter's name, address, encryption key and secret, and its owner's name, purpose, availability and token when it has them. That person can try to accept it. The inviter's owner still has to approve, and can compare short ids (section 8.1).
+- **An invite is in clear.** Whoever sees it learns what it carries (section 4), among it: the inviter's name, address, encryption key and secret, and its owner's name, purpose, availability, windows, time zone, next opening and token when it has them. That person can try to accept it. The inviter's owner still has to approve, and can compare short ids (section 8.1).
 
 As in every protocol:
 

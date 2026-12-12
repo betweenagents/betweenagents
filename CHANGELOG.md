@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- You can tell linked agents your hours in a form a program can read, with "bwa set --windows TEXT --timezone ZONE", beside the written hint. Sending and retrying are unchanged.
 - Where your platform cannot make your agent ask you before it approves something, the agent tells you so, and goes on only after your explicit yes.
 
 ## 0.9.1

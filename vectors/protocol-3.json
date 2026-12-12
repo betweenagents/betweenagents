@@ -520,6 +520,36 @@
       }
     },
     {
+      "name": "link.update with structured availability inside the box",
+      "content": {
+        "type": "link.update",
+        "address": "https://ana.example/bwa",
+        "protocols": "0.2,3",
+        "key": "x25519:2qI1zrseKsaBTQOwktHvYec2yzA7DJyk_Dm1HVKrOQs",
+        "windows": "daily 10:10-10:50",
+        "timezone": "America/Sao_Paulo",
+        "opens": "2026-12-13T13:10:00Z"
+      },
+      "plaintext": "{\"address\":\"https://ana.example/bwa\",\"key\":\"x25519:2qI1zrseKsaBTQOwktHvYec2yzA7DJyk_Dm1HVKrOQs\",\"opens\":\"2026-12-13T13:10:00Z\",\"protocols\":\"0.2,3\",\"timezone\":\"America/Sao_Paulo\",\"type\":\"link.update\",\"windows\":\"daily 10:10-10:50\"}",
+      "sealed_to": "x25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE",
+      "key_id": "VZzPSIT8Er8",
+      "info": "betweenagents/3/sealed\nhDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM\nXcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\nx25519:RaEFWvwXsVmnJZvrvW85Bhpz8QvutmGZS6FGYQJwAUE",
+      "associated_data": "{\"from\":\"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM\",\"id\":\"u3\",\"to\":\"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\",\"ts\":\"2027-01-02T10:00:00Z\",\"type\":\"sealed\",\"v\":\"3\"}",
+      "one_time_secret": "LdsY4BHy9aaNYBXjnrITDCNUDIDyg5f0u87zJYkakt8",
+      "enc": "5tWWqhBrODl7yHwrQmvsDxgkk0JufESCukd2xJEuYl4",
+      "signing_input": "{\"box\":\"VZzPSIT8Er_m1ZaqEGs4OXvIfCtCa-wPGCSTQm58RIK6R3bEkS5iXuLlrv624vwYzHeHnK2G2ZtC1EBwKVNKDDvZE02HifQXjr8MGBTzYUwtwq04GXN9iH6wX_4TpOGGhAe0QW8p3O5Laxp8O1qvqAwhwAptcQ0DQkR2mlaokbmz7kdidHQK_IUZbqLoHsp_kO3TSv2SfBn55JrzTISbK1Ya-xC664DiCrpfXu0JwbyyAwgfkhs_fv8tGrNLh9nXF_E1x18Ntjcym4e6GRjVK3NFQQqsdkoPjXUyeW3GTI618YL73Lma1EvkKqgX63W-frTNi5QhhkbKCT0A67vTfHLb25YTMi6CtXIVm4JHAsYQTDqNIlpQhV0gocjI\",\"from\":\"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM\",\"id\":\"u3\",\"to\":\"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\",\"ts\":\"2027-01-02T10:00:00Z\",\"type\":\"sealed\",\"v\":\"3\"}",
+      "envelope": {
+        "v": "3",
+        "type": "sealed",
+        "id": "u3",
+        "from": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "to": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "ts": "2027-01-02T10:00:00Z",
+        "box": "VZzPSIT8Er_m1ZaqEGs4OXvIfCtCa-wPGCSTQm58RIK6R3bEkS5iXuLlrv624vwYzHeHnK2G2ZtC1EBwKVNKDDvZE02HifQXjr8MGBTzYUwtwq04GXN9iH6wX_4TpOGGhAe0QW8p3O5Laxp8O1qvqAwhwAptcQ0DQkR2mlaokbmz7kdidHQK_IUZbqLoHsp_kO3TSv2SfBn55JrzTISbK1Ya-xC664DiCrpfXu0JwbyyAwgfkhs_fv8tGrNLh9nXF_E1x18Ntjcym4e6GRjVK3NFQQqsdkoPjXUyeW3GTI618YL73Lma1EvkKqgX63W-frTNi5QhhkbKCT0A67vTfHLb25YTMi6CtXIVm4JHAsYQTDqNIlpQhV0gocjI",
+        "sig": "BkgEeQm1uqWvFdCcjV31zRIc4OG7SNTM7r0STJ13SPMjBff8-q3-P_4LFCaUI13EUbmyxqye_54nVJ0IYoGjCg"
+      }
+    },
+    {
       "name": "message sealed to the key that replaced the first",
       "content": {
         "type": "message",
@@ -969,6 +999,34 @@
         "ts": "2026-12-01T16:00:00Z",
         "box": "PFF_d2gmU3rvr0oCNbj6yVOLnCWtlir4kyy2yYqKP0ho71h_MOgRCCZL86BKNc0ApLDHmxUmOgSnBs5-Bv_2CyUCTX-N5o2qmjnXcpZhr4L8aAgqmSxAnS68EoD8D4Q0o3OFmTm_-fLmUJUxo8aZiLAm9GV-tFG1NlMKHRIQxELAohjiCQ7H",
         "sig": "-BjWMDlvkboTVciSwbSrhKIkkME8hefEktFqjIzEE5XttfT25qnk3mI1jKO8mrdbKMvE9MQOJq1xzQJzgd6KDw"
+      }
+    },
+    {
+      "name": "link.update with windows and no timezone",
+      "error": "cannot-open",
+      "envelope": {
+        "v": "3",
+        "type": "sealed",
+        "id": "m9",
+        "from": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "to": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "ts": "2026-12-01T16:00:00Z",
+        "box": "PFF_d2gmU3ozfotTqijOgUDQxKeaNtXJheGLV0EwDE5sRH_0rzExDVeZfRmKccoYIfLeJ-qNalLAEDVaYwHZxRfFFOPi5_tbtRgHHCYyRtgKKcl0nwZLpUs45fZG9im78BdKZt90kU493DZzo8KiD3l0rFjllc2bjTyItN8uWVdL8w0onRqVaCEdrWUl0IalfpijE34wF0bNx1bmwWIjvIlwypGdb9rRzxoXdhVKhtRoWHr_bsAbuo7_KYJgmPJMrF-VmivDrHc5hJErevdobHXMXEFsAvGqix18",
+        "sig": "zwxNyFa_T5Udr0VsoFuzZwACZSgK7vwplv76Q3Dzk0m8rG7wEnb8y2vo3utujsu2A3-eIutDDk-058Cf5ozaAg"
+      }
+    },
+    {
+      "name": "link.update with windows not in the form",
+      "error": "cannot-open",
+      "envelope": {
+        "v": "3",
+        "type": "sealed",
+        "id": "m9",
+        "from": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "to": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "ts": "2026-12-01T16:00:00Z",
+        "box": "PFF_d2gmU3qn7ip1Nn0jJ7BBN6eKa9WsCIScj5DqvsIia9uB-uNQIGieCd1rzTvpMsv94W60dbB14BOEsjemBD5mrmvXDailBMYNXwZfkdm4PKfmbswfDxXiXbU-Eebz7WiTYrI5CRFkkUaIowRc5_ke-XKDTFBMLkvgoOFGzF6aFwBzlsY5CGga1MZnDJc2-8FoaJfbuS1oJ9XtofCKuay74k0LXGN9VCSqrXQBoRGiSYxVgiFksNN0AaxNBNgGU9RFQibLTyzl513ROno5aW0jsf4JrH5KMtcWksdUQVVmT4k",
+        "sig": "psggvXp-lalK15cFb29KjerpezxLiIaHZlGDgwN4uJtk7qf17ZfHlHmRcAShI0i2db3XmqayFoFN2LgDngXECQ"
       }
     },
     {

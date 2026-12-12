@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { Agent, RETENTION_MS, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, cleanLabel, inviteMessage } from './agent.mjs';
+import { Agent, RETENTION_MS, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, cleanLabel, cleanOpens, cleanTimezone, cleanWindows, inviteMessage } from './agent.mjs';
 import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, shortId, timestamp, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
 import { bearerOf, deliver, sameSecret, send, serve, webhookPlausible, webhookVerifies } from './http.mjs';
@@ -20,9 +20,12 @@ const USAGE = `betweenagents: one person's agent talking to another's, with both
 Set-up
   init --name NAME --address URL [--owner NAME] [--token T | --token-env V] [--auth KIND]
        [--availability TEXT]
+       [--windows TEXT --timezone ZONE] [--opens TIME]
   set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
        [--token T | --token-env V | --no-token] [--auth KIND] [--release-check on|off]
        [--availability TEXT | --no-availability]
+       [--windows TEXT] [--timezone ZONE] [--no-windows]
+       [--opens TIME | --no-opens]
        [--inbox-items N] [--inbox-mb N] [--proxy env|off]
        [--protocols stable|unstable]                     (owner approval required)
   set  --address URL [--token T | --token-env V | --no-token] [--auth KIND] --link AGENT
@@ -154,6 +157,15 @@ The owner is told once, and reading the inbox makes room.
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
 takes it back.
+--windows and --timezone say the same hours in a form a program can read, such as
+"mon-fri 10:10-10:50" in America/Sao_Paulo. The two go together. "daily 10:10-10:50" is every
+day, and "mon-fri 09:00-12:00; sat 10:00-14:00" is two windows. Times are local to the zone.
+"set --no-windows" takes them back. The written hint stays until "set --no-availability".
+--opens is the next UTC time the agent becomes reachable, such as 2026-12-13T13:10:00Z.
+With windows and no --opens, each envelope carries the next opening worked out from the
+windows. "set --no-opens" takes back only a time the owner set. None of this changes
+delivery: the tool sends and retries as always. An owner who wants their own agent to wait
+for a peer's window says so to that agent.
 A link is on one protocol: the highest both agents speak. "inspect", "requests" and
 "links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
 A link moves up by itself when both agents list a higher protocol, and never down. A link made
@@ -210,6 +222,8 @@ const OPTIONS = {
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' }, link: { type: 'string' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
+  windows: { type: 'string' }, timezone: { type: 'string' }, 'no-windows': { type: 'boolean' },
+  opens: { type: 'string' }, 'no-opens': { type: 'boolean' },
   'inbox-items': { type: 'string' }, 'inbox-mb': { type: 'string' },
   'release-check': { type: 'string' }, proxy: { type: 'string' }, short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
   protocols: { type: 'string' }, unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, 'in-clear': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, drop: { type: 'string' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
@@ -287,10 +301,35 @@ const plain = (text) => text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ');
  * a claim is printed as an apostrophe, so that no claim can end its own quotation and go on in
  * words that read as the tool's.
  */
-const claims = ({ name, owner, purpose, availability }) => {
-  const said = (text) => `"${text.replaceAll('"', "'")}"`;
-  return plain(`calls itself ${said(name)}${owner ? `, owner ${said(owner)}` : ''}${purpose ? `, purpose ${said(purpose)}` : ''}${availability ? `, says of its availability ${said(availability)}` : ''} (unverified claims)`);
+const claims = ({ name, owner, purpose, availability, windows, timezone, opens }) => {
+  const said = (text) => `"${String(text).replaceAll('"', "'")}"`;
+  const hours = windows ? `, windows ${said(windows)}${timezone ? ` in ${said(timezone)}` : ''}` : '';
+  const opening = opens ? `, next opening ${said(opens)}` : '';
+  return plain(`calls itself ${said(name)}${owner ? `, owner ${said(owner)}` : ''}${purpose ? `, purpose ${said(purpose)}` : ''}${availability ? `, says of its availability ${said(availability)}` : ''}${hours}${opening} (unverified claims)`);
 };
+
+/** The tool's own reading of a peer's windows, when the record carries one. */
+const hoursLine = (record) => (record?.hours ? `  ${record.hours}` : undefined);
+
+/** Hours the owner stated, already checked, for a new agent. Absent options are left out. */
+function cleanedHours({ windows, timezone, opens }) {
+  return {
+    ...(windows !== undefined && { windows: cleanWindows(windows) }),
+    ...(timezone !== undefined && { timezone: cleanTimezone(timezone) }),
+    ...(opens !== undefined && { opens: cleanOpens(opens) }),
+  };
+}
+
+/** What `set` changes of the structured hours. Null clears. A field left out stays. */
+function hoursPatch({ windows, timezone, opens, noWindows, noOpens }) {
+  return {
+    ...(noWindows ? { windows: null, timezone: null } : {
+      ...(windows !== undefined && { windows }),
+      ...(timezone !== undefined && { timezone }),
+    }),
+    ...(noOpens ? { opens: null } : { ...(opens !== undefined && { opens }) }),
+  };
+}
 
 /** How a protocol is shown to an owner: its name, and whether what travels on it can be read on the way. */
 const protocolText = ({ protocol, encrypted }) =>
@@ -1306,10 +1345,17 @@ async function setLink(context) {
 }
 
 const commands = {
-  async init({ options: { name, owner, address, token, auth, about, availability }, store, out }) {
+  async init({ options: { name, owner, address, token, auth, about, availability, windows, timezone, opens }, store, out }) {
     if (!name || !address) throw new UsageError('init needs --name and --address.');
     if (auth && !token) throw new UsageError('--auth says how a token is presented, so it needs --token or --token-env.');
-    await store.create({ name, owner, address, token, auth: cleanAuth(auth, token), about, ...(availability !== undefined && { availability: cleanAvailability(availability) }) });
+    const hours = cleanedHours({ windows, timezone, opens });
+    if ((hours.windows && !hours.timezone) || (hours.timezone && !hours.windows)) throw new UsageError('Give windows and a time zone together, such as --windows "mon-fri 10:10-10:50" --timezone America/Sao_Paulo.');
+    await store.create({
+      name, owner, address, token, auth: cleanAuth(auth, token), about,
+      ...(availability !== undefined && { availability: cleanAvailability(availability) }),
+      ...(hours.windows && { windows: hours.windows, timezone: hours.timezone }),
+      ...(hours.opens && { opens: hours.opens }),
+    });
     out(`Created agent "${name}" with id ${new Agent({ seed: store.seed() }).id}`);
     out('It starts with a few "never do" rules for every connection. See them with "bwa rules".');
   },
@@ -1320,7 +1366,7 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck, 'inbox-items': inboxItems, 'inbox-mb': inboxMb, proxy, link }, out, env } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, windows, timezone, 'no-windows': noWindows, opens, 'no-opens': noOpens, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck, 'inbox-items': inboxItems, 'inbox-mb': inboxMb, proxy, link }, out, env } = context;
     if (link !== undefined) return setLink(context);
     // The options of releases 0.4.0 and 0.5.0, kept for one release: any unstable protocol turned on is the policy "unstable".
     const old = unstable !== undefined ? '--unstable' : noUnstable !== undefined ? '--no-unstable' : undefined;
@@ -1342,12 +1388,15 @@ const commands = {
     if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
     if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
+    if (noWindows && (windows !== undefined || timezone !== undefined)) throw new UsageError('Give windows or --no-windows, not both.');
+    if (noOpens && opens !== undefined) throw new UsageError('Give a next opening or --no-opens, not both.');
     const moved = Boolean(address || token || noToken || auth);
     const stated = noAvailability || availability !== undefined;
+    const hoursStated = noWindows || noOpens || windows !== undefined || timezone !== undefined || opens !== undefined;
     const { told, untold = [], later = [] } = await withAgent(context, async (agent) => {
       // Whoever cannot be written to for now is named apart: told later is not the same as not told.
       const result = await change(agent);
-      return stated || moved ? { ...result, later: await agent.owed() } : result;
+      return stated || hoursStated || moved ? { ...result, later: await agent.owed() } : result;
     });
     async function change(agent) {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on', releaseCheck: releaseCheck && releaseCheck === 'on', proxy, ...limits });
@@ -1361,19 +1410,26 @@ const commands = {
       }
       // Linked agents learn of it from "announce", which runs after every command.
       if (policy) onUnstable = await agent.setPolicy(policy);
-      const wanted = noAvailability ? null : availability;
-      if (stated && !moved) return agent.setAvailability(wanted);
+      const wanted = stated ? (noAvailability ? null : availability) : undefined;
+      const hours = hoursPatch({ windows, timezone, opens, noWindows, noOpens });
+      if ((stated || hoursStated) && !moved) return agent.setAvailability(wanted, hours);
       if (!moved) return { told: 0 };
-      // An update to every peer carries the availability too, so it only has to be saved first.
-      if (stated) await agent.configure({ availability: wanted === null ? null : cleanAvailability(wanted) });
       const kept = noToken ? undefined : token ?? self.token ?? undefined;
       if (auth && !kept) throw new UsageError('--auth says how a token is presented, and this agent has none. Give --token or --token-env too.');
       if (!auth && token && self.auth === 'standard-webhooks' && !isWebhookKey(token)) {
         throw new UsageError('This agent\'s token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To go back to a bearer token, add --auth bearer.');
       }
+      // One update carries the address and the claim. Saving first means the update repeats the claim.
+      if (stated || hoursStated) await agent.saveClaim(wanted, hours);
       return { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
     }
-    const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
+    const clearingOpens = noOpens && !stated && !noWindows && windows === undefined && timezone === undefined;
+    const clearingWindows = noWindows && !stated && !noOpens && opens === undefined;
+    const what = moved ? 'where to deliver'
+      : noAvailability && !hoursStated ? 'that no availability is stated any more'
+        : clearingWindows ? 'that no hours are stated any more'
+          : clearingOpens ? 'that no next opening is stated any more'
+            : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
     if (untold.length) {
       out(`Not told: ${untold.map((label) => `"${plain(label)}"`).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
@@ -1455,6 +1511,8 @@ const commands = {
       return 1;
     }
     out(`Invite from an agent that ${claims(card)}.`);
+    const hours = hoursLine(card);
+    if (hours) out(hours);
     out(`Id: ${card.id}`);
     out(`Short id: ${shortId(card.id)}. To be sure whose agent this is, the two owners compare it over another channel: the other owner's agent prints its own with "bwa id --short". Only then is it sure, whatever channel the invite came by, that an encrypted link is with that agent.`);
     out(`The link would use ${protocolText(card)}.${card.encrypted ? '' : ' Whatever carries its envelopes can read them.'}`);
@@ -1475,6 +1533,8 @@ const commands = {
     for (const request of requests) {
       if (request.relink) context.out(`${request.id}  short id ${shortId(request.id)}  asks ${relinkText({ label: request.relink.label, before: request.relink, after: request })}  ${claims(request)}`);
       else context.out(`${request.id}  short id ${shortId(request.id)}  ${protocolText(request)}  ${claims(request)}`);
+      const hours = hoursLine(request);
+      if (hours) context.out(hours);
     }
     context.out('Approve with "bwa approve AGENT" only if the owner agrees. To be sure whose agent it is, the two owners compare the short id over another channel: the other owner\'s agent prints its own with "bwa id --short". Only then is it sure, whatever channel the invite came by, that an encrypted link is with that agent.');
   },
@@ -1514,6 +1574,8 @@ const commands = {
     if (!links.length) return void context.out(tag === undefined ? 'No links yet.' : `No link has the tag ${called(tag)}.`);
     for (const link of links) {
       context.out(`${plain(link.label)}  ${link.state}  ${link.id}  ${protocolText(link)}  ${claims(link)}`);
+      const hours = hoursLine(link);
+      if (hours) context.out(hours);
       if (link.tags) context.out(`  Tags: ${link.tags.map(called).join(', ')}.`);
       if (link.waits) context.out(`  Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
       else if (link.state === 'active' && link.mark === 'phase-out') context.out(`  Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);

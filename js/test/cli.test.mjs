@@ -370,6 +370,53 @@ test('the owner sets, changes and clears availability, and peers see it as a cla
   assert.doesNotMatch(untold.text, /link\.update/);
 });
 
+test('structured hours travel beside the hint, and a send does not wait for a window', async () => {
+  let now = new Date('2026-12-12T12:00:00Z');
+  const clock = { now: () => now, wait: async (ms) => { now = new Date(now.getTime() + ms); } };
+  const mike = agent('mike-hours', {}, clock);
+  const ana = agent('ana-hours', {}, clock);
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', await mike.listen());
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', await ana.listen(), '--windows', 'daily 10:10-10:50', '--timezone', 'America/Sao_Paulo', '--availability', 'Daily 10:10-10:50');
+  const invite = (await mike.run('invite')).text;
+  await ana.run('accept', invite);
+  await mike.run('approve', 'Ana');
+
+  const set = await ana.run('set', '--windows', 'daily 10:10-10:50', '--timezone', 'America/Sao_Paulo');
+  assert.match(set.text, /Told 1 linked agent\(s\) your availability\./);
+  const listed = (await mike.run('links')).text;
+  assert.match(listed, /windows "daily 10:10-10:50" in "America\/Sao_Paulo"/);
+  assert.match(listed, /next opening "2026-12-12T13:10:00Z"/);
+  assert.match(listed, /From the windows they stated: next opening 2026-12-12T13:10:00Z\./);
+  assert.match(listed, /says of its availability "Daily 10:10-10:50"/);
+
+  // 13:20 UTC is 10:20 in São Paulo, inside the window: no next opening is stated, and a send still goes.
+  now = new Date('2026-12-12T13:20:00Z');
+  await ana.run('set', '--availability', 'Daily 10:10-10:50, open now');
+  const open = (await mike.run('links')).text;
+  assert.match(open, /From the windows they stated: inside a window now\./);
+  assert.doesNotMatch(open, /next opening/);
+  assert.match((await mike.run('send', 'Ana', 'Here?', '--approved')).text, /message \S+: delivered/);
+
+  assert.equal((await ana.run('set', '--windows', 'weekdays', '--timezone', 'UTC')).code, 2);
+  assert.equal((await ana.run('set', '--timezone', 'NotAZone/Foo')).code, 2);
+  assert.equal((await ana.run('set', '--opens', 'tomorrow')).code, 2);
+  assert.equal((await ana.run('set', '--windows', 'daily 10:10-10:50', '--no-windows')).code, 2);
+
+  const cleared = await ana.run('set', '--no-windows');
+  assert.match(cleared.text, /Told 1 linked agent\(s\) that no hours are stated any more\./);
+  const after = (await mike.run('links')).text;
+  assert.doesNotMatch(after, /windows/);
+  assert.match(after, /says of its availability "Daily 10:10-10:50, open now"/);
+  assert.equal((await ana.run('set', '--windows', 'daily 10:10-10:50')).code, 2, 'windows need a time zone');
+
+  const once = await ana.run('set', '--opens', '2026-12-13T13:10:00Z');
+  assert.match(once.text, /your availability/);
+  assert.match((await mike.run('links')).text, /next opening "2026-12-13T13:10:00Z"/);
+  assert.doesNotMatch((await mike.run('links')).text, /From the windows they stated/);
+  assert.match((await ana.run('set', '--no-opens')).text, /that no next opening is stated any more/);
+  assert.doesNotMatch((await mike.run('links')).text, /next opening/);
+});
+
 test('"set --address --link" tells one agent held on its protocol where to deliver, with its own token', async () => {
   const mike = agent('mike-held', {}, undefined, CLEAR);
   const ana = agent('ana-held', {}, undefined, CLEAR);
