@@ -9,7 +9,7 @@
 // same thing. A protocol file imports only what every protocol shares, never another protocol.
 
 import {
-  AUTH_KINDS, EnvelopeError, isAgentId, isTimestamp, isWebhookKey, parseProtocols, sign, signingInput, verifySignature, protocolsOf,
+  AUTH_KINDS, NOTICE_KINDS, EnvelopeError, isAgentId, isTimestamp, isWebhookKey, parseProtocols, sign, signingInput, verifySignature, protocolsOf,
 } from './envelope.mjs';
 
 export const PROTOCOL_0_2 = (() => {
@@ -47,6 +47,7 @@ export const PROTOCOL_0_2 = (() => {
     text: (value) => value.length >= 1,
     subject: text(200),
     priority: (value) => value === 'normal' || value === 'urgent',
+    notice: (value) => NOTICE_KINDS.includes(value),
     filename: text(255),
     media: (value) => /^[\x21-\x7e]{1,127}$/.test(value),
     size: (value) => /^(0|[1-9]\d{0,14})$/.test(value),
@@ -65,7 +66,7 @@ export const PROTOCOL_0_2 = (() => {
     // A request to make an active link again: the members of an invite, sent to the peer's address. Section 5.8.
     // Its list is the one for the new link, and need not name the protocol the request is written in.
     'link.relink': { required: ['exp', 'name', 'address', 'secret'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'], anyList: true },
-    message: { required: ['text'], optional: ['subject', 're', 'priority'] },
+    message: { required: ['text'], optional: ['subject', 're', 'priority', 'notice'] },
     file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re'], oneOf: ['data', 'url'] },
     receipt: { required: ['re'] },
   };

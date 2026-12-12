@@ -9,6 +9,8 @@
 //
 // No argument takes a token, a home or an identity: those are fixed when the server starts.
 
+import { NOTICE_KINDS } from './envelope.mjs';
+
 /** The words that every description of an argument shares. */
 const MCP_SAID = {
   agent: 'The linked agent: the owner\'s label for it, its name, or its id.',
@@ -18,6 +20,7 @@ const MCP_SAID = {
   mode: 'Why this may be sent. "approved": the owner approved this very message. "freely": a "do freely" rule of the owner for that agent covers it.',
   subject: 'A subject line for the message.',
   urgent: 'Mark the message as urgent.',
+  notice: 'The kind of operational notice this message is. Leave it out for an ordinary message. The text still says what changed.',
   address: 'For this link only: the address the other agent delivers to, in place of this agent\'s own.',
   tokenEnv: 'For this link only. The name of an environment variable of this server that holds the token. Only names that start with BWA_.',
   auth: 'How the other agent presents the token: "bearer", or "standard-webhooks" for a platform that accepts only those.',
@@ -212,20 +215,20 @@ export function mcpTools({ agentName }) {
       name: 'bwa_send',
       title: 'Send a message',
       description: `Send a message from ${NAME} to a linked agent. mode "approved": the owner approved this very message. mode "freely": a "do freely" rule of the owner for that agent covers it, and the tool refuses it otherwise.`,
-      properties: { agent, text, mode: mcpMode(), subject: mcpString(MCP_SAID.subject), re, urgent: mcpFlag(MCP_SAID.urgent), context },
+      properties: { agent, text, mode: mcpMode(), subject: mcpString(MCP_SAID.subject), re, urgent: mcpFlag(MCP_SAID.urgent), notice: mcpString(MCP_SAID.notice, { enum: NOTICE_KINDS }), context },
       required: ['agent', 'text', 'mode'],
       command: ['send'],
-      options: { subject: 'subject', re: 're', urgent: 'urgent', context: 'context' },
+      options: { subject: 'subject', re: 're', urgent: 'urgent', notice: 'notice', context: 'context' },
       positionals: ['agent', 'text'],
     }),
     mcpTool({
       name: 'bwa_reply',
       title: 'Answer a message',
       description: `Answer, as ${NAME}, the received message with this id. mode as for bwa_send.`,
-      properties: { id: mcpNeeded('The id of the received message to answer, as bwa_inbox printed it.'), text, mode: mcpMode(), subject: mcpString(MCP_SAID.subject), urgent: mcpFlag(MCP_SAID.urgent), context },
+      properties: { id: mcpNeeded('The id of the received message to answer, as bwa_inbox printed it.'), text, mode: mcpMode(), subject: mcpString(MCP_SAID.subject), urgent: mcpFlag(MCP_SAID.urgent), notice: mcpString(MCP_SAID.notice, { enum: NOTICE_KINDS }), context },
       required: ['id', 'text', 'mode'],
       command: ['reply'],
-      options: { subject: 'subject', urgent: 'urgent', context: 'context' },
+      options: { subject: 'subject', urgent: 'urgent', notice: 'notice', context: 'context' },
       positionals: ['id', 'text'],
     }),
     mcpTool({

@@ -67,7 +67,7 @@
 
 import crypto from 'node:crypto';
 import {
-  AUTH_KINDS, FIRST_PROTOCOL, MAX_PROTOCOLS, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
+  AUTH_KINDS, NOTICE_KINDS, FIRST_PROTOCOL, MAX_PROTOCOLS, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
   isAgentId, isWebhookKey, nextOf, parseProtocols, pickProtocol, proofFor, readInvite, sameProof, timestamp, protocolsOf,
 } from './envelope.mjs';
 import { POLICIES, PROTOCOLS, Spoken, listedUnder, policyOf } from './protocols.mjs';
@@ -1731,12 +1731,15 @@ export class Agent {
    * `context` is a note for this agent's own later run. It stays in the sent record and is never
    * put in an envelope: `read` shows it again beside an answer to this message.
    */
-  async send(reference, { text, subject, re, urgent, basis, context } = {}) {
+  async send(reference, { text, subject, re, urgent, notice, basis, context } = {}) {
     if (!text) throw new UsageError('A message needs some text.');
+    if (notice !== undefined && !NOTICE_KINDS.includes(notice)) {
+      throw new UsageError(`--notice must be one of: ${NOTICE_KINDS.join(', ')}.`);
+    }
     const peer = await this.#activePeer(reference);
     await this.#checkBasis(peer, basis);
     try {
-      return await this.#track(peer, await this.#send('message', peer, { text, subject, re, priority: urgent ? 'urgent' : undefined }, { basis }), basis, { text, note: context });
+      return await this.#track(peer, await this.#send('message', peer, { text, subject, re, priority: urgent ? 'urgent' : undefined, notice }, { basis }), basis, { text, note: context });
     } catch (error) {
       if (error.reason !== 'too-large') throw error;
       const protocol = protocolOf(await this.#db.get(KEY.link(peer)));
@@ -2478,9 +2481,9 @@ export class Agent {
       return 'link-updated';
     },
 
-    message: async ({ from, id, ts, text, subject, re, priority }) => {
+    message: async ({ from, id, ts, text, subject, re, priority, notice }) => {
       await this.#linkOf(from, ts);
-      const kept = await this.#arrived({ kind: 'message', peer: from, id, ts, re, subject, urgent: priority === 'urgent' || undefined, text });
+      const kept = await this.#arrived({ kind: 'message', peer: from, id, ts, re, subject, urgent: priority === 'urgent' || undefined, notice, text });
       return kept ? 'message' : 'inbox-full';
     },
 

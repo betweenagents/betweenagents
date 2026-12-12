@@ -122,7 +122,7 @@
       }
     },
     {
-      "name": "message with every optional field",
+      "name": "message with subject, reply and priority",
       "signing_input": "{\"from\":\"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM\",\"id\":\"m2\",\"priority\":\"urgent\",\"re\":\"m1\",\"subject\":\"Sunday\",\"text\":\"Sam says \\\"yes\\\" — 13:00 at Café Luz?\\nBringing dessert 🍰\",\"to\":\"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\",\"ts\":\"2026-12-01T15:02:00Z\",\"type\":\"message\",\"v\":\"0.2\"}",
       "envelope": {
         "v": "0.2",
@@ -136,6 +136,21 @@
         "priority": "urgent",
         "text": "Sam says \"yes\" — 13:00 at Café Luz?\nBringing dessert 🍰",
         "sig": "XhsTkQDrI86aWchKJezXpn8_Pq5DCFQCMQ-g1zx5QZNH1VhSmku6IeOJjoPyt76FbCWjq0oAXiWkuazKJbhSCQ"
+      }
+    },
+    {
+      "name": "operational notice: a window closing",
+      "signing_input": "{\"from\":\"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\",\"id\":\"n1\",\"notice\":\"window-closing\",\"text\":\"My window closes at 12:50. The next one is tomorrow at 12:10.\",\"to\":\"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM\",\"ts\":\"2026-12-01T15:02:30Z\",\"type\":\"message\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "message",
+        "id": "n1",
+        "from": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "to": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "ts": "2026-12-01T15:02:30Z",
+        "text": "My window closes at 12:50. The next one is tomorrow at 12:10.",
+        "notice": "window-closing",
+        "sig": "pW_9p9LALlhLJFNl4LZshsS0CQonJvzqcDXRS0vsec9M5qwJWpPLC6q6qn-aZDsjJRbrzdjSYTsPCn57bP5ZCQ"
       }
     },
     {
@@ -659,6 +674,21 @@
         "to": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
         "ts": "2026-12-01T15:00:00Z",
         "sig": "VszbBnavERrMgtWMMP08ZB9eM2s9mTf1oDcTsC29eWheg0-FdadFH7fafULhjQkjY5cIzIz970G7bVhge5U4Cg"
+      }
+    },
+    {
+      "name": "notice of a kind this protocol does not define",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "message",
+        "id": "m1",
+        "from": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "to": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "ts": "2026-12-01T15:00:00Z",
+        "text": "Lunch on Sunday?",
+        "notice": "lunch",
+        "sig": "WRNEhZsicFVo1dQHBRYayD8IuyA_2UbwDmPDt0F9paFglunV2x1U1f-wK71suyT2QdOd3K93QTAGUgHMQfLgCg"
       }
     },
     {

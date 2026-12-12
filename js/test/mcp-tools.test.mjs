@@ -5,6 +5,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { main } from '../src/cli.mjs';
 import { serve } from '../src/http.mjs';
+import { NOTICE_KINDS } from '../src/envelope.mjs';
 import { mcpTools } from '../src/mcp-tools.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-mcp-tools-'));
@@ -100,6 +101,8 @@ test('each description is the plan\'s, with the agent\'s own name', () => {
   // The shared descriptions of the arguments.
   assert.equal(tool('bwa_send').inputSchema.properties.agent.description, 'The linked agent: the owner\'s label for it, its name, or its id.');
   assert.equal(tool('bwa_send').inputSchema.properties.text.description, 'The message, as it will be sent.');
+  assert.deepEqual(tool('bwa_send').inputSchema.properties.notice.enum, NOTICE_KINDS);
+  assert.deepEqual(tool('bwa_reply').inputSchema.properties.notice.enum, NOTICE_KINDS);
   assert.equal(tool('bwa_reply').inputSchema.properties.context.description, 'A note for yourself, kept here and never sent.');
   assert.equal(tool('bwa_send_file').inputSchema.properties.re.description, 'The id of the message this one answers.');
 });
@@ -107,8 +110,8 @@ test('each description is the plan\'s, with the agent\'s own name', () => {
 test('each tool takes exactly the arguments of the plan', () => {
   const args = Object.fromEntries(tools.map(({ name, inputSchema: { properties, required } }) => [name, [Object.keys(properties).sort(), [...required].sort()]]));
   const expected = {
-    bwa_send: [['agent', 'context', 'mode', 're', 'subject', 'text', 'urgent'], ['agent', 'mode', 'text']],
-    bwa_reply: [['context', 'id', 'mode', 'subject', 'text', 'urgent'], ['id', 'mode', 'text']],
+    bwa_send: [['agent', 'context', 'mode', 'notice', 're', 'subject', 'text', 'urgent'], ['agent', 'mode', 'text']],
+    bwa_reply: [['context', 'id', 'mode', 'notice', 'subject', 'text', 'urgent'], ['id', 'mode', 'text']],
     bwa_send_file: [['agent', 'context', 'media_type', 'mode', 'path', 're', 'url'], ['agent', 'mode', 'path']],
     bwa_inbox: [[], []],
     bwa_sent: [[], []],
@@ -210,6 +213,10 @@ test('each tool gives the argument list it must, in full and with the least', ()
     ['bwa_send', { agent: 'ana', text: 'Hi', mode: 'freely', subject: 'S', re: 'r1', urgent: true, context: 'note' },
       ['send', '--subject=S', '--re=r1', '--urgent', '--context=note', '--freely', '--', 'ana', 'Hi']],
     ['bwa_send', { agent: 'ana', text: 'Hi', mode: 'approved', urgent: false }, ['send', '--approved', '--', 'ana', 'Hi']],
+    ['bwa_send', { agent: 'ana', text: 'Closing.', mode: 'freely', notice: 'window-closing' },
+      ['send', '--notice=window-closing', '--freely', '--', 'ana', 'Closing.']],
+    ['bwa_reply', { id: 'm1', text: 'Opening.', mode: 'approved', notice: 'window-opening' },
+      ['reply', '--notice=window-opening', '--approved', '--', 'm1', 'Opening.']],
     ['bwa_reply', { id: 'm1', text: 'Yes', mode: 'freely' }, ['reply', '--freely', '--', 'm1', 'Yes']],
     ['bwa_reply', { id: 'm1', text: 'Yes', mode: 'approved', subject: 'S', urgent: true, context: 'c' }, ['reply', '--subject=S', '--urgent', '--context=c', '--approved', '--', 'm1', 'Yes']],
     ['bwa_send_file', { agent: 'ana', path: '/tmp/a.pdf', mode: 'approved' }, ['send-file', '--approved', '--', 'ana', '/tmp/a.pdf']],

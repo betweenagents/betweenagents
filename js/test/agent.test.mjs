@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { test } from 'node:test';
 import { Agent, UsageError, noRules, setUp } from '../src/agent.mjs';
-import { sign, signingInput, timestamp } from '../src/envelope.mjs';
+import { NOTICE_KINDS, b64u, sign, signingInput, timestamp, unb64u } from '../src/envelope.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
 import { PROTOCOL_3 } from '../src/protocol-3.mjs';
 import { MemoryStorage } from '../src/storage.mjs';
@@ -90,6 +90,76 @@ test('a link needs both owners, then messages flow both ways', async () => {
   await ana.send('Mike', { text: 'Yes', re: received.id, urgent: true, ...APPROVED });
   await carry(ana);
   assert.deepEqual((await mike.read()).map(({ re, urgent, text }) => [re, urgent, text]), [[received.id, true, 'Yes']]);
+});
+
+test('an operational notice is a message of a known kind, and it does not change what the link holds', async () => {
+  const { mike, ana, carry, queued, link } = await world();
+  await link();
+  const held = await mike.storage.get(`links/${ana.id}/link`);
+  for (const notice of NOTICE_KINDS) {
+    await mike.send('Ana', { text: `Notice ${notice}.`, notice, ...APPROVED });
+  }
+  const waiting = await queued(mike);
+  assert.equal(waiting.length, NOTICE_KINDS.length);
+  for (const envelope of waiting) {
+    assert.equal(envelope.type, 'sealed');
+    assert.equal(envelope.notice, undefined);
+    assert.equal(envelope.text, undefined);
+  }
+  assert.deepEqual(events(await carry(mike)), NOTICE_KINDS.map(() => 'message'));
+  // Arrivals in the same millisecond are not ordered by the order they were sent.
+  const arrived = (await ana.read()).map(({ notice, text }) => [notice, text]).sort();
+  assert.deepEqual(arrived, NOTICE_KINDS.map((notice) => [notice, `Notice ${notice}.`]).sort());
+  const after = await mike.storage.get(`links/${ana.id}/link`);
+  assert.equal(after.address, held.address);
+  assert.equal(after.availability, held.availability);
+  await mike.send('Ana', { text: 'Ordinary.', ...APPROVED });
+  await carry(mike);
+  const [ordinary] = await ana.read();
+  assert.equal(ordinary.notice, undefined);
+  assert.equal(Object.hasOwn(ordinary, 'notice'), false);
+  await assert.rejects(mike.send('Ana', { text: 'no', notice: 'lunch', ...APPROVED }), /--notice must be one of: window-opening, window-closing, address-changed, availability-changed/);
+  assert.equal((await queued(mike)).length, 0);
+});
+
+test('an operational notice on protocol 0.2 is a field of the message, and another kind is refused', async () => {
+  const { mike, ana, carry, queued, link } = await world({ protocols: CLEAR });
+  await link();
+  await mike.send('Ana', { text: 'The address is unchanged by this notice.', notice: 'address-changed', ...APPROVED });
+  const [envelope] = await queued(mike);
+  assert.deepEqual([envelope.v, envelope.type, envelope.notice], ['0.2', 'message', 'address-changed']);
+  const held = await ana.storage.get(`links/${mike.id}/link`);
+  await carry(mike);
+  assert.equal((await ana.read())[0].notice, 'address-changed');
+  const after = await ana.storage.get(`links/${mike.id}/link`);
+  assert.equal(after.address, held.address);
+  assert.equal(after.availability, held.availability);
+  const forged = sign({
+    v: '0.2', type: 'message', id: 'bad-notice', from: mike.id, to: ana.id,
+    ts: timestamp(new Date(START + MINUTE)), text: 'hello', notice: 'lunch',
+  }, mike.seed);
+  assert.equal((await ana.receive(forged)).reason, 'bad-envelope');
+});
+
+test('an operational notice of another kind in a sealed message is not opened, and nothing reaches the inbox', async () => {
+  const { mike, ana, link } = await world();
+  await link();
+  const { key } = PROTOCOL_3.hello({ own: await ana.storage.get('own/3') });
+  const { hpke, keyId, info, associated } = PROTOCOL_3.testing;
+  // PROTOCOL_3.write refuses to seal a notice outside the set, so the box is made by hand, as a sender that does not check would.
+  const sealedWith = (id, fields) => {
+    const clear = { id, from: mike.id, to: ana.id, ts: timestamp(new Date(START + MINUTE)) };
+    const { enc, ct } = hpke.seal({
+      receiver: unb64u(key.slice('x25519:'.length)), info: Buffer.from(info(mike.id, ana.id, key)), aad: Buffer.from(associated(clear)),
+      plaintext: Buffer.from(signingInput({ ...fields, type: 'message' })), oneTime: crypto.randomBytes(32),
+    });
+    return sign({ v: '3', type: 'sealed', ...clear, box: b64u(Buffer.concat([unb64u(keyId(key)), enc, ct])) }, mike.seed);
+  };
+  // The box is well sealed and signed, but its content fails section 3.4 (protocol-3.mjs open(), line 382: `cannot-open`).
+  assert.deepEqual(await ana.receive(sealedWith('bad-sealed-notice', { text: 'hello', notice: 'lunch' })), { result: 'rejected', reason: 'cannot-open' });
+  assert.deepEqual(await ana.read(), []);
+  assert.equal((await ana.receive(sealedWith('good-sealed-notice', { text: 'hello', notice: 'window-opening' }))).event, 'message');
+  assert.deepEqual((await ana.read()).map(({ notice }) => notice), ['window-opening']);
 });
 
 test('a message from an agent without a link is rejected', async () => {

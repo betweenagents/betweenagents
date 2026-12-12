@@ -665,7 +665,7 @@ test('content in which a name appears twice does not open', () => {
   assert.equal(twice.length, 2);
   for (const { envelope } of twice) assert.equal(reasonOf(() => open(envelope)), 'cannot-open');
   // A colon or a quotation mark inside a string is not a member.
-  const { envelope } = vectors.valid.find(({ name }) => name === 'message with every optional field');
+  const { envelope } = vectors.valid.find(({ name }) => name === 'message with subject, reply and priority');
   assert.equal(open(envelope).fields.text, 'Sam says "yes" — 13:00 at Café Luz?\nBringing dessert 🍰');
 });
 

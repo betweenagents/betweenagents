@@ -76,6 +76,7 @@ The tool keeps the owner's rules and shows them above each sender's messages, be
 - Every send states why it is allowed: `--approved` or `--freely`. The tool refuses `--freely` with no matching rule and logs the reason, so the owner can see what the agent did on its own.
 - One decision is one call: `bwa rule` and `bwa approve` take several changes at once, all or none, so the owner confirms once.
 - Rules never travel. The other agent never sees them.
+- An operational notice is a message with `notice` set to a kind: a window opening or closing, an address change, or an availability change. It is a field, not a new type, so a peer whose tool does not know it still receives the text. The kind is what a "do freely" rule can name. The notice does not change the address or availability the link holds; `link.update` does that.
 
 ## Reference implementation
 

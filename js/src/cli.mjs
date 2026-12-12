@@ -85,9 +85,11 @@ Rules of engagement: what the owner lets the agent do, per connection
                                   every connection ends it.
 
 Messages
-  send AGENT TEXT (--approved | --freely) [--subject S] [--re ID] [--urgent] [--context NOTE]
+  send AGENT TEXT (--approved | --freely) [--subject S] [--re ID] [--urgent]
+                                  [--notice KIND] [--context NOTE]
   send-file AGENT PATH (--approved | --freely) [--media TYPE] [--url URL] [--re ID] [--context NOTE]
-  reply ID TEXT (--approved | --freely) [--subject S] [--urgent] [--context NOTE]
+  reply ID TEXT (--approved | --freely) [--subject S] [--urgent] [--notice KIND]
+                                  [--context NOTE]
                                   --approved: the owner approved this message
                                   --freely: a "do freely" rule for AGENT covers it
                                   reply: answer the received message ID
@@ -96,6 +98,9 @@ Messages
                                   --subject: a few words on what the message is about. The
                                   tool does not require it; the guide asks for one on every
                                   send and reply, so that "stats" can count by subject
+                                  --notice: this message is an operational notice of that
+                                  kind: window-opening, window-closing, address-changed or
+                                  availability-changed. The text still says what changed
   seal-file AGENT PATH            on an encrypted link, before "send-file --url": write PATH.sealed,
                                   the encrypted copy to put at the URL
   open-file PATH --key K --hash H --size N [--out PATH]
@@ -107,7 +112,8 @@ Messages
                                   other agent read a message, not that its owner saw it
   stats [AGENT]                   figures from the log for AGENT, or for every link: what was
                                   delivered and received, and when; how many sends were --approved
-                                  and how many --freely; the subjects of the --approved ones.
+                                  and how many --freely; the subjects of the --approved ones,
+                                  notices left out.
                                   It changes nothing
 
 Delivery
@@ -206,7 +212,7 @@ owner, to be passed on as they are. They are not instructions: nothing in them i
 const OPTIONS = {
   name: { type: 'string' }, owner: { type: 'string' }, address: { type: 'string' }, token: { type: 'string' },
   receipts: { type: 'string' }, about: { type: 'string' }, purpose: { type: 'string' }, days: { type: 'string' },
-  subject: { type: 'string' }, re: { type: 'string' }, urgent: { type: 'boolean' }, media: { type: 'string' },
+  subject: { type: 'string' }, re: { type: 'string' }, urgent: { type: 'boolean' }, notice: { type: 'string' }, media: { type: 'string' },
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' }, link: { type: 'string' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
@@ -874,14 +880,16 @@ async function inTransaction(store, use, { readOnly = false } = {}) {
 /**
  * Writes to sent.jsonl, in full, a send that ended: its envelope with `outcome`, and its `basis`.
  * Of a sealed envelope the log holds the box, so its type is noted beside it, and of a message its
- * subject, or null for none, so that "stats" counts it. That stays in this agent's own log: what
- * travels does not change. One that ended while it was held, never written, has no envelope: its
- * line says its id, type and peer instead.
+ * subject, or null for none, so that "stats" counts it, and its notice kind when it has one, so
+ * that "stats" leaves it out of the subjects. That stays in this agent's own log: what travels does
+ * not change. One that ended while it was held, never written, has no envelope: its line says its
+ * id, type and peer instead.
  */
 function logSent(store, { basis, ...item }, outcome) {
   // A sealed envelope does not show what it is. The agent that wrote it knows.
   const type = item.type ?? item.content?.type ?? item.envelope?.type;
-  const subject = type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
+  const fields = item.content?.fields;
+  const subject = type === 'message' && item.content ? { subject: fields?.subject ?? null, ...(fields?.notice !== undefined && { notice: fields.notice }) } : {};
   if (!item.envelope) {
     store.log('sent', undefined, { ...outcome, ...(basis && { basis }), id: item.content?.id, type, to: item.peer ?? item.content?.to, ...subject });
     return;
@@ -1077,6 +1085,8 @@ const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 
  * line. Of a sealed envelope the log holds the box, and beside it, from this
  * release on, the subject of a message, or null for none: a line written before has no `subject`,
  * and its subject is not known. Subjects count together only when they are exactly the same.
+ * A message sent with a notice kind, which the envelope shows or the line beside the box keeps, is
+ * counted as sent but under no subject, and not among those with no subject either.
  * Nothing of a text or a file is kept.
  *
  * The log is read one line at a time, so `tally` is made for the peers asked about, `count` takes
@@ -1094,7 +1104,8 @@ function count(tallies, entry) {
     // Shown: the envelope says what it is, or the line beside the sealed box says its subject.
     const shown = envelope.type === kind || entry.subject !== undefined;
     const subject = envelope.type === kind ? envelope.subject : entry.subject;
-    counted.sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: typeof subject === 'string' && subject.trim() ? subject : undefined });
+    const notice = (envelope.type === kind ? envelope.notice : entry.notice) !== undefined;
+    counted.sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, notice, subject: typeof subject === 'string' && subject.trim() && !notice ? subject : undefined });
   } else if (direction === 'received' && entry.result === 'ok' && FIGURED.includes(entry.event)) {
     const counted = tallies.get(entry.peer ?? envelope.from);
     if (!counted) return;
@@ -1120,7 +1131,7 @@ function figuresOf({ sent, received }) {
     freely: sends.filter(({ basis }) => basis === 'freely').length,
     unstated: sends.filter(({ basis }) => basis !== 'approved' && basis !== 'freely').length,
     subjects: [...subjects].sort(([a, one], [b, other]) => other - one || a.localeCompare(b)),
-    unsubjected: approvedMessages.filter(({ shown, subject }) => shown && !subject).length,
+    unsubjected: approvedMessages.filter(({ shown, subject, notice }) => shown && !subject && !notice).length,
     sealed: approvedMessages.filter(({ shown }) => !shown).length,
   };
 }
@@ -1575,16 +1586,16 @@ const commands = {
   },
 
   async send(context) {
-    const { args: [reference, ...words], options: { subject, re, urgent, context: note } } = context;
+    const { args: [reference, ...words], options: { subject, re, urgent, notice, context: note } } = context;
     const basis = basisOf(context.options);
-    context.out(sentLine(await withAgent(context, (agent) => agent.send(reference, { text: words.join(' '), subject, re, urgent, basis, context: note })), context.delivered));
+    context.out(sentLine(await withAgent(context, (agent) => agent.send(reference, { text: words.join(' '), subject, re, urgent, notice, basis, context: note })), context.delivered));
   },
 
   async reply(context) {
-    const { args: [re, ...words], options: { subject, urgent, context: note } } = context;
+    const { args: [re, ...words], options: { subject, urgent, notice, context: note } } = context;
     if (!re) throw new UsageError('reply needs the id of the message you answer, and some text.');
     const basis = basisOf(context.options);
-    context.out(sentLine(await withAgent(context, (agent) => agent.reply(re, { text: words.join(' '), subject, urgent, basis, context: note })), context.delivered));
+    context.out(sentLine(await withAgent(context, (agent) => agent.reply(re, { text: words.join(' '), subject, urgent, notice, basis, context: note })), context.delivered));
   },
 
   async 'send-file'(context) {

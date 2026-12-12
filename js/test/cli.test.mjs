@@ -90,6 +90,22 @@ async function serving({ home }, extra = {}, more = []) {
   return { address: `http://127.0.0.1:${port}/in`, printed, child };
 }
 
+test('send and reply take --notice, and another kind is refused before anything is sent', async () => {
+  const { mike, ana } = await linked('notice-mike', 'notice-ana');
+  await mike.run('approve', 'Ana');
+  const refused = await mike.run('send', 'Ana', 'closing', '--notice', 'lunch', '--approved');
+  assert.equal(refused.code, 2);
+  assert.match(refused.text, /--notice must be one of: window-opening, window-closing, address-changed, availability-changed/);
+  assert.match((await ana.run('inbox')).text, /^Nothing new\./);
+  assert.match((await mike.run('send', 'Ana', 'My window closes at 12:50.', '--notice', 'window-closing', '--approved')).text, /message \S+: delivered/);
+  const item = JSON.parse((await ana.run('inbox')).text.split('\n').find((line) => line.startsWith('{')));
+  assert.equal(item.notice, 'window-closing');
+  assert.equal(item.text, 'My window closes at 12:50.');
+  assert.match((await ana.run('reply', item.id, 'Opening now.', '--notice', 'window-opening', '--approved')).text, /delivered/);
+  const back = JSON.parse((await mike.run('inbox')).text.split('\n').find((line) => line.startsWith('{')));
+  assert.deepEqual([back.notice, back.re, back.text], ['window-opening', item.id, 'Opening now.']);
+});
+
 test('two agents link and talk over HTTP using only the command line', async () => {
   const mike = agent('mike');
   const ana = agent('ana');
@@ -968,6 +984,36 @@ test('stats on an encrypted link counts the subjects kept beside the sealed box,
   fs.appendFileSync(path.join(mike.home, 'sent.jsonl'), `${[line({ subject: 'Dinner' }), line({ subject: 'Dinner' }), line({ subject: null }), line({}), line({})].join('\n')}\n`);
   const text = (await mike.run('stats', 'Ana')).text;
   assert.match(text, /\n {4}2 {2}"Dinner"\n {2}Of the messages sent with --approved, 1 had no subject, and 2 were encrypted and sent before the log kept the subject of an encrypted message, so it does not show theirs\.\n/);
+});
+
+test('stats lists no subject for a notice sent with --approved, and the log keeps the kind beside the sealed box', async () => {
+  const { mike } = await linked('mike-stats-notice', 'ana-stats-notice');
+  await mike.run('approve', 'Ana');
+  await mike.run('send', 'Ana', 'Hello', '--approved', '--subject', 'Dinner');
+  assert.match((await mike.run('send', 'Ana', 'My window closes at 12:50.', '--approved', '--subject', 'Dinner', '--notice', 'window-closing')).text, /message \S+: delivered/);
+  const log = fs.readFileSync(path.join(mike.home, 'sent.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const notice = log.find((entry) => entry.notice !== undefined);
+  assert.equal(notice?.envelope.type, 'sealed', 'the link is encrypted');
+  assert.deepEqual([notice.type, notice.subject, notice.notice], ['message', 'Dinner', 'window-closing']);
+  assert.ok(log.some((entry) => entry.subject === 'Dinner' && !('notice' in entry)), 'no kind beside a message without one');
+  const text = (await mike.run('stats', 'Ana')).text;
+  assert.match(text, /\n {2}Sent: 2 messages/);
+  assert.match(text, /\n {4}1 {2}"Dinner"\n/);
+  assert.doesNotMatch(text, /had no subject/);
+});
+
+test('stats on a plain link lists no subject for a notice sent with --approved, and does not count it as having none', async () => {
+  const { mike } = await linked('mike-stats-notice-plain', 'ana-stats-notice-plain', undefined, 'Ana', CLEAR);
+  await mike.run('approve', 'Ana');
+  await mike.run('send', 'Ana', 'Hello', '--approved', '--subject', 'Dinner');
+  assert.match((await mike.run('send', 'Ana', 'My window closes at 12:50.', '--approved', '--subject', 'Window closing', '--notice', 'window-closing')).text, /message \S+: delivered/);
+  assert.match((await mike.run('send', 'Ana', 'Another.', '--approved', '--notice', 'window-opening')).text, /message \S+: delivered/);
+  const log = fs.readFileSync(path.join(mike.home, 'sent.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(log.some((entry) => entry.envelope?.type === 'message'), 'the link is plain');
+  const text = (await mike.run('stats', 'Ana')).text;
+  assert.match(text, /\n {2}Sent: 3 messages/);
+  assert.match(text, /\n {4}1 {2}"Dinner"\n/);
+  assert.doesNotMatch(text, /Window closing|had no subject/);
 });
 
 test('stats reads a home from an earlier release without converting it', async () => {

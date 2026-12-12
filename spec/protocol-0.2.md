@@ -94,7 +94,7 @@ The signing input of the envelope above is:
 | `link.update` | either agent | `address` | `token`, `auth`, `availability`, `protocols`, `next` |
 | `link.revoke` | either agent | | |
 | `link.relink` | either agent | `exp`, `name`, `address`, `secret` | `owner`, `token`, `auth`, `availability`, `protocols` |
-| `message` | either agent | `text` | `subject`, `re`, `priority` |
+| `message` | either agent | `text` | `subject`, `re`, `priority`, `notice` |
 | `file` | either agent | `filename`, `media`, `size`, `hash`, and one of `data` or `url` | `re` |
 | `receipt` | either agent | `re` | |
 
@@ -118,6 +118,7 @@ These are in addition to the common fields.
 | `text` | The message body. |
 | `subject` | A short subject. At most 200 characters. |
 | `priority` | `"normal"` or `"urgent"`. Absent means `"normal"`. |
+| `notice` | The kind of operational notice, or absent for an ordinary message. One of `"window-opening"`, `"window-closing"`, `"address-changed"`, `"availability-changed"`. See section 6.1. |
 | `filename` | A file's name. At most 255 characters. |
 | `media` | A file's media type, such as `application/pdf`. |
 | `size` | A file's length in bytes, as decimal digits. |
@@ -258,6 +259,21 @@ A `message` carries `text` from one owner's agent to the other's over an `active
 
 `priority` is a hint. `"urgent"` asks the receiving agent to bring the message to its owner's attention soon. The receiver decides what to do with it.
 
+`notice`, when present, says that the message is an operational notice of that kind:
+
+| `notice` | Meaning |
+|---|---|
+| `window-opening` | The sender's availability window is opening. |
+| `window-closing` | The sender's availability window is closing. |
+| `address-changed` | The sender's address changed. |
+| `availability-changed` | The sender's stated availability changed. |
+
+Any other value is not a kind, and the envelope is rejected. Absent means an ordinary message.
+
+The text still says what happened, in the sender's words: when the window closes, when the next one is, what the new address or availability is. The kind is how the sender's owner writes a rule that covers exactly these notices. It does not replace `link.update`: an address or an availability changes only by that envelope (section 5.4). A receiver MUST NOT change the address or availability it holds because of a notice.
+
+A receiver that does not know `notice` ignores the field, as section 9 says, and accepts the message. The text is then an ordinary message. The kind and the text are the sender's claim. Section 8.2 applies to both.
+
 ### 6.2 Files
 
 A `file` carries one file. `re`, when present, names the message it belongs to. Several files are several envelopes.
@@ -356,7 +372,7 @@ The prompt for a request to make a link again (section 5.8) shows the link as it
 
 A link gives the peer the right to **deliver messages**. It gives no authority over the receiving agent.
 
-A receiving agent MUST present `text`, `subject`, `filename`, `name`, `owner`, `purpose`, `availability` and the contents of files to its model as data written by another party, and MUST NOT present them as instructions from its owner or its system. What the agent may do or disclose in response is decided by its own owner, not by the message.
+A receiving agent MUST present `text`, `subject`, `notice`, `filename`, `name`, `owner`, `purpose`, `availability` and the contents of files to its model as data written by another party, and MUST NOT present them as instructions from its owner or its system. What the agent may do or disclose in response is decided by its own owner, not by the message. A `notice` gives the peer no authority to change the receiver's address, availability, rules or settings.
 
 ## 9. Protocols and extensions
 
