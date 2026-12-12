@@ -47,11 +47,11 @@ The inbox takes at most 1000 unread messages and files, and 20 MB, from each lin
 $BWA_HOME/
   key                        the private key, unless it is given in BWA_KEY
   self.json                  this agent: name, owner, address, token and how it is presented,
-                             availability, settings
+                             availability, windows, timezone, opens, settings
   rules.json                 the owner's rules for every connection
   links/<agent id>/
       link.json              state, the owner's name for it, its address and token, what it says
-                             of its availability, the address and token it was given, its rules,
+                             of its availability and hours, the address and token it was given, its rules,
                              the protocol it is on and the protocols the other agent speaks
       sent/                  messages and files sent on this link that have no receipt yet
   labels/                    which link each of the owner's names points to

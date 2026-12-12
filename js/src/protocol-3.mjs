@@ -15,7 +15,7 @@
 
 import crypto from 'node:crypto';
 import {
-  AUTH_KINDS, EnvelopeError, b64u, isAgentId, isTimestamp, isWebhookKey, parseProtocols, protocolsOf, sign, signingInput, timestamp, unb64u,
+  AUTH_KINDS, EnvelopeError, b64u, isAgentId, isTimestamp, isTimezone, isWebhookKey, isWindows, parseProtocols, protocolsOf, scheduleGap, sign, signingInput, timestamp, unb64u,
   verifySignature,
 } from './envelope.mjs';
 
@@ -176,6 +176,9 @@ export const PROTOCOL_3 = (() => {
     owner: text(64),
     purpose: text(200),
     availability: text(200),
+    windows: isWindows,
+    timezone: isTimezone,
+    opens: isTimestamp,
     address: isUrl,
     token: (value) => /^[\x21-\x7e]{1,512}$/.test(value),
     auth: (value) => AUTH_KINDS.includes(value),
@@ -202,14 +205,14 @@ export const PROTOCOL_3 = (() => {
 
   /** The fields of each type. `oneOf` means exactly one of them. Only the invite travels in clear. */
   const TYPES = {
-    'link.invite': { required: ['exp', 'name', 'address', 'secret', 'key'], optional: ['owner', 'purpose', 'token', 'auth', 'availability', 'protocols'] },
-    'link.accept': { required: ['re', 'name', 'address', 'proof', 'key'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'] },
+    'link.invite': { required: ['exp', 'name', 'address', 'secret', 'key'], optional: ['owner', 'purpose', 'token', 'auth', 'availability', 'windows', 'timezone', 'opens', 'protocols'] },
+    'link.accept': { required: ['re', 'name', 'address', 'proof', 'key'], optional: ['owner', 'token', 'auth', 'availability', 'windows', 'timezone', 'opens', 'protocols'] },
     'link.confirm': { required: ['re'] },
-    'link.update': { required: ['address', 'key'], optional: ['token', 'auth', 'availability', 'protocols', 'next'] },
+    'link.update': { required: ['address', 'key'], optional: ['token', 'auth', 'availability', 'windows', 'timezone', 'opens', 'protocols', 'next'] },
     'link.revoke': {},
     // A request to make an active link again: the members of an invite, sealed to the peer. Section 5.8.
     // Its list is the one for the new link, and need not name the protocol the request is written in.
-    'link.relink': { required: ['exp', 'name', 'address', 'secret', 'key'], optional: ['owner', 'token', 'auth', 'availability', 'protocols'], anyList: true },
+    'link.relink': { required: ['exp', 'name', 'address', 'secret', 'key'], optional: ['owner', 'token', 'auth', 'availability', 'windows', 'timezone', 'opens', 'protocols'], anyList: true },
     message: { required: ['text'], optional: ['subject', 're', 'priority'] },
     file: { required: ['filename', 'media', 'size', 'hash'], optional: ['re', 'filekey'], oneOf: ['data', 'url'] },
     receipt: { required: ['re'] },
@@ -231,6 +234,10 @@ export const PROTOCOL_3 = (() => {
     };
     for (const name of type.required ?? []) need(name);
     for (const name of [...(type.optional ?? []), ...(type.oneOf ?? []), 'pad']) if (name in object) need(name);
+    if (type.optional?.includes('windows')) {
+      const gap = scheduleGap(object);
+      if (gap) fail('bad-envelope', `field "${gap}"`);
+    }
     if (type.optional?.includes('auth') && object.auth === 'standard-webhooks' && !isWebhookKey(object.token)) fail('bad-envelope', 'field "token"');
     if (type.optional?.includes('protocols') && !type.anyList) protocolsOf({ v, ...('protocols' in object && { protocols: object.protocols }) });
     if (type.anyList && 'protocols' in object && !parseProtocols(object.protocols)) fail('bad-envelope', 'field "protocols"');

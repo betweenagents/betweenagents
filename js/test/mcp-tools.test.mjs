@@ -91,7 +91,7 @@ test('each description is the plan\'s, with the agent\'s own name', () => {
   assert.equal(said.bwa_flush, 'Try again now to deliver what Mike could not deliver.');
   assert.equal(said.bwa_outbox, 'Print the envelopes that are not delivered yet, to carry to the other agent by hand.');
   assert.equal(said.bwa_outbox_drop, 'Take a message or a file out of the outbox, so that it is not sent. Only on the owner\'s word.');
-  assert.equal(said.bwa_set, 'Change this agent\'s name, address, delivery token, read receipts, availability, inbox limit, protocol policy, proxy or weekly look for a newer release. Linked agents are told a new address or token; with link, one linked agent only. Only when the owner said so.');
+  assert.equal(said.bwa_set, 'Change this agent\'s name, address, delivery token, read receipts, availability, hours, inbox limit, protocol policy, proxy or weekly look for a newer release. Linked agents are told a new address or token; with link, one linked agent only. Only when the owner said so.');
   assert.equal(said.bwa_protocols, 'List the protocols this tool speaks, and the owner\'s protocol policy.');
   assert.equal(said.bwa_id, 'Print Mike\'s id, or its short form for two owners to compare.');
   assert.equal(said.bwa_guide, 'Print the one-page guide for agents.');
@@ -134,7 +134,7 @@ test('each tool takes exactly the arguments of the plan', () => {
     bwa_flush: [[], []],
     bwa_outbox: [[], []],
     bwa_outbox_drop: [['id', 'mode'], ['id', 'mode']],
-    bwa_set: [['about', 'address', 'auth', 'availability', 'inbox_items', 'inbox_mb', 'link', 'name', 'owner', 'protocols', 'proxy', 'receipts', 'release_check', 'remove_availability', 'remove_token', 'token_env'], []],
+    bwa_set: [['about', 'address', 'auth', 'availability', 'inbox_items', 'inbox_mb', 'link', 'name', 'opens', 'owner', 'protocols', 'proxy', 'receipts', 'release_check', 'remove_availability', 'remove_opens', 'remove_token', 'remove_windows', 'timezone', 'token_env', 'windows'], []],
     bwa_protocols: [[], []],
     bwa_id: [['short'], []],
     bwa_guide: [[], []],
@@ -151,7 +151,7 @@ test('each tool takes exactly the arguments of the plan', () => {
   }
   const types = (name, key) => tool(name).inputSchema.properties[key].type;
   for (const [name, key] of [['bwa_send', 'urgent'], ['bwa_reply', 'urgent'], ['bwa_relink', 'in_clear'], ['bwa_rule_add', 'all_connections'], ['bwa_rule_remove', 'all_connections'],
-    ['bwa_set', 'remove_token'], ['bwa_set', 'remove_availability'], ['bwa_id', 'short'], ['bwa_update', 'let_links_wait']]) assert.equal(types(name, key), 'boolean', `${name}.${key}`);
+    ['bwa_set', 'remove_token'], ['bwa_set', 'remove_availability'], ['bwa_set', 'remove_windows'], ['bwa_set', 'remove_opens'], ['bwa_id', 'short'], ['bwa_update', 'let_links_wait']]) assert.equal(types(name, key), 'boolean', `${name}.${key}`);
   for (const [name, key] of [['bwa_invite', 'days'], ['bwa_rule_remove', 'number'], ['bwa_open_file', 'size']]) assert.equal(types(name, key), 'integer', `${name}.${key}`);
   assert.deepEqual(types('bwa_receive', 'envelope'), ['string', 'object']);
   const enums = (name, key) => tool(name).inputSchema.properties[key].enum;
@@ -261,9 +261,9 @@ test('each tool gives the argument list it must, in full and with the least', ()
     ['bwa_set', {}, ['set']],
     ['bwa_set', {
       name: 'N', owner: 'O', address: 'https://a.test/in', about: 'https://about.test', receipts: 'off', token_env: 'BWA_T', remove_token: true,
-      auth: 'bearer', availability: 'Weekdays', remove_availability: true, protocols: 'unstable', release_check: 'off', proxy: 'env', inbox_items: '50', inbox_mb: '5',
+      auth: 'bearer', availability: 'Weekdays', remove_availability: true, windows: 'mon-fri 10:10-10:50', timezone: 'America/Sao_Paulo', remove_windows: true, opens: '2026-12-13T13:10:00Z', remove_opens: true, protocols: 'unstable', release_check: 'off', proxy: 'env', inbox_items: '50', inbox_mb: '5',
     }, ['set', '--name=N', '--owner=O', '--address=https://a.test/in', '--about=https://about.test', '--receipts=off', '--token-env=BWA_T', '--no-token',
-      '--auth=bearer', '--availability=Weekdays', '--no-availability', '--protocols=unstable', '--release-check=off', '--proxy=env', '--inbox-items=50', '--inbox-mb=5']],
+      '--auth=bearer', '--availability=Weekdays', '--no-availability', '--windows=mon-fri 10:10-10:50', '--timezone=America/Sao_Paulo', '--no-windows', '--opens=2026-12-13T13:10:00Z', '--no-opens', '--protocols=unstable', '--release-check=off', '--proxy=env', '--inbox-items=50', '--inbox-mb=5']],
     ['bwa_set', { address: 'https://a.test/in', token_env: 'BWA_T', link: 'ana' }, ['set', '--address=https://a.test/in', '--token-env=BWA_T', '--link=ana']],
     ['bwa_protocols', {}, ['protocols']],
     ['bwa_id', {}, ['id']],

@@ -96,6 +96,23 @@ function generate() {
       ...base('link.update', 'u2', 'ana', 'mike', '2026-12-06T10:00:00Z'), address: 'https://ana.example/bwa',
       availability: 'Usually Monday to Friday in business hours',
     }],
+    ['link.update with only a next opening', 'ana', {
+      ...base('link.update', 'u8', 'ana', 'mike', '2026-12-07T11:00:00Z'), address: 'https://ana.example/bwa',
+      opens: '2026-12-13T13:10:00Z',
+    }],
+    ['link.update with structured availability beside the hint', 'ana', {
+      ...base('link.update', 'u7', 'ana', 'mike', '2026-12-07T10:00:00Z'), address: 'https://ana.example/bwa',
+      availability: 'Daily 10:10-10:50 America/Sao_Paulo',
+      windows: 'daily 10:10-10:50', timezone: 'America/Sao_Paulo', opens: '2026-12-13T13:10:00Z',
+    }],
+    ['link.invite with structured availability and no free-text hint', 'mike', {
+      ...base('link.invite', 'i4', 'mike', null, '2026-12-18T14:00:00Z'),
+      exp: '2026-12-19T14:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', secret,
+      windows: 'mon-fri 09:00-12:00; sat 10:00-14:00', timezone: 'UTC',
+    }],
+    ['message with a field named windows, which this protocol does not know on a message', 'mike', {
+      ...base('message', 'm7', 'mike', 'ana', '2026-12-18T15:00:00Z'), text: 'Are you around?', windows: 'soon',
+    }],
     ['link.accept with a Standard Webhooks key', 'ana', {
       ...base('link.accept', 'a3', 'ana', 'mike', '2026-12-09T14:20:00Z'), re: 'i2',
       name: 'Ana', owner: 'Sam', address: 'https://hooks.example/run/7f3a', token: webhookKey, auth: 'standard-webhooks',
@@ -183,6 +200,11 @@ function generate() {
     { name: 'file with both data and url', error: 'bad-envelope', envelope: resigned({ ...file, url: 'https://files.example/x' }, 'ana') },
     { name: 'availability longer than 200 characters', error: 'bad-envelope', envelope: resigned({ ...update, availability: 'x'.repeat(201) }, 'ana') },
     { name: 'empty availability', error: 'bad-envelope', envelope: resigned({ ...update, availability: '' }, 'ana') },
+    { name: 'windows without a timezone', error: 'bad-envelope', envelope: resigned({ ...update, windows: 'daily 10:10-10:50' }, 'ana') },
+    { name: 'timezone without windows', error: 'bad-envelope', envelope: resigned({ ...update, timezone: 'America/Sao_Paulo' }, 'ana') },
+    { name: 'windows not in the form', error: 'bad-envelope', envelope: resigned({ ...update, windows: 'weekdays 10-11', timezone: 'UTC' }, 'ana') },
+    { name: 'windows longer than 200 characters', error: 'bad-envelope', envelope: resigned({ ...update, windows: 'x'.repeat(201), timezone: 'UTC' }, 'ana') },
+    { name: 'opens that is not a timestamp', error: 'bad-envelope', envelope: resigned({ ...update, opens: 'tomorrow' }, 'ana') },
     { name: 'auth of a kind this protocol does not define', error: 'bad-envelope', envelope: resigned({ ...update, token: webhookKey, auth: 'basic' }, 'ana') },
     { name: 'auth standard-webhooks without a token', error: 'bad-envelope', envelope: resigned({ ...update, auth: 'standard-webhooks' }, 'ana') },
     { name: 'auth standard-webhooks with a token that is not a whsec_ key', error: 'bad-envelope', envelope: resigned({ ...update, token: 'test-token-not-a-secret', auth: 'standard-webhooks' }, 'ana') },
@@ -444,6 +466,10 @@ function generateSealed() {
     ['link.update with a new encryption key', 'ana', 'mike', 'u1', '2026-12-31T10:00:00Z', {
       type: 'link.update', address: 'https://ana.example/bwa', protocols: '0.2,3', key: keyOf('ana, second'),
     }],
+    ['link.update with structured availability inside the box', 'ana', 'mike', 'u3', '2027-01-02T10:00:00Z', {
+      type: 'link.update', address: 'https://ana.example/bwa', protocols: '0.2,3', key: keyOf('ana, second'),
+      windows: 'daily 10:10-10:50', timezone: 'America/Sao_Paulo', opens: '2026-12-13T13:10:00Z',
+    }],
     ['message sealed to the key that replaced the first', 'mike', 'ana', 'm5', '2026-12-31T11:00:00Z', { type: 'message', text: 'Happy new year!' }, 'ana, second'],
     ['link.update from an agent that is about to stop speaking protocol 3', 'ana', 'mike', 'u2', '2027-03-01T10:00:00Z', {
       type: 'link.update', address: 'https://ana.example/bwa', protocols: '3', next: '4', key: keyOf('ana, second'),
@@ -502,6 +528,8 @@ function generateSealed() {
     inside('a required field missing inside the box', JSON.stringify({ type: 'message', subject: 'Sunday' })),
     inside('a member inside the box with the name of a clear one', JSON.stringify({ type: 'message', text: 'Lunch on Sunday?', from: ids.eve })),
     inside('link.update without the sender\'s key', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2,3' })),
+    inside('link.update with windows and no timezone', JSON.stringify({ type: 'link.update', address: 'https://ana.example/bwa', protocols: '3', key: keyOf('ana'), windows: 'daily 10:10-10:50' })),
+    inside('link.update with windows not in the form', JSON.stringify({ type: 'link.update', address: 'https://ana.example/bwa', protocols: '3', key: keyOf('ana'), windows: 'mornings', timezone: 'UTC' })),
     inside('a list inside the box that does not name protocol 3', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2', key: keyOf('mike') })),
     inside('link.relink without the sender\'s key', JSON.stringify({ type: 'link.relink', exp: '2026-12-08T16:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', secret, protocols: '0.2,3' })),
     inside('link.relink whose list is not a protocol list', JSON.stringify({ type: 'link.relink', exp: '2026-12-08T16:00:00Z', name: 'Mike', address: 'https://mike.example/bwa', secret, protocols: '3,3', key: keyOf('mike') })),

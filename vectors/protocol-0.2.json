@@ -272,6 +272,72 @@
       }
     },
     {
+      "name": "link.update with only a next opening",
+      "signing_input": "{\"address\":\"https://ana.example/bwa\",\"from\":\"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM\",\"id\":\"u8\",\"opens\":\"2026-12-13T13:10:00Z\",\"to\":\"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\",\"ts\":\"2026-12-07T11:00:00Z\",\"type\":\"link.update\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u8",
+        "from": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "to": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "ts": "2026-12-07T11:00:00Z",
+        "address": "https://ana.example/bwa",
+        "opens": "2026-12-13T13:10:00Z",
+        "sig": "LJGiQWJIq0NRd9Rmje2ntj5Ixt_Cfj95qyibQAXkhm9Q8aBxL-hZORiAdgeis0qo0rKISMg2f9E89oxgAIKLCg"
+      }
+    },
+    {
+      "name": "link.update with structured availability beside the hint",
+      "signing_input": "{\"address\":\"https://ana.example/bwa\",\"availability\":\"Daily 10:10-10:50 America/Sao_Paulo\",\"from\":\"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM\",\"id\":\"u7\",\"opens\":\"2026-12-13T13:10:00Z\",\"timezone\":\"America/Sao_Paulo\",\"to\":\"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\",\"ts\":\"2026-12-07T10:00:00Z\",\"type\":\"link.update\",\"v\":\"0.2\",\"windows\":\"daily 10:10-10:50\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u7",
+        "from": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "to": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "ts": "2026-12-07T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "availability": "Daily 10:10-10:50 America/Sao_Paulo",
+        "windows": "daily 10:10-10:50",
+        "timezone": "America/Sao_Paulo",
+        "opens": "2026-12-13T13:10:00Z",
+        "sig": "tbQB_HIyLe-qHk3HhrTtXIqvRCPXBZaflVx2znX0xQTBveWKr8LiXy1wscz9bAHPaV6s-_UvjLCd1CmxlFD1Bg"
+      }
+    },
+    {
+      "name": "link.invite with structured availability and no free-text hint",
+      "signing_input": "{\"address\":\"https://mike.example/bwa\",\"exp\":\"2026-12-19T14:00:00Z\",\"from\":\"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\",\"id\":\"i4\",\"name\":\"Mike\",\"secret\":\"u1VUHCVs8JeDhquwz25MTw\",\"timezone\":\"UTC\",\"ts\":\"2026-12-18T14:00:00Z\",\"type\":\"link.invite\",\"v\":\"0.2\",\"windows\":\"mon-fri 09:00-12:00; sat 10:00-14:00\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.invite",
+        "id": "i4",
+        "from": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "ts": "2026-12-18T14:00:00Z",
+        "exp": "2026-12-19T14:00:00Z",
+        "name": "Mike",
+        "address": "https://mike.example/bwa",
+        "secret": "u1VUHCVs8JeDhquwz25MTw",
+        "windows": "mon-fri 09:00-12:00; sat 10:00-14:00",
+        "timezone": "UTC",
+        "sig": "RNto2B4v5-MTEys_OldXG0kSxPMSve7IHhuGNhXAVIDl6OLdB5K3evBYeO-299OvAkomxazW8WNZHzw3REtOCQ"
+      }
+    },
+    {
+      "name": "message with a field named windows, which this protocol does not know on a message",
+      "signing_input": "{\"from\":\"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\",\"id\":\"m7\",\"text\":\"Are you around?\",\"to\":\"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM\",\"ts\":\"2026-12-18T15:00:00Z\",\"type\":\"message\",\"v\":\"0.2\",\"windows\":\"soon\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "message",
+        "id": "m7",
+        "from": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "to": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "ts": "2026-12-18T15:00:00Z",
+        "text": "Are you around?",
+        "windows": "soon",
+        "sig": "9KExApqvdIPn6JmuVxgjoFlU5i355UpCIMX9Ol_l7BLrHCil5YlAdSLrGRPcSFS3W4KGbdqJLXiP-3KYvl34AQ"
+      }
+    },
+    {
       "name": "link.accept with a Standard Webhooks key",
       "signing_input": "{\"address\":\"https://hooks.example/run/7f3a\",\"auth\":\"standard-webhooks\",\"from\":\"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM\",\"id\":\"a3\",\"name\":\"Ana\",\"owner\":\"Sam\",\"proof\":\"uEjwLOv-WjdA3N9-2n3knEtD1vTmKjrYK0zRI7oYjAo\",\"re\":\"i2\",\"to\":\"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\",\"token\":\"whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw\",\"ts\":\"2026-12-09T14:20:00Z\",\"type\":\"link.accept\",\"v\":\"0.2\"}",
       "envelope": {
@@ -723,6 +789,83 @@
         "address": "https://ana.example/bwa",
         "availability": "",
         "sig": "I7kStmWOLXYpYkdFhEpkC29T4p90EXSy35V2JfhVZzRxvZ_ueEseAjAvat7ZLApHAB9DZA6WxBbtAThd95wyCw"
+      }
+    },
+    {
+      "name": "windows without a timezone",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "to": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "windows": "daily 10:10-10:50",
+        "sig": "ycOf941DSl1YxutjHPwW9EE_zqJqWG6PeB2o8Yt080kEZcvcwsQD-GarQFJblonya37ZjJB6IVc8mTbAOdzzCg"
+      }
+    },
+    {
+      "name": "timezone without windows",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "to": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "timezone": "America/Sao_Paulo",
+        "sig": "xQXh8gR4jmHYe6FGdKYbygHoqWfOg5DISUKpsamCELDLB6TZTdhpxam2LvpZ2BYfar6VtmEAMY1j7iL_zLB5Dg"
+      }
+    },
+    {
+      "name": "windows not in the form",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "to": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "windows": "weekdays 10-11",
+        "timezone": "UTC",
+        "sig": "2upzdh6KI-p0pO5jmRytWMCMlL5sr4AF8-z_MnHoXDFD6VXU5GPYCMLzoUvlijyCUz8pBl461yLbs8MDMSuFAg"
+      }
+    },
+    {
+      "name": "windows longer than 200 characters",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "to": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "windows": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "timezone": "UTC",
+        "sig": "eQjk68OHGAZbUx0Uz3zEnojKYJs5caaxffBLoPON-zMgHRZ5bKuSYQfp-WhPhnceh_rwnfcNaOm5h9w4bW7eBg"
+      }
+    },
+    {
+      "name": "opens that is not a timestamp",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "link.update",
+        "id": "u1",
+        "from": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "to": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "ts": "2026-12-05T10:00:00Z",
+        "address": "https://ana.example/bwa",
+        "opens": "tomorrow",
+        "sig": "QEsXlkEuR3gj42YWtlpAtgE6bwdG9L8DQpR4DOA5Vd83ALiC4dDX0dTiT0AwEvCMD-9bkc7zXIDHdOdextKKAA"
       }
     },
     {
