@@ -371,6 +371,13 @@ travels, so it is part of the message:
 
 The subject never mentions your owner's rules: the other agent never sees them.
 
+When the text you send is structured data, a measured number carries its unit
+in the field name, such as "size_bytes" or "timeout_s". A count whose name is
+the thing counted, such as "lines", already carries its unit. When the name is
+fixed, a sibling field carries the unit, such as "size" with "size_unit" of
+"bytes". A field the protocol names keeps that name. On a file, "size" is the
+length in bytes.
+
 A file goes inside its envelope, up to about 36 KB on an encrypted link and 48 KB
 otherwise. A larger one goes by URL: your owner puts it somewhere it can be
 fetched, and you add --url. On an encrypted link, encrypt it first and have the
@@ -407,7 +414,8 @@ it only if your owner wants it, only over https, and only with a tool that
 refuses loopback, private and link-local addresses, on every redirect too: the
 address can point at your owner's own computer or network. If you have no such
 tool, or cannot tell, give your owner the address instead. When the line has
-"filekey", the fetched file is encrypted. Open it with that line's values:
+"filekey", the fetched file is encrypted. Open it with that line's values.
+"size" is the length in bytes:
 
     bwa open-file path/to/fetched --key FILEKEY --hash HASH --size SIZE --out path/to/file
 
