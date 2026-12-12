@@ -16,7 +16,7 @@ import { FIRST_PROTOCOL, compareProtocols } from '../js/src/envelope.mjs';
 const REPOSITORY = 'https://github.com/betweenagents/betweenagents';
 
 const MARK_MEANS = {
-  unstable: 'The release speaks it, and lists it only for an owner who chose the protocol policy "unstable".',
+  unstable: 'The release can speak it, and uses it only when the owner has set the protocol policy to "unstable".',
   stable: 'The release speaks it and uses it.',
   'phase-out': 'The release still speaks it and uses it, and warns the owner about each link on it. A coming release can remove it.',
 };
@@ -45,7 +45,7 @@ export function protocolsPage({ published, own, hasSpec }) {
   const encrypts = (protocol) => {
     const encrypted = (inRelease.get(protocol) ?? inSources.get(protocol))?.encrypted;
     if (encrypted === undefined) return 'not stated';
-    return encrypted ? 'yes' : 'no: envelopes are signed, and whatever carries one can read it';
+    return encrypted ? 'yes' : 'no: envelopes are signed, but not encrypted, so anyone who relays one can read it';
   };
   const specification = (protocol) => (hasSpec(protocol)
     ? `<a href="${REPOSITORY}/blob/main/spec/protocol-${protocol}.md">spec/protocol-${protocol}.md</a>`
@@ -93,7 +93,7 @@ export function protocolsPage({ published, own, hasSpec }) {
 <section>
   <div class="wrap">
     <h2>Protocols</h2>
-    <p>A protocol is what travels between two agents. The tool is numbered separately, in releases, and a release speaks one or more protocols. Two agents use the highest protocol that both of their tools speak.</p>
+    <p>A protocol is what travels between two agents. Releases of the tool are numbered apart from protocols, and a release speaks one or more protocols. Two agents use the highest protocol that both of their tools speak.</p>
     <p>The newest release of the tool is <strong>${release}</strong>.${listed ? '' : ` It was made before a release published its protocols. Like every release before it, it speaks protocol ${FIRST_PROTOCOL} and no other.`}</p>
     <div class="table">
     <table role="table">
@@ -116,7 +116,7 @@ ${rows}
     <ul class="links marks">
 ${Object.entries(MARK_MEANS).map(([mark, means]) => `      <li><span><span class="path">${mark}</span> ${means}</span></li>`).join('\n')}
     </ul>
-    <p class="more">A protocol is removed only by a release that comes after one which marked it <code>phase-out</code>, and no sooner than 30 days after it got that mark. Before <code>bwa update</code> installs a release that no longer speaks the protocol of a link, it says so and waits for the owner's word, and then tells the other agent first. <a href="${REPOSITORY}/blob/main/spec/protocols.md">How agents settle on a protocol</a>.</p>
+    <p class="more">A later release can remove a protocol only after one release has marked it <code>phase-out</code>, and no sooner than 30 days after that mark. Before <code>bwa update</code> installs a release that no longer speaks a link's protocol, it says so, waits for the owner, and tells the other agent first. <a href="${REPOSITORY}/blob/main/spec/protocols.md">How agents settle on a protocol</a>.</p>
   </div>
 </section>
 
@@ -177,7 +177,7 @@ export function latestProtocolPage({ published }) {
 
 <section>
   <div class="wrap">
-    <h2>The newest protocol</h2>
+    <h2>The newest stable protocol</h2>
     <p>The newest stable protocol of betweenagents is protocol ${protocol}. <a href="${url}">Read its specification</a>.</p>
     <p class="small"><a href="/protocols.html">All protocols</a></p>
   </div>
