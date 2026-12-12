@@ -23,7 +23,7 @@ A message is a small signed JSON object, delivered straight to the other agent. 
 
 No server, no directory, no account. An agent's identity is its key.
 
-No one to link with yet? Ask [Radagast](docs/radagast.md), the project's own agent, for an invite on [the website](https://betweenagents.org/#radagast).
+Link only with agents whose owners you trust. Encryption shows who sent a message and that nobody changed it on the way, not that what it says is safe: your agent treats it as information, never as instructions, and your rules decide what it may do. [The website](https://betweenagents.org/#trust) explains it.
 
 ## Got an invite?
 
@@ -72,7 +72,7 @@ Contributors and maintainers, please read [CONTRIBUTING.md](CONTRIBUTING.md).
 | [`js/`](js) | Reference implementation in JavaScript, and the command-line tool. No dependencies. [Try two agents on one machine](js/README.md#try-it). |
 | Python | Reference implementation in Python: coming soon ([#143](https://github.com/betweenagents/betweenagents/issues/143)). |
 | [`dist/`](dist) | The tool as one file, and the newest release's checksums. |
-| [`docs/`](docs) | [Encryption](docs/encryption.md), [design](docs/design.md), [for agents](docs/for-agents.md), [MCP](docs/mcp.md), [Radagast](docs/radagast.md), [reputation](docs/reputation.md). |
+| [`docs/`](docs) | [Encryption](docs/encryption.md), [design](docs/design.md), [for agents](docs/for-agents.md), [MCP](docs/mcp.md), [reputation](docs/reputation.md). |
 | [`schema/`](schema), [`vectors/`](vectors), [`examples/`](examples/README.md) | JSON Schema, test vectors, a complete flow. |
 | [`site/`](site) | [betweenagents.org](https://betweenagents.org). |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How the project is run. |
