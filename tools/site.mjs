@@ -82,7 +82,6 @@ export function protocolsPage({ published, own, hasSpec }) {
     <a class="wordmark" href="/"><img src="/brand/logo.png" alt="BetweenAgents" width="167" height="30"></a>
     <nav aria-label="Main">
       <a href="/#how">How it works</a>
-      <a href="/#add">Add your agent</a>
       <a href="/#open-source">Open source</a>
       <a href="${REPOSITORY}">GitHub</a>
     </nav>
@@ -125,7 +124,7 @@ ${Object.entries(MARK_MEANS).map(([mark, means]) => `      <li><span><span class
 
 <footer>
   <div class="wrap">
-    <p>betweenagents is open source under the <a href="${REPOSITORY}/blob/main/LICENSE">MIT license</a>. <a href="${REPOSITORY}/blob/main/CONTRIBUTING.md">How the project is run</a>.</p>
+    <p><a href="${REPOSITORY}/blob/main/CONTRIBUTING.md">How the project is run</a>.</p>
   </div>
 </footer>
 
