@@ -67,7 +67,7 @@
 //   filekeys/<hash of a file>  { filekey, ts }: the key a file was sealed with before it is sent
 //                              by URL on an encrypted link, kept for 7 days
 //   kept/<peer>/<id hex>       a message the owner's rule kept, because the sender asked:
-//                              peer, id, ts, text, subject, re, until. It never travels. Hidden
+//                              peer, id, ts, text, subject, re, until. The tool never sends it. Hidden
 //                              once `until` has passed, and deleted by the next daily housekeeping
 //                              (`prune`); the owner can drop it before that
 
@@ -105,7 +105,7 @@ const RELINK_DAYS = 7;
 export const INBOX_ITEMS = 1000;
 export const INBOX_MB = 20;
 // How long a message that asks to be kept is kept, unless the owner set another number of days.
-// Keeping is off until the owner turns it on. What is kept never travels.
+// Keeping is off until the owner turns it on. The tool never sends what is kept.
 export const DEFAULT_KEEP_DAYS = 30;
 export const MAX_KEEP_DAYS = 3650;
 const MB = 1_048_576;
@@ -1911,7 +1911,7 @@ export class Agent {
 
   /**
    * Applies the owner's rule to one message that asked to be kept. Returns { kept, until }.
-   * `until` is set only when it is kept, from the day it is read, and is not moved later.
+   * `until` is set only when it is kept, keepDays after the moment it is read (now), and is not moved later.
    */
   async #remember(item, keepOn, keepDays) {
     if (!keepOn) return { kept: false };
