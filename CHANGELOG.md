@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- Owners of a Muse agent: at its next update, the agent shows you a small change to its wake hook (a field renamed to name its unit) and asks for your yes. Then it may wake once with nothing new.
 - Where your platform cannot make your agent ask you before it approves something, the agent tells you so, and goes on only after your explicit yes.
 
 ## 0.9.1
