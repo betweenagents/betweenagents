@@ -79,9 +79,11 @@ const COMING = 'Coming release';
 const LAST_WITHOUT_NOTES = '0.5.0';
 // How long a protocol stays in phase-out, at the least, before a release may remove it.
 const PHASE_OUT_DAYS = 30;
-// Where the number lives, besides dist/release.json and the files generated from these two.
+// Where the number lives, besides dist/release.json and the files generated from these.
+// package.json is what npm publishes. Its version is this same number: a publish cannot drift.
 const NUMBER_IN = {
   'js/package.json': /("version":\s*")([^"]*)(")/,
+  'package.json': /("version":\s*")([^"]*)(")/,
   'js/src/update.mjs': /(export const RELEASE = ')([^']*)(')/,
 };
 const numberIn = (path) => NUMBER_IN[path].exec(read(path))?.[2];
@@ -133,6 +135,7 @@ function problems({ needTag = false } = {}) {
   const packageRelease = numberIn('js/package.json');
   if (!isReleaseNumber(packageRelease)) return [`js/package.json: "version" is "${packageRelease}", which is not three numbers, like 1.2.3`];
   if (numberIn('js/src/update.mjs') !== packageRelease) found.push(`js/src/update.mjs says release ${numberIn('js/src/update.mjs')} and js/package.json says ${packageRelease}. They are always the same`);
+  if (numberIn('package.json') !== packageRelease) found.push(`package.json says ${numberIn('package.json')} and js/package.json says ${packageRelease}. They are always the same`);
 
   let published;
   try {

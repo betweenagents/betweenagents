@@ -9,7 +9,9 @@ name: release
 # gives the notes under "Coming release" in CHANGELOG.md the number and publishes them, moves
 # every pointer to the new tag, runs every check, commits and tags. It makes no release while
 # CHANGELOG.md has no notes for it. This workflow only
-# pushes the commit and the tag, together or not at all, and then publishes the site.
+# pushes the commit and the tag, together or not at all, and then publishes the site and the
+# npm package. A push made with this workflow's token starts no other workflow, so both are
+# jobs of this run.
 
 on:
   workflow_dispatch:
@@ -54,6 +56,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.push.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,10 +73,94 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           node tools/release.mjs --release "$RAISE"
       - name: Push the commit and the tag, together or not at all
+        id: push
         run: |
           tag="$(git describe --tags --exact-match HEAD)"
           git push --atomic origin HEAD:refs/heads/main "refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Released $tag" >> "$GITHUB_STEP_SUMMARY"
+
+  # A push made with this workflow's own token starts no other workflow, so the npm package is
+  # published from here, once the tag exists. The job checks out that tag. It refuses a package
+  # version that is not the tag, and it refuses when the vector, bundle or release check fails.
+  # Trusted publishing (OpenID Connect) is tried first. The NPM_TOKEN secret is used only when
+  # trusted publishing is not configured. The token is never printed.
+  publish:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-node@v4
+        with:
+          # Trusted publishing needs npm 11.5.1 or later. Node 24 ships that npm. Node 22 on
+          # GitHub-hosted runners still ships npm 10, which cannot use the OpenID Connect flow.
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Refuse a package version that is not the tag
+        run: |
+          set -euo pipefail
+          tag="$(git describe --tags --exact-match HEAD)"
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const version = JSON.parse(readFileSync("package.json", "utf8")).version;
+            const jsVersion = JSON.parse(readFileSync("js/package.json", "utf8")).version;
+            const tag = process.argv[1];
+            if (tag !== "v" + version || version !== jsVersion) {
+              console.error("Refusing to publish: the tag is " + tag + ", package.json is " + version + ", and js/package.json is " + jsVersion + ".");
+              process.exit(1);
+            }
+            console.log("ok: " + tag + " matches the package version");
+          ' "$tag"
+      - name: Check the vectors, the bundle and the release
+        run: |
+          set -euo pipefail
+          node tools/vectors.mjs
+          node tools/bundle.mjs --check
+          node tools/release.mjs --check --need-tag
+      - name: Require npm 11.5.1 or later
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            const parts = process.argv[1].split(".").map(Number);
+            const major = parts[0];
+            const minor = parts[1];
+            const patch = parts[2];
+            const ok = major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1)));
+            if (!ok) {
+              console.error("npm " + process.argv[1] + " cannot use trusted publishing. Need npm 11.5.1 or later.");
+              process.exit(1);
+            }
+            console.log("npm " + process.argv[1]);
+          ' "$(npm --version)"
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          npmrc="${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            unset NODE_AUTH_TOKEN
+            # setup-node writes "_authToken=${NODE_AUTH_TOKEN}". An empty token makes npm
+            # skip OpenID Connect. Remove that line when no secret is set.
+            if [ -f "$npmrc" ]; then
+              sed -i '/_authToken/d' "$npmrc"
+            fi
+            echo "Publishing with trusted publishing."
+          else
+            echo "::add-mask::${NODE_AUTH_TOKEN}"
+            echo "NPM_TOKEN is set. Trusted publishing is tried first. The token is used only if trusted publishing is not configured."
+          fi
+          npm publish --provenance --access public
+          version="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; process.stdout.write(JSON.parse(readFileSync("package.json", "utf8")).version)')"
+          echo "Published betweenagents@${version}" >> "$GITHUB_STEP_SUMMARY"
 
   # A push made with this workflow's own token starts no other workflow, so the site, which
   # carries the pointers to the new tag, is published from here.

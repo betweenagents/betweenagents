@@ -204,6 +204,17 @@ test('update does not run from the sources or from a clone, and contacts nothing
   assert.equal(inClone.status, 1);
   assert.match(inClone.stdout, /^Not updated: "bwa update" replaces a downloaded bwa\.mjs, and this copy runs from the sources or sits in a clone/);
   assert.deepEqual(fs.readFileSync(path.join(repo, 'dist/bwa.mjs')), before);
+
+  // An npm install is the single file under node_modules. It is not replaced, and nothing is downloaded.
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-npm-update-'));
+  const installed = path.join(directory, 'node_modules', 'betweenagents', 'dist', 'bwa.mjs');
+  fs.mkdirSync(path.dirname(installed), { recursive: true });
+  fs.copyFileSync(path.join(repo, 'dist/bwa.mjs'), installed);
+  const fromNpm = spawnSync(process.execPath, [installed, 'update'], { encoding: 'utf8' });
+  assert.equal(fromNpm.status, 1);
+  assert.match(fromNpm.stdout, /or it was installed with npm/);
+  assert.deepEqual(fs.readFileSync(installed), before);
+  fs.rmSync(directory, { recursive: true, force: true });
 });
 
 test('no other command contacts the project, apart from the weekly look for a newer release', async (t) => {

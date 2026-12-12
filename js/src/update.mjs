@@ -67,14 +67,16 @@ export const sha256Hex = (bytes) => crypto.createHash('sha256').update(bytes).di
 
 /**
  * The path of this tool when it runs as a downloaded single file, otherwise null. In the single
- * file every module is this one file, so it is the file Node was started with. The dist/bwa.mjs
- * of a clone of the repository does not count: there it is a tracked file, generated from the
- * sources beside it.
+ * file every module is this one file, so it is the file Node was started with. Two copies do not
+ * count. The dist/bwa.mjs of a clone of the repository is a tracked file, generated from the
+ * sources beside it. A copy installed with npm lives under node_modules, and is updated with npm:
+ * "bwa update" must not replace that file. An npm link of a clone resolves to the clone.
  */
 export function singleFile(started = process.argv[1]) {
   try {
     const self = fs.realpathSync(fileURLToPath(import.meta.url));
     if (fs.realpathSync(started) !== self) return null;
+    if (self.split(path.sep).includes('node_modules')) return null;
     const inClone = path.basename(path.dirname(self)) === 'dist'
       && fs.existsSync(path.join(path.dirname(self), '..', 'js', 'src', 'update.mjs'));
     return inClone ? null : self;
@@ -218,7 +220,7 @@ function replaceFile(tool, bytes) {
  */
 export async function update({ tool, current = RELEASE, fetch = globalThis.fetch, ask, tell }) {
   if (!tool) {
-    throw new UpdateError('"bwa update" replaces a downloaded bwa.mjs, and this copy runs from the sources or sits in a clone of the repository. Update it the way it was installed, for example with git');
+    throw new UpdateError('"bwa update" replaces a downloaded bwa.mjs, and this copy runs from the sources or sits in a clone of the repository, or it was installed with npm. Update it the way it was installed, for example with git or npm');
   }
   let newest;
   try {

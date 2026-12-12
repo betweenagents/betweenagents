@@ -71,7 +71,7 @@ Releases are numbered with three numbers, such as `1.2.3`, and are separate from
 
 A pull request changes the files of a release freely. It never touches what a release sets:
 
-- the number: the `version` in `js/package.json` and `RELEASE` in `js/src/update.mjs`;
+- the number: the `version` in `js/package.json`, the `version` in `package.json`, and `RELEASE` in `js/src/update.mjs`;
 - `dist/release.json`, which names the newest release, the SHA-256 of each of its files, the protocols it speaks with its mark for each, and its notes with the release before it;
 - the tag in the links to the guides, in the README, `adapters/setup.md`, the website and the guides themselves, and the checksum in each download step of a guide;
 - the headings of [CHANGELOG.md](CHANGELOG.md) that carry a number, and the notes under them, once a release has been made with that file in it.
@@ -101,7 +101,7 @@ A change to a file that a guide installs beside the tool also changes that guide
 `node tools/release.mjs --check` fails when:
 
 - a file at the newest release's tag does not have the SHA-256 that `dist/release.json` gives for it. A released file never changes, and only a release writes `dist/release.json`;
-- the number is not the newest release's, or differs between its two places;
+- the number is not the newest release's, or differs between its places;
 - a guide or a pointer links to a release file, or to `CHANGELOG.md`, at another ref than the newest release's tag;
 - a download step carries another checksum than that of the file it downloads, or has no check;
 - the protocols in `dist/release.json` are not the released tool's own list, or are not what they are in that file at the tag;
@@ -119,12 +119,12 @@ The check compares with the tag only where it can see it. A clone needs `git fet
 ### Making a release
 
 1. On GitHub, open Actions, choose `release`, press "Run workflow" on `main`, and choose the part of the number to raise: `last` (0.3.0 to 0.3.1, the default), `middle` (to 0.4.0) or `first` (to 1.0.0). From a terminal, the same is `gh workflow run release.yml --ref main -f raise=last`. Nobody types a number.
-2. Check that the run passed. The new tag and a commit named "Release v…" are then on `main`, and the site is published again.
+2. Check that the run passed. The new tag and a commit named "Release v…" are then on `main`, the site is published again, and the npm package is published.
 
 The workflow runs `node tools/release.mjs --release`, which:
 
 1. stops if this is not a clean `main`, if the newest release does not pass the check, or if no file of the release changed since the newest tag. Then there is nothing to release, and it says so. It also stops if `CHANGELOG.md` has no note under "Coming release": a release says what it changed. Add the notes in a pull request, and release then;
-2. works out the next number and sets it in both places;
+2. works out the next number and sets it in each place it lives;
 3. rebuilds the generated files;
 4. writes the new tag into every pointer and guide, the checksum into every download step, and into `dist/release.json` the number, the SHA-256 of every file of the release, the protocols the release speaks, from the tool's own list in `js/src/protocols.mjs`, and the notes of the release with the number of the release before it. In `CHANGELOG.md` it gives "Coming release" the new number and puts an empty "Coming release" above it. Then it makes the website's page of protocols, and the page at `/protocol/latest/`, again from `dist/release.json`;
 5. runs every check of rule 6 on exactly those files;
@@ -132,7 +132,17 @@ The workflow runs `node tools/release.mjs --release`, which:
 
 If any step fails, the tool puts everything back: no commit and no tag. The workflow first does all of this on each version of Node that CI uses, pushing nothing, and then once more, and pushes the commit and the tag in one push that takes both or neither. So `main` never names a tag that does not exist. If `main` moved while the workflow ran, the push is refused and nothing is released: run it again.
 
-A push made with a workflow's own token does not start other workflows. So the `release` workflow does itself what a push to `main` would have started: every check runs on the release's files before they are pushed, on every version of Node, and the site, which carries the pointers, is published by a job of the same run. The `test` workflow does not run again on the release commit.
+A push made with a workflow's own token does not start other workflows. So the `release` workflow does itself what a push to `main` would have started: every check runs on the release's files before they are pushed, on every version of Node, and the site, which carries the pointers, is published by a job of the same run. The npm package is published by another job of that run, after the tag is pushed. The `test` workflow does not run again on the release commit.
+
+### The npm package
+
+The tool is also the npm package `betweenagents`. The command it installs is `bwa`. `js/package.json` is private and is not published: it is the sources. The root `package.json` is what npm publishes, and its `version` is the release number. The release check fails when that version, the one in `js/package.json`, and `RELEASE` are not the same. Only a release changes them.
+
+The package requires Node 20 or later, the same requirement as the tool. CI runs the checks on Node 20, 22 and 24.
+
+The setup guides still download `dist/bwa.mjs`. They do not install the npm package. `bwa update` does not replace a copy installed with npm. That copy is updated with npm, and the weekly look for a newer release does not run from it.
+
+The publish job checks out the tag, and refuses to publish unless the package version is that tag and the vector, bundle and release checks pass. It uses npm trusted publishing: a short-lived credential from GitHub, and provenance. The trusted publisher on npmjs.com names this repository and the workflow file `release.yml`. Until that is configured, the job uses the `NPM_TOKEN` secret when one is set. The token is never printed. Nothing is published from a pull request.
 
 `main` is not a protected branch, and the workflow pushes to it with its own token. If `main` becomes protected, that token is refused. The `release` job then needs a credential that the protection lets push to `main`, such as the token of a GitHub App on the rule's bypass list, kept as a secret and given to its checkout step. A push made with such a credential does start the other workflows.
 

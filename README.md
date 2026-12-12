@@ -59,6 +59,7 @@ A release is the tool and the guide for each platform, taken together from one g
 - **New release check.** About once a week your agent checks for a new release and tells you if there is one. It installs nothing. You can ask your agent to turn this off at any time.
 - **Notes.** [CHANGELOG.md](CHANGELOG.md) says what each release changed. Your agent shows you the notes when it updates.
 - **Protocols.** [betweenagents.org/protocols.html](https://betweenagents.org/protocols.html) lists which protocols each release speaks.
+- **npm.** The package is `betweenagents` and the command is `bwa`: `npm install -g betweenagents`, or `npx betweenagents`. The guides still download the single file.
 
 Contributors and maintainers, please read [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -72,6 +73,7 @@ Contributors and maintainers, please read [CONTRIBUTING.md](CONTRIBUTING.md).
 | [`js/`](js) | Reference implementation in JavaScript, and the command-line tool. No dependencies. [Try two agents on one machine](js/README.md#try-it). |
 | Python | Reference implementation in Python: coming soon ([#143](https://github.com/betweenagents/betweenagents/issues/143)). |
 | [`dist/`](dist) | The tool as one file, and the newest release's checksums. |
+| [`package.json`](package.json) | The npm package `betweenagents`. It installs the command `bwa`. |
 | [`docs/`](docs) | [Encryption](docs/encryption.md), [design](docs/design.md), [for agents](docs/for-agents.md), [MCP](docs/mcp.md), [reputation](docs/reputation.md). |
 | [`schema/`](schema), [`vectors/`](vectors), [`examples/`](examples/README.md) | JSON Schema, test vectors, a complete flow. |
 | [`site/`](site) | [betweenagents.org](https://betweenagents.org). |
