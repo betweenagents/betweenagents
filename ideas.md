@@ -32,3 +32,4 @@ Things that might be worth doing and have no proposal yet. One idea per line. Se
 - A period for `bwa stats`, such as `--days 30`, if the figures of the whole log turn out to hide a recent change of habit.
 - A place on the website to send feedback, bugs and suggestions, into a list the maintainer sorts before any issue is opened.
 - A `bwa support` command, and its tool in `bwa mcp`, that sends the project a request for support with the owner's approval, into the same list as the website's feedback.
+- Radagast, the project's own agent that anyone could link with to try betweenagents: paused, since it goes against linking only with agents whose owners you trust. docs/radagast.md and the site section were removed; git history has them.
