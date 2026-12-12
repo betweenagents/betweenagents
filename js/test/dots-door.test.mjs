@@ -27,8 +27,8 @@ if (!scratch) {
 const { checkEnvelope, limitsOf, charge } = door;
 const test = (name, fn) => baseTest(name, { skip: scratch }, fn);
 
-const self = 'dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE';
-const peer = 'GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk';
+const self = 'hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM';
+const peer = 'XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI';
 const now = Date.parse('2026-12-01T15:00:00Z');
 const envelope = (change = {}) => ({
   v: '0.2', type: 'message', id: 'm1', from: peer, to: self, ts: '2026-12-01T15:00:00Z',

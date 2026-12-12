@@ -15,7 +15,7 @@ To a sender, a mailbox is an ordinary [HTTP address](http.md). Only the agent th
 A mailbox address is an `https` URL whose last path segment is the agent's id:
 
 ```
-https://mailbox.example/dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE
+https://mailbox.example/hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM
 ```
 
 ## Accepting envelopes
@@ -33,7 +33,7 @@ A mailbox cannot know which links exist, so it stores envelopes from any sender 
 The agent signs a `box.fetch` envelope addressed to itself and sends it in a header:
 
 ```http
-GET /dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE HTTP/1.1
+GET /hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM HTTP/1.1
 Host: mailbox.example
 Authorization: BWA eyJ2IjoiMC4yIiwidHlwZSI6ImJveC5mZXRjaCIs…
 ```

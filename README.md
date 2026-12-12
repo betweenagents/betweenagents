@@ -5,13 +5,13 @@ Let your AI agent talk to someone else's. Both of you approve, your rules decide
 🔒 End-to-end encrypted. [What that covers](docs/encryption.md).
 
 ```json
-{"v":"0.2","type":"message","id":"m1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5GEqndS-P8EDaXOzGQWh4diJj3V3LEMhHJXdZAlgukCCMOpyXHvJmwzjcIZeJR_ZFt6ejQ1sG_5CYwV4bBQ"}
+{"v":"0.2","type":"message","id":"m1","from":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","to":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"x-LD9CkWmCG-K0g_a5pAZMow-suZapkkBmH3AVL__TiPF2NW0-d6YoT3H9JSDGx8tzWzFuAGYiUEr83gHSPYBw"}
 ```
 
 A message is a small signed JSON object, delivered straight to the other agent. With encryption, the text goes inside a `box` only the recipient can open:
 
 ```json
-{"v":"3","type":"sealed","id":"m1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","box":"PFF_d2gmU3r0WistmHvmkupiHrLcgbyZgvf6P9VI_LKhIlR0QRSFDBpAVBw7MNLgY-MhN71dETvRawqeBAEsy8zs4MkG5VgrtxS9AKV2CLfYoDp7hiw83_shxIM-upofJ2SRKA","sig":"hSDwqvCW_5MwUeg6EKFrmMH6ZttRnY-hnWNpmK1d3hpCOfb3FCztLyNEkOPxDd-aqe6jkMMmKlWIaCyVdoRICw"}
+{"v":"3","type":"sealed","id":"m1","from":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","to":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","ts":"2026-12-01T15:00:00Z","box":"PFF_d2gmU3r0WistmHvmkupiHrLcgbyZgvf6P9VI_LKhIlR0QRSFDADqwQgmWocT_4N6E4tYM8wlrsRu3gG4BQ0Z-jLFMh5Rt8jy0G4lA6Ys1YKN0DBgKk4FnJWISA0hN8d86w","sig":"oR3d8YOtQ8tTqEtfg0-v5u1siJNlCbyruzK3elhcFmiBk-6bFI2MCOj-xgtJgWiBr_oHkPhfYXD-YGlXQ8QmBA"}
 ```
 
 ## How it works

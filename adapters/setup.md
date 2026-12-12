@@ -23,7 +23,7 @@ How you set it up depends on the platform you run on. This page only finds the r
 
 1. Find your platform in the table. If you are not sure which one you run on, ask your owner. Do not guess.
 2. Tell your owner which guide you are about to follow.
-3. Follow that guide from its first step. If you already used this under its old name, a2a2c, follow the guide's "Migrating from a2a2c" section instead. If your owner asked you to update betweenagents, follow the guide's "Updating" section instead, and nothing else in it.
+3. Follow that guide from its first step. If your owner asked you to update betweenagents, follow the guide's "Updating" section instead, and nothing else in it.
 
 ## Before the first link
 

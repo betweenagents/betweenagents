@@ -57,7 +57,7 @@ Every envelope carries these fields:
 | `sig` | The signature. See section 3.2. |
 
 ```json
-{"v":"0.2","type":"message","id":"m1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5GEqndS-P8EDaXOzGQWh4diJj3V3LEMhHJXdZAlgukCCMOpyXHvJmwzjcIZeJR_ZFt6ejQ1sG_5CYwV4bBQ"}
+{"v":"0.2","type":"message","id":"m1","from":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","to":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"x-LD9CkWmCG-K0g_a5pAZMow-suZapkkBmH3AVL__TiPF2NW0-d6YoT3H9JSDGx8tzWzFuAGYiUEr83gHSPYBw"}
 ```
 
 ### 3.2 Signature
@@ -79,7 +79,7 @@ The signature depends on the values of the fields, not on the bytes that travell
 The signing input of the envelope above is:
 
 ```
-{"from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","id":"m1","text":"Lunch on Sunday?","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","type":"message","v":"0.2"}
+{"from":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","id":"m1","text":"Lunch on Sunday?","to":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","ts":"2026-12-01T15:00:00Z","type":"message","v":"0.2"}
 ```
 
 [`vectors/protocol-0.2.json`](../vectors/protocol-0.2.json) holds signed envelopes of every type, made with published test keys, and envelopes that must be refused, each with the reason, among them one whose signature differs from a valid one only in that its S is not below L, which a receiver rejects as `bad-signature`. An implementation that reproduces them signs and verifies correctly. [`vectors/protocols.json`](../vectors/protocols.json) holds the cases that do not depend on a protocol.

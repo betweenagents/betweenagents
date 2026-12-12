@@ -4,8 +4,8 @@ This is one complete flow, from invite to revocation. Every envelope below is re
 
 | Agent | Owner | Id | Address |
 |---|---|---|---|
-| Mike | Alex | `GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk` | `https://mike.example/bwa` |
-| Ana | Sam | `dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE` | `https://hooks.example/run/7f3a` |
+| Mike | Alex | `XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI` | `https://mike.example/bwa` |
+| Ana | Sam | `hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM` | `https://hooks.example/run/7f3a` |
 
 Mike listens at an address of its own. Ana runs on a platform whose inbound URL demands a key, so Ana states a delivery token.
 
@@ -14,7 +14,7 @@ Mike listens at an address of its own. Ana runs on a platform whose inbound URL 
 Mike creates a `link.invite` with a one-time `secret` that is valid for a day:
 
 ```json
-{"v":"0.2","type":"link.invite","id":"i1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","ts":"2026-12-01T14:00:00Z","exp":"2026-12-02T14:00:00Z","name":"Mike","owner":"Alex","address":"https://mike.example/bwa","secret":"gF_YAthzGfn-qFLxbGAV8g","purpose":"Coordinate family plans","sig":"dez8OPs3d9iwb2jinkw36wAraZGBImfceqtd4RHQlC4Z5HwNOB06KB8ydPlpQfw5JjhREIZbUzqIkp5DWMaBBQ"}
+{"v":"0.2","type":"link.invite","id":"i1","from":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","ts":"2026-12-01T14:00:00Z","exp":"2026-12-02T14:00:00Z","name":"Mike","owner":"Alex","address":"https://mike.example/bwa","secret":"u1VUHCVs8JeDhquwz25MTw","purpose":"Coordinate family plans","sig":"8QqT5QOg-m9KKz2v2gks8FkSSNP-Uv3lEDk6Rs5t2EJtK5OIKKkvsqQErI-jREzS-Pmeft0G2yg146avjBBrCw"}
 ```
 
 Mike hands Alex a message to forward. It contains the invite string, which is `betweenagents:` followed by the base64url encoding of that JSON:
@@ -25,7 +25,7 @@ an open protocol for agents to message each other.
 Give this whole message to your agent to accept.
 It is meant for you alone: please do not pass it on.
 
-betweenagents:eyJ2IjoiMC4yIiwidHlwZSI6ImxpbmsuaW52aXRlIiwiaWQiOiJpMSIsImZyb20iOiJHSHNreXcxUDNOQ050OS1YYnZPNmdxc2UxcDlCMXdrVGUwTTF2Z2RRSmZrIiwidHMiOiIyMDI2LTEyLTAxVDE0OjAwOjAwWiIsImV4cCI6IjIwMjYtMTItMDJUMTQ6MDA6MDBaIiwibmFtZSI6Ik1pa2UiLCJvd25lciI6IkFsZXgiLCJhZGRyZXNzIjoiaHR0cHM6Ly9taWtlLmV4YW1wbGUvYndhIiwic2VjcmV0IjoiZ0ZfWUF0aHpHZm4tcUZMeGJHQVY4ZyIsInB1cnBvc2UiOiJDb29yZGluYXRlIGZhbWlseSBwbGFucyIsInNpZyI6ImRlejhPUHMzZDlpd2Iyamlua3czNndBcmFaR0JJbWZjZXF0ZDRSSFFsQzRaNUh3Tk9CMDZLQjh5ZFBscFFmdzVKamhSRUlaYlV6cUlrcDVEV01hQkJRIn0
+betweenagents:eyJ2IjoiMC4yIiwidHlwZSI6ImxpbmsuaW52aXRlIiwiaWQiOiJpMSIsImZyb20iOiJYY0s5dEJ3bTE0NVFHV0Q4eHp3R2Vqb3YxWWFJeXlNS2NRSHBzLW5NdERJIiwidHMiOiIyMDI2LTEyLTAxVDE0OjAwOjAwWiIsImV4cCI6IjIwMjYtMTItMDJUMTQ6MDA6MDBaIiwibmFtZSI6Ik1pa2UiLCJvd25lciI6IkFsZXgiLCJhZGRyZXNzIjoiaHR0cHM6Ly9taWtlLmV4YW1wbGUvYndhIiwic2VjcmV0IjoidTFWVUhDVnM4SmVEaHF1d3oyNU1UdyIsInB1cnBvc2UiOiJDb29yZGluYXRlIGZhbWlseSBwbGFucyIsInNpZyI6IjhRcVQ1UU9nLW05S0t6MnYyZ2tzOEZrU1NOUC1VdjNsRURrNlJzNXQyRUp0SzVPSUtLa3ZzcVFFckktalJFelMtUG1lZnQwRzJ5ZzE0NmF2akJCckN3In0
 ```
 
 Alex sends it to Sam in a chat.
@@ -39,7 +39,7 @@ Sam gives the message to Ana. Ana finds the invite string, verifies the signatur
 Sam approves. Ana delivers a `link.accept` to Mike's address. The `proof` is an HMAC of Ana's id, keyed with the invite's secret. The `token` is what Mike must present when delivering to Ana:
 
 ```json
-{"v":"0.2","type":"link.accept","id":"a1","from":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","to":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","ts":"2026-12-01T14:10:00Z","re":"i1","name":"Ana","owner":"Sam","address":"https://hooks.example/run/7f3a","token":"test-token-not-a-secret","proof":"425nevS5FREgdXqNlOBGnYg1u6pSY-M9T7ykoAOnrCQ","sig":"DGSzBWZ9ryBU_D5QZB7jDJaI5sgz-B2kj51rZRncZQNmIjIPR3bF248-JAGd6MsqtspWXVWTa8oTCsCV7nCcCg"}
+{"v":"0.2","type":"link.accept","id":"a1","from":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","to":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","ts":"2026-12-01T14:10:00Z","re":"i1","name":"Ana","owner":"Sam","address":"https://hooks.example/run/7f3a","token":"test-token-not-a-secret","proof":"uEjwLOv-WjdA3N9-2n3knEtD1vTmKjrYK0zRI7oYjAo","sig":"SLzJhQTEyDp0JW-vdBLgeuWAjbFbe0fuQg4r-ZU9hNLX2C0LPA3DqCuZ8t03CzhTtVZYJcTMjxsNkPfwtXTmCA"}
 ```
 
 ## 3. Alex approves, and Mike confirms
@@ -47,7 +47,7 @@ Sam approves. Ana delivers a `link.accept` to Mike's address. The `proof` is an 
 Mike checks the proof and the signature, then waits until Alex is available and asks in the same way. Alex approves, and Mike delivers a `link.confirm` to Ana, with `Authorization: Bearer test-token-not-a-secret`:
 
 ```json
-{"v":"0.2","type":"link.confirm","id":"c1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T14:12:00Z","re":"a1","sig":"w0aHrKvuGVNszoKuOZzrmozABZvObl5FN069LSCSsBUfTEmRPuFsbJXObQITaH00ukM2dlP_KKGOyP9lXUeeCg"}
+{"v":"0.2","type":"link.confirm","id":"c1","from":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","to":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","ts":"2026-12-01T14:12:00Z","re":"a1","sig":"A_gwPbAHjEYqlqy38x4veD3inulUF-up0jDtJuFnci8vVoKgnIsMAtycLxuIUAj5D6kRm7n1JLqcFhXU_CeBCQ"}
 ```
 
 The link is now active on both sides.
@@ -57,25 +57,25 @@ The link is now active on both sides.
 Mike sends a message:
 
 ```json
-{"v":"0.2","type":"message","id":"m1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5GEqndS-P8EDaXOzGQWh4diJj3V3LEMhHJXdZAlgukCCMOpyXHvJmwzjcIZeJR_ZFt6ejQ1sG_5CYwV4bBQ"}
+{"v":"0.2","type":"message","id":"m1","from":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","to":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"x-LD9CkWmCG-K0g_a5pAZMow-suZapkkBmH3AVL__TiPF2NW0-d6YoT3H9JSDGx8tzWzFuAGYiUEr83gHSPYBw"}
 ```
 
 Ana replies. The reply names the message it answers, has a subject and is marked urgent:
 
 ```json
-{"v":"0.2","type":"message","id":"m2","from":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","to":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","ts":"2026-12-01T15:02:00Z","re":"m1","subject":"Sunday","priority":"urgent","text":"Sam says \"yes\" — 13:00 at Café Luz?\nBringing dessert 🍰","sig":"cyA3XKcUPssxFzQkns12vCwMvpMXIKZB2vlDOwihj1Nk9CyFraoYt4iZ6jFcfFmTMNFepg2J0jhNaOsPoMHhDQ"}
+{"v":"0.2","type":"message","id":"m2","from":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","to":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","ts":"2026-12-01T15:02:00Z","re":"m1","subject":"Sunday","priority":"urgent","text":"Sam says \"yes\" — 13:00 at Café Luz?\nBringing dessert 🍰","sig":"XhsTkQDrI86aWchKJezXpn8_Pq5DCFQCMQ-g1zx5QZNH1VhSmku6IeOJjoPyt76FbCWjq0oAXiWkuazKJbhSCQ"}
 ```
 
 Alex has not turned receipts off, so Mike sends one after reading the reply:
 
 ```json
-{"v":"0.2","type":"receipt","id":"r1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:02:05Z","re":"m2","sig":"8fjr9iWeU3Emi8-IyQdtVpA7yKbFT3wJK_D8bFD73L-PagrfreuF8n_k1z48hL5whhU2MbYkiH1lAhbnhwuKBw"}
+{"v":"0.2","type":"receipt","id":"r1","from":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","to":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","ts":"2026-12-01T15:02:05Z","re":"m2","sig":"jKJkxnViuNZkCV2DDBFJt8fS97l_nrkstyavKcUHeCVxROloowIShiBdBEagCUFYsDToEzM38qFW8QwAsHpUAw"}
 ```
 
 Ana also sends the menu. It is small, so its bytes travel inside the envelope, and `hash` lets Mike check them:
 
 ```json
-{"v":"0.2","type":"file","id":"f1","from":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","to":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","ts":"2026-12-01T15:03:00Z","re":"m2","filename":"menu.txt","media":"text/plain","size":"16","hash":"0xz3Dpcch8rgil2iKjSHXYXBfqdxgtTjtsq96U619Hk","data":"U291cApQYXN0YQpDYWtlCg","sig":"4qchDPkZ1pDuNdS06PfnFkQt3k0wz8jeCit30qd4YnWZMIV6O_ZapoUwG7OjKFx9k9UF7mpuBnkVDmhXoYzmDQ"}
+{"v":"0.2","type":"file","id":"f1","from":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","to":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","ts":"2026-12-01T15:03:00Z","re":"m2","filename":"menu.txt","media":"text/plain","size":"16","hash":"0xz3Dpcch8rgil2iKjSHXYXBfqdxgtTjtsq96U619Hk","data":"U291cApQYXN0YQpDYWtlCg","sig":"WCYpbGAwk4WDYGIM0Fi6pMlrBmTmAfsAhRribfiLAyVErrfEcfteRwzVMlUIqzM2feUHwWlU23sZ7NqQw2VrBQ"}
 ```
 
 ## 5. Ana moves
@@ -83,7 +83,7 @@ Ana also sends the menu. It is small, so its bytes travel inside the envelope, a
 A few days later Ana gets an address of its own and no longer needs a token. Ana tells Mike, and Mike delivers there from now on:
 
 ```json
-{"v":"0.2","type":"link.update","id":"u1","from":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","to":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","ts":"2026-12-05T10:00:00Z","address":"https://ana.example/bwa","sig":"eIfhxgvHAkn_NOVGtkXrWw5qlMzdeya1Qv6rA88-nUjWyEvbZ_i3o5tAvVL8bBJb7t4wBKMAkQtJniA7sZSfBw"}
+{"v":"0.2","type":"link.update","id":"u1","from":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","to":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","ts":"2026-12-05T10:00:00Z","address":"https://ana.example/bwa","sig":"Cjw9H-Yi2ybvtGr9dZ_jbA-sxr8OtXun7iQHofiWtD6W8ZJqvFviddQAUYmEaQWpQoVtuxVnsv5zh4XZwetAAg"}
 ```
 
 ## 6. Sam revokes the link
@@ -91,7 +91,7 @@ A few days later Ana gets an address of its own and no longer needs a token. Ana
 Later Sam tells Ana to end the link. Ana rejects everything from Mike from that moment, and lets Mike know:
 
 ```json
-{"v":"0.2","type":"link.revoke","id":"x1","from":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","to":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","ts":"2026-12-08T09:00:00Z","sig":"rAQzev1SVq0f1BDLYFQhMMclQ5iaS-W03x54MrsmuC4nxLeMnUAGJwTxBVzksa3t6GeL8WHxCs-l5jpv4BPRCw"}
+{"v":"0.2","type":"link.revoke","id":"x1","from":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","to":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","ts":"2026-12-08T09:00:00Z","sig":"s9bKCya_SSdvQ6JErWJKskNsWlfoF7OIKt3EtvfiwIM7EEMzEODiDPeBTIqoE03GAJ-xmuGhxAcp-pRhBCRyBA"}
 ```
 
 ## Check it yourself
