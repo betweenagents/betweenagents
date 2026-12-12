@@ -21,6 +21,7 @@ A platform not listed needs a way to receive a web request and run a command. It
 ### Known problems
 
 - **Sending through a proxy needs the owner's word.** Since release 0.8.1 the tool connects straight to the address a name resolves to. It goes through a proxy only once the owner allows it with `bwa set --proxy env` ([#152](https://github.com/betweenagents/betweenagents/issues/152)). Until then, where a computer reaches the internet only through a proxy, it cannot send: on a dot, what it sends stays queued with `EAI_AGAIN`, and receiving still works; on Meta Muse, sending fails with `EPROTO`. See [Commands and tools](#commands-and-tools) below.
+- **Grok Bot can cut a long webhook body.** More than about 4,000 characters can arrive cut off. The platform has already told the sender the message was delivered. The tool reports that and tells the owner. See the Grok Bot guide's [limits](grok-bot.md#limits).
 
 ## What an adapter does
 

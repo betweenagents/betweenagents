@@ -72,14 +72,18 @@ const cut = (value) => (value === undefined || value === null ? undefined : Stri
  * What rejected.jsonl keeps of an envelope received and not taken: who it says it is from, its type and
  * id, and its size. Nothing it says has been checked, so none of it is more than a few characters.
  */
-function summary(envelope) {
+function summary(envelope, bytes) {
   const text = (value) => (typeof value === 'string' ? value.slice(0, SUMMARY_TEXT) : undefined);
   const object = envelope && typeof envelope === 'object' ? envelope : {};
   let size;
-  try {
-    size = Buffer.byteLength(JSON.stringify(envelope) ?? '');
-  } catch {
-    size = 0;
+  // A cut body is not the object its fields were read from. Its size is the bytes that arrived.
+  if (Number.isInteger(bytes) && bytes >= 0) size = bytes;
+  else {
+    try {
+      size = Buffer.byteLength(JSON.stringify(envelope) ?? '');
+    } catch {
+      size = 0;
+    }
   }
   return { from: text(object.from), type: text(object.type), id: text(object.id), size };
 }
@@ -203,7 +207,7 @@ export class Store {
     const received = direction === 'received';
     const taken = !received || outcome.result === 'ok';
     const entry = taken ? { at, direction, ...outcome, envelope }
-      : { at, direction, result: outcome.result, reason: String(outcome.reason ?? '').slice(0, SUMMARY_TEXT), ...summary(envelope) };
+      : { at, direction, result: outcome.result, reason: String(outcome.reason ?? '').slice(0, SUMMARY_TEXT), ...summary(envelope, outcome.bytes) };
     this.#append(!received ? SENT : taken ? RECEIVED : REJECTED, entry);
   }
 

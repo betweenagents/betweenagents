@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Agent, RETENTION_MS, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, cleanLabel, inviteMessage } from './agent.mjs';
-import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, shortId, timestamp, unb64u } from './envelope.mjs';
+import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, jsonCut, shortId, timestamp, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
 import { bearerOf, deliver, sameSecret, send, serve, webhookPlausible, webhookVerifies } from './http.mjs';
 import { serveMcp } from './mcp.mjs';
@@ -150,6 +150,9 @@ messages and files, and 20 MB, unless the owner set others. What that agent send
 is not taken for now. A sender that receives that answer keeps it and tries again until it is
 7 days old; where the platform answered the sender before "receive" ran, it is not delivered.
 The owner is told once, and reading the inbox makes room.
+A body that arrives cut off, so that it is not finished JSON, is rejected as "truncated".
+The owner is told on a "Tell your owner:" line. Where the platform answered the sender
+before "receive" ran, the sender was told it was delivered, and that notice is all that says so.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -1022,6 +1025,42 @@ const UNREACHED = new Set(['EAI_AGAIN', 'ENOTFOUND', 'EPROTO', 'ECONNRESET', 'EC
 const PROXY_HINT = 'Tell your owner: this computer seems to reach the internet only through a proxy (HTTPS_PROXY is set), and delivery does not use it. The owner can allow it with "bwa set --proxy env".';
 
 /**
+ * The owner is told when a body was cut off. `claims` are unfinished text, so the line says
+ * they are not checked. `linked` is only whether `from` is one of this agent's links.
+ */
+function truncatedNotice(claims, linked) {
+  const bits = [];
+  if (claims.id) bits.push(`id ${claims.id}`);
+  if (claims.from) bits.push(`from ${claims.from}`);
+  if (claims.type) bits.push(`type ${claims.type}`);
+  const named = bits.length ? ` The cut text names ${bits.join(', ')}. That is not checked.` : '';
+  const known = linked ? ' That from is one of your links.' : '';
+  return `Tell your owner: an envelope arrived cut off and was not kept.${named}${known} Where the platform answered the sender before "bwa receive" ran, the sender was told it was delivered, and this notice is all that says so.`;
+}
+
+/** Whether `from` is one of this agent's links. False when the home cannot be read: the notice is still said. */
+async function fromIsLinked(store, from) {
+  if (!from || !store.exists()) return false;
+  try {
+    return await inTransaction(store, async (agent) => (await agent.links()).some((link) => link.id === from), { readOnly: true });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Says that a body was cut off, and records what of it could be read. The record's size is the
+ * bytes that arrived, not the object those fields were copied into.
+ */
+async function reportCut(context, claims, bytes) {
+  const { out, store } = context;
+  const linked = await fromIsLinked(store, claims.from);
+  out('REJECTED truncated');
+  out(truncatedNotice(claims, linked));
+  if (store.exists()) store.log('received', claims, { result: 'rejected', reason: 'truncated', bytes });
+}
+
+/**
  * Checks one incoming envelope, stores the outcome, and describes it in one line.
  * With `tell`, what the owner is to be told comes back too, as lines. Without, it stays with the
  * agent for its next command: a program or a listener's log is not somebody who passes it on.
@@ -1694,11 +1733,29 @@ const commands = {
       if (!json) return void out(line);
       out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: result === 'retry' ? 'retry' : 'rejected', reason }));
     };
-    let envelope;
+    let body;
     try {
-      envelope = JSON.parse(file ? fs.readFileSync(file, 'utf8') : readInput());
+      body = file ? fs.readFileSync(file, 'utf8') : readInput();
     } catch {
       report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
+      return 1;
+    }
+    let envelope;
+    try {
+      envelope = JSON.parse(body);
+    } catch {
+      const cut = jsonCut(body);
+      if (!cut.truncated) {
+        report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
+        return 1;
+      }
+      // A program gets the one object and nothing after it. The owner is told in the other form.
+      if (json) {
+        report({ result: 'rejected', reason: 'truncated' }, 'REJECTED truncated');
+        if (context.store.exists()) context.store.log('received', cut.claims, { result: 'rejected', reason: 'truncated', bytes: Buffer.byteLength(body) });
+        return 1;
+      }
+      await reportCut(context, cut.claims, Buffer.byteLength(body));
       return 1;
     }
     const { outcome, line, notices, deliverQueued } = await receiveOne(context, envelope, { tell: !json });
@@ -1819,7 +1876,10 @@ const commands = {
         looking = false;
       }
     };
-    const server = await serve({ port: Number(port), host, handle, admit });
+    const server = await serve({
+      port: Number(port), host, handle, admit,
+      unreadable: (claims, bytes) => reportCut(context, claims, bytes),
+    });
     timer = setInterval(() => background(look()), every);
     // The listener keeps the process running, not the timer.
     timer.unref();
