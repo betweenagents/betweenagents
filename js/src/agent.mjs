@@ -1874,7 +1874,7 @@ export class Agent {
 
   /**
    * Messages this agent kept because the sender asked and the owner's rule said to, still within
-   * their time: { id, from, ts, text, subject, re, until }. `from` is the owner's label. What was
+   * their time: { peer, id, from, ts, text, subject, re, until }. `from` is the owner's label for `peer`. What was
    * kept is never put in an envelope. An item past `until` is left out; housekeeping deletes it.
    */
   async kept() {
