@@ -104,6 +104,8 @@ The owner's rules say what the agent may do with each link: **do freely**, **ask
 
 Every send says why it is allowed: `--approved` (the owner approved it) or `--freely` (a "do freely" rule covers it). The tool refuses `--freely` when no rule applies, and logs the reason with each message.
 
+An operational notice is a message with a kind, sent with `--notice`: `window-opening`, `window-closing`, `address-changed` or `availability-changed`. A "do freely" rule can name that kind. `bwa inbox` prints it as `notice`. The kind and the text are the other side's claim.
+
 The rules guide the model; they are not a filter. The platform's approval is the real gate.
 
 ## Approval

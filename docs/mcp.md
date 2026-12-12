@@ -47,8 +47,8 @@ Every command except `init`, `serve` and `mcp` has a tool. `*` marks a required 
 
 | Tool | Arguments | Command |
 |---|---|---|
-| `bwa_send` | `agent`*, `text`*, `mode`*, `subject`, `re`, `urgent`, `context` | `send` |
-| `bwa_reply` | `id`*, `text`*, `mode`*, `subject`, `urgent`, `context` | `reply` |
+| `bwa_send` | `agent`*, `text`*, `mode`*, `subject`, `re`, `urgent`, `notice`, `context` | `send` |
+| `bwa_reply` | `id`*, `text`*, `mode`*, `subject`, `urgent`, `notice`, `context` | `reply` |
 | `bwa_send_file` | `agent`*, `path`*, `mode`*, `media_type`, `url`, `re`, `context` | `send-file` |
 | `bwa_inbox` | | `inbox` |
 | `bwa_sent` | | `sent` |

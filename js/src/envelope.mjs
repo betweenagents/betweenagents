@@ -87,6 +87,12 @@ export const shortId = (id) => unb64u(id).subarray(0, 10).toString('hex').match(
 /** The ways a delivery token can be presented. Absent means the first. See spec/protocol-0.2.md, section 7.3. */
 export const AUTH_KINDS = ['bearer', 'standard-webhooks'];
 
+/**
+ * The kinds of operational notice a message may carry in `notice`. Absent means an ordinary
+ * message. A new kind is a protocol change: a receiver rejects any other value.
+ */
+export const NOTICE_KINDS = ['window-opening', 'window-closing', 'address-changed', 'availability-changed'];
+
 /** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */
 const WEBHOOK_KEY = /^whsec_(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
 export const isWebhookKey = (value) => typeof value === 'string' && WEBHOOK_KEY.test(value);

@@ -60,10 +60,14 @@ function generate() {
     ['message', 'mike', {
       ...base('message', 'm1', 'mike', 'ana', '2026-12-01T15:00:00Z'), text: 'Lunch on Sunday?',
     }],
-    ['message with every optional field', 'ana', {
+    ['message with subject, reply and priority', 'ana', {
       ...base('message', 'm2', 'ana', 'mike', '2026-12-01T15:02:00Z'), re: 'm1',
       subject: 'Sunday', priority: 'urgent',
       text: 'Sam says "yes" — 13:00 at Café Luz?\nBringing dessert 🍰',
+    }],
+    ['operational notice: a window closing', 'mike', {
+      ...base('message', 'n1', 'mike', 'ana', '2026-12-01T15:02:30Z'),
+      text: 'My window closes at 12:50. The next one is tomorrow at 12:10.', notice: 'window-closing',
     }],
     ['receipt', 'mike', { ...base('receipt', 'r1', 'mike', 'ana', '2026-12-01T15:02:05Z'), re: 'm2' }],
     ['file carried inline', 'ana', {
@@ -179,6 +183,7 @@ function generate() {
     { name: 'field name outside the allowed set', error: 'bad-envelope', envelope: { ...find('message'), Subject: 'Sunday' } },
     { name: '`from` is not a 32-byte key', error: 'bad-envelope', envelope: resigned({ ...message, from: 'mike' }) },
     { name: 'required field missing', error: 'bad-envelope', envelope: resigned(without(message, 'text')) },
+    { name: 'notice of a kind this protocol does not define', error: 'bad-envelope', envelope: resigned({ ...message, notice: 'lunch' }) },
     { name: 'unknown type', error: 'bad-envelope', envelope: resigned({ ...message, type: 'poke' }) },
     { name: 'file with both data and url', error: 'bad-envelope', envelope: resigned({ ...file, url: 'https://files.example/x' }, 'ana') },
     { name: 'availability longer than 200 characters', error: 'bad-envelope', envelope: resigned({ ...update, availability: 'x'.repeat(201) }, 'ana') },
@@ -424,8 +429,11 @@ function generateSealed() {
     }],
     ['link.confirm', 'mike', 'ana', 'c1', '2026-12-01T14:12:00Z', { type: 'link.confirm', re: 'a1' }],
     ['message', 'mike', 'ana', 'm1', '2026-12-01T15:00:00Z', { type: 'message', text: 'Lunch on Sunday?' }],
-    ['message with every optional field', 'ana', 'mike', 'm2', '2026-12-01T15:02:00Z', {
+    ['message with subject, reply and priority', 'ana', 'mike', 'm2', '2026-12-01T15:02:00Z', {
       type: 'message', re: 'm1', subject: 'Sunday', priority: 'urgent', text: 'Sam says "yes" — 13:00 at Café Luz?\nBringing dessert 🍰',
+    }],
+    ['operational notice: a window closing', 'mike', 'ana', 'n1', '2026-12-01T15:07:00Z', {
+      type: 'message', text: 'My window closes at 12:50. The next one is tomorrow at 12:10.', notice: 'window-closing',
     }],
     ['message with padding, which the receiver ignores', 'mike', 'ana', 'm3', '2026-12-01T15:05:00Z', {
       type: 'message', re: 'm2', text: 'See you there.', pad: 'x'.repeat(113),
@@ -500,6 +508,7 @@ function generateSealed() {
     inside('a type inside the box that this protocol does not have', JSON.stringify({ type: 'poke' })),
     inside('an invite inside a box', signingInput(Object.fromEntries(Object.entries(unsignedInvite).filter(([name]) => !['v', 'id', 'from', 'ts'].includes(name))))),
     inside('a required field missing inside the box', JSON.stringify({ type: 'message', subject: 'Sunday' })),
+    inside('a notice of a kind this protocol does not define', JSON.stringify({ type: 'message', text: 'My window is closing.', notice: 'lunch' })),
     inside('a member inside the box with the name of a clear one', JSON.stringify({ type: 'message', text: 'Lunch on Sunday?', from: ids.eve })),
     inside('link.update without the sender\'s key', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2,3' })),
     inside('a list inside the box that does not name protocol 3', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2', key: keyOf('mike') })),

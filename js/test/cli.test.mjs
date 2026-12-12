@@ -90,6 +90,22 @@ async function serving({ home }, extra = {}, more = []) {
   return { address: `http://127.0.0.1:${port}/in`, printed, child };
 }
 
+test('send and reply take --notice, and another kind is refused before anything is sent', async () => {
+  const { mike, ana } = await linked('notice-mike', 'notice-ana');
+  await mike.run('approve', 'Ana');
+  const refused = await mike.run('send', 'Ana', 'closing', '--notice', 'lunch', '--approved');
+  assert.equal(refused.code, 2);
+  assert.match(refused.text, /--notice must be one of: window-opening, window-closing, address-changed, availability-changed/);
+  assert.match((await ana.run('inbox')).text, /^Nothing new\./);
+  assert.match((await mike.run('send', 'Ana', 'My window closes at 12:50.', '--notice', 'window-closing', '--approved')).text, /message \S+: delivered/);
+  const item = JSON.parse((await ana.run('inbox')).text.split('\n').find((line) => line.startsWith('{')));
+  assert.equal(item.notice, 'window-closing');
+  assert.equal(item.text, 'My window closes at 12:50.');
+  assert.match((await ana.run('reply', item.id, 'Opening now.', '--notice', 'window-opening', '--approved')).text, /delivered/);
+  const back = JSON.parse((await mike.run('inbox')).text.split('\n').find((line) => line.startsWith('{')));
+  assert.deepEqual([back.notice, back.re, back.text], ['window-opening', item.id, 'Opening now.']);
+});
+
 test('two agents link and talk over HTTP using only the command line', async () => {
   const mike = agent('mike');
   const ana = agent('ana');

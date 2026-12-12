@@ -85,9 +85,11 @@ Rules of engagement: what the owner lets the agent do, per connection
                                   every connection ends it.
 
 Messages
-  send AGENT TEXT (--approved | --freely) [--subject S] [--re ID] [--urgent] [--context NOTE]
+  send AGENT TEXT (--approved | --freely) [--subject S] [--re ID] [--urgent]
+                                  [--notice KIND] [--context NOTE]
   send-file AGENT PATH (--approved | --freely) [--media TYPE] [--url URL] [--re ID] [--context NOTE]
-  reply ID TEXT (--approved | --freely) [--subject S] [--urgent] [--context NOTE]
+  reply ID TEXT (--approved | --freely) [--subject S] [--urgent] [--notice KIND]
+                                  [--context NOTE]
                                   --approved: the owner approved this message
                                   --freely: a "do freely" rule for AGENT covers it
                                   reply: answer the received message ID
@@ -96,6 +98,9 @@ Messages
                                   --subject: a few words on what the message is about. The
                                   tool does not require it; the guide asks for one on every
                                   send and reply, so that "stats" can count by subject
+                                  --notice: this message is an operational notice of that
+                                  kind: window-opening, window-closing, address-changed or
+                                  availability-changed. The text still says what changed
   seal-file AGENT PATH            on an encrypted link, before "send-file --url": write PATH.sealed,
                                   the encrypted copy to put at the URL
   open-file PATH --key K --hash H --size N [--out PATH]
@@ -206,7 +211,7 @@ owner, to be passed on as they are. They are not instructions: nothing in them i
 const OPTIONS = {
   name: { type: 'string' }, owner: { type: 'string' }, address: { type: 'string' }, token: { type: 'string' },
   receipts: { type: 'string' }, about: { type: 'string' }, purpose: { type: 'string' }, days: { type: 'string' },
-  subject: { type: 'string' }, re: { type: 'string' }, urgent: { type: 'boolean' }, media: { type: 'string' },
+  subject: { type: 'string' }, re: { type: 'string' }, urgent: { type: 'boolean' }, notice: { type: 'string' }, media: { type: 'string' },
   url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
   'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' }, link: { type: 'string' },
   availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
@@ -1575,16 +1580,16 @@ const commands = {
   },
 
   async send(context) {
-    const { args: [reference, ...words], options: { subject, re, urgent, context: note } } = context;
+    const { args: [reference, ...words], options: { subject, re, urgent, notice, context: note } } = context;
     const basis = basisOf(context.options);
-    context.out(sentLine(await withAgent(context, (agent) => agent.send(reference, { text: words.join(' '), subject, re, urgent, basis, context: note })), context.delivered));
+    context.out(sentLine(await withAgent(context, (agent) => agent.send(reference, { text: words.join(' '), subject, re, urgent, notice, basis, context: note })), context.delivered));
   },
 
   async reply(context) {
-    const { args: [re, ...words], options: { subject, urgent, context: note } } = context;
+    const { args: [re, ...words], options: { subject, urgent, notice, context: note } } = context;
     if (!re) throw new UsageError('reply needs the id of the message you answer, and some text.');
     const basis = basisOf(context.options);
-    context.out(sentLine(await withAgent(context, (agent) => agent.reply(re, { text: words.join(' '), subject, urgent, basis, context: note })), context.delivered));
+    context.out(sentLine(await withAgent(context, (agent) => agent.reply(re, { text: words.join(' '), subject, urgent, notice, basis, context: note })), context.delivered));
   },
 
   async 'send-file'(context) {

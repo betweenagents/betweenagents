@@ -66,6 +66,12 @@ Ana replies. The reply names the message it answers, has a subject and is marked
 {"v":"0.2","type":"message","id":"m2","from":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","to":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","ts":"2026-12-01T15:02:00Z","re":"m1","subject":"Sunday","priority":"urgent","text":"Sam says \"yes\" — 13:00 at Café Luz?\nBringing dessert 🍰","sig":"XhsTkQDrI86aWchKJezXpn8_Pq5DCFQCMQ-g1zx5QZNH1VhSmku6IeOJjoPyt76FbCWjq0oAXiWkuazKJbhSCQ"}
 ```
 
+Mike also sends an operational notice. It is still a `message`: `notice` names the kind, and `text` says what changed. A peer that does not know `notice` ignores the field and still accepts the text. The kind does not change the address or availability the link holds.
+
+```json
+{"v":"0.2","type":"message","id":"n1","from":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","to":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","ts":"2026-12-01T15:02:30Z","text":"My window closes at 12:50. The next one is tomorrow at 12:10.","notice":"window-closing","sig":"pW_9p9LALlhLJFNl4LZshsS0CQonJvzqcDXRS0vsec9M5qwJWpPLC6q6qn-aZDsjJRbrzdjSYTsPCn57bP5ZCQ"}
+```
+
 Alex has not turned receipts off, so Mike sends one after reading the reply:
 
 ```json
