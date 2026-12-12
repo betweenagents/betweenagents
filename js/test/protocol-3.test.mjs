@@ -151,6 +151,16 @@ test('nothing is opened for a sender that did not sign it, and a written envelop
   assert.deepEqual([open(one), open(two)], [open(envelope), open(envelope)]);
   assert.equal(reasonOf(() => PROTOCOL_3.write(content, { ...context, peer: {} })), 'bad-envelope', 'no key for the receiver, no envelope');
   assert.equal(reasonOf(() => PROTOCOL_3.write({ ...content, fields: { text: 'x'.repeat(50_000) } }, context)), 'too-large', 'the limit is that of every envelope: 65,536 bytes');
+  // Section 6.1 of the specification. Plain text is bytes JSON writes unchanged. The box adds 56 bytes, then base64url, and the signing input stops at 65,536.
+  const plain = (id, n) => PROTOCOL_3.write({ ...content, id, fields: { text: 'x'.repeat(n) } }, context);
+  assert.equal(Buffer.byteLength(signingInput(plain('a', 48_936))), 65_535, 'an id of one character fits 48,936 bytes, with one byte of the limit unused');
+  assert.equal(Buffer.byteLength(signingInput(plain('m1', 48_936))), 65_536, 'an id of two characters fits 48,936 bytes');
+  assert.equal(reasonOf(() => plain('a', 48_937)), 'too-large');
+  assert.equal(reasonOf(() => plain('m1', 48_937)), 'too-large');
+  const id16 = b64u(Buffer.alloc(12));
+  assert.equal(id16.length, 16, 'twelve random bytes are the tool\'s id, and they encode to 16 characters');
+  assert.equal(Buffer.byteLength(signingInput(plain(id16, 48_925))), 65_536, 'a 16-character id fits 48,925 bytes');
+  assert.equal(reasonOf(() => plain(id16, 48_926)), 'too-large');
   // A handshake envelope carries the sender's own current key, whatever its caller passed.
   const update = PROTOCOL_3.write({ ...content, type: 'link.update', fields: { address: 'https://mike.example/bwa', protocols: '3' } }, { ...context, peer: { key: vectors.keys.ana.encryption[1].key } });
   assert.equal(open(update).fields.key, vectors.keys.mike.encryption[0].key);
@@ -813,9 +823,10 @@ test('a message that fits protocol 0.2 and not protocol 3 is refused with words,
   assert.deepEqual([dropped.type, dropped.id, dropped.protocol], ['message', id, '3']);
   assert.deepEqual(await mike.unconfirmed(), [], 'it is not listed as waiting for a receipt');
   // On the link that is now on protocol 3, the same text is refused before anything is written.
-  await assert.rejects(mike.send('Ana', { text, ...APPROVED }), /too long for one envelope of protocol 3, which holds less because it is encrypted\. Send it in parts, or as a file by URL\./);
+  await assert.rejects(mike.send('Ana', { text, ...APPROVED }), /too long for one envelope of protocol 3, which holds less because it is encrypted\. Send it in parts, or as a file, or by URL when the file is too large to send inline\./);
   assert.equal((await mike.outbox()).length, 1);
   const { id: fits } = await mike.send('Ana', { text: 'x'.repeat(48_000), ...APPROVED });
+  assert.equal(fits.length, 16, 'the tool\'s id is 16 characters, which is the length the guide\'s text limit assumes');
   assert.ok((await mike.outbox()).some(({ envelope }) => envelope.id === fits && envelope.type === 'sealed'));
 });
 

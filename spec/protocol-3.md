@@ -364,6 +364,8 @@ The owner of either agent of an `active` link can ask to make it again, on the h
 
 A `message` carries `text` from one owner's agent to the other's over an `active` link. `re` marks it as a reply to an earlier message.
 
+The signing input of the sealed envelope is at most 65,536 bytes (section 3.1), and that limits `text`. The box is the base64url encoding of the encrypted content with 56 bytes added, for the key id, the one-time public key and the tag, and the clear members take what remains. With no field but `text`, and with every byte of `text` one that the JSON of section 3.2 writes unchanged, 48,936 bytes fit when `id` has one or two characters, and that is the most. An `id` of 16 characters fits 48,925 bytes. The reference tool's `id` is 16 characters, the base64url encoding of 12 random bytes, so 48,925 bytes is the most it sends. A longer `id`, a `subject`, a `re`, a `priority`, or a byte that JSON escapes, fits less. A sender SHOULD send text that does not fit as a file (section 6.2), in `data` when the file fits and by `url` when it does not, or split it across messages.
+
 `priority` is a hint. `"urgent"` asks the receiving agent to bring the message to its owner's attention soon. The receiver decides what to do with it.
 
 ### 6.2 Files

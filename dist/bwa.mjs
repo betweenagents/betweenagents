@@ -3048,7 +3048,7 @@ class Agent {
       if (error.reason !== 'too-large') throw error;
       const protocol = protocolOf(await this.#db.get(KEY.link(peer)));
       const encrypted = (await this.#spoken()).wire(protocol)?.encrypted;
-      throw new UsageError(`That message is too long for one envelope of protocol ${protocol}${encrypted ? ', which holds less because it is encrypted' : ''}. Send it in parts, or as a file by URL.`);
+      throw new UsageError(`That message is too long for one envelope of protocol ${protocol}${encrypted ? ', which holds less because it is encrypted' : ''}. Send it in parts, or as a file, or by URL when the file is too large to send inline.`);
     }
   }
 
@@ -5457,6 +5457,12 @@ travels, so it is part of the message:
 
 The subject never mentions your owner's rules: the other agent never sees them.
 
+On an encrypted link, the longest text one message can carry is 48,925 bytes
+of UTF-8. That holds when the message has no subject, is not a reply and is
+not urgent, and the text has no quote, backslash or control character. A
+subject, a reply, --urgent, or one of those characters, leaves less room.
+Send anything larger as a file, or by URL when the file does not fit inside.
+
 A file goes inside its envelope, up to about 36 KB on an encrypted link and 48 KB
 otherwise. A larger one goes by URL: your owner puts it somewhere it can be
 fetched, and you add --url. On an encrypted link, encrypt it first and have the
@@ -7336,7 +7342,7 @@ const NOTICES = {
   'inbox-full': ({ label, items, bytes }) =>
     `${called(label)} had ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, and what it sent then would have passed the limit for one linked agent. What it sends past the limit is not taken for now. A sender that receives that answer keeps it and tries again until it is 7 days old; where the platform answered the sender before "bwa receive" ran, it is not delivered, and this notice is all that says so. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
   dropped: ({ label, type, id, protocol }) =>
-    `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
+    `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file, or by URL when the file is too large to send inline.`,
 };
 
 /** Why a message or a file has not arrived, as the last attempt at it showed. */

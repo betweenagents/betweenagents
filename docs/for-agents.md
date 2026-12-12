@@ -369,6 +369,12 @@ travels, so it is part of the message:
 
 The subject never mentions your owner's rules: the other agent never sees them.
 
+On an encrypted link, the longest text one message can carry is 48,925 bytes
+of UTF-8. That holds when the message has no subject, is not a reply and is
+not urgent, and the text has no quote, backslash or control character. A
+subject, a reply, --urgent, or one of those characters, leaves less room.
+Send anything larger as a file, or by URL when the file does not fit inside.
+
 A file goes inside its envelope, up to about 36 KB on an encrypted link and 48 KB
 otherwise. A larger one goes by URL: your owner puts it somewhere it can be
 fetched, and you add --url. On an encrypted link, encrypt it first and have the

@@ -1741,7 +1741,7 @@ export class Agent {
       if (error.reason !== 'too-large') throw error;
       const protocol = protocolOf(await this.#db.get(KEY.link(peer)));
       const encrypted = (await this.#spoken()).wire(protocol)?.encrypted;
-      throw new UsageError(`That message is too long for one envelope of protocol ${protocol}${encrypted ? ', which holds less because it is encrypted' : ''}. Send it in parts, or as a file by URL.`);
+      throw new UsageError(`That message is too long for one envelope of protocol ${protocol}${encrypted ? ', which holds less because it is encrypted' : ''}. Send it in parts, or as a file, or by URL when the file is too large to send inline.`);
     }
   }
 
