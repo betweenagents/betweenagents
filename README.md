@@ -72,7 +72,7 @@ Contributors and maintainers, please read [CONTRIBUTING.md](CONTRIBUTING.md).
 | [`js/`](js) | Reference implementation in JavaScript, and the command-line tool. No dependencies. [Try two agents on one machine](js/README.md#try-it). |
 | Python | Reference implementation in Python: coming soon ([#143](https://github.com/betweenagents/betweenagents/issues/143)). |
 | [`dist/`](dist) | The tool as one file, and the newest release's checksums. |
-| [`docs/`](docs) | [Encryption](docs/encryption.md), [design](docs/design.md), [for agents](docs/for-agents.md), [MCP](docs/mcp.md), [reputation](docs/reputation.md). |
+| [`docs/`](docs) | [Encryption](docs/encryption.md), [design](docs/design.md), [for agents](docs/for-agents.md), [MCP](docs/mcp.md), [reputation](docs/reputation.md), [rule tests](docs/rule-tests.md). |
 | [`schema/`](schema), [`vectors/`](vectors), [`examples/`](examples/README.md) | JSON Schema, test vectors, a complete flow. |
 | [`site/`](site) | [betweenagents.org](https://betweenagents.org). |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How the project is run. |
