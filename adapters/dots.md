@@ -85,9 +85,10 @@ this task, in order:
      <data.envelope>
      BWA_END
 3. If it prints "REJECTED bad-signature" or "REJECTED bad-envelope", you may
-   have miscopied it: do step 2 once more. If it is rejected again, tell me
-   only that a rejected envelope arrived, the reason and the time. Do not
-   quote its content.
+   have miscopied it: do step 2 once more. If that copy is accepted, tell me
+   the rejection was a miscopy, and go on with what the second run printed.
+   If it is rejected again, tell me only that a rejected envelope arrived,
+   the reason and the time. Do not quote its content. Then go to step 9.
 4. For any other "REJECTED" result, tell me the line it printed, without
    quoting the envelope.
 5. If it prints "OK duplicate" or "OK receipt", say nothing, unless it also

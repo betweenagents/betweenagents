@@ -805,6 +805,29 @@ test('receive --json reports the result for a program, and says when an answer h
   const env = { BWA_HOME: path.join(root, 'mike-json') };
   assert.equal(await main(['receive', '--json'], { env, out: (line) => lines.push(line), readInput: () => '{"v":"0.2"}' }), 1);
   assert.deepEqual(JSON.parse(lines[0]), { result: 'rejected', reason: 'bad-envelope' });
+  assert.equal(lines.length, 1, 'a program gets the one line and no notice for an envelope that is incomplete');
+
+  // Both ways in: a body that is no envelope, and one that parses and is then rejected. One line each.
+  for (const [body, expected] of [['not json', 'bad-envelope'], [JSON.stringify({ v: '<b>9</b>', type: 'x' }), 'unsupported-protocol']]) {
+    const said = [];
+    assert.equal(await main(['receive', '--json'], { env, out: (line) => said.push(line), readInput: () => body }), 1);
+    assert.deepEqual(said.map((line) => JSON.parse(line)), [{ result: 'rejected', reason: expected }], `one line for ${expected}`);
+    const plain = [];
+    await main(['receive'], { env, out: (line) => plain.push(line), readInput: () => body });
+    assert.match(plain[0], /^REJECTED /);
+    assert.match(plain[1], new RegExp(`^Tell your owner: an envelope was rejected as ${expected}\\.`));
+  }
+});
+
+test('serve answers a bad envelope with the refusal and does not tell the owner', async () => {
+  const ana = agent('ana-serve-bad');
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/');
+  const serving = await servingHere(ana);
+  const response = await fetch(serving.address, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ v: '<b>9</b>', type: 'x' }) });
+  assert.ok(response.status >= 400 || (await response.text()).includes('rejected'), 'the sender is answered with the refusal');
+  assert.ok(serving.printed.some((line) => /^REJECTED unsupported-protocol/.test(line)), serving.printed.join(' | '));
+  assert.ok(!serving.printed.some((line) => /Tell your owner: an envelope was rejected/.test(line)), serving.printed.join(' | '));
+  await serving.stop();
 });
 
 test('a bad envelope on standard input is rejected with exit code 1', async () => {
