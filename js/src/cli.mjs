@@ -1026,13 +1026,15 @@ const PROXY_HINT = 'Tell your owner: this computer seems to reach the internet o
  * With `tell`, what the owner is to be told comes back too, as lines. Without, it stays with the
  * agent for its next command: a program or a listener's log is not somebody who passes it on.
  *
- * `deliverQueued` delivers what the envelope made this agent queue, such as the `link.update` it
- * owes a link that has just become active, and returns what `flush` does. The caller runs it once
- * it has said the outcome, and may say how long it may take. It leaves the rest of the outbox to
- * the next command, or to the timer of `serve`: the sender may still be waiting for the answer to
- * this envelope, with its own outbox not yet cleared, and two agents that each retried everything
- * on every arrival would hand the same envelopes back and forth. A duplicate queues nothing, so
- * nothing is delivered for one. `queued` is the keys of what `deliverQueued` delivers.
+ * `deliverQueued` delivers what the envelope made ready to send, and returns what `flush` does:
+ * what it made this agent queue, such as the `link.update` it owes a link that has just become
+ * active, and what was waiting for a peer whose `link.update` just changed where that peer is
+ * reached. The caller runs it once it has said the outcome, and may say how long it may take. It
+ * leaves the rest of the outbox to the next command, or to the timer of `serve`: the sender may
+ * still be waiting for the answer to this envelope, with its own outbox not yet cleared, and two
+ * agents that each retried everything on every arrival would hand the same envelopes back and
+ * forth. A duplicate queues nothing, so nothing is delivered for one. `queued` is the keys of
+ * what `deliverQueued` delivers.
  */
 async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   const { notices, queued, ...outcome } = await inTransaction(store, async (agent) => {
@@ -1781,7 +1783,8 @@ const commands = {
     // An agent may run nothing but this listener. So, on a timer, it does what every other command
     // does on its way: the housekeeping, and another attempt at what waits in the outbox. Of that
     // only what is due, so each envelope is retried on its own schedule, with growing delays, and
-    // never because something arrived: two listeners do not hand the same envelopes back and forth.
+    // never merely because something arrived, so two listeners do not hand the same envelopes
+    // back and forth. What a link.update moved is delivered with that arrival, not by this timer.
     // What the owner is to be told stays with the agent for its next command.
     //
     // A listener can outlive its own tool: "bwa update" replaces the file, or a clone is brought

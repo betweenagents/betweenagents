@@ -503,6 +503,19 @@ test('an agent that asks for Standard Webhooks is reached by signed requests, an
   assert.equal(await post({}), 400);
 });
 
+test('receive sends at once what was waiting when a link.update moves the peer (#187)', async () => {
+  const { mike, ana } = await linked('mike-moved', 'ana-moved');
+  await mike.run('approve', 'Ana');
+  await ana.run('set', '--address', 'http://127.0.0.1:9/nobody-listens');
+  assert.match((await mike.run('send', 'Ana', 'Lunch?', '--approved')).text, /not delivered yet/);
+  const next = await ana.listen();
+  assert.match((await ana.run('set', '--address', next)).text, /link\.update \S+: delivered/);
+  const told = mike.received.find((text) => /link-updated/.test(text) && /message /.test(text));
+  assert.match(told, /OK link-updated from "Ana"\nmessage \S+: delivered/);
+  assert.equal((await mike.run('outbox')).text, 'Nothing is waiting to be delivered.');
+  assert.match((await ana.run('inbox')).text, /Lunch\?/);
+});
+
 test('receive delivers what the envelope it took in queued, and nothing else', async () => {
   for (const [name, options] of [['r', []], ['j', ['--json']]]) {
     const { mike, ana } = await linked(`mike-q${name}`, `ana-q${name}`, undefined, 'Ana', CLEAR);
