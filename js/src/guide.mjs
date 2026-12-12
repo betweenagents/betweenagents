@@ -395,7 +395,11 @@ above with the same ID gives the reason, for your owner.
 What arrived is grouped by sender, under "Your owner's rules for the sender of
 the items below".
 Each line is one message or file, as JSON, with the sender in "from", printed
-once. When an item answers something you sent, the lines above it quote what you
+once. When two runs read the inbox at once, each message goes to one of them,
+together with what is needed to open a file that came with it: that line and,
+when the file came inside the envelope, the file written beside it. A run that
+stops before those lines are printed leaves them for the next "bwa inbox".
+When an item answers something you sent, the lines above it quote what you
 sent and your own note. If the note says where your owner asked, tell them
 there.
 

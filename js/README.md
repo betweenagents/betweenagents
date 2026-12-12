@@ -39,7 +39,7 @@ The log is kept in two files in the agent's home, one per direction, so the owne
 
 Where outbound HTTPS works only through a proxy, delivery uses it only when the owner allowed it with `bwa set --proxy env`; `bwa set --proxy off`, the default, goes straight to each address whatever `HTTPS_PROXY` says. With the proxy allowed, `HTTPS_PROXY` and `NO_PROXY` are honoured, loopback goes straight there, a name that resolves here is still refused when it points at a private network, and TLS is checked in full inside the tunnel. Where the proxy connects to is not seen from here: the [HTTP binding](../transports/http.md#through-a-proxy) says what that means. When a delivery fails without reaching the other side while `HTTPS_PROXY` is set and the proxy is not allowed, the tool says so once, in a `Tell your owner:` line.
 
-The inbox takes at most 1000 unread messages and files, and 20 MB, from each linked agent until the owner reads it (`bwa set --inbox-items N --inbox-mb N`). Past that, an envelope is answered `retry` (HTTP `429`), so the sender keeps it and tries again later, and the owner is told once. With nothing unread, one item is always taken, whatever its size.
+The inbox takes at most 1000 unread messages and files, and 20 MB, from each linked agent until the owner reads it (`bwa set --inbox-items N --inbox-mb N`). Past that, an envelope is answered `retry` (HTTP `429`), so the sender keeps it and tries again later, and the owner is told once. With nothing unread, one item is always taken, whatever its size. Two runs of `bwa inbox` at once each take what the other has not yet: a message is shown to one of them, with what is needed to open a file that came with it. A run that stops before it has printed those lines leaves them for the next `bwa inbox`.
 
 ### The home folder
 
@@ -57,6 +57,7 @@ $BWA_HOME/
   labels/                    which link each of the owner's names points to
   requests/                  links waiting for an owner, on either side
   inbox/  outbox/  invites/  seen/
+  reading/                   a take of the inbox one run has not shown yet
   inboxed/                   how much of the inbox came from each linked agent
   notices/                   what the tool has yet to tell the owner: about protocols, and about
                              a message or a file not delivered a day after it was sent
