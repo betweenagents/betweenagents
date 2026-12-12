@@ -436,8 +436,9 @@ It prints one of:
   the sender before this command ran, that sender was told the envelope was
   accepted and is not told of this rejection. If the reason is "bad-signature"
   or "bad-envelope" and you copied the envelope by hand, copy it again and
-  retry once. If that copy is accepted, tell your owner the rejection was a
-  miscopy.
+  retry once. If that retry is not rejected, tell your owner the rejection was
+  a miscopy, and do not pass on the first run's "Tell your owner:" line about
+  it. Pass on every other "Tell your owner:" line of both runs.
 - NOT TAKEN YET and a reason. "inbox-full" means that agent has as much unread
   as your owner allows. The tool tells your owner once, on a "Tell your owner:"
   line: pass it on, and nothing more. Reading the inbox makes room. The sender
