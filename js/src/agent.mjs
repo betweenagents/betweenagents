@@ -1985,7 +1985,9 @@ export class Agent {
    * peer is reached now. One that was already written and only written again in another protocol
    * is not among them, nor is one whose address, token and kind did not change. It reads no
    * record: a caller that delivers only what one envelope made ready need not read the whole
-   * outbox to find it.
+   * outbox to find it. So a key can name what is no longer ready, such as an envelope the same
+   * `link.update` moved and then took back to be kept, because the peer is leaving the link's
+   * protocol: `outbox` leaves that one out, and so does a delivery.
    */
   queued() {
     return [...this.#queued];

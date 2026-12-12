@@ -439,9 +439,10 @@ It prints one of:
 If it then delivers something it owed, it prints a line such as "link.update ID:
 delivered". When what arrived is a "link.update" that moves where that agent is
 reached, it also tries what was waiting to be sent there, and prints a line for
-each. If a line says "not delivered yet", a later "bwa receive" does not try
-that one again, unless another "link.update" moves where that agent is reached:
-"bwa flush" or "bwa inbox" does, and "bwa serve" does by itself.
+each. If a line says "not delivered yet", "bwa flush" or "bwa inbox" tries
+that one again, and "bwa serve" does by itself. A later "bwa receive" does not,
+unless what arrives is another "link.update" that moves where that agent is
+reached.
 
 ## "Tell your owner:"
 

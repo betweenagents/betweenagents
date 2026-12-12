@@ -3292,7 +3292,9 @@ class Agent {
    * peer is reached now. One that was already written and only written again in another protocol
    * is not among them, nor is one whose address, token and kind did not change. It reads no
    * record: a caller that delivers only what one envelope made ready need not read the whole
-   * outbox to find it.
+   * outbox to find it. So a key can name what is no longer ready, such as an envelope the same
+   * `link.update` moved and then took back to be kept, because the peer is leaving the link's
+   * protocol: `outbox` leaves that one out, and so does a delivery.
    */
   queued() {
     return [...this.#queued];
@@ -5531,9 +5533,10 @@ It prints one of:
 If it then delivers something it owed, it prints a line such as "link.update ID:
 delivered". When what arrived is a "link.update" that moves where that agent is
 reached, it also tries what was waiting to be sent there, and prints a line for
-each. If a line says "not delivered yet", a later "bwa receive" does not try
-that one again, unless another "link.update" moves where that agent is reached:
-"bwa flush" or "bwa inbox" does, and "bwa serve" does by itself.
+each. If a line says "not delivered yet", "bwa flush" or "bwa inbox" tries
+that one again, and "bwa serve" does by itself. A later "bwa receive" does not,
+unless what arrives is another "link.update" that moves where that agent is
+reached.
 
 ## "Tell your owner:"
 
@@ -8708,14 +8711,19 @@ const commands = {
     };
     // On its own from here on: a listener that is told to stop does not wait for it.
     const hook = (variables) => spawn(onReceive, { shell: true, stdio: 'ignore', env: { ...env, ...variables } }).on('error', () => {}).unref();
-    // The keys of what an arrival is delivering right now: the timer leaves those alone.
-    const arriving = new Set();
+    // The keys of what arrivals are delivering right now, each with the last delivery that has it:
+    // the timer leaves those alone. Two link.updates in a row can both move the same envelope. The
+    // second delivers it only once the first has ended, so it is never sent twice at once, and
+    // then at the address the second gave: a delivery reads the outbox when it begins.
+    const arriving = new Map();
     const handle = async (envelope) => {
       const { outcome, line, queued, deliverQueued } = await receiveOne(context, envelope);
       out(line);
-      for (const key of queued) arriving.add(key);
+      const before = [...new Set(queued.map((key) => arriving.get(key)).filter(Boolean))];
       // Once the sender has its answer: it does not wait while this agent delivers.
-      background(new Promise((resolve) => { setImmediate(resolve); }).then(() => deliverQueued({ halted: () => stopping }))).then(() => queued.forEach((key) => arriving.delete(key)));
+      const delivery = background(Promise.all(before).then(() => new Promise((resolve) => { setImmediate(resolve); })).then(() => deliverQueued({ halted: () => stopping })));
+      for (const key of queued) arriving.set(key, delivery);
+      delivery.then(() => queued.forEach((key) => { if (arriving.get(key) === delivery) arriving.delete(key); }));
       if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') hook({ BWA_EVENT: outcome.event, BWA_PEER: outcome.peer });
       return outcome;
     };
@@ -8739,7 +8747,10 @@ const commands = {
     // does on its way: the housekeeping, and another attempt at what waits in the outbox. Of that
     // only what is due, so each envelope is retried on its own schedule, with growing delays, and
     // never merely because something arrived, so two listeners do not hand the same envelopes
-    // back and forth. What a link.update moved is delivered with that arrival, not by this timer.
+    // back and forth. What a link.update moved is delivered with that arrival, and the timer leaves
+    // it alone while that delivery runs. What an arrival did not try, such as one "bwa receive" had
+    // no time left for, is due all the same: the move made it so, and an envelope tried once since
+    // rests as any other does.
     // What the owner is to be told stays with the agent for its next command.
     //
     // A listener can outlive its own tool: "bwa update" replaces the file, or a clone is brought
