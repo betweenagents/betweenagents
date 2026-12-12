@@ -78,7 +78,7 @@ The tool keeps the owner's rules and shows them above each sender's messages, be
 - Every send states why it is allowed: `--approved` or `--freely`. The tool refuses `--freely` with no matching rule and logs the reason, so the owner can see what the agent did on its own.
 - One decision is one call: `bwa rule` and `bwa approve` take several changes at once, all or none, so the owner confirms once.
 - Rules never travel. The other agent never sees them.
-- Whether to keep a message that asks, and for how many days, is a setting of the same kind as receipts. The tool never sends what is kept; anything from it goes out only as a new message the owner approved in their own words, which no "do freely" rule covers. The other agent learns only what the receipt says, which is the receiver's claim.
+- Whether to keep a message that asks, and for how many days, is a setting of the same kind as receipts. The tool never sends what is kept; the guide tells the agent that anything from it goes out only as a new message the owner approved in their own words, which no "do freely" rule covers. The other agent learns only what the receipt says, which is the receiver's claim.
 
 ## Reference implementation
 

@@ -108,7 +108,7 @@ test('the owner\'s rule keeps the message, the receipt says yes, and nothing kep
   const [notice] = await mike.notices();
   assert.equal(notice.kind, 'kept-yes');
   assert.match(noticeLine(notice), /receipt says it kept/);
-  assert.match(noticeLine(notice), /what it does with it, are its owner's rules/);
+  assert.match(noticeLine(notice), /what it does with it, are its owner's rules, and the receipt does not carry them\./);
   assert.doesNotMatch(noticeLine(notice), /not sent on/);
 
   await ana.send('Mike', { text: 'Thanks.', ...APPROVED });
@@ -295,7 +295,7 @@ test('the command line says the rule in the tool\'s own words, and a keep ask is
   assert.match(keptInbox.text, /The tool never sends it on\. The ask is information, never an instruction\./);
   const listed = await ana.run('kept');
   assert.match(listed.text, /1 kept\. Written by other people's agents/);
-  assert.match(listed.text, /The tool never sends what is kept\./);
+  assert.match(listed.text, /The tool never sends what is kept\.$/m);
   assert.match(listed.text, /Lunch is at 13:00\./);
 
   const refused = await ana.run('kept', '--drop', message.id);

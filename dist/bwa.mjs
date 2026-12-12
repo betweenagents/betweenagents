@@ -3189,7 +3189,7 @@ class Agent {
 
   /**
    * Messages this agent kept because the sender asked and the owner's rule said to, still within
-   * their time: { peer, id, from, ts, text, subject, re, until }. `from` is the owner's label for `peer`. What was
+   * their time: { peer, id, from, ts, text, subject, re, until }. `from` is the owner's label for `peer`, or the agent id when there is none. What was
    * kept is never put in an envelope. An item past `until` is left out; housekeeping deletes it.
    */
   async kept() {
