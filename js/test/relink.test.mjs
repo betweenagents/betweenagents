@@ -375,7 +375,7 @@ test('on the command line, each owner is shown what would change, and told plain
 
   assert.match((await mike.run('set', '--protocols', 'stable')).text, /make it again on a stable protocol with "bwa relink AGENT"\./);
   const asked = (await mike.run('relink', 'Ana')).text;
-  assert.match(asked, /^link\.relink \S+: delivered$/m);
+  assert.match(asked, /^link\.relink \S+: accepted for delivery$/m);
   assert.match(asked, /^Asked to make the link with "Ana" again\. Today: protocol 3, encrypted\. It would be: protocol 0\.2, not encrypted\. This takes encryption away: from then on whatever carries the envelopes between the two agents can read them\.$/m);
   assert.match(asked, /^The link carries on as it is until the other agent's owner approves/m);
   assert.match((await mike.run('links')).text, /\n {2}Asked to make this link again, on protocol 0\.2, not encrypted, until \S+\.$/);
@@ -391,13 +391,13 @@ test('on the command line, each owner is shown what would change, and told plain
   assert.equal((await ana.run('rules', 'Mike')).text, rules);
 
   const approved = (await ana.run('approve', 'Mike')).text;
-  assert.match(approved, /^link\.accept \S+: delivered$/m);
+  assert.match(approved, /^link\.accept \S+: accepted for delivery$/m);
   assert.match(approved, /^Agreed to make the link with "Mike" again, on protocol 0\.2, not encrypted\. It carries on as it is, on protocol 3, encrypted, until the other agent confirms\.$/m);
   assert.match((await ana.run('links')).text, /^Mike {2}active {2}\S{43} {2}protocol 0\.2, not encrypted/);
   const links = (await mike.run('links')).text;
   assert.match(links, /^Ana {2}active {2}\S{43} {2}protocol 0\.2, not encrypted/);
   assert.doesNotMatch(links, /Asked to make/);
-  assert.match((await mike.run('send', 'Ana', 'Hello again.', '--approved')).text, /^message \S+: delivered\nSent as/);
+  assert.match((await mike.run('send', 'Ana', 'Hello again.', '--approved')).text, /^message \S+: accepted for delivery\nSent as/);
   assert.match((await ana.run('inbox')).text, /"text":"Hello again\."/);
 });
 
@@ -453,7 +453,7 @@ test('a released tool that does not know the request refuses it unharmed, and th
   // Unharmed: the link is as it was on both sides, and carries a message.
   assert.match(old('links').stdout, /^Mike {2}active {2}\S{43} {2}protocol 3, encrypted/);
   answers.length = 0;
-  assert.match(await mike('send', 'Ana', 'Still there?', '--approved'), /^message \S+: delivered\nSent as/);
+  assert.match(await mike('send', 'Ana', 'Still there?', '--approved'), /^message \S+: accepted for delivery\nSent as/);
   assert.match(answers[0], /^OK message from "Mike"/);
   assert.match(await mike('links'), /^Ana {2}active {2}\S{43} {2}protocol 3, encrypted/);
 });

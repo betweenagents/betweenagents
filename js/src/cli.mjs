@@ -105,10 +105,10 @@ Messages
   inbox                           print what arrived, with the owner's rules for each sender
   sent                            sent messages with no receipt yet. A receipt says that the
                                   other agent read a message, not that its owner saw it
-  stats [AGENT]                   figures from the log for AGENT, or for every link: what was
-                                  delivered and received, and when; how many sends were --approved
-                                  and how many --freely; the subjects of the --approved ones.
-                                  It changes nothing
+  stats [AGENT]                   figures from the log for AGENT, or for every link: what the
+                                  other side accepted for delivery and what arrived, and when;
+                                  how many sends were --approved and how many --freely; the
+                                  subjects of the --approved ones. It changes nothing
 
 Delivery
   receive [FILE] [--json]         check and store one envelope (default: standard input),
@@ -993,7 +993,10 @@ async function flush({ store, env, only, tell = true, within, halted }) {
     }
     const detail = {
       // The reason of a rejection is unsigned text from whoever answered: it stays on this one line.
-      ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
+      // "ok" is the address accepting the envelope. It is not the other agent having read it:
+      // some platforms answer before their agent checks, and a receipt is what says it read a
+      // message or a file. See transports/http.md.
+      ok: 'accepted for delivery', retry: `not delivered yet, will retry (${outcome.reason})`,
       rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again`
         : sealedOut ? 'not delivered: the other side answered that it could not open it. Kept, and sealed again when that agent\'s new key arrives'
           : unsent ? `not sent: this tool refused to send it (${plain(outcome.reason ?? '')}), and does not try again`
@@ -1067,6 +1070,18 @@ const quoted = (text) => `"${plain(text.length > 500 ? `${text.slice(0, 500)}…
 
 /** "1 message", "2 messages", "no message". */
 const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 's'}` : `no ${word}`);
+
+/**
+ * What "bwa receive" tells the owner when it rejects an envelope. The platform may already have
+ * answered the sender, who then believes the envelope was accepted and is not told of this
+ * refusal. The reason is a code this tool chose. One that is not such a code is not repeated:
+ * the envelope was not checked, so nothing in it is said. "bwa serve" does not say this. It
+ * answers the sender with the refusal, so the sender is told.
+ */
+const rejectionNotice = (reason) => {
+  const code = typeof reason === 'string' && /^[a-z0-9-]{1,40}$/.test(reason) ? reason : 'rejected';
+  return `Tell your owner: an envelope was rejected as ${code}. Where the platform answered the sender before "bwa receive" ran, that sender was told the envelope was accepted and is not told of this rejection.`;
+};
 
 /**
  * The figures of "stats" for one peer, from the lines of the log: what was sent to it and what
@@ -1179,11 +1194,12 @@ function perLink({ address, token, auth }) {
 }
 
 /**
- * What a send answers: "Sent as" only when this run delivered it; when the link waits for a common
- * protocol, that it is kept and why; when it was refused, by the other side or by this tool before
- * anything was sent, that it was not delivered; otherwise that it is queued and tried again. The
- * line that says why is the one above that names the id: the lines between may be about other
- * envelopes, or the proxy.
+ * What a send answers: "Sent as" only when this run's attempt was accepted (the line above says
+ * "accepted for delivery"); when the link waits for a common protocol, that it is kept and why;
+ * when it was refused, by the other side or by this tool before anything was sent, that it was
+ * not delivered; otherwise that it is queued and tried again. The line that says why is the one
+ * above that names the id: the lines between may be about other envelopes, or the proxy.
+ * Acceptance is not the other agent having read the envelope. A receipt is, for a message or a file.
  */
 const sentLine = ({ id, ...sent }, delivered) => {
   if (sent.held) return `Kept as ${id}, not sent yet: ${waitText(sent)}.`;
@@ -1685,7 +1701,7 @@ const commands = {
     }
     out(first ? `From the log, which begins at ${first}:` : 'The log is empty: nothing was sent or received yet.');
     for (const link of links) for (const line of statsLines(link, figuresOf(tallies.get(link.id)))) out(line);
-    out('These count what was delivered and what arrived. A message the owner refused, one not delivered yet, one the other agent rejected, one dropped before it was delivered, and one the tool took out of the outbox without delivering it (after 7 days, or because its link was revoked or is over) are not counted. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key.');
+    out('These count what the other side accepted for delivery, and what arrived. A message the owner refused, one not accepted yet, one the other agent rejected, one dropped before the other side accepted it, and one the tool took out of the outbox without that acceptance (after 7 days, or because its link was revoked or is over) are not counted. Of the messages, only the subjects of those sent with --approved are shown: no other text, no file name and no key. A receipt, not this count, says the other agent read a message or a file.');
   },
 
   async receive(context) {
@@ -1695,17 +1711,24 @@ const commands = {
       out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: result === 'retry' ? 'retry' : 'rejected', reason }));
     };
     let envelope;
+    const refused = (reason, line) => {
+      report({ result: 'rejected', reason }, line);
+      // A program that asked for the one JSON line gets no notice: "receive --json" prints none.
+      if (!json) out(rejectionNotice(reason));
+    };
     try {
       envelope = JSON.parse(file ? fs.readFileSync(file, 'utf8') : readInput());
     } catch {
-      report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
+      refused('bad-envelope', 'REJECTED bad-envelope');
       return 1;
     }
     const { outcome, line, notices, deliverQueued } = await receiveOne(context, envelope, { tell: !json });
     // The outcome is said first, and with it what the owner is to be told: a notice is handed out
     // once, so it does not wait for a delivery that may be cut short. A program gets that one line
-    // and nothing after it.
+    // and nothing after it. A rejection is told every time: each one is an envelope the sender
+    // may already count as accepted.
     report(outcome, line);
+    if (!json && outcome.result === 'rejected') out(rejectionNotice(outcome.reason));
     if (!json) for (const text of notices) out(text);
     // The envelope is stored whatever happens from here on, so the result stays what was said.
     try {

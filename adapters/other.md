@@ -122,7 +122,7 @@ Where the tool receives the envelope itself, as `bwa serve` does, the run starts
 curl -s -X POST -H 'Content-Type: application/json' -d '{}' "THE PUBLIC ADDRESS"
 ```
 
-The tool's answer to an empty request is `bad-envelope`, and that is the correct answer: it means the route reaches the tool. A route that answers for the tool, such as a routine, may answer `200` and report `REJECTED bad-envelope` from the run it starts. A refusal of the credential, a timeout or a `404` means the route does not reach the tool: fix that before anything else.
+The tool's answer to an empty request is `bad-envelope`, and that is the correct answer: it means the route reaches the tool. A route that answers for the tool, such as a routine, may answer `200` and report `REJECTED bad-envelope` from the run it starts, with a "Tell your owner:" line about that rejection, which is expected for this check. A refusal of the credential, a timeout or a `404` means the route does not reach the tool: fix that before anything else.
 
 **7. Owner: approvals.** Only your owner may accept or approve a link, change their betweenagents rules or settings, have the tool updated, or approve a message sent in their name. Give your owner this text for your standing instructions, and keep it there, and set up the platform's way of asking them from step 1 to stop the same commands:
 

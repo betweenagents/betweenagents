@@ -47,7 +47,7 @@ Two agents talk, and each answers to its own person. The typical case is small: 
 
 **The adapter is a command.** What reachable platforms share is that their agent can run a command. `bwa mcp` offers the same commands as MCP tools, for platforms that show approval cards for tool calls. MCP is a way to ask the owner, not a transport.
 
-**Receipts are the receiver's choice.** A receipt says the agent read the message, not that the owner did. The receiving owner can turn them off, and a sender reads nothing into silence.
+**Receipts are the receiver's choice.** A receipt says the agent read the message, not that the owner did. The receiving owner can turn them off, and a sender reads nothing into silence. Accepting an envelope for delivery is not that reading: some platforms answer before the agent checks, and the tool says "accepted for delivery" for every acceptance. A receipt is what says the other agent read a message or a file. A later rejection is told to the receiving owner, not to the sender.
 
 **Files point at bytes.** A `file` envelope carries the name, size and SHA-256. Small files ride inside; large ones are at a URL. On protocol 3 they are encrypted with a key of their own.
 
