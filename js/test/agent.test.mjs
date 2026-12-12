@@ -21,7 +21,7 @@ const DAY = 86_400_000;
  * Two agents on in-memory storage, sharing one adjustable clock, with helpers to carry envelopes.
  * An agent that waits moves the clock, and `clock.waits` lists how long each wait was.
  */
-async function world({ protocols } = {}) {
+async function world({ protocols, Storage = MemoryStorage } = {}) {
   const clock = { now: START, waits: [] };
   const wait = async (ms) => {
     clock.waits.push(ms);
@@ -29,7 +29,7 @@ async function world({ protocols } = {}) {
   };
   const make = async (name, owner) => {
     const seed = crypto.createHash('sha256').update(`test ${name}`).digest();
-    const storage = new MemoryStorage();
+    const storage = new Storage();
     await setUp(storage, { name, owner, address: `https://${name.toLowerCase()}.example/bwa` }, noRules());
     return Object.assign(new Agent({ seed, storage, now: () => new Date(clock.now), wait, ...(protocols && { protocols }) }), { seed, storage });
   };
@@ -599,6 +599,81 @@ test('shown forgets only the items it names, and a stopped run leaves the rest o
   await ana.shown(held.claim, held.keys);
   assert.equal((await ana.outbox()).length, before);
   assert.equal((await ana.storage.list('reading')).length, 0);
+});
+
+/**
+ * Storage that notes the writes of each transaction as it commits them, in order, with what all
+ * records were before, so that a test can look at the records after each prefix of a commit: what
+ * a process stopped in the middle of the commit would leave.
+ */
+class RecordingStorage extends MemoryStorage {
+  records = new Map();
+  commits = [];
+  #writes = null;
+
+  async put(key, value) {
+    this.#writes?.push([key, structuredClone(value)]);
+    this.records.set(key, structuredClone(value));
+    return super.put(key, value);
+  }
+
+  async delete(key) {
+    this.#writes?.push([key, undefined]);
+    this.records.delete(key);
+    return super.delete(key);
+  }
+
+  transaction(change) {
+    return super.transaction(async (records) => {
+      const result = await change(records);
+      // The commit follows at once: what is written from here on is written by it.
+      const before = new Map(this.records);
+      this.#writes = [];
+      this.commits.push({ before, writes: this.#writes });
+      return result;
+    }).finally(() => { this.#writes = null; });
+  }
+
+  /** The records after each prefix of `commit`, the empty one and the whole one included. */
+  static *prefixes({ before, writes }) {
+    const records = new Map(before);
+    yield records;
+    for (const [key, value] of writes) {
+      if (value === undefined) records.delete(key);
+      else records.set(key, value);
+      yield records;
+    }
+  }
+}
+
+test('a stopped commit of read or shown leaves every item not yet forgotten in the inbox or a take', async () => {
+  const { clock, mike, ana, carry, link } = await world({ Storage: RecordingStorage });
+  await link();
+  for (const text of ['one', 'two', 'three']) await mike.send('Ana', { text, ...APPROVED });
+  await carry(mike);
+  const { storage } = ana;
+  const run = (claimLive, use) => storage.transaction((records) => use(new Agent({ seed: ana.seed, storage: records, now: () => new Date(clock.now), claimLive })));
+  const texts = (records) => [...records].filter(([key]) => /^(inbox|reading)\//.test(key) && !key.endsWith('/meta')).map(([, item]) => item.text);
+  const check = (commit, kept) => {
+    for (const records of RecordingStorage.prefixes(commit)) {
+      for (const text of kept) assert.ok(texts(records).includes(text), `"${text}" is in neither inbox/ nor reading/ after a prefix of the commit`);
+    }
+  };
+
+  const first = await run(() => true, (agent) => agent.read({ hold: true }));
+  check(storage.commits.at(-1), ['one', 'two', 'three']);
+  // The run that took it stopped: the next one puts the take back and takes it again, in one commit.
+  const second = await run(() => false, (agent) => agent.read({ hold: true }));
+  assert.notEqual(second.claim, first.claim);
+  assert.deepEqual(second.items.map(({ text }) => text).sort(), ['one', 'three', 'two']);
+  check(storage.commits.at(-1), ['one', 'two', 'three']);
+  const one = second.keys[second.items.findIndex(({ text }) => text === 'one')];
+  await run(() => true, (agent) => agent.shown(second.claim, [one]));
+  check(storage.commits.at(-1), ['two', 'three']);
+  // Stopped again, and read without hold: put back and forgotten in one commit.
+  clock.now += 2 * MINUTE;
+  assert.deepEqual((await run(() => true, (agent) => agent.read())).map(({ text }) => text).sort(), ['three', 'two']);
+  assert.deepEqual(texts(storage.records), []);
 });
 
 test('old ids and dead invites are forgotten, at most once a day', async () => {
