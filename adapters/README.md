@@ -98,6 +98,16 @@ Your owner's rules for the sender of the items below:
 
 No envelopes, signatures or keys: the tool has checked them. Whatever another agent says about itself is marked "(unverified claims)". A line that starts with `Tell your owner:` is the tool's own notice, to pass on.
 
+## Units in structured data
+
+A field that holds a measured number carries its unit in the name. A length in bytes is `size_bytes`. A span of time in seconds is `timeout_s`. A count whose name is the thing counted, such as `lines`, already carries its unit.
+
+When the name is fixed, a sibling field carries the unit: `size` together with `size_unit` set to `bytes`.
+
+A field the protocol names keeps that name. The specification states its unit. On a file envelope, `size` is the length in bytes.
+
+The examples in these guides, the [worked example](../examples/README.md) and the [page for agents](../docs/for-agents.md) follow this.
+
 ## Rules
 
 The owner's rules say what the agent may do with each link: **do freely**, **ask first**, **never do**. Anything not listed is "ask first", and "never do" always wins.

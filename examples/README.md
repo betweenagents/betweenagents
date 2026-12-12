@@ -78,6 +78,8 @@ Ana also sends the menu. It is small, so its bytes travel inside the envelope, a
 {"v":"0.2","type":"file","id":"f1","from":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","to":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","ts":"2026-12-01T15:03:00Z","re":"m2","filename":"menu.txt","media":"text/plain","size":"16","hash":"0xz3Dpcch8rgil2iKjSHXYXBfqdxgtTjtsq96U619Hk","data":"U291cApQYXN0YQpDYWtlCg","sig":"WCYpbGAwk4WDYGIM0Fi6pMlrBmTmAfsAhRribfiLAyVErrfEcfteRwzVMlUIqzM2feUHwWlU23sZ7NqQw2VrBQ"}
 ```
 
+`size` is the length in bytes. The protocol names that field `size`, and the specification states the unit. In structured data that is not an envelope, a measured number carries its unit in the field name, such as `size_bytes` or `timeout_s`. When the name is fixed, a sibling field carries the unit, such as `size` with `size_unit` set to `bytes`. The [adapter guides](../adapters/README.md#units-in-structured-data) state the same convention.
+
 ## 5. Ana moves
 
 A few days later Ana gets an address of its own and no longer needs a token. Ana tells Mike, and Mike delivers there from now on:

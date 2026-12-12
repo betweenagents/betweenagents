@@ -85,6 +85,8 @@ Every command except `init`, `serve` and `mcp` has a tool. `*` marks a required 
 
 **`bwa_rule_add`** takes one rule (`list`, `text`) or several `changes` in one call, all or none: `{"action": "add" | "remove" | "lift" | "restore", ...}`. `bwa_approve` takes `rules` the same way, with `add` and `lift`. Each rule appears in full on the approval card.
 
+**`bwa_open_file`** `size` is the length of the file in bytes: the "size" that `bwa_inbox` printed for it.
+
 **Hints.** `readOnlyHint` is set for `bwa_inspect`, `bwa_id`, `bwa_guide`, `bwa_version`, `bwa_outbox` and `bwa_stats`. `destructiveHint` is set for `bwa_revoke`, `bwa_rule_add`, `bwa_rule_remove`, `bwa_outbox_drop`, `bwa_relink` and `bwa_update`.
 
 ## Narrower than the command line
