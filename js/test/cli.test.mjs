@@ -1002,6 +1002,20 @@ test('stats lists no subject for a notice sent with --approved, and the log keep
   assert.doesNotMatch(text, /had no subject/);
 });
 
+test('stats on a plain link lists no subject for a notice sent with --approved, and does not count it as having none', async () => {
+  const { mike } = await linked('mike-stats-notice-plain', 'ana-stats-notice-plain', undefined, 'Ana', CLEAR);
+  await mike.run('approve', 'Ana');
+  await mike.run('send', 'Ana', 'Hello', '--approved', '--subject', 'Dinner');
+  assert.match((await mike.run('send', 'Ana', 'My window closes at 12:50.', '--approved', '--subject', 'Window closing', '--notice', 'window-closing')).text, /message \S+: delivered/);
+  assert.match((await mike.run('send', 'Ana', 'Another.', '--approved', '--notice', 'window-opening')).text, /message \S+: delivered/);
+  const log = fs.readFileSync(path.join(mike.home, 'sent.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(log.some((entry) => entry.envelope?.type === 'message'), 'the link is plain');
+  const text = (await mike.run('stats', 'Ana')).text;
+  assert.match(text, /\n {2}Sent: 3 messages/);
+  assert.match(text, /\n {4}1 {2}"Dinner"\n/);
+  assert.doesNotMatch(text, /Window closing|had no subject/);
+});
+
 test('stats reads a home from an earlier release without converting it', async () => {
   const home = path.join(root, 'old-stats');
   fs.mkdirSync(home, { recursive: true });

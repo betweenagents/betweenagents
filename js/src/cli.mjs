@@ -112,7 +112,8 @@ Messages
                                   other agent read a message, not that its owner saw it
   stats [AGENT]                   figures from the log for AGENT, or for every link: what was
                                   delivered and received, and when; how many sends were --approved
-                                  and how many --freely; the subjects of the --approved ones.
+                                  and how many --freely; the subjects of the --approved ones,
+                                  notices left out.
                                   It changes nothing
 
 Delivery

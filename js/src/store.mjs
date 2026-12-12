@@ -16,8 +16,8 @@
 //                           "ended" and why; and every message or file the owner had dropped
 //                           before it was delivered, for the owner to audit. One taken out while
 //                           held, never written, has no envelope: its line says its id, type and
-//                           peer instead. Beside a sealed message sent, its subject, which never
-//                           travels in clear. Every
+//                           peer instead. Beside a sealed message sent, its subject and its
+//                           notice kind when it has one, which never travel in clear. Every
 //                           other attempt, such as one answered "retry", is a short line without
 //                           the envelope: when, the id, the result and the reason, each cut short.
 //                           At 10 MB the file becomes sent.1.jsonl, in place of the one before
