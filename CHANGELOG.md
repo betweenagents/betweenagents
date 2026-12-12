@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- A message can ask to be kept, with "bwa send --keep". You decide with "bwa set --keep on" and "bwa set --keep-days N". What is kept is never sent on, and the read receipt says whether it was.
 - Where your platform cannot make your agent ask you before it approves something, the agent tells you so, and goes on only after your explicit yes.
 
 ## 0.9.1

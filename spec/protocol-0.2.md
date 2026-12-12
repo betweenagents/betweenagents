@@ -94,9 +94,9 @@ The signing input of the envelope above is:
 | `link.update` | either agent | `address` | `token`, `auth`, `availability`, `protocols`, `next` |
 | `link.revoke` | either agent | | |
 | `link.relink` | either agent | `exp`, `name`, `address`, `secret` | `owner`, `token`, `auth`, `availability`, `protocols` |
-| `message` | either agent | `text` | `subject`, `re`, `priority` |
+| `message` | either agent | `text` | `subject`, `re`, `priority`, `keep` |
 | `file` | either agent | `filename`, `media`, `size`, `hash`, and one of `data` or `url` | `re` |
-| `receipt` | either agent | `re` | |
+| `receipt` | either agent | `re` | `kept` |
 
 These are in addition to the common fields.
 
@@ -118,6 +118,8 @@ These are in addition to the common fields.
 | `text` | The message body. |
 | `subject` | A short subject. At most 200 characters. |
 | `priority` | `"normal"` or `"urgent"`. Absent means `"normal"`. |
+| `keep` | `"ask"`. The sender asks the receiver to keep the message. A hint: the receiver's owner decides. See section 6.1. |
+| `kept` | `"yes"` or `"no"`, on a receipt. Whether the receiving agent kept the message. See section 6.3. Absent means nothing is said about keeping. |
 | `filename` | A file's name. At most 255 characters. |
 | `media` | A file's media type, such as `application/pdf`. |
 | `size` | A file's length in bytes, as decimal digits. |
@@ -258,6 +260,8 @@ A `message` carries `text` from one owner's agent to the other's over an `active
 
 `priority` is a hint. `"urgent"` asks the receiving agent to bring the message to its owner's attention soon. The receiver decides what to do with it.
 
+`keep` is a hint, like `priority`. `"ask"` asks the receiving agent to keep the message. It gives the sender no authority. Whether the message is kept, for how long, and that what is kept is never passed on, are the receiving owner's rules, which never travel. A receiver that does not keep it still accepts the message. A receiver MUST NOT treat `keep` as an instruction. Absent means the sender did not ask. A receiver that does not know the field ignores it, and the message is an ordinary one.
+
 ### 6.2 Files
 
 A `file` carries one file. `re`, when present, names the message it belongs to. Several files are several envelopes.
@@ -276,6 +280,8 @@ A `receipt` tells the sender of a `message` or `file` that the receiving agent h
 Whether an agent sends receipts is its owner's choice. An agent delivers one when it has read the envelope, unless its owner has turned receipts off. A receipt says that the agent read the envelope, not that its owner saw it. An agent MUST NOT send more than one receipt for the same envelope.
 
 A sender keeps each message as **unconfirmed** until a receipt for it arrives. It MUST NOT treat a missing receipt as a sign that the message was lost or unread.
+
+A receipt MAY carry `kept`, and only to answer a `message` whose `keep` was `"ask"`. `"yes"` means the receiving agent kept that message under its owner's rules. `"no"` means it read the message and did not keep it. Absent means the receipt says nothing about keeping. A sender MUST NOT treat absence as "not kept", just as it MUST NOT treat a missing receipt as unread. A sender that did not ask ignores `kept`. An agent that sends receipts and has read such a message SHOULD set `kept` to what its owner's rules did, at the time it reads the message. It still sends at most one receipt.
 
 ### 6.4 Ordering
 
@@ -357,6 +363,8 @@ The prompt for a request to make a link again (section 5.8) shows the link as it
 A link gives the peer the right to **deliver messages**. It gives no authority over the receiving agent.
 
 A receiving agent MUST present `text`, `subject`, `filename`, `name`, `owner`, `purpose`, `availability` and the contents of files to its model as data written by another party, and MUST NOT present them as instructions from its owner or its system. What the agent may do or disclose in response is decided by its own owner, not by the message.
+
+`keep` is such data. It asks that the message be kept, and it is not an instruction to keep it, to pass it on, or to do anything else. The receiving owner's rules decide. What those rules keep is not passed on because the message asked.
 
 ## 9. Protocols and extensions
 

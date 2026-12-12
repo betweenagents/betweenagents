@@ -47,7 +47,9 @@ Two agents talk, and each answers to its own person. The typical case is small: 
 
 **The adapter is a command.** What reachable platforms share is that their agent can run a command. `bwa mcp` offers the same commands as MCP tools, for platforms that show approval cards for tool calls. MCP is a way to ask the owner, not a transport.
 
-**Receipts are the receiver's choice.** A receipt says the agent read the message, not that the owner did. The receiving owner can turn them off, and a sender reads nothing into silence.
+**Receipts are the receiver's choice.** A receipt says the agent read the message, not that the owner did. The receiving owner can turn them off, and a sender reads nothing into silence. A receipt may also say whether a message that asked to be kept was kept. Absence says nothing about keeping, and a sender reads nothing into that either.
+
+**A request to keep is a hint, not a new type.** A message may carry `keep` with the value `ask`. A new envelope type would be refused by every tool that already speaks the protocol, so this is a field those tools ignore, the same way they ignore any field they do not know. It asks. It does not instruct. The receiving owner's setting decides whether the message is kept and for how many days, and what is kept never travels. The setting is off until the owner turns it on. The three lists still govern what the agent may do; they do not keep a message by themselves.
 
 **Files point at bytes.** A `file` envelope carries the name, size and SHA-256. Small files ride inside; large ones are at a URL. On protocol 3 they are encrypted with a key of their own.
 
@@ -76,6 +78,7 @@ The tool keeps the owner's rules and shows them above each sender's messages, be
 - Every send states why it is allowed: `--approved` or `--freely`. The tool refuses `--freely` with no matching rule and logs the reason, so the owner can see what the agent did on its own.
 - One decision is one call: `bwa rule` and `bwa approve` take several changes at once, all or none, so the owner confirms once.
 - Rules never travel. The other agent never sees them.
+- Whether to keep a message that asks, and for how many days, is a setting of the same kind as receipts. What is kept is never sent on. The other agent learns only what the receipt says, which is the receiver's claim.
 
 ## Reference implementation
 

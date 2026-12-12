@@ -62,10 +62,12 @@ function generate() {
     }],
     ['message with every optional field', 'ana', {
       ...base('message', 'm2', 'ana', 'mike', '2026-12-01T15:02:00Z'), re: 'm1',
-      subject: 'Sunday', priority: 'urgent',
+      subject: 'Sunday', priority: 'urgent', keep: 'ask',
       text: 'Sam says "yes" — 13:00 at Café Luz?\nBringing dessert 🍰',
     }],
     ['receipt', 'mike', { ...base('receipt', 'r1', 'mike', 'ana', '2026-12-01T15:02:05Z'), re: 'm2' }],
+    ['receipt that says the message was kept', 'mike', { ...base('receipt', 'r2', 'mike', 'ana', '2026-12-01T15:02:06Z'), re: 'm2', kept: 'yes' }],
+    ['receipt that says the message was read and not kept', 'mike', { ...base('receipt', 'r3', 'mike', 'ana', '2026-12-01T15:02:07Z'), re: 'm2', kept: 'no' }],
     ['file carried inline', 'ana', {
       ...base('file', 'f1', 'ana', 'mike', '2026-12-01T15:03:00Z'), re: 'm2',
       filename: 'menu.txt', media: 'text/plain', size: String(menu.length), hash: digest(menu), data: b64u(menu),
@@ -179,6 +181,9 @@ function generate() {
     { name: 'field name outside the allowed set', error: 'bad-envelope', envelope: { ...find('message'), Subject: 'Sunday' } },
     { name: '`from` is not a 32-byte key', error: 'bad-envelope', envelope: resigned({ ...message, from: 'mike' }) },
     { name: 'required field missing', error: 'bad-envelope', envelope: resigned(without(message, 'text')) },
+    { name: 'keep with a value other than ask', error: 'bad-envelope', envelope: resigned({ ...message, keep: 'forever' }) },
+    { name: 'keep as a boolean', error: 'bad-envelope', envelope: resigned({ ...message, keep: true }) },
+    { name: 'kept with a value other than yes or no', error: 'bad-envelope', envelope: resigned({ ...without(find('receipt'), 'sig'), kept: 'maybe' }) },
     { name: 'unknown type', error: 'bad-envelope', envelope: resigned({ ...message, type: 'poke' }) },
     { name: 'file with both data and url', error: 'bad-envelope', envelope: resigned({ ...file, url: 'https://files.example/x' }, 'ana') },
     { name: 'availability longer than 200 characters', error: 'bad-envelope', envelope: resigned({ ...update, availability: 'x'.repeat(201) }, 'ana') },
@@ -425,7 +430,7 @@ function generateSealed() {
     ['link.confirm', 'mike', 'ana', 'c1', '2026-12-01T14:12:00Z', { type: 'link.confirm', re: 'a1' }],
     ['message', 'mike', 'ana', 'm1', '2026-12-01T15:00:00Z', { type: 'message', text: 'Lunch on Sunday?' }],
     ['message with every optional field', 'ana', 'mike', 'm2', '2026-12-01T15:02:00Z', {
-      type: 'message', re: 'm1', subject: 'Sunday', priority: 'urgent', text: 'Sam says "yes" — 13:00 at Café Luz?\nBringing dessert 🍰',
+      type: 'message', re: 'm1', subject: 'Sunday', priority: 'urgent', keep: 'ask', text: 'Sam says "yes" — 13:00 at Café Luz?\nBringing dessert 🍰',
     }],
     ['message with padding, which the receiver ignores', 'mike', 'ana', 'm3', '2026-12-01T15:05:00Z', {
       type: 'message', re: 'm2', text: 'See you there.', pad: 'x'.repeat(113),
@@ -434,6 +439,8 @@ function generateSealed() {
       type: 'message', text: 'Still on?', 'x-mood': 'happy',
     }],
     ['receipt', 'mike', 'ana', 'r1', '2026-12-01T15:02:05Z', { type: 'receipt', re: 'm2' }],
+    ['receipt that says the message was kept', 'ana', 'mike', 'r2', '2026-12-01T15:02:06Z', { type: 'receipt', re: 'm1', kept: 'yes' }],
+    ['receipt that says the message was read and not kept', 'ana', 'mike', 'r3', '2026-12-01T15:02:07Z', { type: 'receipt', re: 'm1', kept: 'no' }],
     ['file carried inside the box', 'ana', 'mike', 'f1', '2026-12-01T15:03:00Z', {
       type: 'file', re: 'm2', filename: 'menu.txt', media: 'text/plain', size: String(menu.length), hash: digest(menu), data: b64u(menu),
     }],
@@ -500,6 +507,9 @@ function generateSealed() {
     inside('a type inside the box that this protocol does not have', JSON.stringify({ type: 'poke' })),
     inside('an invite inside a box', signingInput(Object.fromEntries(Object.entries(unsignedInvite).filter(([name]) => !['v', 'id', 'from', 'ts'].includes(name))))),
     inside('a required field missing inside the box', JSON.stringify({ type: 'message', subject: 'Sunday' })),
+    inside('keep with a value other than ask', JSON.stringify({ type: 'message', text: 'Lunch on Sunday?', keep: 'forever' })),
+    inside('keep as a boolean', JSON.stringify({ type: 'message', text: 'Lunch on Sunday?', keep: true })),
+    inside('kept with a value other than yes or no', JSON.stringify({ type: 'receipt', re: 'm1', kept: 'maybe' })),
     inside('a member inside the box with the name of a clear one', JSON.stringify({ type: 'message', text: 'Lunch on Sunday?', from: ids.eve })),
     inside('link.update without the sender\'s key', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2,3' })),
     inside('a list inside the box that does not name protocol 3', JSON.stringify({ type: 'link.update', address: 'https://mike.example/bwa', protocols: '0.2', key: keyOf('mike') })),

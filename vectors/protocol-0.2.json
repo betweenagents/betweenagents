@@ -123,7 +123,7 @@
     },
     {
       "name": "message with every optional field",
-      "signing_input": "{\"from\":\"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM\",\"id\":\"m2\",\"priority\":\"urgent\",\"re\":\"m1\",\"subject\":\"Sunday\",\"text\":\"Sam says \\\"yes\\\" — 13:00 at Café Luz?\\nBringing dessert 🍰\",\"to\":\"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\",\"ts\":\"2026-12-01T15:02:00Z\",\"type\":\"message\",\"v\":\"0.2\"}",
+      "signing_input": "{\"from\":\"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM\",\"id\":\"m2\",\"keep\":\"ask\",\"priority\":\"urgent\",\"re\":\"m1\",\"subject\":\"Sunday\",\"text\":\"Sam says \\\"yes\\\" — 13:00 at Café Luz?\\nBringing dessert 🍰\",\"to\":\"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\",\"ts\":\"2026-12-01T15:02:00Z\",\"type\":\"message\",\"v\":\"0.2\"}",
       "envelope": {
         "v": "0.2",
         "type": "message",
@@ -134,8 +134,9 @@
         "re": "m1",
         "subject": "Sunday",
         "priority": "urgent",
+        "keep": "ask",
         "text": "Sam says \"yes\" — 13:00 at Café Luz?\nBringing dessert 🍰",
-        "sig": "XhsTkQDrI86aWchKJezXpn8_Pq5DCFQCMQ-g1zx5QZNH1VhSmku6IeOJjoPyt76FbCWjq0oAXiWkuazKJbhSCQ"
+        "sig": "QRSYdhpkuFvV6GYXO-X3mrAMyg7oEnuNowvljOdnKlCs2sKyRibk4DemQwyTDHSsthpg707C1_Aq7SurtBGvAw"
       }
     },
     {
@@ -150,6 +151,36 @@
         "ts": "2026-12-01T15:02:05Z",
         "re": "m2",
         "sig": "jKJkxnViuNZkCV2DDBFJt8fS97l_nrkstyavKcUHeCVxROloowIShiBdBEagCUFYsDToEzM38qFW8QwAsHpUAw"
+      }
+    },
+    {
+      "name": "receipt that says the message was kept",
+      "signing_input": "{\"from\":\"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\",\"id\":\"r2\",\"kept\":\"yes\",\"re\":\"m2\",\"to\":\"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM\",\"ts\":\"2026-12-01T15:02:06Z\",\"type\":\"receipt\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "receipt",
+        "id": "r2",
+        "from": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "to": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "ts": "2026-12-01T15:02:06Z",
+        "re": "m2",
+        "kept": "yes",
+        "sig": "105WSzrE0_uuky8ImXTQ9KhYE1w_63tEnVRUb3yHQjT_Fa_CL3ZLvGR33nlaQj233rhttYP-eEj9GkDJas4lCg"
+      }
+    },
+    {
+      "name": "receipt that says the message was read and not kept",
+      "signing_input": "{\"from\":\"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI\",\"id\":\"r3\",\"kept\":\"no\",\"re\":\"m2\",\"to\":\"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM\",\"ts\":\"2026-12-01T15:02:07Z\",\"type\":\"receipt\",\"v\":\"0.2\"}",
+      "envelope": {
+        "v": "0.2",
+        "type": "receipt",
+        "id": "r3",
+        "from": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "to": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "ts": "2026-12-01T15:02:07Z",
+        "re": "m2",
+        "kept": "no",
+        "sig": "sXutfczMQzafaIhLtABYJoAXy7ZocZOtfKdfHgcGX0wSqR2d9rkAUxQiUVyRfr0p2lODNPrprDw3YyZkuPeiBQ"
       }
     },
     {
@@ -659,6 +690,51 @@
         "to": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
         "ts": "2026-12-01T15:00:00Z",
         "sig": "VszbBnavERrMgtWMMP08ZB9eM2s9mTf1oDcTsC29eWheg0-FdadFH7fafULhjQkjY5cIzIz970G7bVhge5U4Cg"
+      }
+    },
+    {
+      "name": "keep with a value other than ask",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "message",
+        "id": "m1",
+        "from": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "to": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "ts": "2026-12-01T15:00:00Z",
+        "text": "Lunch on Sunday?",
+        "keep": "forever",
+        "sig": "gunjuvZ2oxJVlxtrwK1Jz2CYWkRV3aT5FAthQrpsSuLXJzWK5PR7-FBOyDrwkfTJfZNMhqF4J9hdW5Gz5VQVAw"
+      }
+    },
+    {
+      "name": "keep as a boolean",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "message",
+        "id": "m1",
+        "from": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "to": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "ts": "2026-12-01T15:00:00Z",
+        "text": "Lunch on Sunday?",
+        "keep": true,
+        "sig": "XkcAdbLLxYmATvR8xc9LU38ScF1MPAcZfYlSTqAa3dBXk7eVaPzKaIprBH1kwTNq3Jveha7i54maDlhwGVGMBw"
+      }
+    },
+    {
+      "name": "kept with a value other than yes or no",
+      "error": "bad-envelope",
+      "envelope": {
+        "v": "0.2",
+        "type": "receipt",
+        "id": "r1",
+        "from": "XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI",
+        "to": "hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM",
+        "ts": "2026-12-01T15:02:05Z",
+        "re": "m2",
+        "kept": "maybe",
+        "sig": "195ZQB1FUp3J4he1Us27iv4RsNw3xEGI1xtjdSChNkQIoKkjvBKutLjrJVPIMeq7P_FiaN5KLAMDNof-YyIsAg"
       }
     },
     {
