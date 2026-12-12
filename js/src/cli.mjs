@@ -1792,7 +1792,7 @@ const commands = {
     // back and forth. What a link.update moved is delivered with that arrival, and the timer leaves
     // it alone while that delivery runs. What an arrival did not try, such as one "bwa receive" had
     // no time left for, is due all the same: the move made it so, and an envelope tried once since
-    // rests as any other does.
+    // rests as any other does. One that was never tried is due once its first 20 seconds are over.
     // What the owner is to be told stays with the agent for its next command.
     //
     // A listener can outlive its own tool: "bwa update" replaces the file, or a clone is brought
