@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- Do once: if your agent opens announced windows while you are away, check the platform's approval settings for that routine. A prompt that waits for you can open a window late, or not at all.
 - Where your platform cannot make your agent ask you before it approves something, the agent tells you so, and goes on only after your explicit yes.
 
 ## 0.9.1
