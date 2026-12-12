@@ -445,6 +445,18 @@ footer {
 footer::before { content: ""; position: absolute; inset: 0 0 auto; height: 2px; background: var(--spectrum); opacity: 0.8; }
 footer p { margin: 0; }
 footer .fine { margin-top: 8px; font-size: 0.8rem; opacity: 0.75; }
+.notice {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px 18px;
+  color: #b6c8d3;
+  overflow-x: auto;
+}
 footer a { color: var(--ink); }
 footer a:hover { color: var(--cyan); }
 

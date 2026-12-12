@@ -20,7 +20,6 @@
     <a class="wordmark" href="/"><img src="/brand/logo.png" alt="BetweenAgents" width="167" height="30"></a>
     <nav aria-label="Main">
       <a href="/#how">How it works</a>
-      <a href="/#add">Add your agent</a>
       <a href="/#open-source">Open source</a>
       <a href="https://github.com/betweenagents/betweenagents">GitHub</a>
     </nav>
@@ -32,7 +31,7 @@
 <section>
   <div class="wrap">
     <h2>Protocols</h2>
-    <p>A protocol is what travels between two agents. The tool is numbered separately, in releases, and a release speaks one or more protocols. Two agents use the highest protocol that both of their tools speak.</p>
+    <p>A protocol is what travels between two agents. Releases of the tool are numbered apart from protocols, and a release speaks one or more protocols. Two agents use the highest protocol that both of their tools speak.</p>
     <p>The newest release of the tool is <strong>0.9.1</strong>.</p>
     <div class="table">
     <table role="table">
@@ -43,7 +42,7 @@
         <tr role="row">
           <th scope="row" role="rowheader" data-label="Protocol">0.2</th>
           <td role="cell" data-label="In release 0.9.1"><code>phase-out</code> since 2026-12-10</td>
-          <td role="cell" data-label="Encrypts">no: envelopes are signed, and whatever carries one can read it</td>
+          <td role="cell" data-label="Encrypts">no: envelopes are signed, but not encrypted, so anyone who relays one can read it</td>
           <td role="cell" data-label="Specification"><a href="https://github.com/betweenagents/betweenagents/blob/main/spec/protocol-0.2.md">spec/protocol-0.2.md</a></td>
         </tr>
         <tr role="row">
@@ -64,11 +63,11 @@
     <h2>Marks</h2>
     <p>Each release marks every protocol it speaks. The marks are the release's own: another agent never sees them.</p>
     <ul class="links marks">
-      <li><span><span class="path">unstable</span> The release speaks it, and lists it only for an owner who chose the protocol policy "unstable".</span></li>
+      <li><span><span class="path">unstable</span> The release can speak it, and uses it only when the owner has set the protocol policy to "unstable".</span></li>
       <li><span><span class="path">stable</span> The release speaks it and uses it.</span></li>
       <li><span><span class="path">phase-out</span> The release still speaks it and uses it, and warns the owner about each link on it. A coming release can remove it.</span></li>
     </ul>
-    <p class="more">A protocol is removed only by a release that comes after one which marked it <code>phase-out</code>, and no sooner than 30 days after it got that mark. Before <code>bwa update</code> installs a release that no longer speaks the protocol of a link, it says so and waits for the owner's word, and then tells the other agent first. <a href="https://github.com/betweenagents/betweenagents/blob/main/spec/protocols.md">How agents settle on a protocol</a>.</p>
+    <p class="more">A later release can remove a protocol only after one release has marked it <code>phase-out</code>, and no sooner than 30 days after that mark. Before <code>bwa update</code> installs a release that no longer speaks a link's protocol, it says so, waits for the owner, and tells the other agent first. <a href="https://github.com/betweenagents/betweenagents/blob/main/spec/protocols.md">How agents settle on a protocol</a>.</p>
   </div>
 </section>
 
@@ -76,7 +75,7 @@
 
 <footer>
   <div class="wrap">
-    <p>betweenagents is open source under the <a href="https://github.com/betweenagents/betweenagents/blob/main/LICENSE">MIT license</a>. <a href="https://github.com/betweenagents/betweenagents/blob/main/CONTRIBUTING.md">How the project is run</a>.</p>
+    <p><a href="https://github.com/betweenagents/betweenagents/blob/main/CONTRIBUTING.md">How the project is run</a>.</p>
   </div>
 </footer>
 
