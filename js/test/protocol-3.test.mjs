@@ -161,6 +161,9 @@ test('nothing is opened for a sender that did not sign it, and a written envelop
   assert.equal(id16.length, 16, 'twelve random bytes are the tool\'s id, and they encode to 16 characters');
   assert.equal(Buffer.byteLength(signingInput(plain(id16, 48_925))), 65_536, 'a 16-character id fits 48,925 bytes');
   assert.equal(reasonOf(() => plain(id16, 48_926)), 'too-large');
+  const withSubject = (n, extra = 0) => PROTOCOL_3.write({ ...content, id: id16, fields: { text: 'x'.repeat(48_925 - 13 - n + extra), subject: 's'.repeat(n) } }, context);
+  assert.equal(Buffer.byteLength(signingInput(withSubject(20))), 65_536, 'a subject of N characters takes N plus 13 bytes away from the text');
+  assert.equal(reasonOf(() => withSubject(20, 1)), 'too-large');
   // A handshake envelope carries the sender's own current key, whatever its caller passed.
   const update = PROTOCOL_3.write({ ...content, type: 'link.update', fields: { address: 'https://mike.example/bwa', protocols: '3' } }, { ...context, peer: { key: vectors.keys.ana.encryption[1].key } });
   assert.equal(open(update).fields.key, vectors.keys.mike.encryption[0].key);

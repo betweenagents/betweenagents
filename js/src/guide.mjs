@@ -376,7 +376,9 @@ of UTF-8. That holds when the message has no subject, is not a reply and is
 not urgent, and the text has no quote, backslash or control character. A
 subject takes as many bytes as it has, plus 13. A reply, --urgent, or one of
 those characters, also leaves less room. Send anything larger in parts, or as
-a file by URL.
+a file by URL. The same text as a file inside the envelope fits only when
+that text is under about 36 KB and overflowed on a quote, a backslash or a
+control character.
 
 A file goes inside its envelope, up to about 36 KB on an encrypted link and 48 KB
 otherwise. A larger one goes by URL: your owner puts it somewhere it can be
