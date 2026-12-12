@@ -1358,11 +1358,13 @@ class FileStorage {
 //   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
 //   inbox/<arrival>            a message or file the agent has not read yet
 //   reading/<take>/<arrival>   taken by one run of the inbox, and not shown yet. `meta` is
-//                              { pid, at }: the process, and when. The next read shows it when
-//                              that process has stopped, or when the take is a minute old
-//   inboxed/<peer>             { items, bytes }: how much of the inbox came from that peer, so that
+//                              { pid, at }: the process, and when it last forgot an item it had
+//                              shown. The next read puts the rest back in the inbox when that
+//                              process has stopped, or when `at` is a minute old
+//   inboxed/<peer>             { items, bytes }: how much of inbox/ came from that peer, so that
 //                              an arrival need not read the inbox to know. `told`: the owner was told
-//                              that the peer reached the limit. Gone once the inbox has been read
+//                              that the peer reached the limit. Gone once the inbox has been read,
+//                              and when a take is put back. An item under reading/ is not counted
 //   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
 //                              will say, waiting for a protocol both agents speak. `tries` and
 //                              `tried`: how many attempts did not end it since it was last
@@ -3146,7 +3148,8 @@ class Agent {
    * Returns what has arrived since the last call, oldest first.
    * With `hold`, it is kept under `reading/` until `shown`: this run is the only one that has it,
    * and a run that stops before `shown` leaves it, with the data that opens its files, for the
-   * next call. Without `hold`, it is forgotten now.
+   * next call. It then returns { claim, items, keys }, `keys[i]` naming `items[i]` for `shown`.
+   * Without `hold`, it is forgotten now.
    * Sends receipts when it is forgotten, unless the owner turned them off. An item that answers
    * something this agent sent to that same peer carries `answers`: { ts, text, note }, taken from
    * this agent's own sent record.
@@ -3184,20 +3187,25 @@ class Agent {
     }
     // The inbox is empty now: every peer has its room again, and is told of again if it fills it.
     for (const peer of await this.#db.list('inboxed')) await this.#db.delete(`inboxed/${peer}`);
-    return hold ? { claim, items } : items;
+    return hold ? { claim, items, keys: taken.map(([key]) => key) } : items;
   }
 
   /**
-   * Forgets a take that `read` kept, and sends its receipts. What it showed is not shown again.
-   * A take that another read already restored is left as it is.
+   * Forgets items of a take that `read` kept, and sends their receipts: those named in `keys`, or
+   * the whole take without `keys`. What it forgets is not shown again. What is left of the take
+   * stays with this run for another minute. An item that another read already put back is left
+   * as it is.
    */
-  async shown(claim) {
+  async shown(claim, keys) {
     if (typeof claim !== 'string' || !/^[\w-][\w.-]*$/.test(claim)) return;
+    const meta = await this.#db.get(`reading/${claim}/meta`);
+    if (!meta) return;
     const self = await this.profile();
     const receipts = !(self.receipts === false && self.receiptsChosen);
     const links = new Map();
-    for (const name of await this.#db.list(`reading/${claim}`)) {
-      if (name === 'meta') continue;
+    const held = (await this.#db.list(`reading/${claim}`)).filter((name) => name !== 'meta');
+    const forget = keys ? held.filter((name) => keys.includes(name)) : held;
+    for (const name of forget) {
       const item = await this.#db.get(`reading/${claim}/${name}`);
       if (item && receipts) {
         if (!links.has(item.peer)) links.set(item.peer, await this.#db.get(KEY.link(item.peer)));
@@ -3206,7 +3214,8 @@ class Agent {
       }
       await this.#db.delete(`reading/${claim}/${name}`);
     }
-    await this.#db.delete(`reading/${claim}/meta`);
+    if (forget.length === held.length) await this.#db.delete(`reading/${claim}/meta`);
+    else await this.#db.put(`reading/${claim}/meta`, { ...meta, at: timestamp(this.#now()) });
   }
 
   /**
@@ -5574,11 +5583,14 @@ above with the same ID gives the reason, for your owner.
 
 What arrived is grouped by sender, under "Your owner's rules for the sender of
 the items below".
-Each line is one message or file, as JSON, with the sender in "from", printed
-once. When two runs read the inbox at once, each message goes to one of them,
-together with what is needed to open a file that came with it: that line and,
-when the file came inside the envelope, the file written beside it. A run that
-stops before those lines are printed leaves them for the next "bwa inbox".
+Each line is one message or file, as JSON, with the sender in "from". Once its
+line is printed, a message is forgotten. A run that stops leaves what it had not
+printed for the next "bwa inbox", together with what is needed to open a file
+that came with it: that line and, when the file came inside the envelope, the
+file written beside it. Two runs at once usually show different messages. One
+can be shown twice: when a run was stopped as it printed it, when a run spent
+more than a minute on one, or when more than one machine or container uses the
+same home.
 When an item answers something you sent, the lines above it quote what you
 sent and your own note. If the note says where your owner asked, tell them
 there.
@@ -8689,23 +8701,38 @@ const commands = {
   /** Prints what arrived, grouped by sender, each group under the owner's rules for that sender. */
   async inbox(context) {
     const { store, out } = context;
-    // Printed before the take is forgotten, so the lines and the saved file are what the run has,
-    // and a second run does not take them while this one still has them.
-    const show = ({ items, rules }) => {
+    // Each item is forgotten, and its receipt queued, once its line is printed, and before the
+    // next line: a run stopped while it prints leaves for the next run the items it had not
+    // printed yet, with the data that opens their files, and a second run does not take them
+    // while this one still has them. A signal to stop waits for the item at hand to be forgotten.
+    const show = async ({ claim, items, keys, rules }) => {
       if (!items.length) return void out('Nothing new.');
-      out(`${items.length} new. ${UNTRUSTED}`);
-      for (const [sender, applied] of rules) {
-        const own = items.filter(({ peer }) => peer === sender);
-        rulesAbove(out, applied);
-        for (const { peer, kind, data, answers, ...item } of own) {
-          if (answers) {
-            out(`The next item answers what you sent at ${answers.ts}: ${quoted(answers.text)}`);
-            if (answers.note) out(`Your own note on it: ${quoted(answers.note)}`);
+      const keyOf = new Map(items.map((item, index) => [item, keys[index]]));
+      let stop = null;
+      const handlers = Object.keys(STOP_SIGNALS).map((name) => [name, () => { stop ??= name; }]);
+      for (const [name, handler] of handlers) process.on(name, handler);
+      try {
+        out(`${items.length} new. ${UNTRUSTED}`);
+        for (const [sender, applied] of rules) {
+          if (stop) break;
+          rulesAbove(out, applied);
+          for (const entry of items.filter(({ peer }) => peer === sender)) {
+            if (stop) break;
+            const { peer, kind, data, answers, ...item } = entry;
+            if (answers) {
+              out(`The next item answers what you sent at ${answers.ts}: ${quoted(answers.text)}`);
+              if (answers.note) out(`Your own note on it: ${quoted(answers.note)}`);
+            }
+            const saved = data === undefined ? {} : { path: store.saveFile(item.hash, item.filename, unb64u(data)) };
+            out(JSON.stringify({ ...(kind === 'file' && { kind }), ...item, ...saved }));
+            await inTransaction(store, (agent) => agent.shown(claim, [keyOf.get(entry)]));
           }
-          const saved = data === undefined ? {} : { path: store.saveFile(item.hash, item.filename, unb64u(data)) };
-          out(JSON.stringify({ ...(kind === 'file' && { kind }), ...item, ...saved }));
         }
+      } finally {
+        for (const [name, handler] of handlers) process.removeListener(name, handler);
       }
+      // Stopped as asked, now that what it printed is forgotten.
+      if (stop) process.kill(process.pid, stop);
     };
     await withAgent(context, async (agent) => {
       const held = await agent.read({ hold: true });
@@ -8716,8 +8743,7 @@ const commands = {
       quiet: true,
       beforeFlush: async (held) => {
         if (context.afterTake) await context.afterTake(held);
-        show(held);
-        if (held.claim) await inTransaction(store, (agent) => agent.shown(held.claim));
+        await show(held);
       },
     });
   },

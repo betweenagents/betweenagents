@@ -1645,23 +1645,38 @@ const commands = {
   /** Prints what arrived, grouped by sender, each group under the owner's rules for that sender. */
   async inbox(context) {
     const { store, out } = context;
-    // Printed before the take is forgotten, so the lines and the saved file are what the run has,
-    // and a second run does not take them while this one still has them.
-    const show = ({ items, rules }) => {
+    // Each item is forgotten, and its receipt queued, once its line is printed, and before the
+    // next line: a run stopped while it prints leaves for the next run the items it had not
+    // printed yet, with the data that opens their files, and a second run does not take them
+    // while this one still has them. A signal to stop waits for the item at hand to be forgotten.
+    const show = async ({ claim, items, keys, rules }) => {
       if (!items.length) return void out('Nothing new.');
-      out(`${items.length} new. ${UNTRUSTED}`);
-      for (const [sender, applied] of rules) {
-        const own = items.filter(({ peer }) => peer === sender);
-        rulesAbove(out, applied);
-        for (const { peer, kind, data, answers, ...item } of own) {
-          if (answers) {
-            out(`The next item answers what you sent at ${answers.ts}: ${quoted(answers.text)}`);
-            if (answers.note) out(`Your own note on it: ${quoted(answers.note)}`);
+      const keyOf = new Map(items.map((item, index) => [item, keys[index]]));
+      let stop = null;
+      const handlers = Object.keys(STOP_SIGNALS).map((name) => [name, () => { stop ??= name; }]);
+      for (const [name, handler] of handlers) process.on(name, handler);
+      try {
+        out(`${items.length} new. ${UNTRUSTED}`);
+        for (const [sender, applied] of rules) {
+          if (stop) break;
+          rulesAbove(out, applied);
+          for (const entry of items.filter(({ peer }) => peer === sender)) {
+            if (stop) break;
+            const { peer, kind, data, answers, ...item } = entry;
+            if (answers) {
+              out(`The next item answers what you sent at ${answers.ts}: ${quoted(answers.text)}`);
+              if (answers.note) out(`Your own note on it: ${quoted(answers.note)}`);
+            }
+            const saved = data === undefined ? {} : { path: store.saveFile(item.hash, item.filename, unb64u(data)) };
+            out(JSON.stringify({ ...(kind === 'file' && { kind }), ...item, ...saved }));
+            await inTransaction(store, (agent) => agent.shown(claim, [keyOf.get(entry)]));
           }
-          const saved = data === undefined ? {} : { path: store.saveFile(item.hash, item.filename, unb64u(data)) };
-          out(JSON.stringify({ ...(kind === 'file' && { kind }), ...item, ...saved }));
         }
+      } finally {
+        for (const [name, handler] of handlers) process.removeListener(name, handler);
       }
+      // Stopped as asked, now that what it printed is forgotten.
+      if (stop) process.kill(process.pid, stop);
     };
     await withAgent(context, async (agent) => {
       const held = await agent.read({ hold: true });
@@ -1672,8 +1687,7 @@ const commands = {
       quiet: true,
       beforeFlush: async (held) => {
         if (context.afterTake) await context.afterTake(held);
-        show(held);
-        if (held.claim) await inTransaction(store, (agent) => agent.shown(held.claim));
+        await show(held);
       },
     });
   },

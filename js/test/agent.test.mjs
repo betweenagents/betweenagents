@@ -582,6 +582,25 @@ test('a second read takes nothing while the first holds the inbox, and a stopped
   assert.equal((await ana.storage.list('reading')).length, 0);
 });
 
+test('shown forgets only the items it names, and a stopped run leaves the rest of its take', async () => {
+  const { clock, mike, ana, carry, link } = await world();
+  await link();
+  for (const text of ['one', 'two', 'three']) await mike.send('Ana', { text, ...APPROVED });
+  await carry(mike);
+  const held = await ana.read({ hold: true });
+  const texts = held.items.map(({ text }) => text);
+  assert.deepEqual([...texts].sort(), ['one', 'three', 'two']);
+  await ana.shown(held.claim, [held.keys[0]]);
+  assert.equal((await ana.read({ hold: true })).items.length, 0, 'what is left stays with the run that holds it');
+  const stopped = new Agent({ seed: ana.seed, storage: ana.storage, now: () => new Date(clock.now), claimLive: () => false });
+  assert.deepEqual((await stopped.read()).map(({ text }) => text), texts.slice(1));
+  // Forgetting what another read already put back sends nothing.
+  const before = (await ana.outbox()).length;
+  await ana.shown(held.claim, held.keys);
+  assert.equal((await ana.outbox()).length, before);
+  assert.equal((await ana.storage.list('reading')).length, 0);
+});
+
 test('old ids and dead invites are forgotten, at most once a day', async () => {
   const { clock, mike, ana, carry, link } = await world();
   await link();

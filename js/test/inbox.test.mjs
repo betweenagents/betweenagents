@@ -193,3 +193,48 @@ test('a run that stops before it shows the inbox leaves each message, and what o
   assert.equal(arrived(`${other}\n${next}`).length, 3, 'each message is shown to one of the runs');
   assert.match((await pair.ana.run('sent')).text, /No sent message waits for a receipt/);
 });
+
+/** "bwa inbox" in a process of its own, ended with SIGTERM once its output passes `limit` bytes, as "bwa mcp" ends a command. */
+function cutInbox(home, limit) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [bin, 'inbox'], { env: { ...process.env, BWA_HOME: home, BWA_ALLOW_PRIVATE: '1' } });
+    children.push(child);
+    let out = '';
+    let cut = false;
+    child.stdout.on('data', (chunk) => {
+      if (cut) return;
+      out += chunk;
+      if (out.length > limit) {
+        cut = true;
+        child.kill('SIGTERM');
+      }
+    });
+    child.on('error', reject);
+    child.on('exit', (code, signal) => resolve({ out, code, signal }));
+  });
+}
+
+test('an inbox run ended while it prints, as "bwa mcp" ends one past its output limit, leaves only what it had not printed, and the next runs empty the inbox', async () => {
+  const pair = await linked('cut');
+  const count = 24;
+  const body = 'x'.repeat(20_000);
+  for (let index = 0; index < count; index += 1) {
+    assert.match((await pair.ana.run('send', 'Mike', `${index} ${body}`, '--approved')).text, /delivered/);
+  }
+  const seen = [];
+  let stopped = 0;
+  for (let run = 0; run < 5; run += 1) {
+    const { out, signal } = await cutInbox(pair.mike.home, 150_000);
+    // Only whole lines count: the one cut off was not seen.
+    const whole = out.slice(0, out.lastIndexOf('\n') + 1);
+    seen.push(...arrived(whole).map(({ text }) => Number(text.split(' ')[0])));
+    if (signal) stopped += 1;
+    if (/^Nothing new\./.test(out)) break;
+  }
+  assert.ok(stopped >= 2, 'the runs were ended while they printed');
+  assert.deepEqual([...new Set(seen)].sort((a, b) => a - b), [...Array(count).keys()], 'each message was shown');
+  assert.ok(seen.length <= count + stopped, 'a stopped run shows again at most the line it was printing');
+  assert.equal(fs.existsSync(path.join(pair.mike.home, 'reading')), false);
+  assert.match((await pair.mike.run('inbox')).text, /^Nothing new\./);
+  assert.match((await pair.ana.run('sent')).text, /No sent message waits for a receipt/);
+});
