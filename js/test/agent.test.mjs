@@ -747,6 +747,56 @@ test('a rest is as long as the other side asked for, an attempt on another envel
   assert.deepEqual(await mike.due(), [key]);
 });
 
+test('a link.update that moves where the peer is reached sends what waits for it at once (#187)', async () => {
+  const { clock, mike, ana, carry, link } = await world();
+  await link();
+  await ana.send('Mike', { text: 'Ping', ...APPROVED });
+  await carry(ana);
+  await mike.read();
+  const [receipt] = (await mike.outbox()).filter(({ type }) => type === 'receipt');
+  await mike.send('Ana', { text: 'Lunch?', ...APPROVED });
+  const [resting] = (await mike.outbox()).filter(({ type }) => type === 'message');
+  await mike.attempted(resting.key, { sig: resting.envelope.sig });
+  await mike.send('Ana', { text: 'Dinner?', ...APPROVED });
+  const [fresh] = (await mike.outbox()).filter(({ type, key }) => type === 'message' && key !== resting.key);
+  const waiting = [receipt.key, resting.key, fresh.key];
+  const hear = () => new Agent({ seed: mike.seed, storage: mike.storage, now: () => new Date(clock.now) });
+  const take = async () => {
+    const [update] = (await ana.outbox()).filter(({ type }) => type === 'link.update');
+    const agent = hear();
+    const event = (await agent.receive(update.envelope)).event;
+    await ana.delivered(update.key);
+    return { agent, event };
+  };
+
+  // The same address, token and kind: nothing that was already waiting is sent again.
+  clock.now += 1000;
+  await ana.update({ address: 'https://ana.example/bwa' });
+  const same = await take();
+  assert.equal(same.event, 'link-updated');
+  assert.deepEqual(same.agent.queued(), []);
+
+  clock.now += 1000;
+  await ana.update({ address: 'https://ana-new.example/bwa', token: 'new-token' });
+  const moved = await take();
+  assert.equal(moved.event, 'link-updated');
+  assert.deepEqual(moved.agent.queued().sort(), [...waiting].sort());
+  const at = async (key) => (await mike.outbox()).find((item) => item.key === key);
+  const lunch = await at(resting.key);
+  assert.deepEqual([lunch.address, lunch.token, lunch.tries, lunch.tried], ['https://ana-new.example/bwa', 'new-token', 0, undefined]);
+  const dinner = await at(fresh.key);
+  assert.deepEqual([dinner.address, dinner.tries], ['https://ana-new.example/bwa', undefined], 'one never tried is sent at once, and not marked as tried');
+  assert.equal((await at(receipt.key)).address, 'https://ana-new.example/bwa');
+
+  // A new token, at the address the peer just gave, is where it is reached now too.
+  clock.now += 1000;
+  await ana.update({ address: 'https://ana-new.example/bwa', token: 'other-token' });
+  const tokenOnly = await take();
+  assert.equal(tokenOnly.event, 'link-updated');
+  assert.deepEqual(tokenOnly.agent.queued().sort(), [...waiting].sort());
+  assert.equal((await at(resting.key)).token, 'other-token');
+});
+
 test('what waits in the outbox goes to the new address once a link.update moved the peer (#69)', async () => {
   const { clock, mike, ana, carry, link } = await world();
   await link();

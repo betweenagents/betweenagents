@@ -1981,9 +1981,13 @@ export class Agent {
 
   /**
    * The keys of the envelopes that became ready for delivery since this agent was made: those it
-   * queued, and those it had held and has now written. One that was already written and only
-   * written again in another protocol is not among them. It reads no record: a caller that
-   * delivers only what one envelope queued need not read the whole outbox to find it.
+   * queued, those it had held and has now written, and those a `link.update` moved to where the
+   * peer is reached now. One that was already written and only written again in another protocol
+   * is not among them, nor is one whose address, token and kind did not change. It reads no
+   * record: a caller that delivers only what one envelope made ready need not read the whole
+   * outbox to find it. So a key can name what is no longer ready, such as an envelope the same
+   * `link.update` moved and then took back to be kept, because the peer is leaving the link's
+   * protocol: `outbox` leaves that one out, and so does a delivery.
    */
   queued() {
     return [...this.#queued];
@@ -2279,8 +2283,10 @@ export class Agent {
 
   /**
    * The peer of a link said where it is reached now. What waits in the outbox for it and follows
-   * its link goes there, with the new token and kind, and is due at once: the old address may be
-   * why it waits. A handshake envelope belongs to the address it was written for, and stays.
+   * its link goes there, with the new token and kind, and is sent at once: the old address may be
+   * why it waits. A timer that did not send it with this arrival finds it due too. A handshake
+   * envelope belongs to the address it was written for, and stays. An update that repeats the
+   * address, token and kind changes nothing that is waiting.
    */
   async #readdress(peer, { address, token, auth }) {
     for (const key of await this.#db.list('outbox')) {
@@ -2289,6 +2295,8 @@ export class Agent {
       if (item.address === address && item.token === token && item.auth === auth) continue;
       const { tries, tried: _tried, after: _after, why: _why, ...kept } = item;
       await this.#db.put(`outbox/${key}`, defined({ ...kept, address, token, auth, ...(tries !== undefined && { tries: 0 }) }));
+      // With the arrival that moved the peer, not at the next rest: the new address may be a short window.
+      this.#queued.add(key);
     }
   }
 

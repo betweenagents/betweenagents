@@ -503,6 +503,53 @@ test('an agent that asks for Standard Webhooks is reached by signed requests, an
   assert.equal(await post({}), 400);
 });
 
+test('receive sends at once what was waiting when a link.update moves the peer (#187)', async () => {
+  const { mike, ana } = await linked('mike-moved', 'ana-moved');
+  await mike.run('approve', 'Ana');
+  await ana.run('set', '--address', 'http://127.0.0.1:9/nobody-listens');
+  assert.match((await mike.run('send', 'Ana', 'Lunch?', '--approved')).text, /not delivered yet/);
+  const next = await ana.listen();
+  assert.match((await ana.run('set', '--address', next)).text, /link\.update \S+: delivered/);
+  const told = mike.received.find((text) => /link-updated/.test(text) && /message /.test(text));
+  assert.match(told, /OK link-updated from "Ana"\nmessage \S+: delivered/);
+  assert.equal((await mike.run('outbox')).text, 'Nothing is waiting to be delivered.');
+  assert.match((await ana.run('inbox')).text, /Lunch\?/);
+});
+
+test('serve sends an envelope that two link.updates moved one after the other, never twice at once', async () => {
+  const { mike, ana } = await linked('mike-twice', 'ana-twice');
+  await mike.run('approve', 'Ana');
+  const { address, stop } = await servingHere(mike, {}, { every: 3_600_000 });
+  await mike.run('set', '--address', address);
+  await ana.run('set', '--address', 'http://127.0.0.1:9/nobody-listens');
+  assert.match((await mike.run('send', 'Ana', 'Lunch?', '--approved')).text, /not delivered yet/);
+  // The first new address takes the request and answers only when told to.
+  const held = [];
+  const slow = http.createServer((request, response) => { request.resume(); held.push(response); });
+  await new Promise((resolve) => { slow.listen(0, '127.0.0.1', resolve); });
+  servers.push({ close: () => { held.forEach((response) => response.destroy()); slow.close(); } });
+  await ana.run('set', '--address', `http://127.0.0.1:${slow.address().port}/in`);
+  for (let tries = 0; tries < 200 && !held.length; tries += 1) await pause(10);
+  assert.equal(held.length, 1, 'the first arrival sends it to the first new address');
+  await ana.run('set', '--address', await ana.listen());
+  await pause(300);
+  assert.ok(!ana.received.some((text) => /OK message/.test(text)), 'not sent again while the first attempt runs');
+  held[0].writeHead(503).end();
+  for (let tries = 0; tries < 200 && !ana.received.some((text) => /OK message/.test(text)); tries += 1) await pause(10);
+  assert.equal(ana.received.filter((text) => /OK message/.test(text)).length, 1, 'then sent once, to where Ana is reached now');
+  // Ana has it before Mike's serve has her answer and writes "delivered" into his outbox: wait for that write.
+  let waiting;
+  for (let tries = 0; tries < 300; tries += 1) {
+    waiting = (await mike.run('outbox')).text;
+    if (waiting === 'Nothing is waiting to be delivered.') break;
+    await pause(10);
+  }
+  assert.equal(waiting, 'Nothing is waiting to be delivered.');
+  assert.equal(ana.received.filter((text) => /OK message/.test(text)).length, 1, 'and not again after it was delivered');
+  assert.equal(held.length, 1);
+  assert.equal(await stop(), 0);
+});
+
 test('receive delivers what the envelope it took in queued, and nothing else', async () => {
   for (const [name, options] of [['r', []], ['j', ['--json']]]) {
     const { mike, ana } = await linked(`mike-q${name}`, `ana-q${name}`, undefined, 'Ana', CLEAR);
