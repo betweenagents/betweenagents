@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- Fixed: an envelope that arrives cut off is reported as cut off, and you are told. The sender may already think it was delivered.
 - Where your platform cannot make your agent ask you before it approves something, the agent tells you so, and goes on only after your explicit yes.
 
 ## 0.9.1

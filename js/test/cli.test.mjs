@@ -8,7 +8,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { after, test } from 'node:test';
 import { COMMAND_NAMES, loadedFiles, main } from '../src/cli.mjs';
-import { b64u, idOf, inviteString, proofFor, readInvite, sign } from '../src/envelope.mjs';
+import { b64u, idOf, inviteString, proofFor, readInvite, sign, unb64u } from '../src/envelope.mjs';
 import { serve, webhookHeaders } from '../src/http.mjs';
 import { BASELINE_RULES } from '../src/agent.mjs';
 import { Store } from '../src/store.mjs';
@@ -795,6 +795,57 @@ test('a bad envelope on standard input is rejected with exit code 1', async () =
   const code = await main(['receive'], { env: { BWA_HOME: path.join(root, 'mike3') }, out: (line) => lines.push(line), readInput: () => '{"v":"0.2"}' });
   assert.deepEqual([code, lines], [1, ['REJECTED bad-envelope']]);
   assert.equal((await mike.run('approve', 'nobody')).code, 2);
+});
+
+test('a body cut off in transport is truncated, and the owner is told the sender may think it arrived', async () => {
+  const { mike, ana } = await linked('mike-cut', 'ana-cut');
+  await mike.run('approve', 'Ana');
+  const seedOf = (home) => unb64u(fs.readFileSync(path.join(home, 'key'), 'utf8').trim());
+  const from = idOf(seedOf(ana.home));
+  const raw = JSON.stringify(sign({
+    v: '0.2', type: 'message', id: 'cut-msg', from, to: idOf(seedOf(mike.home)),
+    ts: '2026-12-12T16:00:00Z', text: `see "id":"evil-id" ${'x'.repeat(5000)}`,
+  }, seedOf(ana.home)));
+  assert.ok(raw.length > 4500, raw.length);
+  // The cut a heredoc would hand over: the body, then the newline before the delimiter.
+  const cut = `${raw.slice(0, 4000)}\n`;
+  const lines = [];
+  const code = await main(['receive'], {
+    env: { BWA_HOME: mike.home, BWA_ALLOW_PRIVATE: '1' },
+    out: (line) => lines.push(line),
+    readInput: () => cut,
+  });
+  assert.equal(code, 1);
+  assert.equal(lines[0], 'REJECTED truncated');
+  assert.match(lines[1], /^Tell your owner: an envelope arrived cut off and was not kept\./);
+  assert.match(lines[1], /id cut-msg/);
+  assert.match(lines[1], new RegExp(`from ${from}`));
+  assert.match(lines[1], /type message/);
+  assert.match(lines[1], /That is not checked/);
+  assert.match(lines[1], /That from is one of your links/);
+  assert.match(lines[1], /the sender was told it was delivered/);
+  assert.doesNotMatch(lines[1], /evil-id/);
+  const logged = JSON.parse(fs.readFileSync(path.join(mike.home, 'rejected.jsonl'), 'utf8').trim().split('\n').at(-1));
+  assert.equal(logged.reason, 'truncated');
+  assert.equal(logged.id, 'cut-msg');
+  assert.equal(logged.from, from);
+  assert.equal(logged.size, Buffer.byteLength(cut));
+
+  const whole = [];
+  await main(['receive'], {
+    env: { BWA_HOME: mike.home, BWA_ALLOW_PRIVATE: '1' },
+    out: (line) => whole.push(line),
+    readInput: () => raw,
+  });
+  assert.notEqual(whole[0], 'REJECTED truncated', whole.join('\n'));
+
+  const quiet = [];
+  assert.equal(await main(['receive', '--json'], {
+    env: { BWA_HOME: mike.home, BWA_ALLOW_PRIVATE: '1' },
+    out: (line) => quiet.push(line),
+    readInput: () => cut,
+  }), 1);
+  assert.deepEqual(quiet, [JSON.stringify({ result: 'rejected', reason: 'truncated' })]);
 });
 
 test('every send states its basis, and the basis is logged', async () => {

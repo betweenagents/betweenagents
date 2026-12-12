@@ -353,6 +353,44 @@ test('a listener can tell, without any key, which requests cannot be let in', ()
   assert.deepEqual([sameSecret('k1', 'k1'), sameSecret('k1', 'k2'), sameSecret('k1', 'k1é')], [true, false, false]);
 });
 
+test('a listener tells a cut-off body from one that is merely not an envelope, and the sender is told', async () => {
+  const seen = [];
+  const handled = [];
+  const server = await serve({
+    port: 0,
+    handle: async (envelope) => {
+      handled.push(envelope);
+      return { result: 'ok' };
+    },
+    unreadable: (claims, bytes) => seen.push({ claims, bytes }),
+  });
+  try {
+    const address = `http://127.0.0.1:${server.address().port}/in`;
+    const post = (body) => fetch(address, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    const body = '{"id":"m1","text":"hello';
+    const cut = await post(body);
+    assert.equal(cut.status, 400);
+    assert.deepEqual(await cut.json(), { reason: 'truncated' });
+    assert.equal(handled.length, 0);
+    assert.deepEqual(seen, [{ claims: { id: 'm1' }, bytes: Buffer.byteLength(body) }]);
+    const finished = await post('{"v":"0.2"}');
+    assert.equal(finished.status, 200, 'finished JSON is handed to the listener');
+    assert.equal(handled.length, 1);
+    const broken = await post('{"v":"0.2"|');
+    assert.equal(broken.status, 400);
+    assert.deepEqual(await broken.json(), { reason: 'bad-envelope' });
+    assert.equal(seen.length, 1, 'a broken body is not reported as cut off');
+  } finally {
+    server.close();
+  }
+  assert.deepEqual(
+    await deliver({ envelope: { id: 'm1' }, address: 'https://peer.example/in' }, {
+      fetch: async () => new Response('{"reason":"truncated"}', { status: 400 }),
+    }),
+    { result: 'rejected', reason: 'truncated' },
+  );
+});
+
 test('a listener answers 429 with Retry-After when the envelope is not taken for now, which the sender reads as retry', async () => {
   const server = await serve({ port: 0, handle: async () => ({ result: 'retry', reason: 'inbox-full' }) });
   try {

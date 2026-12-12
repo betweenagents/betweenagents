@@ -222,3 +222,221 @@ export const sameProof = (a, b) => a.length === b.length && crypto.timingSafeEqu
 
 /** The base64url SHA-256 of some bytes, as used by the `hash` field of a file. */
 export const digest = (bytes) => b64u(crypto.createHash('sha256').update(bytes).digest());
+
+// --- A body that is not finished JSON ---------------------------------------
+
+const ENVELOPE_ID = /^[A-Za-z0-9._-]{1,64}$/;
+const END = Symbol('end');
+const BAD = Symbol('bad');
+const OK = Symbol('ok');
+
+/**
+ * How a body that `JSON.parse` refuses failed. `truncated` means the text is the
+ * start of one JSON object that stops early: cut off in transport, not a finished
+ * value that happens to be invalid. Anything else, including an empty body, a
+ * finished value, and a body that is broken before its end, is not.
+ *
+ * `claims` is set only then, and only for a finished top-level string named `id`,
+ * `from` or `type` that has the shape of that field. A name whose finished value
+ * appears twice is left out. Nothing here was checked: the rest of the body, the
+ * signature included, is missing.
+ *
+ * A newline after the cut, as a shell heredoc adds, still counts as cut off. A
+ * newline with more text after it does not: that body is broken, not merely short.
+ */
+export function jsonCut(text) {
+  if (typeof text !== 'string') return { truncated: false, claims: {} };
+  try {
+    JSON.parse(text);
+    return { truncated: false, claims: {} };
+  } catch {
+    return scanCut(text);
+  }
+}
+
+function scanCut(text) {
+  let i = 0;
+  const n = text.length;
+  const claims = {};
+  const seen = new Set();
+  const rules = { id: (value) => ENVELOPE_ID.test(value), from: isAgentId, type: (value) => FIELD_NAME.test(value) };
+
+  const skip = () => {
+    while (i < n && (text[i] === ' ' || text[i] === '\n' || text[i] === '\r' || text[i] === '\t')) i += 1;
+  };
+
+  const take = (key, value) => {
+    if (typeof key !== 'string' || !Object.hasOwn(rules, key)) return;
+    if (seen.has(key)) {
+      delete claims[key];
+      return;
+    }
+    seen.add(key);
+    if (rules[key](value)) claims[key] = value;
+  };
+
+  const skipClaim = (key) => {
+    if (typeof key !== 'string' || !Object.hasOwn(rules, key)) return;
+    if (seen.has(key)) delete claims[key];
+    else seen.add(key);
+  };
+
+  const parseString = () => {
+    i += 1;
+    let value = '';
+    while (i < n) {
+      const c = text[i];
+      if (c === '"') {
+        i += 1;
+        return value;
+      }
+      if (c === '\\') {
+        i += 1;
+        if (i >= n) return END;
+        const escaped = text[i];
+        i += 1;
+        const simple = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+        if (Object.hasOwn(simple, escaped)) {
+          value += simple[escaped];
+          continue;
+        }
+        if (escaped !== 'u') return BAD;
+        if (n - i < 4) return /^[0-9a-fA-F]*$/.test(text.slice(i)) ? END : BAD;
+        const hex = text.slice(i, i + 4);
+        if (!/^[0-9a-fA-F]{4}$/.test(hex)) return BAD;
+        value += String.fromCharCode(Number.parseInt(hex, 16));
+        i += 4;
+        continue;
+      }
+      // A raw control character ends a cut body when nothing but whitespace follows,
+      // which is the newline a heredoc adds after the text it was given.
+      if (c < ' ') return /^[ \t\n\r]*$/.test(text.slice(i)) ? END : BAD;
+      value += c;
+      i += 1;
+    }
+    return END;
+  };
+
+  const parseLiteral = (word) => {
+    for (let index = 0; index < word.length; index += 1) {
+      if (i >= n) return END;
+      if (text[i] !== word[index]) return BAD;
+      i += 1;
+    }
+    return OK;
+  };
+
+  const parseNumber = () => {
+    if (text[i] === '-') {
+      i += 1;
+      if (i >= n) return END;
+    }
+    if (i >= n) return END;
+    if (text[i] === '0') {
+      i += 1;
+      // A second digit here is a leading zero, which JSON does not allow. Not a cut.
+      if (i < n && text[i] >= '0' && text[i] <= '9') return BAD;
+    } else if (text[i] >= '1' && text[i] <= '9') {
+      do i += 1;
+      while (i < n && text[i] >= '0' && text[i] <= '9');
+    } else return BAD;
+    if (i < n && text[i] === '.') {
+      i += 1;
+      if (i >= n) return END;
+      if (text[i] < '0' || text[i] > '9') return BAD;
+      while (i < n && text[i] >= '0' && text[i] <= '9') i += 1;
+    }
+    if (i < n && (text[i] === 'e' || text[i] === 'E')) {
+      i += 1;
+      if (i < n && (text[i] === '+' || text[i] === '-')) i += 1;
+      if (i >= n) return END;
+      if (text[i] < '0' || text[i] > '9') return BAD;
+      while (i < n && text[i] >= '0' && text[i] <= '9') i += 1;
+    }
+    return OK;
+  };
+
+  const parseValue = (depth, key) => {
+    skip();
+    if (i >= n) return END;
+    const c = text[i];
+    if (c === '"') {
+      const value = parseString();
+      if (typeof value !== 'string') return value;
+      if (depth === 1) take(key, value);
+      return OK;
+    }
+    if (depth === 1) skipClaim(key);
+    if (c === '{') return parseObject(depth + 1);
+    if (c === '[') return parseArray(depth + 1);
+    if (c === 't') return parseLiteral('true');
+    if (c === 'f') return parseLiteral('false');
+    if (c === 'n') return parseLiteral('null');
+    if (c === '-' || (c >= '0' && c <= '9')) return parseNumber();
+    return BAD;
+  };
+
+  const parseArray = (depth) => {
+    i += 1;
+    skip();
+    if (i >= n) return END;
+    if (text[i] === ']') {
+      i += 1;
+      return OK;
+    }
+    for (;;) {
+      const value = parseValue(depth);
+      if (value !== OK) return value;
+      skip();
+      if (i >= n) return END;
+      if (text[i] === ']') {
+        i += 1;
+        return OK;
+      }
+      if (text[i] !== ',') return BAD;
+      i += 1;
+      skip();
+      if (i >= n) return END;
+      if (text[i] === ']') return BAD;
+    }
+  };
+
+  const parseObject = (depth) => {
+    i += 1;
+    skip();
+    if (i >= n) return END;
+    if (text[i] === '}') {
+      i += 1;
+      return OK;
+    }
+    for (;;) {
+      skip();
+      if (i >= n) return END;
+      if (text[i] !== '"') return BAD;
+      const key = parseString();
+      if (typeof key !== 'string') return key;
+      skip();
+      if (i >= n) return END;
+      if (text[i] !== ':') return BAD;
+      i += 1;
+      const value = parseValue(depth, key);
+      if (value !== OK) return value;
+      skip();
+      if (i >= n) return END;
+      if (text[i] === '}') {
+        i += 1;
+        return OK;
+      }
+      if (text[i] !== ',') return BAD;
+      i += 1;
+      skip();
+      if (i >= n) return END;
+      if (text[i] === ']') return BAD;
+      if (text[i] === '}') return BAD;
+    }
+  };
+
+  skip();
+  if (i >= n || text[i] !== '{') return { truncated: false, claims: {} };
+  return parseObject(1) === END ? { truncated: true, claims } : { truncated: false, claims: {} };
+}
