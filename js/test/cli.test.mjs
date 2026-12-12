@@ -986,6 +986,22 @@ test('stats on an encrypted link counts the subjects kept beside the sealed box,
   assert.match(text, /\n {4}2 {2}"Dinner"\n {2}Of the messages sent with --approved, 1 had no subject, and 2 were encrypted and sent before the log kept the subject of an encrypted message, so it does not show theirs\.\n/);
 });
 
+test('stats lists no subject for a notice sent with --approved, and the log keeps the kind beside the sealed box', async () => {
+  const { mike } = await linked('mike-stats-notice', 'ana-stats-notice');
+  await mike.run('approve', 'Ana');
+  await mike.run('send', 'Ana', 'Hello', '--approved', '--subject', 'Dinner');
+  assert.match((await mike.run('send', 'Ana', 'My window closes at 12:50.', '--approved', '--subject', 'Dinner', '--notice', 'window-closing')).text, /message \S+: delivered/);
+  const log = fs.readFileSync(path.join(mike.home, 'sent.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const notice = log.find((entry) => entry.notice !== undefined);
+  assert.equal(notice?.envelope.type, 'sealed', 'the link is encrypted');
+  assert.deepEqual([notice.type, notice.subject, notice.notice], ['message', 'Dinner', 'window-closing']);
+  assert.ok(log.some((entry) => entry.subject === 'Dinner' && !('notice' in entry)), 'no kind beside a message without one');
+  const text = (await mike.run('stats', 'Ana')).text;
+  assert.match(text, /\n {2}Sent: 2 messages/);
+  assert.match(text, /\n {4}1 {2}"Dinner"\n/);
+  assert.doesNotMatch(text, /had no subject/);
+});
+
 test('stats reads a home from an earlier release without converting it', async () => {
   const home = path.join(root, 'old-stats');
   fs.mkdirSync(home, { recursive: true });

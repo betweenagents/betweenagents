@@ -879,14 +879,16 @@ async function inTransaction(store, use, { readOnly = false } = {}) {
 /**
  * Writes to sent.jsonl, in full, a send that ended: its envelope with `outcome`, and its `basis`.
  * Of a sealed envelope the log holds the box, so its type is noted beside it, and of a message its
- * subject, or null for none, so that "stats" counts it. That stays in this agent's own log: what
- * travels does not change. One that ended while it was held, never written, has no envelope: its
- * line says its id, type and peer instead.
+ * subject, or null for none, so that "stats" counts it, and its notice kind when it has one, so
+ * that "stats" leaves it out of the subjects. That stays in this agent's own log: what travels does
+ * not change. One that ended while it was held, never written, has no envelope: its line says its
+ * id, type and peer instead.
  */
 function logSent(store, { basis, ...item }, outcome) {
   // A sealed envelope does not show what it is. The agent that wrote it knows.
   const type = item.type ?? item.content?.type ?? item.envelope?.type;
-  const subject = type === 'message' && item.content ? { subject: item.content.fields?.subject ?? null } : {};
+  const fields = item.content?.fields;
+  const subject = type === 'message' && item.content ? { subject: fields?.subject ?? null, ...(fields?.notice !== undefined && { notice: fields.notice }) } : {};
   if (!item.envelope) {
     store.log('sent', undefined, { ...outcome, ...(basis && { basis }), id: item.content?.id, type, to: item.peer ?? item.content?.to, ...subject });
     return;
@@ -1082,6 +1084,8 @@ const counted = (count, word) => (count ? `${count} ${word}${count === 1 ? '' : 
  * line. Of a sealed envelope the log holds the box, and beside it, from this
  * release on, the subject of a message, or null for none: a line written before has no `subject`,
  * and its subject is not known. Subjects count together only when they are exactly the same.
+ * A message sent with a notice kind, which the envelope shows or the line beside the box keeps, is
+ * counted as sent but under no subject, and not among those with no subject either.
  * Nothing of a text or a file is kept.
  *
  * The log is read one line at a time, so `tally` is made for the peers asked about, `count` takes
@@ -1099,7 +1103,8 @@ function count(tallies, entry) {
     // Shown: the envelope says what it is, or the line beside the sealed box says its subject.
     const shown = envelope.type === kind || entry.subject !== undefined;
     const subject = envelope.type === kind ? envelope.subject : entry.subject;
-    counted.sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, subject: typeof subject === 'string' && subject.trim() ? subject : undefined });
+    const notice = (envelope.type === kind ? envelope.notice : entry.notice) !== undefined;
+    counted.sent.set(envelope.id, { kind, at: entry.at, basis: entry.basis, shown, notice, subject: typeof subject === 'string' && subject.trim() && !notice ? subject : undefined });
   } else if (direction === 'received' && entry.result === 'ok' && FIGURED.includes(entry.event)) {
     const counted = tallies.get(entry.peer ?? envelope.from);
     if (!counted) return;
@@ -1125,7 +1130,7 @@ function figuresOf({ sent, received }) {
     freely: sends.filter(({ basis }) => basis === 'freely').length,
     unstated: sends.filter(({ basis }) => basis !== 'approved' && basis !== 'freely').length,
     subjects: [...subjects].sort(([a, one], [b, other]) => other - one || a.localeCompare(b)),
-    unsubjected: approvedMessages.filter(({ shown, subject }) => shown && !subject).length,
+    unsubjected: approvedMessages.filter(({ shown, subject, notice }) => shown && !subject && !notice).length,
     sealed: approvedMessages.filter(({ shown }) => !shown).length,
   };
 }

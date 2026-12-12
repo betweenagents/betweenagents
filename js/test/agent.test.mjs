@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { test } from 'node:test';
 import { Agent, UsageError, noRules, setUp } from '../src/agent.mjs';
-import { NOTICE_KINDS, sign, signingInput, timestamp } from '../src/envelope.mjs';
+import { NOTICE_KINDS, b64u, sign, signingInput, timestamp, unb64u } from '../src/envelope.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
 import { PROTOCOL_3 } from '../src/protocol-3.mjs';
 import { MemoryStorage } from '../src/storage.mjs';
@@ -139,6 +139,27 @@ test('an operational notice on protocol 0.2 is a field of the message, and anoth
     ts: timestamp(new Date(START + MINUTE)), text: 'hello', notice: 'lunch',
   }, mike.seed);
   assert.equal((await ana.receive(forged)).reason, 'bad-envelope');
+});
+
+test('an operational notice of another kind in a sealed message is not opened, and nothing reaches the inbox', async () => {
+  const { mike, ana, link } = await world();
+  await link();
+  const { key } = PROTOCOL_3.hello({ own: await ana.storage.get('own/3') });
+  const { hpke, keyId, info, associated } = PROTOCOL_3.testing;
+  // PROTOCOL_3.write refuses to seal a notice outside the set, so the box is made by hand, as a sender that does not check would.
+  const sealedWith = (id, fields) => {
+    const clear = { id, from: mike.id, to: ana.id, ts: timestamp(new Date(START + MINUTE)) };
+    const { enc, ct } = hpke.seal({
+      receiver: unb64u(key.slice('x25519:'.length)), info: Buffer.from(info(mike.id, ana.id, key)), aad: Buffer.from(associated(clear)),
+      plaintext: Buffer.from(signingInput({ ...fields, type: 'message' })), oneTime: crypto.randomBytes(32),
+    });
+    return sign({ v: '3', type: 'sealed', ...clear, box: b64u(Buffer.concat([unb64u(keyId(key)), enc, ct])) }, mike.seed);
+  };
+  // The box is well sealed and signed, but its content fails section 3.4 (protocol-3.mjs open(), line 382: `cannot-open`).
+  assert.deepEqual(await ana.receive(sealedWith('bad-sealed-notice', { text: 'hello', notice: 'lunch' })), { result: 'rejected', reason: 'cannot-open' });
+  assert.deepEqual(await ana.read(), []);
+  assert.equal((await ana.receive(sealedWith('good-sealed-notice', { text: 'hello', notice: 'window-opening' }))).event, 'message');
+  assert.deepEqual((await ana.read()).map(({ notice }) => notice), ['window-opening']);
 });
 
 test('a message from an agent without a link is rejected', async () => {
