@@ -537,8 +537,16 @@ test('serve sends an envelope that two link.updates moved one after the other, n
   held[0].writeHead(503).end();
   for (let tries = 0; tries < 200 && !ana.received.some((text) => /OK message/.test(text)); tries += 1) await pause(10);
   assert.equal(ana.received.filter((text) => /OK message/.test(text)).length, 1, 'then sent once, to where Ana is reached now');
+  // Ana has it before Mike's serve has her answer and writes "delivered" into his outbox: wait for that write.
+  let waiting;
+  for (let tries = 0; tries < 300; tries += 1) {
+    waiting = (await mike.run('outbox')).text;
+    if (waiting === 'Nothing is waiting to be delivered.') break;
+    await pause(10);
+  }
+  assert.equal(waiting, 'Nothing is waiting to be delivered.');
+  assert.equal(ana.received.filter((text) => /OK message/.test(text)).length, 1, 'and not again after it was delivered');
   assert.equal(held.length, 1);
-  assert.equal((await mike.run('outbox')).text, 'Nothing is waiting to be delivered.');
   assert.equal(await stop(), 0);
 });
 
