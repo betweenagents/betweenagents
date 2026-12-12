@@ -33,7 +33,9 @@
 //                              other's place with no gap, the time a message, file or receipt of
 //                              the peer may not be older than
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days.
-//                              `dropped`: when the owner had it taken out of the outbox
+//                              `ask`: this message asked the peer to keep it. `kept`: "yes" or
+//                              "no" once a receipt said which, and only then. `dropped`: when the
+//                              owner had it taken out of the outbox
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
 //   requests/<id>              a link that is pending, on either side, or, with `relink`, one
 //                              that makes an active link again: role "relink" while the peer's
@@ -64,6 +66,9 @@
 //                              keys. Only that protocol's file reads it
 //   filekeys/<hash of a file>  { filekey, ts }: the key a file was sealed with before it is sent
 //                              by URL on an encrypted link, kept for 7 days
+//   kept/<peer>/<id hex>       a message the owner's rule kept, because the sender asked:
+//                              peer, id, ts, text, subject, re, until. It never travels. Gone
+//                              once `until` has passed, or the owner drops it
 
 import crypto from 'node:crypto';
 import {
@@ -98,6 +103,10 @@ const RELINK_DAYS = 7;
 // The owner can change both with "bwa set --inbox-items N --inbox-mb N".
 export const INBOX_ITEMS = 1000;
 export const INBOX_MB = 20;
+// How long a message that asks to be kept is kept, unless the owner set another number of days.
+// Keeping is off until the owner turns it on. What is kept never travels.
+export const DEFAULT_KEEP_DAYS = 30;
+export const MAX_KEEP_DAYS = 3650;
 const MB = 1_048_576;
 
 /** A mistake by the caller, as opposed to a bad envelope from a peer. */
@@ -387,6 +396,8 @@ const KEY = {
   seen: (from, id, ts) => `seen/${ts.slice(0, 10)}/${from}.${Buffer.from(id).toString('hex')}`,
   own: (protocol) => `own/${protocol}`,
   filekey: (bytes) => `filekeys/${crypto.createHash('sha256').update(bytes).digest('hex')}`,
+  // The id is hex, so a sender's id is a safe file name, and two ids stay apart.
+  kept: (peer, id) => `kept/${peer}/${Buffer.from(id).toString('hex')}`,
 };
 
 /** Writes the records of a new agent. "self" comes last: its presence means the agent exists. */
@@ -496,6 +507,9 @@ export class Agent {
 
   /** Changes this agent's own name, owner, link for newcomers, receipts or release-check setting. */
   async configure(changes) {
+    if (changes.keepDays !== undefined && (!Number.isInteger(changes.keepDays) || changes.keepDays < 1 || changes.keepDays > MAX_KEEP_DAYS)) {
+      throw new UsageError(`Keeping lasts a whole number of days from 1 to ${MAX_KEEP_DAYS}.`);
+    }
     const self = await this.profile();
     for (const [name, value] of Object.entries(changes)) if (value !== undefined) self[name] = value;
     // Release 0.3.0 and earlier recorded "receipts: false" at set-up, whoever chose. This says that the owner did.
@@ -1728,15 +1742,16 @@ export class Agent {
   /**
    * Sends a message. `basis` says why the agent may send it: "approved" when the owner approved
    * this message, "freely" when a "do freely" rule covers it. It is kept with the sent record.
+   * `keep` asks the other agent to keep the message. Whether it does is that owner's rule.
    * `context` is a note for this agent's own later run. It stays in the sent record and is never
    * put in an envelope: `read` shows it again beside an answer to this message.
    */
-  async send(reference, { text, subject, re, urgent, basis, context } = {}) {
+  async send(reference, { text, subject, re, urgent, keep, basis, context } = {}) {
     if (!text) throw new UsageError('A message needs some text.');
     const peer = await this.#activePeer(reference);
     await this.#checkBasis(peer, basis);
     try {
-      return await this.#track(peer, await this.#send('message', peer, { text, subject, re, priority: urgent ? 'urgent' : undefined }, { basis }), basis, { text, note: context });
+      return await this.#track(peer, await this.#send('message', peer, { text, subject, re, priority: urgent ? 'urgent' : undefined, keep: keep ? 'ask' : undefined }, { basis }), basis, { text, note: context, ...(keep && { ask: true }) });
     } catch (error) {
       if (error.reason !== 'too-large') throw error;
       const protocol = protocolOf(await this.#db.get(KEY.link(peer)));
@@ -1820,6 +1835,10 @@ export class Agent {
     // recorded at set-up by release 0.3.0 or earlier, and is no choice.
     const self = await this.profile();
     const receipts = !(self.receipts === false && self.receiptsChosen);
+    // Keeping is off until the owner turns it on. The decision is this agent's, at the moment it
+    // reads: that is also when the receipt says what was done. The sender's ask is not an instruction.
+    const keepOn = self.keep === true;
+    const keepDays = self.keepDays ?? DEFAULT_KEEP_DAYS;
     const links = new Map();
     const items = [];
     for (const key of await this.#db.list('inbox')) {
@@ -1828,8 +1847,11 @@ export class Agent {
       const link = links.get(item.peer);
       const sent = item.re ? await this.#db.get(KEY.sent(item.peer, item.re)) : undefined;
       const answers = sent?.text === undefined ? undefined : { ts: sent.ts, text: sent.text, note: sent.note };
-      items.push({ from: link?.label ?? item.peer, ...item, ...(answers && { answers }) });
-      if (receipts && link?.state === 'active') await this.#send('receipt', item.peer, { re: item.id }, { record: link });
+      const remembered = item.ask ? await this.#remember(item, keepOn, keepDays) : undefined;
+      items.push({ from: link?.label ?? item.peer, ...item, ...(answers && { answers }), ...(remembered && { kept: remembered.kept, ...(remembered.until && { until: remembered.until }) }) });
+      if (receipts && link?.state === 'active') {
+        await this.#send('receipt', item.peer, { re: item.id, kept: item.ask ? (remembered.kept ? 'yes' : 'no') : undefined }, { record: link });
+      }
       await this.#db.delete(`inbox/${key}`);
     }
     // The inbox is empty now: every peer has its room again, and is told of again if it fills it.
@@ -1847,6 +1869,56 @@ export class Agent {
       }
     }
     return waiting.sort((a, b) => a.ts.localeCompare(b.ts));
+  }
+
+  /**
+   * Messages this agent kept because the sender asked and the owner's rule said to, still within
+   * their time: { id, from, ts, text, subject, re, until }. `from` is the owner's label. What was
+   * kept is never put in an envelope. An item past `until` is left out; housekeeping deletes it.
+   */
+  async kept() {
+    const now = this.#now().getTime();
+    const items = [];
+    for (const peer of await this.#db.list('kept')) {
+      const link = await this.#db.get(KEY.link(peer));
+      for (const name of await this.#db.list(`kept/${peer}`)) {
+        const item = await this.#db.get(`kept/${peer}/${name}`);
+        if (!item || Date.parse(item.until) <= now) continue;
+        items.push({ ...item, from: link?.label ?? peer });
+      }
+    }
+    return items.sort((a, b) => a.until.localeCompare(b.until) || a.ts.localeCompare(b.ts));
+  }
+
+  /** Forgets one kept message, on the owner's word. Returns { id, label }. */
+  async dropKept(id) {
+    const found = [];
+    for (const peer of await this.#db.list('kept')) {
+      const item = await this.#db.get(KEY.kept(peer, id));
+      if (item) found.push({ peer, item });
+    }
+    if (!found.length) throw new UsageError(`Nothing kept has the id "${id}". "bwa kept" lists what is still kept.`);
+    if (found.length > 1) {
+      const labels = [];
+      for (const { peer } of found) labels.push((await this.#db.get(KEY.link(peer)))?.label ?? peer);
+      throw new UsageError(`More than one kept message has the id "${id}" (${labels.join(', ')}). Nothing was forgotten.`);
+    }
+    const { peer } = found[0];
+    await this.#db.delete(KEY.kept(peer, id));
+    return { id, label: (await this.#db.get(KEY.link(peer)))?.label ?? peer };
+  }
+
+  /**
+   * Applies the owner's rule to one message that asked to be kept. Returns { kept, until }.
+   * `until` is set only when it is kept, from the day it is read, and is not moved later.
+   */
+  async #remember(item, keepOn, keepDays) {
+    if (!keepOn) return { kept: false };
+    const until = timestamp(new Date(this.#now().getTime() + keepDays * DAY_MS));
+    await this.#db.put(KEY.kept(item.peer, item.id), defined({
+      peer: item.peer, id: item.id, ts: item.ts, subject: item.subject, text: item.text, re: item.re, until,
+    }));
+    return { kept: true, until };
   }
 
   // --- Delivery ---------------------------------------------------------------
@@ -2478,9 +2550,9 @@ export class Agent {
       return 'link-updated';
     },
 
-    message: async ({ from, id, ts, text, subject, re, priority }) => {
+    message: async ({ from, id, ts, text, subject, re, priority, keep }) => {
       await this.#linkOf(from, ts);
-      const kept = await this.#arrived({ kind: 'message', peer: from, id, ts, re, subject, urgent: priority === 'urgent' || undefined, text });
+      const kept = await this.#arrived({ kind: 'message', peer: from, id, ts, re, subject, urgent: priority === 'urgent' || undefined, ask: keep === 'ask' || undefined, text });
       return kept ? 'message' : 'inbox-full';
     },
 
@@ -2495,10 +2567,21 @@ export class Agent {
       return kept ? 'file' : 'inbox-full';
     },
 
-    receipt: async ({ from, re, ts }) => {
+    receipt: async ({ from, re, ts, kept }) => {
       await this.#linkOf(from, ts);
       const sent = await this.#db.get(KEY.sent(from, re));
-      if (sent) await this.#db.put(KEY.sent(from, re), { ...sent, confirmed: ts });
+      if (sent) {
+        // `kept` is the peer's claim, and only about a message this agent asked it to keep.
+        // Absence says nothing. A value on anything else is ignored.
+        const says = sent.ask && (kept === 'yes' || kept === 'no') ? kept : undefined;
+        await this.#db.put(KEY.sent(from, re), { ...sent, confirmed: ts, ...(says && { kept: says }) });
+        if (says) {
+          const link = await this.#db.get(KEY.link(from));
+          await this.#notify({
+            kind: says === 'yes' ? 'kept-yes' : 'kept-no', peer: from, label: link?.label ?? from, id: re, about: sent.text,
+          });
+        }
+      }
       return 'receipt';
     },
   };
@@ -2610,6 +2693,12 @@ export class Agent {
     }
     for (const name of await db.list('filekeys')) {
       if (olderThan((await db.get(`filekeys/${name}`)).ts, RETENTION_MS)) await db.delete(`filekeys/${name}`);
+    }
+    for (const peer of await db.list('kept')) {
+      for (const name of await db.list(`kept/${peer}`)) {
+        const item = await db.get(`kept/${peer}/${name}`);
+        if (item && olderThan(item.until, 0)) await db.delete(`kept/${peer}/${name}`);
+      }
     }
     // A link that waits for a common protocol asks again once a day, in case the peer was updated.
     for (const peer of await db.list('links')) {

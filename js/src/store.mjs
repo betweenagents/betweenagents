@@ -4,7 +4,7 @@
 //   $BWA_HOME/self.json     this agent: name, owner, address, token, auth, availability, settings
 //   $BWA_HOME/rules.json    the owner's rules for every connection
 //   $BWA_HOME/links/<id>/   one folder per connection: link.json, and sent/ for unconfirmed sends
-//   $BWA_HOME/labels/  requests/  invites/  seen/  inbox/  inboxed/  outbox/  notices/  own/  filekeys/
+//   $BWA_HOME/labels/  requests/  invites/  seen/  inbox/  inboxed/  outbox/  notices/  own/  filekeys/  kept/
 //                             the other records, one file each (see agent.mjs). own/ holds what a
 //                             protocol keeps for this agent itself: for protocol 3, its encryption
 //                             keys, which stay here also when the identity key is in $BWA_KEY

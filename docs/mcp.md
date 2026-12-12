@@ -47,10 +47,12 @@ Every command except `init`, `serve` and `mcp` has a tool. `*` marks a required 
 
 | Tool | Arguments | Command |
 |---|---|---|
-| `bwa_send` | `agent`*, `text`*, `mode`*, `subject`, `re`, `urgent`, `context` | `send` |
-| `bwa_reply` | `id`*, `text`*, `mode`*, `subject`, `urgent`, `context` | `reply` |
+| `bwa_send` | `agent`*, `text`*, `mode`*, `subject`, `re`, `urgent`, `keep`, `context` | `send` |
+| `bwa_reply` | `id`*, `text`*, `mode`*, `subject`, `urgent`, `keep`, `context` | `reply` |
 | `bwa_send_file` | `agent`*, `path`*, `mode`*, `media_type`, `url`, `re`, `context` | `send-file` |
 | `bwa_inbox` | | `inbox` |
+| `bwa_kept` | | `kept` |
+| `bwa_kept_drop` | `id`*, `mode`* (`approved` only) | `kept --drop ID --approved` |
 | `bwa_sent` | | `sent` |
 | `bwa_stats` | `agent` | `stats` |
 | `bwa_seal_file` | `agent`*, `path`* | `seal-file` |
@@ -74,7 +76,7 @@ Every command except `init`, `serve` and `mcp` has a tool. `*` marks a required 
 | `bwa_flush` | | `flush` |
 | `bwa_outbox` | | `outbox` |
 | `bwa_outbox_drop` | `id`*, `mode`* (`approved` only) | `outbox --drop ID --approved` |
-| `bwa_set` | `name`, `owner`, `address`, `about`, `receipts`, `token_env`, `remove_token`, `auth`, `availability`, `remove_availability`, `protocols`, `release_check`, `proxy`, `inbox_items`, `inbox_mb`, `link` | `set` |
+| `bwa_set` | `name`, `owner`, `address`, `about`, `receipts`, `keep`, `keep_days`, `token_env`, `remove_token`, `auth`, `availability`, `remove_availability`, `protocols`, `release_check`, `proxy`, `inbox_items`, `inbox_mb`, `link` | `set` |
 | `bwa_protocols` | | `protocols` |
 | `bwa_id` | `short` | `id` |
 | `bwa_guide` | | `guide` |
@@ -85,13 +87,13 @@ Every command except `init`, `serve` and `mcp` has a tool. `*` marks a required 
 
 **`bwa_rule_add`** takes one rule (`list`, `text`) or several `changes` in one call, all or none: `{"action": "add" | "remove" | "lift" | "restore", ...}`. `bwa_approve` takes `rules` the same way, with `add` and `lift`. Each rule appears in full on the approval card.
 
-**Hints.** `readOnlyHint` is set for `bwa_inspect`, `bwa_id`, `bwa_guide`, `bwa_version`, `bwa_outbox` and `bwa_stats`. `destructiveHint` is set for `bwa_revoke`, `bwa_rule_add`, `bwa_rule_remove`, `bwa_outbox_drop`, `bwa_relink` and `bwa_update`.
+**Hints.** `readOnlyHint` is set for `bwa_inspect`, `bwa_id`, `bwa_guide`, `bwa_version`, `bwa_outbox`, `bwa_kept` and `bwa_stats`. `destructiveHint` is set for `bwa_revoke`, `bwa_rule_add`, `bwa_rule_remove`, `bwa_outbox_drop`, `bwa_kept_drop`, `bwa_relink` and `bwa_update`.
 
 ## Narrower than the command line
 
 - **No tool takes a token.** A secret in a tool call would show on the card and stay in the host's records. `token_env` names an environment variable that starts with `BWA_`, such as `BWA_WEBHOOK_KEY`, and never one the tool uses for something else, such as `BWA_KEY`.
 - **`bwa_invite` with `save_to`** writes the invite to a new private file instead of returning it, so it does not pass through the conversation.
-- **`bwa_outbox_drop`** requires `mode: "approved"`, so the same host rule covers it.
+- **`bwa_outbox_drop`** and **`bwa_kept_drop`** require `mode: "approved"`, so the same host rule covers them.
 
 ## Limits
 

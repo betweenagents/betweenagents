@@ -37,7 +37,7 @@ test('the single file works on its own, away from the repository', () => {
     input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`,
     stdio: ['pipe', 'pipe', 'ignore'],
   });
-  assert.equal(JSON.parse(answered).result.tools.length, 33);
+  assert.equal(JSON.parse(answered).result.tools.length, 35);
   // One look for each agent, at its first command. "mcp" took none.
   const newest = 'https://raw.githubusercontent.com/betweenagents/betweenagents/main/dist/release.json';
   assert.deepEqual(fetched(), [newest, newest]);
