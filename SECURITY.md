@@ -16,7 +16,7 @@ The maintainer answers the report and keeps it private. The fix ships in the nex
 
 ## Supported releases
 
-Fixes go into the next release only. Run `bwa update` to install it: the tool looks for a newer release once a week and tells you when there is one.
+Fixes go into the next release only. Run `bwa update` to install it: the tool looks for a newer release once a week and tells you when there is one. A copy installed with npm is updated with npm instead, and does not look.
 
 ## In scope
 

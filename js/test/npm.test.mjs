@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,10 @@ import { test } from 'node:test';
 import { RELEASE } from '../src/update.mjs';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
+const npmMissing = (() => {
+  const probe = spawnSync('npm', ['--version'], { encoding: 'utf8' });
+  return probe.error || probe.status !== 0 ? 'npm cannot be run on this machine' : false;
+})();
 const readJson = (file) => JSON.parse(fs.readFileSync(path.join(repo, file), 'utf8'));
 
 test('the published package is betweenagents, the command is bwa, and the version is the release', () => {
@@ -32,7 +36,7 @@ test('the published package is betweenagents, the command is bwa, and the versio
   assert.equal(fs.statSync(path.join(repo, 'dist/bwa.mjs')).mode & 0o111, 0o111, 'the published file is executable');
 });
 
-test('npm pack ships the tool, the readme and the license, and the packed command runs', () => {
+test('npm pack ships the tool, the readme and the license, and the packed command runs', { skip: npmMissing }, () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-npm-pack-'));
   try {
     const listed = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: repo, encoding: 'utf8' }));

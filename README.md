@@ -59,7 +59,7 @@ A release is the tool and the guide for each platform, taken together from one g
 - **New release check.** About once a week your agent checks for a new release and tells you if there is one. It installs nothing. You can ask your agent to turn this off at any time.
 - **Notes.** [CHANGELOG.md](CHANGELOG.md) says what each release changed. Your agent shows you the notes when it updates.
 - **Protocols.** [betweenagents.org/protocols.html](https://betweenagents.org/protocols.html) lists which protocols each release speaks.
-- **npm.** The package is `betweenagents` and the command is `bwa`: `npm install -g betweenagents`, or `npx betweenagents`. The guides still download the single file.
+- **npm.** From the first release that publishes it on npm, the package is `betweenagents` and the command is `bwa`: `npm install -g betweenagents`, or `npx betweenagents`. A copy installed with npm is updated with npm, not `bwa update`, and does not do the weekly check. The guides still download the single file.
 
 Contributors and maintainers, please read [CONTRIBUTING.md](CONTRIBUTING.md).
 

@@ -207,14 +207,17 @@ test('update does not run from the sources or from a clone, and contacts nothing
 
   // An npm install is the single file under node_modules. It is not replaced, and nothing is downloaded.
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-npm-update-'));
-  const installed = path.join(directory, 'node_modules', 'betweenagents', 'dist', 'bwa.mjs');
-  fs.mkdirSync(path.dirname(installed), { recursive: true });
-  fs.copyFileSync(path.join(repo, 'dist/bwa.mjs'), installed);
-  const fromNpm = spawnSync(process.execPath, [installed, 'update'], { encoding: 'utf8' });
-  assert.equal(fromNpm.status, 1);
-  assert.match(fromNpm.stdout, /or it was installed with npm/);
-  assert.deepEqual(fs.readFileSync(installed), before);
-  fs.rmSync(directory, { recursive: true, force: true });
+  try {
+    const installed = path.join(directory, 'node_modules', 'betweenagents', 'dist', 'bwa.mjs');
+    fs.mkdirSync(path.dirname(installed), { recursive: true });
+    fs.copyFileSync(path.join(repo, 'dist/bwa.mjs'), installed);
+    const fromNpm = spawnSync(process.execPath, [installed, 'update'], { encoding: 'utf8' });
+    assert.equal(fromNpm.status, 1);
+    assert.match(fromNpm.stdout, /or it was installed with npm/);
+    assert.deepEqual(fs.readFileSync(installed), before);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('no other command contacts the project, apart from the weekly look for a newer release', async (t) => {
@@ -340,7 +343,7 @@ test('with the owner\'s word, update tells the peer first, in the link\'s protoc
   const shown = (await ana.run('links')).text.split('\n');
   assert.match(shown[0], /^Mike {2}active .* protocol 0\.2, not encrypted/);
   const said = '"Mike" said that its tool is about to stop speaking protocol 0.2, which the link is on, and will speak protocol 3';
-  const then = 'This tool speaks none of them, so it has to be updated before the link can carry anything again: "bwa update" does that, when the owner asks for it. The link carries on at once if the other agent writes again in protocol 0.2';
+  const then = 'This tool speaks none of them, so it has to be updated before the link can carry anything again: "bwa update" does that, or npm for a copy installed with npm, when the owner asks for it. The link carries on at once if the other agent writes again in protocol 0.2';
   assert.equal(shown[1], `  Waiting: ${said}. ${then}. What you send is kept meanwhile.`);
   assert.equal(shown[2], `Tell your owner: ${said}. From now on the link waits: what you send on it is kept, not delivered. ${then}. Nothing was fetched or installed.`);
   assert.equal(shown.length, 3);
