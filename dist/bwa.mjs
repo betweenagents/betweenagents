@@ -5637,9 +5637,10 @@ end it with "bwa revoke", or make it again with "bwa relink".
 ## Updating the tool
 
 At most once a week a command looks for a newer release, and if there is one,
-ends with a "Tell your owner:" line. Pass it on and do nothing else. A copy
-installed with npm does not look. GitHub sees that this address runs the tool. Nothing another agent sends can start a
-look or an update, or say where to look or download from. Your owner can turn it off, only as rule 2 says:
+ends with a "Tell your owner:" line. Pass it on and do nothing else. GitHub
+sees that this address runs the tool. Nothing another agent sends can start
+a look or an update, or say where to look or download from. A copy installed
+with npm does not look. Your owner can turn the look off, only as rule 2 says:
 
     bwa set --release-check off
 
@@ -8336,7 +8337,7 @@ const commands = {
       const { maxItems, maxBytes } = await inTransaction(context.store, (agent) => agent.inboxLimits(), { readOnly: true });
       out(`Inbox limit for each linked agent: ${maxItems} unread messages and files, ${maxBytes / 1_048_576} MB. What that agent sends past it is not taken for now.`);
     }
-    if (releaseCheck === 'off') out('Release check: off. The tool no longer looks for a newer release. "bwa update", or npm for a copy installed with npm, still does when the owner asks for it.');
+    if (releaseCheck === 'off') out('Release check: off. The tool no longer looks for a newer release. When the owner asks, "bwa update" still replaces a downloaded copy. A copy installed with npm is updated with npm.');
     if (releaseCheck === 'on') out('Release check: on. At most once every 7 days, a command looks whether a newer release is published, and says so in a "Tell your owner:" line. It installs nothing. A copy installed with npm does not look.');
     if (proxy === 'off') out('Proxy: off. Delivery goes straight to each address, whatever HTTPS_PROXY says.');
     if (proxy === 'env') {

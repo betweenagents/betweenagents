@@ -148,7 +148,7 @@ The publish job checks out the tag, and refuses to publish unless the package ve
 
 `node tools/release.mjs --release` can be run in a clone, to see what a release would do. It commits and tags there and pushes nothing. It is not a way to make a release: undo it with `git tag -d` and `git reset --hard origin/main`.
 
-If the publish job fails after the tag is pushed, the release is on `main` and its tag exists, but the package is not on npm. Running the workflow again cannot fix this: the tool refuses a number that is already tagged. Re-run the failed publish job instead. It checks out that tag and publishes it.
+If the publish job fails after the tag is pushed, the release is on `main` and its tag exists, but the package is not on npm. Running the workflow again does not publish that release: it is already on `main`, so the tool stops because nothing of the release has changed, or it makes the next release. Re-run the failed publish job instead. It checks out that tag and publishes it.
 
 Before running the workflow, read what is under "Coming release": it is what owners are shown. There is no release-signing key. [SECURITY.md](SECURITY.md#not-a-weakness) says what the checksums do and do not cover.
 
