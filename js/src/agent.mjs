@@ -67,8 +67,9 @@
 //   filekeys/<hash of a file>  { filekey, ts }: the key a file was sealed with before it is sent
 //                              by URL on an encrypted link, kept for 7 days
 //   kept/<peer>/<id hex>       a message the owner's rule kept, because the sender asked:
-//                              peer, id, ts, text, subject, re, until. It never travels. Gone
-//                              once `until` has passed, or the owner drops it
+//                              peer, id, ts, text, subject, re, until. It never travels. Hidden
+//                              once `until` has passed, and deleted by the next daily housekeeping
+//                              (`prune`); the owner can drop it before that
 
 import crypto from 'node:crypto';
 import {

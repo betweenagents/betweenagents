@@ -66,8 +66,14 @@ function generate() {
       text: 'Sam says "yes" — 13:00 at Café Luz?\nBringing dessert 🍰',
     }],
     ['receipt', 'mike', { ...base('receipt', 'r1', 'mike', 'ana', '2026-12-01T15:02:05Z'), re: 'm2' }],
-    ['receipt that says the message was kept', 'mike', { ...base('receipt', 'r2', 'mike', 'ana', '2026-12-01T15:02:06Z'), re: 'm2', kept: 'yes' }],
-    ['receipt that says the message was read and not kept', 'mike', { ...base('receipt', 'r3', 'mike', 'ana', '2026-12-01T15:02:07Z'), re: 'm2', kept: 'no' }],
+    ['message that asks to be kept', 'ana', {
+      ...base('message', 'm7', 'ana', 'mike', '2026-12-01T15:02:01Z'), keep: 'ask', text: 'The table is booked for 13:00.',
+    }],
+    ['another message that asks to be kept', 'ana', {
+      ...base('message', 'm8', 'ana', 'mike', '2026-12-01T15:02:02Z'), keep: 'ask', text: 'Sam is bringing the cake.',
+    }],
+    ['receipt that says the message was kept', 'mike', { ...base('receipt', 'r2', 'mike', 'ana', '2026-12-01T15:02:06Z'), re: 'm7', kept: 'yes' }],
+    ['receipt that says the message was read and not kept', 'mike', { ...base('receipt', 'r3', 'mike', 'ana', '2026-12-01T15:02:07Z'), re: 'm8', kept: 'no' }],
     ['file carried inline', 'ana', {
       ...base('file', 'f1', 'ana', 'mike', '2026-12-01T15:03:00Z'), re: 'm2',
       filename: 'menu.txt', media: 'text/plain', size: String(menu.length), hash: digest(menu), data: b64u(menu),
@@ -439,8 +445,10 @@ function generateSealed() {
       type: 'message', text: 'Still on?', 'x-mood': 'happy',
     }],
     ['receipt', 'mike', 'ana', 'r1', '2026-12-01T15:02:05Z', { type: 'receipt', re: 'm2' }],
-    ['receipt that says the message was kept', 'ana', 'mike', 'r2', '2026-12-01T15:02:06Z', { type: 'receipt', re: 'm1', kept: 'yes' }],
-    ['receipt that says the message was read and not kept', 'ana', 'mike', 'r3', '2026-12-01T15:02:07Z', { type: 'receipt', re: 'm1', kept: 'no' }],
+    ['message that asks to be kept', 'ana', 'mike', 'm6', '2026-12-01T15:02:01Z', { type: 'message', keep: 'ask', text: 'The table is booked for 13:00.' }],
+    ['another message that asks to be kept', 'ana', 'mike', 'm7', '2026-12-01T15:02:02Z', { type: 'message', keep: 'ask', text: 'Sam is bringing the cake.' }],
+    ['receipt that says the message was kept', 'mike', 'ana', 'r2', '2026-12-01T15:02:06Z', { type: 'receipt', re: 'm6', kept: 'yes' }],
+    ['receipt that says the message was read and not kept', 'mike', 'ana', 'r3', '2026-12-01T15:02:07Z', { type: 'receipt', re: 'm7', kept: 'no' }],
     ['file carried inside the box', 'ana', 'mike', 'f1', '2026-12-01T15:03:00Z', {
       type: 'file', re: 'm2', filename: 'menu.txt', media: 'text/plain', size: String(menu.length), hash: digest(menu), data: b64u(menu),
     }],

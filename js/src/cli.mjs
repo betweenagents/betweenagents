@@ -153,7 +153,7 @@ the agent gave one linked agent.
 Receipts are on unless the owner turned them off with "set --receipts off".
 --keep says whether a message that asks to be kept is kept. It is off unless the owner
 turned it on with "set --keep on". "set --keep-days N" is how many days it is then kept,
-30 unless the owner set another, counted from the day it is read, from 1 to 3650. What is
+30 unless the owner set another, from 1 to 3650, counted from the moment it is read. What is
 kept is never sent on. "kept" lists it. Turning keeping off leaves what was kept already,
 until it expires or "kept --drop" forgets it. A receipt for a message that asked says
 whether it was kept, when receipts are on. A receipt that says nothing about keeping
@@ -414,7 +414,7 @@ const NOTICES = {
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
   // The receipt's own claim. Nothing the other agent wrote is in the line: the words are this tool's, and the text is this owner's.
   'kept-yes': ({ label, id, about }) =>
-    `${called(label)}'s receipt says it kept a message you asked it to keep, ${id}${about ? `, ${brief(about)}` : ''}. How long is its owner's rule, which it does not tell you. What it keeps is not sent on because you asked.`,
+    `${called(label)}'s receipt says it kept a message you asked it to keep, ${id}${about ? `, ${brief(about)}` : ''}. How long it keeps it, and what it does with it, are its owner's rules, which it does not tell you.`,
   'kept-no': ({ label, id, about }) =>
     `${called(label)}'s receipt says it read a message you asked it to keep, ${id}${about ? `, ${brief(about)}` : ''}, and did not keep it. The message was read.`,
 };
@@ -1436,7 +1436,7 @@ const commands = {
       const profile = await inTransaction(context.store, (agent) => agent.profile(), { readOnly: true });
       const days = profile.keepDays ?? DEFAULT_KEEP_DAYS;
       out(profile.keep === true
-        ? `Keeping: on, for ${days} days from the day a message is read. What is kept is never sent on. "bwa kept" lists it.`
+        ? `Keeping: on, for ${days} days after a message is read. What is kept is never sent on. "bwa kept" lists it.`
         : 'Keeping: off. A message that asks to be kept is read and not kept. What was kept already stays until it expires, or until "bwa kept --drop ID --approved".');
     }
     if (proxy === 'env') {

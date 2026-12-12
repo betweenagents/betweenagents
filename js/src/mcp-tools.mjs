@@ -563,7 +563,7 @@ export function mcpTools({ agentName }) {
         about: mcpString('A URL that tells people what betweenagents is, shown in invites.'),
         receipts: mcpString('Whether this agent sends read receipts.', { enum: ['on', 'off'] }),
         keep: mcpString('Whether a message that asks to be kept is kept. Off unless the owner turns it on. What is kept is never sent on.', { enum: ['on', 'off'] }),
-        keep_days: mcpString('How many days a kept message stays, from the day it is read. 30 unless the owner set another, from 1 to 3650.', { pattern: '^[1-9][0-9]{0,3}$' }),
+        keep_days: mcpString('How many days a kept message stays after it is read. 30 unless the owner set another, from 1 to 3650; a larger number is refused.', { pattern: '^[1-9][0-9]{0,3}$' }),
         token_env: mcpString('The name of an environment variable of this server that holds the token. Only names that start with BWA_.', { pattern: MCP_TOKEN_ENV.source }),
         remove_token: mcpFlag('Take the delivery token away.'),
         auth,

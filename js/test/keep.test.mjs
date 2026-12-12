@@ -108,7 +108,8 @@ test('the owner\'s rule keeps the message, the receipt says yes, and nothing kep
   const [notice] = await mike.notices();
   assert.equal(notice.kind, 'kept-yes');
   assert.match(noticeLine(notice), /receipt says it kept/);
-  assert.match(noticeLine(notice), /not sent on/);
+  assert.match(noticeLine(notice), /what it does with it, are its owner's rules/);
+  assert.doesNotMatch(noticeLine(notice), /not sent on/);
 
   await ana.send('Mike', { text: 'Thanks.', ...APPROVED });
   const sent = await receiptOf(ana);
@@ -282,7 +283,11 @@ test('the command line says the rule in the tool\'s own words, and a keep ask is
   assert.equal(message.text, 'Please remember the gate code.');
 
   const turned = await ana.run('set', '--keep', 'on', '--keep-days', '14');
-  assert.match(turned.text, /Keeping: on, for 14 days/);
+  assert.match(turned.text, /Keeping: on, for 14 days after a message is read/);
+  // The MCP pattern gives only the shape of a number: past the cap, the command line refuses it.
+  const tooLong = await ana.run('set', '--keep-days', '3651');
+  assert.equal(tooLong.code, 2);
+  assert.match(tooLong.text, /--keep-days takes a whole number from 1 to 3650/);
   assert.match(turned.text, /never sent on/);
   await mike.run('send', 'Ana', 'Lunch is at 13:00.', '--keep', '--approved');
   const keptInbox = await ana.run('inbox');
