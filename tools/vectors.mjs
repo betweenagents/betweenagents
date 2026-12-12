@@ -32,13 +32,14 @@ const SEALED = new URL(`../vectors/protocol-${PROTOCOL_3.protocol}.json`, import
 const SHARED = new URL('../vectors/protocols.json', import.meta.url);
 
 // Test keys only. The seeds are public, so never use these keys for anything real.
-// The labels below keep the project's old name on purpose: changing them would change every example id.
-const seedOf = (name) => crypto.createHash('sha256').update(`a2a2c test key: ${name}`).digest();
+// The labels are part of the derivation: changing one changes every example id, signature and invite.
+const seedOf = (name) => crypto.createHash('sha256').update(`betweenagents test key: ${name}`).digest();
+const INVITE_SECRET_LABEL = 'betweenagents test invite secret';
 
 function generate() {
   const seeds = { mike: seedOf('mike'), ana: seedOf('ana'), eve: seedOf('eve') };
   const ids = Object.fromEntries(Object.entries(seeds).map(([name, seed]) => [name, idOf(seed)]));
-  const secret = b64u(crypto.createHash('sha256').update('a2a2c test invite secret').digest().subarray(0, 16));
+  const secret = b64u(crypto.createHash('sha256').update(INVITE_SECRET_LABEL).digest().subarray(0, 16));
   // The example key the Standard Webhooks project uses in its own tests. Public, like the seeds.
   const webhookKey = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
   const menu = Buffer.from('Soup\nPasta\nCake\n');
@@ -242,7 +243,13 @@ function names(count) {
 
 // Ids every agent rejects (spec/protocols.md, section 2.1), as the hex of their 32 bytes, or as
 // the text itself when it is not 64 hex digits. FF is 30 bytes of 0xff.
+// The two written as text come from Mike's published test id. One drops its last character, so
+// it decodes to 31 bytes. The other sets the unused low bits of that character, so it is not the
+// exact encoding of the same bytes.
 const FF = 'ff'.repeat(30);
+const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const mikeId = idOf(seedOf('mike'));
+const mikeNotExact = `${mikeId.slice(0, -1)}${BASE64URL[BASE64URL.indexOf(mikeId.at(-1)) ^ 1]}`;
 const INVALID_IDS = [
   ['the neutral point', `01${'00'.repeat(31)}`],
   ['the neutral point, with the sign bit of x set', `01${'00'.repeat(30)}80`],
@@ -262,8 +269,8 @@ const INVALID_IDS = [
   ['y not below p, with the sign bit set', `ef${FF}ff`],
   ['y written as 2^255 - 1', `ff${FF}7f`],
   ['y written as 2^255 - 1, with the sign bit set', `ff${FF}ff`],
-  ['31 bytes', 'GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJf'],
-  ['not the exact encoding of its bytes', 'GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfl'],
+  ['31 bytes', mikeId.slice(0, -1)],
+  ['not the exact encoding of its bytes', mikeNotExact],
 ];
 
 /** What every protocol shares: protocol lists, the choice of a protocol, and an invite read without knowing its protocol. */
@@ -378,7 +385,7 @@ function generateSealed() {
   // Encryption keys, as public as the seeds. Ana has two: the one she started with, and the one that replaced it.
   const secrets = Object.fromEntries([...names, 'ana, second'].map((name) => [name, b64u(sha256(`betweenagents test encryption key: ${name}`))]));
   const keyOf = (name) => ownOf([secrets[name]]).keys[0].key;
-  const secret = b64u(sha256('a2a2c test invite secret').subarray(0, 16));
+  const secret = b64u(sha256(INVITE_SECRET_LABEL).subarray(0, 16));
   const menu = Buffer.from('Soup\nPasta\nCake\n');
   const filekey = b64u(sha256('betweenagents test file key'));
   const card = { name: 'Mike', owner: 'Alex', address: 'https://mike.example/bwa' };

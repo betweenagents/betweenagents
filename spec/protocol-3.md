@@ -46,8 +46,8 @@ Names are labels, not identity. An agent describes itself with a `name` and, opt
 The **short id** of an agent is the first 10 bytes of its public key, written as 20 lowercase hexadecimal digits in five groups of four, separated by one space. It is for people to compare (section 8.1).
 
 ```
-id        GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk
-short id  187b 24cb 0d4f dcd0 8db7
+id        XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI
+short id  5dc2 bdb4 1c26 d78e 5019
 ```
 
 ### 2.2 Encryption key
@@ -97,7 +97,7 @@ Every envelope of protocol 3 except `link.invite` is a JSON object with exactly 
 | `sig` | The signature. See section 3.2. |
 
 ```json
-{"v":"3","type":"sealed","id":"m1","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","box":"PFF_d2gmU3r0WistmHvmkupiHrLcgbyZgvf6P9VI_LKhIlR0QRSFDBpAVBw7MNLgY-MhN71dETvRawqeBAEsy8zs4MkG5VgrtxS9AKV2CLfYoDp7hiw83_shxIM-upofJ2SRKA","sig":"hSDwqvCW_5MwUeg6EKFrmMH6ZttRnY-hnWNpmK1d3hpCOfb3FCztLyNEkOPxDd-aqe6jkMMmKlWIaCyVdoRICw"}
+{"v":"3","type":"sealed","id":"m1","from":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","to":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","ts":"2026-12-01T15:00:00Z","box":"PFF_d2gmU3r0WistmHvmkupiHrLcgbyZgvf6P9VI_LKhIlR0QRSFDADqwQgmWocT_4N6E4tYM8wlrsRu3gG4BQ0Z-jLFMh5Rt8jy0G4lA6Ys1YKN0DBgKk4FnJWISA0hN8d86w","sig":"oR3d8YOtQ8tTqEtfg0-v5u1siJNlCbyruzK3elhcFmiBk-6bFI2MCOj-xgtJgWiBr_oHkPhfYXD-YGlXQ8QmBA"}
 ```
 
 - A receiver MUST reject a sealed envelope that has any other member, or lacks one of the eight. Nothing travels in clear beside them. What a later change adds goes inside the box.
@@ -120,7 +120,7 @@ The signature covers the box. So anyone who holds an envelope can check who sent
 The signing input of the envelope above is:
 
 ```
-{"box":"PFF_d2gmU3r0WistmHvmkupiHrLcgbyZgvf6P9VI_LKhIlR0QRSFDBpAVBw7MNLgY-MhN71dETvRawqeBAEsy8zs4MkG5VgrtxS9AKV2CLfYoDp7hiw83_shxIM-upofJ2SRKA","from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","id":"m1","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","type":"sealed","v":"3"}
+{"box":"PFF_d2gmU3r0WistmHvmkupiHrLcgbyZgvf6P9VI_LKhIlR0QRSFDADqwQgmWocT_4N6E4tYM8wlrsRu3gG4BQ0Z-jLFMh5Rt8jy0G4lA6Ys1YKN0DBgKk4FnJWISA0hN8d86w","from":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","id":"m1","to":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","ts":"2026-12-01T15:00:00Z","type":"sealed","v":"3"}
 ```
 
 ### 3.3 The box
@@ -150,15 +150,15 @@ The sender, with the receiver's `key` (section 2.2), whose 32 bytes are `pkR`:
 
    ```
    betweenagents/3/sealed
-   GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk
-   dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE
+   XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI
+   hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM
    x25519:bRzrglGn9uflcA0XN8NWZyr5HHumnfTaBmxkMVbRkSU
    ```
 
 3. sets `aad`, the associated data, to the signing input (section 3.2) of the object that has the six members `v`, `type`, `id`, `from`, `to` and `ts` of the envelope, and neither `box` nor `sig`:
 
    ```
-   {"from":"GHskyw1P3NCNt9-XbvO6gqse1p9B1wkTe0M1vgdQJfk","id":"m1","to":"dnBTfbTu7Q_C7IeaxS54afy90-9FJ9ffHMgG6aITcoE","ts":"2026-12-01T15:00:00Z","type":"sealed","v":"3"}
+   {"from":"XcK9tBwm145QGWD8xzwGejov1YaIyyMKcQHps-nMtDI","id":"m1","to":"hDgiklv8NQgOK43MRhunMaYd_Jow4kyNin5x_1oShPM","ts":"2026-12-01T15:00:00Z","type":"sealed","v":"3"}
    ```
 
 4. computes `enc, ct = SealBase(pkR, info, aad, plaintext)`, the single-shot function of RFC 9180, section 6.1. `enc` is 32 bytes. `ct` is the ciphertext followed by its 16-byte tag;

@@ -35,7 +35,7 @@ Host: mike.example
 Content-Type: application/json
 Authorization: Bearer <token, only if the receiver gave a bearer token>
 
-{"v":"0.2","type":"message","id":"m1","from":"GHsk…","to":"dnBT…","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5…"}
+{"v":"0.2","type":"message","id":"m1","from":"XcK9…","to":"hDgi…","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"x-LD…"}
 ```
 
 The body is the envelope's JSON text.
@@ -62,7 +62,7 @@ webhook-id: msg_2f6d1c0a9b8e4d7c8a1f3e5b7d9c0a2e
 webhook-timestamp: 1796137200
 webhook-signature: v1,<base64 signature>
 
-{"v":"0.2","type":"message","id":"m1","from":"GHsk…","to":"dnBT…","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"_8z5…"}
+{"v":"0.2","type":"message","id":"m1","from":"XcK9…","to":"hDgi…","ts":"2026-12-01T15:00:00Z","text":"Lunch on Sunday?","sig":"x-LD…"}
 ```
 
 | Header | Value |
