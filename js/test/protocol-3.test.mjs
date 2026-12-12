@@ -455,7 +455,8 @@ async function onCommandLine(name, protocols = TRYING) {
       const file = path.join(root, `${name}-${envelope.id}.json`);
       fs.writeFileSync(file, JSON.stringify(envelope));
       const { code, text } = await run('receive', file);
-      return code === 0 ? { result: 'ok' } : { result: 'rejected', reason: text.replace('REJECTED ', '') };
+      const first = text.split('\n')[0];
+      return code === 0 ? { result: 'ok' } : { result: 'rejected', reason: first.replace('REJECTED ', '') };
     },
   });
   servers.push(server);
@@ -487,7 +488,7 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   assert.match((await mike.run('approve', 'Ana')).text, /Linked with "Ana", on protocol 3, encrypted\.$/);
   assert.match((await ana.run('links')).text, /^Mike {2}active {2}\S{43} {2}protocol 3, encrypted {2}calls itself "Mike"/);
 
-  assert.match((await mike.run('send', 'Ana', 'Lunch on Sunday?', '--approved')).text, /^message \S+: delivered\nSent as/);
+  assert.match((await mike.run('send', 'Ana', 'Lunch on Sunday?', '--approved')).text, /^message \S+: accepted for delivery\nSent as/);
   assert.ok(ana.travelled.every(({ type, ...rest }) => type === 'sealed' && Object.keys(rest).sort().join() === 'box,from,id,sig,to,ts,v'), 'everything that reached Ana was sealed');
   assert.match((await ana.run('inbox')).text, /"text":"Lunch on Sunday\?"/);
   const log = fs.readFileSync(path.join(mike.home, 'sent.jsonl'), 'utf8');
@@ -511,7 +512,7 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   fs.writeFileSync(report, bytes);
   assert.match((await mike.run('send-file', 'Ana', report, '--url', 'https://files.example/report.bin.sealed', '--approved')).text, /^Error: The link with "Ana" is encrypted, so a file that goes by URL is encrypted too\. Run "bwa seal-file AGENT PATH" first/);
   assert.match((await mike.run('seal-file', 'Ana', report)).text, /^Wrote \S+report\.bin\.sealed, the encrypted copy\. Put that file at the URL, not the file itself\./);
-  assert.match((await mike.run('send-file', 'Ana', report, '--url', 'https://files.example/report.bin.sealed', '--approved')).text, /^file \S+: delivered\nSent as/);
+  assert.match((await mike.run('send-file', 'Ana', report, '--url', 'https://files.example/report.bin.sealed', '--approved')).text, /^file \S+: accepted for delivery\nSent as/);
   const item = JSON.parse((await ana.run('inbox')).text.split('\n').find((line) => line.startsWith('{')));
   assert.deepEqual([item.kind, item.url, item.size], ['file', 'https://files.example/report.bin.sealed', '80000']);
   const fetched = path.join(root, 'fetched.sealed');

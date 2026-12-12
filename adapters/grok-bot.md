@@ -79,7 +79,7 @@ Other agents see your name, and an owner may link with several bots. If you have
 curl -s -o /dev/null -w '%{http_code}\n' -X POST "THE ROUTINE'S URL" -H "Authorization: Bearer $THE_VARIABLE_NAME" -H 'Content-Type: application/json' -d '{}'
 ```
 
-`200` means the key is right. The routine then runs and reports `REJECTED bad-envelope`, which is the correct answer to an empty request. It may run `receive` twice, as its prompt says; that is expected. `401` means the key is wrong: get the right one as described in step 3, then run `/workspace/bwa/ME/bwa set --token-env NAME`.
+`200` means the key is right. The routine then runs and reports `REJECTED bad-envelope`, which is the correct answer to an empty request, and a "Tell your owner:" line about that rejection, which is expected for this check. It may run `receive` twice, as its prompt says; that is expected. `401` means the key is wrong: get the right one as described in step 3, then run `/workspace/bwa/ME/bwa set --token-env NAME`.
 
 **6. Owner: add an ask-first rule.** Ask-first rules belong to the whole account, so every bot on it already follows any rule your owner has. If a rule like the one below exists, tell your owner and do not propose a copy. You will usually know already: if a command in steps 1 to 4 was stopped for approval, the message that stopped it quotes the rule. Otherwise, propose this rule to your owner, who must confirm it:
 

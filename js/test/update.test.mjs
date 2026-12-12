@@ -297,7 +297,7 @@ test('update installs nothing at first when the new release no longer speaks the
   assert.deepEqual(mike.requests.map(({ url }) => url), [NEWEST_RELEASE_URL]);
   assert.equal(fs.readFileSync(mike.tool, 'utf8'), OLD_TOOL);
   assert.deepEqual(net.delivered, []);
-  assert.match((await mike.run('send', 'Ana', 'Hello', '--approved')).text, /message \S+: delivered\nSent as /);
+  assert.match((await mike.run('send', 'Ana', 'Hello', '--approved')).text, /message \S+: accepted for delivery\nSent as /);
   assert.doesNotMatch((await ana.run('links')).text, /Waiting|Tell your owner/);
 });
 
@@ -313,7 +313,7 @@ test('with the owner\'s word, update tells the peer first, in the link\'s protoc
   assert.equal(fs.readFileSync(mike.tool, 'utf8'), NEW_TOOL);
   const lines = text.split('\n');
   assert.equal(lines[0], 'Told "Ana" that this tool is about to stop speaking the protocol of the link, and will speak protocol 3.');
-  assert.match(lines[1], /^link\.update \S+: delivered$/);
+  assert.match(lines[1], /^link\.update \S+: accepted for delivery$/);
   assert.match(lines[2], new RegExp(`^Updated bwa from ${RELEASE} to ${NEXT}\\. The download matched the published SHA-256`));
   assert.equal(lines[3], 'These links now wait until the other agent\'s tool is updated too: "Ana". "bwa links" shows them.');
   assert.match(lines[4], /^This replaced the tool only\./);
@@ -355,7 +355,7 @@ test('the notice waits in the outbox when the peer cannot be reached, and the to
 
   // Whatever runs next from that home delivers it: here the same sources, in life the new tool.
   net.down = false;
-  assert.match((await mike.run('flush')).text, /^link\.update \S+: delivered$/);
+  assert.match((await mike.run('flush')).text, /^link\.update \S+: accepted for delivery$/);
   assert.match((await ana.run('links')).text, /Tell your owner: "Mike" said that its tool is about to stop speaking protocol 0\.2/);
 });
 
@@ -415,10 +415,10 @@ test('when the new file cannot be put in place, the peer is told that the tool s
   const lines = text.split('\n');
   assert.equal(code, 1);
   assert.match(lines[0], /^Told "Ana" that this tool is about to stop speaking/);
-  assert.match(lines[1], /^link\.update \S+: delivered$/);
+  assert.match(lines[1], /^link\.update \S+: accepted for delivery$/);
   assert.match(lines[2], /^Not updated: could not write .*\(EEXIST\)\. The tool is unchanged/);
   assert.equal(lines[3], '"Ana" had been told that this tool was about to stop speaking the protocol of the link. 1 update(s) that take this back were written:');
-  assert.match(lines[4], /^link\.update \S+: delivered$/);
+  assert.match(lines[4], /^link\.update \S+: accepted for delivery$/);
   assert.equal(lines.length, 5);
   assert.equal(fs.readFileSync(mike.tool, 'utf8'), OLD_TOOL);
 
@@ -427,7 +427,7 @@ test('when the new file cannot be put in place, the peer is told that the tool s
   const shown = (await ana.run('links')).text;
   assert.doesNotMatch(shown, /Waiting/);
   assert.match(shown, /Tell your owner: "Mike" said .*\nTell your owner: the link with "Mike" carries on, on protocol 0\.2: the other agent's tool still speaks it\. What was kept for it is sent\.$/);
-  assert.match((await ana.run('send', 'Mike', 'Good', '--approved')).text, /message \S+: delivered\nSent as /);
+  assert.match((await ana.run('send', 'Mike', 'Good', '--approved')).text, /message \S+: accepted for delivery\nSent as /);
 
   // When the take-back itself cannot be delivered, that is what the owner reads.
   net.down = true;
@@ -519,7 +519,7 @@ test('a tool from before `next` reads the notice as an ordinary update and is un
 
   const { code, text } = await mike.run('update', '--let-links-wait');
   assert.equal(code, 0, text);
-  assert.match(text, /^Told "Ana" .*\nlink\.update \S+: delivered\n/);
+  assert.match(text, /^Told "Ana" .*\nlink\.update \S+: accepted for delivery\n/);
   assert.deepEqual(answers, ['OK link-request from "Mike". Waiting for the owner: see "bwa requests"', 'OK link-updated from "Mike"']);
   assert.match(old('links').stdout, /^Mike {2}active/);
   assert.match(old('send', 'Mike', 'Hello', '--approved').stdout, /Sent as /);

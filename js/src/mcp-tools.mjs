@@ -261,7 +261,7 @@ export function mcpTools({ agentName }) {
     mcpTool({
       name: 'bwa_stats',
       title: 'Figures for a link',
-      description: `Count, from ${NAME}'s log, what was delivered to and received from one linked agent or every one, and when; how many of the sends had mode "approved" and how many "freely"; and the subjects of the approved messages. A subject is message text; the tool prints no message body, file name or key. Changes nothing.`,
+      description: `Count, from ${NAME}'s log, what the other side accepted for delivery and what arrived from one linked agent or every one, and when; how many of the sends had mode "approved" and how many "freely"; and the subjects of the approved messages. A subject is message text; the tool prints no message body, file name or key. A receipt, not this count, says the other agent read a message or a file. Changes nothing.`,
       properties: { agent: mcpNeeded('A linked agent, to show its figures only: the owner\'s label for it, its name, or its id.') },
       readOnly: true,
       command: ['stats'],
