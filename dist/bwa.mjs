@@ -251,6 +251,10 @@ const ENVELOPE_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const END = Symbol('end');
 const BAD = Symbol('bad');
 const OK = Symbol('ok');
+// Envelopes nest two levels deep at most (the schemas and test vectors); a body
+// nested deeper than this is not an envelope cut short, and the scan stops there
+// instead of recursing without end.
+const CUT_DEPTH = 64;
 
 /**
  * How a body that `JSON.parse` refuses failed. `truncated` means the text is the
@@ -263,8 +267,11 @@ const OK = Symbol('ok');
  * appears twice is left out. Nothing here was checked: the rest of the body, the
  * signature included, is missing.
  *
- * A newline after the cut, as a shell heredoc adds, still counts as cut off. A
- * newline with more text after it does not: that body is broken, not merely short.
+ * A newline after the cut, as a shell heredoc adds, still counts as cut off, also
+ * when the cut falls inside a string, a number, a literal or an escape. A newline
+ * with more text after it does not: that body is broken, not merely short.
+ *
+ * Nesting deeper than 64 levels is not cut off. `jsonCut` never throws.
  */
 function jsonCut(text) {
   if (typeof text !== 'string') return { truncated: false, claims: {} };
@@ -272,7 +279,11 @@ function jsonCut(text) {
     JSON.parse(text);
     return { truncated: false, claims: {} };
   } catch {
-    return scanCut(text);
+    try {
+      return scanCut(text);
+    } catch {
+      return { truncated: false, claims: {} };
+    }
   }
 }
 
@@ -282,6 +293,10 @@ function scanCut(text) {
   const claims = {};
   const seen = new Set();
   const rules = { id: (value) => ENVELOPE_ID.test(value), from: isAgentId, type: (value) => FIELD_NAME.test(value) };
+
+  // Where a token stops early: only whitespace up to the end, such as the newline a
+  // heredoc adds, is a cut; anything else is a broken body.
+  const stop = () => (/^[ \t\n\r]*$/.test(text.slice(i)) ? END : BAD);
 
   const skip = () => {
     while (i < n && (text[i] === ' ' || text[i] === '\n' || text[i] === '\r' || text[i] === '\t')) i += 1;
@@ -316,23 +331,27 @@ function scanCut(text) {
         i += 1;
         if (i >= n) return END;
         const escaped = text[i];
-        i += 1;
         const simple = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
         if (Object.hasOwn(simple, escaped)) {
           value += simple[escaped];
+          i += 1;
           continue;
         }
-        if (escaped !== 'u') return BAD;
-        if (n - i < 4) return /^[0-9a-fA-F]*$/.test(text.slice(i)) ? END : BAD;
-        const hex = text.slice(i, i + 4);
-        if (!/^[0-9a-fA-F]{4}$/.test(hex)) return BAD;
-        value += String.fromCharCode(Number.parseInt(hex, 16));
+        if (escaped !== 'u') return stop();
+        i += 1;
+        let digits = 0;
+        while (digits < 4 && i + digits < n && /[0-9a-fA-F]/.test(text[i + digits])) digits += 1;
+        if (digits < 4) {
+          i += digits;
+          return stop();
+        }
+        value += String.fromCharCode(Number.parseInt(text.slice(i, i + 4), 16));
         i += 4;
         continue;
       }
       // A raw control character ends a cut body when nothing but whitespace follows,
       // which is the newline a heredoc adds after the text it was given.
-      if (c < ' ') return /^[ \t\n\r]*$/.test(text.slice(i)) ? END : BAD;
+      if (c < ' ') return stop();
       value += c;
       i += 1;
     }
@@ -342,17 +361,15 @@ function scanCut(text) {
   const parseLiteral = (word) => {
     for (let index = 0; index < word.length; index += 1) {
       if (i >= n) return END;
-      if (text[i] !== word[index]) return BAD;
+      if (text[i] !== word[index]) return stop();
       i += 1;
     }
     return OK;
   };
 
   const parseNumber = () => {
-    if (text[i] === '-') {
-      i += 1;
-      if (i >= n) return END;
-    }
+    const start = i;
+    if (text[i] === '-') i += 1;
     if (i >= n) return END;
     if (text[i] === '0') {
       i += 1;
@@ -361,18 +378,18 @@ function scanCut(text) {
     } else if (text[i] >= '1' && text[i] <= '9') {
       do i += 1;
       while (i < n && text[i] >= '0' && text[i] <= '9');
-    } else return BAD;
+    } else return i > start ? stop() : BAD;
     if (i < n && text[i] === '.') {
       i += 1;
       if (i >= n) return END;
-      if (text[i] < '0' || text[i] > '9') return BAD;
+      if (text[i] < '0' || text[i] > '9') return stop();
       while (i < n && text[i] >= '0' && text[i] <= '9') i += 1;
     }
     if (i < n && (text[i] === 'e' || text[i] === 'E')) {
       i += 1;
       if (i < n && (text[i] === '+' || text[i] === '-')) i += 1;
       if (i >= n) return END;
-      if (text[i] < '0' || text[i] > '9') return BAD;
+      if (text[i] < '0' || text[i] > '9') return stop();
       while (i < n && text[i] >= '0' && text[i] <= '9') i += 1;
     }
     return OK;
@@ -389,6 +406,7 @@ function scanCut(text) {
       return OK;
     }
     if (depth === 1) skipClaim(key);
+    if ((c === '{' || c === '[') && depth >= CUT_DEPTH) return BAD;
     if (c === '{') return parseObject(depth + 1);
     if (c === '[') return parseArray(depth + 1);
     if (c === 't') return parseLiteral('true');
@@ -2238,6 +2256,24 @@ class Agent {
       await this.#db.put(KEY.link(item.peer), { ...link, unopened: true });
     }
     return true;
+  }
+
+  /**
+   * A body arrived cut off, and was not kept. The owner is told in one notice, however many
+   * arrive before a command says it: anyone who can post to this agent can send such bodies, so
+   * a later one is folded into the notice that waits, as a count, as "inbox-full" is told once
+   * until it is read. `claims` are what the cut text names, unchecked, and the latest are kept.
+   * `linked` says only that the `from` it names is the id of a link, which anyone can write.
+   */
+  async cut({ id, from, type } = {}) {
+    const linked = Boolean(from && (await this.#db.get(KEY.link(from)))?.state === 'active') || undefined;
+    for (const key of await this.#db.list('notices')) {
+      const notice = await this.#db.get(`notices/${key}`);
+      if (notice?.kind !== 'truncated') continue;
+      await this.#db.put(`notices/${key}`, defined({ kind: 'truncated', count: (notice.count ?? 1) + 1, id, from, type, linked }));
+      return;
+    }
+    await this.#notify(defined({ kind: 'truncated', count: 1, id, from, type, linked }));
   }
 
   /** Something the owner is to be told. The command line prints it in fixed words of its own. */
@@ -7342,8 +7378,9 @@ is not taken for now. A sender that receives that answer keeps it and tries agai
 7 days old; where the platform answered the sender before "receive" ran, it is not delivered.
 The owner is told once, and reading the inbox makes room.
 A body that arrives cut off, so that it is not finished JSON, is rejected as "truncated".
-The owner is told on a "Tell your owner:" line. Where the platform answered the sender
-before "receive" ran, the sender was told it was delivered, and that notice is all that says so.
+The owner is told on a "Tell your owner:" line, by "receive" itself or, after "receive --json"
+or "serve", by the next command. Where the platform answered the sender before "receive" ran,
+the sender was told it was delivered, and that notice is all that says so.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -7583,6 +7620,12 @@ const NOTICES = {
     `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
   'inbox-full': ({ label, items, bytes }) =>
     `${called(label)} had ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, and what it sent then would have passed the limit for one linked agent. What it sends past the limit is not taken for now. A sender that receives that answer keeps it and tries again until it is 7 days old; where the platform answered the sender before "bwa receive" ran, it is not delivered, and this notice is all that says so. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
+  // What the cut text names is unchecked: anyone can write an id, including that of a link.
+  truncated: ({ count = 1, id, from, type, linked }) => {
+    const named = [id && `id ${plain(id)}`, from && `from ${plain(from)}`, type && `type ${plain(type)}`].filter(Boolean);
+    const many = count > 1;
+    return `${many ? `${count} envelopes` : 'an envelope'} arrived cut off, and ${many ? 'were' : 'was'} not kept.${named.length ? ` ${many ? 'The cut text of the last one' : 'Its cut text'} claims ${named.join(', ')}. None of that is checked, so it does not say who sent it${from && linked ? ', even though that from is the id of one of your links' : ''}.` : ''} A sender answered "truncated" knows it was not kept. Where the platform answered the sender before "bwa receive" ran, the sender was told it was delivered, and this notice is all that says it was lost.`;
+  },
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -8216,39 +8259,25 @@ const UNREACHED = new Set(['EAI_AGAIN', 'ENOTFOUND', 'EPROTO', 'ECONNRESET', 'EC
 const PROXY_HINT = 'Tell your owner: this computer seems to reach the internet only through a proxy (HTTPS_PROXY is set), and delivery does not use it. The owner can allow it with "bwa set --proxy env".';
 
 /**
- * The owner is told when a body was cut off. `claims` are unfinished text, so the line says
- * they are not checked. `linked` is only whether `from` is one of this agent's links.
+ * Records a body that was cut off, and raises the owner's notice of it, which waits with the
+ * agent's other notices. With `tell`, what the owner is to be told comes back as lines, as from
+ * `receiveOne`. The record's size is the bytes that arrived, not the object those fields were
+ * copied into. Without a home nothing is written: there is no owner to tell.
  */
-function truncatedNotice(claims, linked) {
-  const bits = [];
-  if (claims.id) bits.push(`id ${claims.id}`);
-  if (claims.from) bits.push(`from ${claims.from}`);
-  if (claims.type) bits.push(`type ${claims.type}`);
-  const named = bits.length ? ` The cut text names ${bits.join(', ')}. That is not checked.` : '';
-  const known = linked ? ' That from is one of your links.' : '';
-  return `Tell your owner: an envelope arrived cut off and was not kept.${named}${known} Where the platform answered the sender before "bwa receive" ran, the sender was told it was delivered, and this notice is all that says so.`;
-}
-
-/** Whether `from` is one of this agent's links. False when the home cannot be read: the notice is still said. */
-async function fromIsLinked(store, from) {
-  if (!from || !store.exists()) return false;
+async function reportCut({ store }, claims, bytes, { tell = false } = {}) {
+  if (!store.exists()) return [];
+  store.log('received', claims, { result: 'rejected', reason: 'truncated', bytes });
   try {
-    return await inTransaction(store, async (agent) => (await agent.links()).some((link) => link.id === from), { readOnly: true });
+    return await inTransaction(store, async (agent) => {
+      await agent.cut(claims);
+      if (!tell) return [];
+      await agent.overdue();
+      return (await agent.notices()).map(noticeLine);
+    });
   } catch {
-    return false;
+    // The refusal is said already, and the record written.
+    return [];
   }
-}
-
-/**
- * Says that a body was cut off, and records what of it could be read. The record's size is the
- * bytes that arrived, not the object those fields were copied into.
- */
-async function reportCut(context, claims, bytes) {
-  const { out, store } = context;
-  const linked = await fromIsLinked(store, claims.from);
-  out('REJECTED truncated');
-  out(truncatedNotice(claims, linked));
-  if (store.exists()) store.log('received', claims, { result: 'rejected', reason: 'truncated', bytes });
 }
 
 /**
@@ -8940,13 +8969,10 @@ const commands = {
         report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
         return 1;
       }
-      // A program gets the one object and nothing after it. The owner is told in the other form.
-      if (json) {
-        report({ result: 'rejected', reason: 'truncated' }, 'REJECTED truncated');
-        if (context.store.exists()) context.store.log('received', cut.claims, { result: 'rejected', reason: 'truncated', bytes: Buffer.byteLength(body) });
-        return 1;
-      }
-      await reportCut(context, cut.claims, Buffer.byteLength(body));
+      // The owner's notice waits with the agent, as for any envelope: said here at once, and under
+      // --json by the next command, since a program gets the one object and nothing after it.
+      report({ result: 'rejected', reason: 'truncated' }, 'REJECTED truncated');
+      for (const text of await reportCut(context, cut.claims, Buffer.byteLength(body), { tell: !json })) out(text);
       return 1;
     }
     const { outcome, line, notices, deliverQueued } = await receiveOne(context, envelope, { tell: !json });
@@ -9069,7 +9095,14 @@ const commands = {
     };
     const server = await serve({
       port: Number(port), host, handle, admit,
-      unreadable: (claims, bytes) => reportCut(context, claims, bytes),
+      // Like what "handle" receives: the line here, and the notice waits for the next command.
+      // Stopping waits for it to be recorded, as for a delivery under way.
+      unreadable: (claims, bytes) => {
+        out('REJECTED truncated');
+        const done = reportCut(context, claims, bytes).finally(() => work.delete(done));
+        work.add(done);
+        return done;
+      },
     });
     timer = setInterval(() => background(look()), every);
     // The listener keeps the process running, not the timer.

@@ -151,8 +151,9 @@ is not taken for now. A sender that receives that answer keeps it and tries agai
 7 days old; where the platform answered the sender before "receive" ran, it is not delivered.
 The owner is told once, and reading the inbox makes room.
 A body that arrives cut off, so that it is not finished JSON, is rejected as "truncated".
-The owner is told on a "Tell your owner:" line. Where the platform answered the sender
-before "receive" ran, the sender was told it was delivered, and that notice is all that says so.
+The owner is told on a "Tell your owner:" line, by "receive" itself or, after "receive --json"
+or "serve", by the next command. Where the platform answered the sender before "receive" ran,
+the sender was told it was delivered, and that notice is all that says so.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -392,6 +393,12 @@ const NOTICES = {
     `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
   'inbox-full': ({ label, items, bytes }) =>
     `${called(label)} had ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, and what it sent then would have passed the limit for one linked agent. What it sends past the limit is not taken for now. A sender that receives that answer keeps it and tries again until it is 7 days old; where the platform answered the sender before "bwa receive" ran, it is not delivered, and this notice is all that says so. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
+  // What the cut text names is unchecked: anyone can write an id, including that of a link.
+  truncated: ({ count = 1, id, from, type, linked }) => {
+    const named = [id && `id ${plain(id)}`, from && `from ${plain(from)}`, type && `type ${plain(type)}`].filter(Boolean);
+    const many = count > 1;
+    return `${many ? `${count} envelopes` : 'an envelope'} arrived cut off, and ${many ? 'were' : 'was'} not kept.${named.length ? ` ${many ? 'The cut text of the last one' : 'Its cut text'} claims ${named.join(', ')}. None of that is checked, so it does not say who sent it${from && linked ? ', even though that from is the id of one of your links' : ''}.` : ''} A sender answered "truncated" knows it was not kept. Where the platform answered the sender before "bwa receive" ran, the sender was told it was delivered, and this notice is all that says it was lost.`;
+  },
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -1025,39 +1032,25 @@ const UNREACHED = new Set(['EAI_AGAIN', 'ENOTFOUND', 'EPROTO', 'ECONNRESET', 'EC
 const PROXY_HINT = 'Tell your owner: this computer seems to reach the internet only through a proxy (HTTPS_PROXY is set), and delivery does not use it. The owner can allow it with "bwa set --proxy env".';
 
 /**
- * The owner is told when a body was cut off. `claims` are unfinished text, so the line says
- * they are not checked. `linked` is only whether `from` is one of this agent's links.
+ * Records a body that was cut off, and raises the owner's notice of it, which waits with the
+ * agent's other notices. With `tell`, what the owner is to be told comes back as lines, as from
+ * `receiveOne`. The record's size is the bytes that arrived, not the object those fields were
+ * copied into. Without a home nothing is written: there is no owner to tell.
  */
-function truncatedNotice(claims, linked) {
-  const bits = [];
-  if (claims.id) bits.push(`id ${claims.id}`);
-  if (claims.from) bits.push(`from ${claims.from}`);
-  if (claims.type) bits.push(`type ${claims.type}`);
-  const named = bits.length ? ` The cut text names ${bits.join(', ')}. That is not checked.` : '';
-  const known = linked ? ' That from is one of your links.' : '';
-  return `Tell your owner: an envelope arrived cut off and was not kept.${named}${known} Where the platform answered the sender before "bwa receive" ran, the sender was told it was delivered, and this notice is all that says so.`;
-}
-
-/** Whether `from` is one of this agent's links. False when the home cannot be read: the notice is still said. */
-async function fromIsLinked(store, from) {
-  if (!from || !store.exists()) return false;
+async function reportCut({ store }, claims, bytes, { tell = false } = {}) {
+  if (!store.exists()) return [];
+  store.log('received', claims, { result: 'rejected', reason: 'truncated', bytes });
   try {
-    return await inTransaction(store, async (agent) => (await agent.links()).some((link) => link.id === from), { readOnly: true });
+    return await inTransaction(store, async (agent) => {
+      await agent.cut(claims);
+      if (!tell) return [];
+      await agent.overdue();
+      return (await agent.notices()).map(noticeLine);
+    });
   } catch {
-    return false;
+    // The refusal is said already, and the record written.
+    return [];
   }
-}
-
-/**
- * Says that a body was cut off, and records what of it could be read. The record's size is the
- * bytes that arrived, not the object those fields were copied into.
- */
-async function reportCut(context, claims, bytes) {
-  const { out, store } = context;
-  const linked = await fromIsLinked(store, claims.from);
-  out('REJECTED truncated');
-  out(truncatedNotice(claims, linked));
-  if (store.exists()) store.log('received', claims, { result: 'rejected', reason: 'truncated', bytes });
 }
 
 /**
@@ -1749,13 +1742,10 @@ const commands = {
         report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
         return 1;
       }
-      // A program gets the one object and nothing after it. The owner is told in the other form.
-      if (json) {
-        report({ result: 'rejected', reason: 'truncated' }, 'REJECTED truncated');
-        if (context.store.exists()) context.store.log('received', cut.claims, { result: 'rejected', reason: 'truncated', bytes: Buffer.byteLength(body) });
-        return 1;
-      }
-      await reportCut(context, cut.claims, Buffer.byteLength(body));
+      // The owner's notice waits with the agent, as for any envelope: said here at once, and under
+      // --json by the next command, since a program gets the one object and nothing after it.
+      report({ result: 'rejected', reason: 'truncated' }, 'REJECTED truncated');
+      for (const text of await reportCut(context, cut.claims, Buffer.byteLength(body), { tell: !json })) out(text);
       return 1;
     }
     const { outcome, line, notices, deliverQueued } = await receiveOne(context, envelope, { tell: !json });
@@ -1878,7 +1868,14 @@ const commands = {
     };
     const server = await serve({
       port: Number(port), host, handle, admit,
-      unreadable: (claims, bytes) => reportCut(context, claims, bytes),
+      // Like what "handle" receives: the line here, and the notice waits for the next command.
+      // Stopping waits for it to be recorded, as for a delivery under way.
+      unreadable: (claims, bytes) => {
+        out('REJECTED truncated');
+        const done = reportCut(context, claims, bytes).finally(() => work.delete(done));
+        work.add(done);
+        return done;
+      },
     });
     timer = setInterval(() => background(look()), every);
     // The listener keeps the process running, not the timer.

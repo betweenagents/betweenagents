@@ -229,6 +229,10 @@ const ENVELOPE_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const END = Symbol('end');
 const BAD = Symbol('bad');
 const OK = Symbol('ok');
+// Envelopes nest two levels deep at most (the schemas and test vectors); a body
+// nested deeper than this is not an envelope cut short, and the scan stops there
+// instead of recursing without end.
+const CUT_DEPTH = 64;
 
 /**
  * How a body that `JSON.parse` refuses failed. `truncated` means the text is the
@@ -241,8 +245,11 @@ const OK = Symbol('ok');
  * appears twice is left out. Nothing here was checked: the rest of the body, the
  * signature included, is missing.
  *
- * A newline after the cut, as a shell heredoc adds, still counts as cut off. A
- * newline with more text after it does not: that body is broken, not merely short.
+ * A newline after the cut, as a shell heredoc adds, still counts as cut off, also
+ * when the cut falls inside a string, a number, a literal or an escape. A newline
+ * with more text after it does not: that body is broken, not merely short.
+ *
+ * Nesting deeper than 64 levels is not cut off. `jsonCut` never throws.
  */
 export function jsonCut(text) {
   if (typeof text !== 'string') return { truncated: false, claims: {} };
@@ -250,7 +257,11 @@ export function jsonCut(text) {
     JSON.parse(text);
     return { truncated: false, claims: {} };
   } catch {
-    return scanCut(text);
+    try {
+      return scanCut(text);
+    } catch {
+      return { truncated: false, claims: {} };
+    }
   }
 }
 
@@ -260,6 +271,10 @@ function scanCut(text) {
   const claims = {};
   const seen = new Set();
   const rules = { id: (value) => ENVELOPE_ID.test(value), from: isAgentId, type: (value) => FIELD_NAME.test(value) };
+
+  // Where a token stops early: only whitespace up to the end, such as the newline a
+  // heredoc adds, is a cut; anything else is a broken body.
+  const stop = () => (/^[ \t\n\r]*$/.test(text.slice(i)) ? END : BAD);
 
   const skip = () => {
     while (i < n && (text[i] === ' ' || text[i] === '\n' || text[i] === '\r' || text[i] === '\t')) i += 1;
@@ -294,23 +309,27 @@ function scanCut(text) {
         i += 1;
         if (i >= n) return END;
         const escaped = text[i];
-        i += 1;
         const simple = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
         if (Object.hasOwn(simple, escaped)) {
           value += simple[escaped];
+          i += 1;
           continue;
         }
-        if (escaped !== 'u') return BAD;
-        if (n - i < 4) return /^[0-9a-fA-F]*$/.test(text.slice(i)) ? END : BAD;
-        const hex = text.slice(i, i + 4);
-        if (!/^[0-9a-fA-F]{4}$/.test(hex)) return BAD;
-        value += String.fromCharCode(Number.parseInt(hex, 16));
+        if (escaped !== 'u') return stop();
+        i += 1;
+        let digits = 0;
+        while (digits < 4 && i + digits < n && /[0-9a-fA-F]/.test(text[i + digits])) digits += 1;
+        if (digits < 4) {
+          i += digits;
+          return stop();
+        }
+        value += String.fromCharCode(Number.parseInt(text.slice(i, i + 4), 16));
         i += 4;
         continue;
       }
       // A raw control character ends a cut body when nothing but whitespace follows,
       // which is the newline a heredoc adds after the text it was given.
-      if (c < ' ') return /^[ \t\n\r]*$/.test(text.slice(i)) ? END : BAD;
+      if (c < ' ') return stop();
       value += c;
       i += 1;
     }
@@ -320,17 +339,15 @@ function scanCut(text) {
   const parseLiteral = (word) => {
     for (let index = 0; index < word.length; index += 1) {
       if (i >= n) return END;
-      if (text[i] !== word[index]) return BAD;
+      if (text[i] !== word[index]) return stop();
       i += 1;
     }
     return OK;
   };
 
   const parseNumber = () => {
-    if (text[i] === '-') {
-      i += 1;
-      if (i >= n) return END;
-    }
+    const start = i;
+    if (text[i] === '-') i += 1;
     if (i >= n) return END;
     if (text[i] === '0') {
       i += 1;
@@ -339,18 +356,18 @@ function scanCut(text) {
     } else if (text[i] >= '1' && text[i] <= '9') {
       do i += 1;
       while (i < n && text[i] >= '0' && text[i] <= '9');
-    } else return BAD;
+    } else return i > start ? stop() : BAD;
     if (i < n && text[i] === '.') {
       i += 1;
       if (i >= n) return END;
-      if (text[i] < '0' || text[i] > '9') return BAD;
+      if (text[i] < '0' || text[i] > '9') return stop();
       while (i < n && text[i] >= '0' && text[i] <= '9') i += 1;
     }
     if (i < n && (text[i] === 'e' || text[i] === 'E')) {
       i += 1;
       if (i < n && (text[i] === '+' || text[i] === '-')) i += 1;
       if (i >= n) return END;
-      if (text[i] < '0' || text[i] > '9') return BAD;
+      if (text[i] < '0' || text[i] > '9') return stop();
       while (i < n && text[i] >= '0' && text[i] <= '9') i += 1;
     }
     return OK;
@@ -367,6 +384,7 @@ function scanCut(text) {
       return OK;
     }
     if (depth === 1) skipClaim(key);
+    if ((c === '{' || c === '[') && depth >= CUT_DEPTH) return BAD;
     if (c === '{') return parseObject(depth + 1);
     if (c === '[') return parseArray(depth + 1);
     if (c === 't') return parseLiteral('true');

@@ -715,6 +715,24 @@ export class Agent {
     return true;
   }
 
+  /**
+   * A body arrived cut off, and was not kept. The owner is told in one notice, however many
+   * arrive before a command says it: anyone who can post to this agent can send such bodies, so
+   * a later one is folded into the notice that waits, as a count, as "inbox-full" is told once
+   * until it is read. `claims` are what the cut text names, unchecked, and the latest are kept.
+   * `linked` says only that the `from` it names is the id of a link, which anyone can write.
+   */
+  async cut({ id, from, type } = {}) {
+    const linked = Boolean(from && (await this.#db.get(KEY.link(from)))?.state === 'active') || undefined;
+    for (const key of await this.#db.list('notices')) {
+      const notice = await this.#db.get(`notices/${key}`);
+      if (notice?.kind !== 'truncated') continue;
+      await this.#db.put(`notices/${key}`, defined({ kind: 'truncated', count: (notice.count ?? 1) + 1, id, from, type, linked }));
+      return;
+    }
+    await this.#notify(defined({ kind: 'truncated', count: 1, id, from, type, linked }));
+  }
+
   /** Something the owner is to be told. The command line prints it in fixed words of its own. */
   async #notify(notice) {
     await this.#db.put(`notices/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, notice);

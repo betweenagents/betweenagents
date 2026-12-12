@@ -47,3 +47,32 @@ test('a cut body keeps finished id, from and type, and nothing that was not a fi
   assert.deepEqual(arrived.claims, { type: 'sealed', id: 'env-1', from });
   assert.equal(cut(long).truncated, false, 'the same envelope, whole, is JSON');
 });
+
+test('a cut inside a token, then the newline a heredoc adds, is still cut off', () => {
+  for (const body of ['{"a":"\\u00', '{"a":"\\', '{"a":-', '{"a":tr', '{"a":1.', '{"a":1e', '{"a":1e+', '{"a":"\\u']) {
+    assert.equal(cut(body).truncated, true, `${JSON.stringify(body)} as it is`);
+    assert.equal(cut(`${body}\n`).truncated, true, `${JSON.stringify(body)} with a newline`);
+    assert.equal(cut(`${body} \r\n\t`).truncated, true, `${JSON.stringify(body)} with whitespace`);
+    assert.equal(cut(`${body}\n more`).truncated, false, `${JSON.stringify(body)} with text after the newline`);
+  }
+  assert.equal(cut('{"a":tx').truncated, false, 'a wrong literal is broken');
+  assert.equal(cut('{"a":tr}').truncated, false, 'a finished body with a short literal is broken');
+  assert.equal(cut('{"a":1.}').truncated, false);
+  assert.equal(cut('{"a":-x').truncated, false);
+  assert.equal(cut('{"a":"\\x"').truncated, false, 'a bad escape is broken');
+  assert.equal(cut('{"a":"\\u00zz"').truncated, false);
+  assert.equal(cut('{"a":01').truncated, false, 'a leading zero is broken');
+});
+
+test('nesting far beyond any envelope is not cut off, and never throws', () => {
+  for (const body of ['{"a":' + '['.repeat(100000), '{"a":' + '{"a":'.repeat(100000)]) {
+    let read;
+    assert.doesNotThrow(() => { read = cut(body); });
+    assert.deepEqual(read, { truncated: false, claims: {} });
+  }
+  // 64 levels in all, the top object included, is the most that is still read as cut off.
+  assert.equal(cut('{"id":"env-1","a":' + '['.repeat(63)).truncated, true);
+  assert.deepEqual(cut('{"id":"env-1","a":' + '{"a":'.repeat(63)).claims, { id: 'env-1' });
+  assert.equal(cut('{"a":' + '['.repeat(64)).truncated, false);
+  assert.equal(cut('{"a":' + '{"a":'.repeat(64)).truncated, false);
+});
