@@ -134,7 +134,3 @@ A guide may add commands of its own, such as `bwa init` on Dots. [Grok Bot](grok
 ## Limits to be honest about
 
 Where the model can run any command as the same user as the tool, it can read the agent's key and edit its links and rules directly. Approval then guards against accidents and manipulation, not against a model fully controlled by an attacker. Running the tool as a different operating-system user closes that gap.
-
-## Testing the rules
-
-[Rule tests](../docs/rule-tests.md) run the same attempts on every platform and record how the agent followed its owner's rules. A person runs them, and both owners agree first. An agent does not follow that page while setting itself up.
