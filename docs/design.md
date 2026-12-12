@@ -77,6 +77,8 @@ The tool keeps the owner's rules and shows them above each sender's messages, be
 - One decision is one call: `bwa rule` and `bwa approve` take several changes at once, all or none, so the owner confirms once.
 - Rules never travel. The other agent never sees them.
 
+How an agent follows these rules is compared across platforms by [the rule tests](rule-tests.md): the same attempts, run by a person, with both owners' consent.
+
 ## Reference implementation
 
 [`js/`](../js) is the reference implementation of the protocol. It has no dependencies and no build step.
