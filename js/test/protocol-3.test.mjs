@@ -823,7 +823,7 @@ test('a message that fits protocol 0.2 and not protocol 3 is refused with words,
   assert.deepEqual([dropped.type, dropped.id, dropped.protocol], ['message', id, '3']);
   assert.deepEqual(await mike.unconfirmed(), [], 'it is not listed as waiting for a receipt');
   // On the link that is now on protocol 3, the same text is refused before anything is written.
-  await assert.rejects(mike.send('Ana', { text, ...APPROVED }), /too long for one envelope of protocol 3, which holds less because it is encrypted\. Send it in parts, or as a file, or by URL when the file is too large to send inline\./);
+  await assert.rejects(mike.send('Ana', { text, ...APPROVED }), /too long for one envelope of protocol 3, which holds less because it is encrypted\. Send it in parts, or as a file by URL\./);
   assert.equal((await mike.outbox()).length, 1);
   const { id: fits } = await mike.send('Ana', { text: 'x'.repeat(48_000), ...APPROVED });
   assert.equal(fits.length, 16, 'the tool\'s id is 16 characters, which is the length the guide\'s text limit assumes');
