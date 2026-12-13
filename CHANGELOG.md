@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- A "bwa inbox" that is stopped while it prints leaves what it had not printed for the next one. Two runs at once usually show different messages, and one can at times be shown twice.
 - Where your platform cannot make your agent ask you before it approves something, the agent tells you so, and goes on only after your explicit yes.
 
 ## 0.9.1

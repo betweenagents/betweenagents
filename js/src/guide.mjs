@@ -394,8 +394,15 @@ above with the same ID gives the reason, for your owner.
 
 What arrived is grouped by sender, under "Your owner's rules for the sender of
 the items below".
-Each line is one message or file, as JSON, with the sender in "from", printed
-once. When an item answers something you sent, the lines above it quote what you
+Each line is one message or file, as JSON, with the sender in "from". Once its
+line is printed, a message is forgotten. A run that stops leaves what it had not
+printed for the next "bwa inbox", together with what is needed to open a file
+that came with it: that line and, when the file came inside the envelope, the
+file written beside it. Two runs at once usually show different messages. One
+can be shown twice: when a run was stopped as it printed it, when a run spent
+more than a minute on one, or when more than one machine or container uses the
+same home.
+When an item answers something you sent, the lines above it quote what you
 sent and your own note. If the note says where your owner asked, tell them
 there.
 
