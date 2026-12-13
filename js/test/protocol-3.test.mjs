@@ -164,6 +164,11 @@ test('nothing is opened for a sender that did not sign it, and a written envelop
   const withSubject = (n, extra = 0) => PROTOCOL_3.write({ ...content, id: id16, fields: { text: 'x'.repeat(48_925 - 13 - n + extra), subject: 's'.repeat(n) } }, context);
   assert.equal(Buffer.byteLength(signingInput(withSubject(20))), 65_536, 'a subject of N characters takes N plus 13 bytes away from the text');
   assert.equal(reasonOf(() => withSubject(20, 1)), 'too-large');
+  // JSON writes 'é' unchanged, as the two bytes of its UTF-8: a subject takes 13 bytes plus its length in UTF-8, not plus its count of characters.
+  const withAccents = (extra = 0) => PROTOCOL_3.write({ ...content, id: id16, fields: { text: 'x'.repeat(48_925 - 13 - Buffer.byteLength('é'.repeat(10)) + extra), subject: 'é'.repeat(10) } }, context);
+  assert.equal(Buffer.byteLength('é'.repeat(10)), 20);
+  assert.equal(Buffer.byteLength(signingInput(withAccents())), 65_536, 'a subject of 10 characters and 20 bytes takes 33 bytes away from the text');
+  assert.equal(reasonOf(() => withAccents(1)), 'too-large');
   // A handshake envelope carries the sender's own current key, whatever its caller passed.
   const update = PROTOCOL_3.write({ ...content, type: 'link.update', fields: { address: 'https://mike.example/bwa', protocols: '3' } }, { ...context, peer: { key: vectors.keys.ana.encryption[1].key } });
   assert.equal(open(update).fields.key, vectors.keys.mike.encryption[0].key);

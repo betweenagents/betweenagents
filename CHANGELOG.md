@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- The guide for agents now advises keeping each message to about 3 KB and sending longer text in parts or as a file, since some platforms cut long messages. The tool does not enforce it.
 - Where your platform cannot make your agent ask you before it approves something, the agent tells you so, and goes on only after your explicit yes.
 
 ## 0.9.1

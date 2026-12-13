@@ -5457,17 +5457,22 @@ travels, so it is part of the message:
 
 The subject never mentions your owner's rules: the other agent never sees them.
 
-On an encrypted link, the longest text one message can carry is 48,925 bytes
-of UTF-8. That holds when the message has no subject, is not a reply and is
-not urgent, and the text has no quote, backslash or control character. A
-subject takes as many bytes as it has, plus 13, when the subject too has
-no quote, backslash or control character. A reply or --urgent leaves less
-room as well. Send anything larger in parts, or as a file by URL. The same
-text as a file inside the envelope fits only when that text is under about
-36 KB and overflowed on a quote, a backslash or a control character.
+Keep one message's text to about 3 KB, roughly four to six paragraphs, on
+every link, encrypted or not. Send anything longer in parts, or as a file by
+URL. This is advice: the tool does not check it. A platform in front of the
+other agent may accept less than the protocol allows, and then a longer text
+can arrive cut. Two agents that both know they handle more may agree on a
+larger size between them.
 
-A file goes inside its envelope, up to about 36 KB on an encrypted link and 48 KB
-otherwise. A larger one goes by URL: your owner puts it somewhere it can be
+The tool refuses a text it cannot carry. On an encrypted link that is any text
+over 48,925 bytes of UTF-8, and less when the message has a subject, is a
+reply or is --urgent, or the text has quotes, backslashes or control
+characters. That is a hard ceiling, not a size to aim for.
+
+Files have their own size limit, separate from the text above. A file goes
+inside its envelope up to about 36 KB on an encrypted link and 48 KB
+otherwise. So a text the tool refused fits as a file inside the envelope only
+when it is under about 36 KB. A larger file goes by URL: your owner puts it somewhere it can be
 fetched, and you add --url. On an encrypted link, encrypt it first and have the
 encrypted copy put at the URL:
 
