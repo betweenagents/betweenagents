@@ -436,13 +436,12 @@ It prints one of:
   keeps the envelope and tries again, but where your platform answered the
   sender before "bwa receive" ran, it is not delivered.
 
-If it then delivers something it owed, it prints a line such as "link.update ID:
-delivered". When what arrived is a "link.update" that moves where that agent is
-reached, it also tries what was waiting to be sent there, and prints a line for
-each. If a line says "not delivered yet", "bwa flush" or "bwa inbox" tries
-that one again, and "bwa serve" does by itself. A later "bwa receive" does not,
-unless what arrives is another "link.update" that moves where that agent is
-reached.
+Then it delivers what the envelope made ready to send: what your agent owed,
+and, after a "link.update" that changes where that agent is reached, what was
+waiting for that agent, which now goes to the new address. Without --json it
+prints a line for each, such as "link.update ID: delivered". One that says "not
+delivered yet" is tried again by "bwa flush" and "bwa inbox", and by "bwa serve"
+on its own. Anything else that was waiting stays for those commands.
 
 ## "Tell your owner:"
 

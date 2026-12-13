@@ -1980,14 +1980,15 @@ export class Agent {
   }
 
   /**
-   * The keys of the envelopes that became ready for delivery since this agent was made: those it
-   * queued, those it had held and has now written, and those a `link.update` moved to where the
-   * peer is reached now. One that was already written and only written again in another protocol
-   * is not among them, nor is one whose address, token and kind did not change. It reads no
-   * record: a caller that delivers only what one envelope made ready need not read the whole
-   * outbox to find it. So a key can name what is no longer ready, such as an envelope the same
-   * `link.update` moved and then took back to be kept, because the peer is leaving the link's
-   * protocol: `outbox` leaves that one out, and so does a delivery.
+   * The keys of the envelopes that became ready to send since this agent was made: those it
+   * queued, those it had held and has now written, and, for a `link.update` that moves a peer,
+   * what was waiting for that peer. A `link.update` moves a peer when it changes the address, the
+   * token or the kind. An envelope that was already written and is written again in another
+   * protocol was ready before, so it is not among them. It reads no record: a caller that
+   * delivers only what one envelope made ready need not read the whole outbox to find it. So a
+   * key can name what is no longer ready, such as an envelope the same `link.update` moved and
+   * then took back to be kept, because the peer is leaving the link's protocol: `outbox` leaves
+   * that one out, and so does a delivery.
    */
   queued() {
     return [...this.#queued];
@@ -2283,10 +2284,10 @@ export class Agent {
 
   /**
    * The peer of a link said where it is reached now. What waits in the outbox for it and follows
-   * its link goes there, with the new token and kind, and is sent at once: the old address may be
-   * why it waits. A timer that did not send it with this arrival finds it due too. A handshake
-   * envelope belongs to the address it was written for, and stays. An update that repeats the
-   * address, token and kind changes nothing that is waiting.
+   * its link goes there, with the new token and kind, and is made ready to send: the old address
+   * may be why it waits. Its count of attempts starts again, so one that was tried before is due
+   * at once, and one never tried stays never tried. A handshake envelope belongs to the address it
+   * was written for, and stays. An update with the same address, token and kind moves nothing.
    */
   async #readdress(peer, { address, token, auth }) {
     for (const key of await this.#db.list('outbox')) {

@@ -516,7 +516,7 @@ test('receive sends at once what was waiting when a link.update moves the peer (
   assert.match((await ana.run('inbox')).text, /Lunch\?/);
 });
 
-test('serve sends an envelope that two link.updates moved one after the other, never twice at once', async () => {
+test('serve delivers to the address a second link.update gave without waiting for the attempt at the first', async () => {
   const { mike, ana } = await linked('mike-twice', 'ana-twice');
   await mike.run('approve', 'Ana');
   const { address, stop } = await servingHere(mike, {}, { every: 3_600_000 });
@@ -532,12 +532,11 @@ test('serve sends an envelope that two link.updates moved one after the other, n
   for (let tries = 0; tries < 200 && !held.length; tries += 1) await pause(10);
   assert.equal(held.length, 1, 'the first arrival sends it to the first new address');
   await ana.run('set', '--address', await ana.listen());
-  await pause(300);
-  assert.ok(!ana.received.some((text) => /OK message/.test(text)), 'not sent again while the first attempt runs');
+  const arrived = () => ana.received.some((text) => /OK message/.test(text));
+  for (let tries = 0; tries < 250 && !arrived(); tries += 1) await pause(10);
+  assert.ok(arrived(), 'the second arrival sends it to where Ana is reached now');
+  assert.ok(!held[0].writableEnded, 'while the attempt at the first new address has no answer yet');
   held[0].writeHead(503).end();
-  for (let tries = 0; tries < 200 && !ana.received.some((text) => /OK message/.test(text)); tries += 1) await pause(10);
-  assert.equal(ana.received.filter((text) => /OK message/.test(text)).length, 1, 'then sent once, to where Ana is reached now');
-  // Ana has it before Mike's serve has her answer and writes "delivered" into his outbox: wait for that write.
   let waiting;
   for (let tries = 0; tries < 300; tries += 1) {
     waiting = (await mike.run('outbox')).text;
@@ -545,8 +544,6 @@ test('serve sends an envelope that two link.updates moved one after the other, n
     await pause(10);
   }
   assert.equal(waiting, 'Nothing is waiting to be delivered.');
-  assert.equal(ana.received.filter((text) => /OK message/.test(text)).length, 1, 'and not again after it was delivered');
-  assert.equal(held.length, 1);
   assert.equal(await stop(), 0);
 });
 

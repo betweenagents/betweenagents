@@ -795,6 +795,20 @@ test('a link.update that moves where the peer is reached sends what waits for it
   assert.equal(tokenOnly.event, 'link-updated');
   assert.deepEqual(tokenOnly.agent.queued().sort(), [...waiting].sort());
   assert.equal((await at(resting.key)).token, 'other-token');
+
+  // Only the kind changes: the same address and key, now asked for as a Standard Webhooks signature.
+  const key = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
+  clock.now += 1000;
+  await ana.update({ address: 'https://ana-new.example/bwa', token: key });
+  assert.deepEqual((await take()).agent.queued().sort(), [...waiting].sort());
+  assert.deepEqual([(await at(resting.key)).token, (await at(resting.key)).auth], [key, undefined]);
+  clock.now += 1000;
+  await ana.update({ address: 'https://ana-new.example/bwa', token: key, auth: 'standard-webhooks' });
+  const kindOnly = await take();
+  assert.equal(kindOnly.event, 'link-updated');
+  assert.deepEqual(kindOnly.agent.queued().sort(), [...waiting].sort());
+  const signed = await at(resting.key);
+  assert.deepEqual([signed.address, signed.token, signed.auth], ['https://ana-new.example/bwa', key, 'standard-webhooks']);
 });
 
 test('what waits in the outbox goes to the new address once a link.update moved the peer (#69)', async () => {

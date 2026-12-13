@@ -3287,14 +3287,15 @@ class Agent {
   }
 
   /**
-   * The keys of the envelopes that became ready for delivery since this agent was made: those it
-   * queued, those it had held and has now written, and those a `link.update` moved to where the
-   * peer is reached now. One that was already written and only written again in another protocol
-   * is not among them, nor is one whose address, token and kind did not change. It reads no
-   * record: a caller that delivers only what one envelope made ready need not read the whole
-   * outbox to find it. So a key can name what is no longer ready, such as an envelope the same
-   * `link.update` moved and then took back to be kept, because the peer is leaving the link's
-   * protocol: `outbox` leaves that one out, and so does a delivery.
+   * The keys of the envelopes that became ready to send since this agent was made: those it
+   * queued, those it had held and has now written, and, for a `link.update` that moves a peer,
+   * what was waiting for that peer. A `link.update` moves a peer when it changes the address, the
+   * token or the kind. An envelope that was already written and is written again in another
+   * protocol was ready before, so it is not among them. It reads no record: a caller that
+   * delivers only what one envelope made ready need not read the whole outbox to find it. So a
+   * key can name what is no longer ready, such as an envelope the same `link.update` moved and
+   * then took back to be kept, because the peer is leaving the link's protocol: `outbox` leaves
+   * that one out, and so does a delivery.
    */
   queued() {
     return [...this.#queued];
@@ -3590,10 +3591,10 @@ class Agent {
 
   /**
    * The peer of a link said where it is reached now. What waits in the outbox for it and follows
-   * its link goes there, with the new token and kind, and is sent at once: the old address may be
-   * why it waits. A timer that did not send it with this arrival finds it due too. A handshake
-   * envelope belongs to the address it was written for, and stays. An update that repeats the
-   * address, token and kind changes nothing that is waiting.
+   * its link goes there, with the new token and kind, and is made ready to send: the old address
+   * may be why it waits. Its count of attempts starts again, so one that was tried before is due
+   * at once, and one never tried stays never tried. A handshake envelope belongs to the address it
+   * was written for, and stays. An update with the same address, token and kind moves nothing.
    */
   async #readdress(peer, { address, token, auth }) {
     for (const key of await this.#db.list('outbox')) {
@@ -5530,13 +5531,12 @@ It prints one of:
   keeps the envelope and tries again, but where your platform answered the
   sender before "bwa receive" ran, it is not delivered.
 
-If it then delivers something it owed, it prints a line such as "link.update ID:
-delivered". When what arrived is a "link.update" that moves where that agent is
-reached, it also tries what was waiting to be sent there, and prints a line for
-each. If a line says "not delivered yet", "bwa flush" or "bwa inbox" tries
-that one again, and "bwa serve" does by itself. A later "bwa receive" does not,
-unless what arrives is another "link.update" that moves where that agent is
-reached.
+Then it delivers what the envelope made ready to send: what your agent owed,
+and, after a "link.update" that changes where that agent is reached, what was
+waiting for that agent, which now goes to the new address. Without --json it
+prints a line for each, such as "link.update ID: delivered". One that says "not
+delivered yet" is tried again by "bwa flush" and "bwa inbox", and by "bwa serve"
+on its own. Anything else that was waiting stays for those commands.
 
 ## "Tell your owner:"
 
@@ -7984,15 +7984,15 @@ const PROXY_HINT = 'Tell your owner: this computer seems to reach the internet o
  * With `tell`, what the owner is to be told comes back too, as lines. Without, it stays with the
  * agent for its next command: a program or a listener's log is not somebody who passes it on.
  *
- * `deliverQueued` delivers what the envelope made ready to send, and returns what `flush` does:
- * what it made this agent queue, such as the `link.update` it owes a link that has just become
- * active, and what was waiting for a peer whose `link.update` just changed where that peer is
- * reached. The caller runs it once it has said the outcome, and may say how long it may take. It
- * leaves the rest of the outbox to the next command, or to the timer of `serve`: the sender may
- * still be waiting for the answer to this envelope, with its own outbox not yet cleared, and two
- * agents that each retried everything on every arrival would hand the same envelopes back and
- * forth. A duplicate queues nothing, so nothing is delivered for one. `queued` is the keys of
- * what `deliverQueued` delivers.
+ * `deliverQueued` delivers what the envelope made ready to send, and returns what `flush` does.
+ * That is what it made this agent queue, such as the `link.update` it owes a link that has just
+ * become active, and, for a `link.update` that moves a peer, what was waiting for that peer. The
+ * caller runs it once it has said the outcome, and may say how long it may take. The rest of the
+ * outbox is for the next command, or for the timer of `serve`: the sender may still be waiting
+ * for the answer to this envelope, with its own outbox not yet cleared, and two agents that each
+ * retried everything on every arrival would hand the same envelopes back and forth. A duplicate
+ * queues nothing, so nothing is delivered for one. `queued` is the keys of what `deliverQueued`
+ * delivers.
  */
 async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   const { notices, queued, ...outcome } = await inTransaction(store, async (agent) => {
@@ -8711,19 +8711,23 @@ const commands = {
     };
     // On its own from here on: a listener that is told to stop does not wait for it.
     const hook = (variables) => spawn(onReceive, { shell: true, stdio: 'ignore', env: { ...env, ...variables } }).on('error', () => {}).unref();
-    // The keys of what arrivals are delivering right now, each with the last delivery that has it:
-    // the timer leaves those alone. Two link.updates in a row can both move the same envelope. The
-    // second delivers it only once the first has ended, so it is never sent twice at once, and
-    // then at the address the second gave: a delivery reads the outbox when it begins.
+    // The keys an arrival is delivering right now, each with the number of arrivals that deliver
+    // it: the timer leaves those alone. Each arrival delivers what it made ready, without waiting
+    // for another, so a second link.update that moves a peer again sends to the new address at
+    // once. Sent twice, an envelope is taken once: the peer knows it by its id.
     const arriving = new Map();
     const handle = async (envelope) => {
       const { outcome, line, queued, deliverQueued } = await receiveOne(context, envelope);
       out(line);
-      const before = [...new Set(queued.map((key) => arriving.get(key)).filter(Boolean))];
+      for (const key of queued) arriving.set(key, (arriving.get(key) ?? 0) + 1);
       // Once the sender has its answer: it does not wait while this agent delivers.
-      const delivery = background(Promise.all(before).then(() => new Promise((resolve) => { setImmediate(resolve); })).then(() => deliverQueued({ halted: () => stopping })));
-      for (const key of queued) arriving.set(key, delivery);
-      delivery.then(() => queued.forEach((key) => { if (arriving.get(key) === delivery) arriving.delete(key); }));
+      background(new Promise((resolve) => { setImmediate(resolve); }).then(() => deliverQueued({ halted: () => stopping }))).then(() => {
+        for (const key of queued) {
+          const left = arriving.get(key) - 1;
+          if (left) arriving.set(key, left);
+          else arriving.delete(key);
+        }
+      });
       if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') hook({ BWA_EVENT: outcome.event, BWA_PEER: outcome.peer });
       return outcome;
     };
@@ -8745,12 +8749,12 @@ const commands = {
     };
     // An agent may run nothing but this listener. So, on a timer, it does what every other command
     // does on its way: the housekeeping, and another attempt at what waits in the outbox. Of that
-    // only what is due, so each envelope is retried on its own schedule, with growing delays, and
-    // never merely because something arrived, so two listeners do not hand the same envelopes
-    // back and forth. What a link.update moved is delivered with that arrival, and the timer leaves
-    // it alone while that delivery runs. What an arrival did not try, such as one "bwa receive" had
-    // no time left for, is due all the same: the move made it so, and an envelope tried once since
-    // rests as any other does. One that was never tried is due once its first 20 seconds are over.
+    // only what is due, so each envelope is retried on its own schedule, with growing delays. An
+    // arrival delivers only what it made ready to send; a link.update that moves a peer makes ready
+    // what was waiting for that peer. So two listeners do not hand the same envelopes back and
+    // forth. The timer leaves alone what an arrival is delivering. An envelope that a link.update
+    // moved and that was tried before is due at once; one never tried is due once its first 20
+    // seconds are over.
     // What the owner is to be told stays with the agent for its next command.
     //
     // A listener can outlive its own tool: "bwa update" replaces the file, or a clone is brought
