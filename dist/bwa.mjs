@@ -7871,8 +7871,9 @@ const REJECTED_MEANS = {
   // protocols.mjs `wireFor` and each protocol's own check for a protocol this tool does not speak;
   // agent.mjs `#gate` and the `link.accept` handler for one the link, request or invite does not take.
   'unsupported-protocol': 'it was written in a protocol that was not taken for it: one this tool does not speak, or one that its link, request or invite does not take',
-  // protocol-3.mjs `open`: an unknown key, a changed box or changed clear fields all end here.
-  'cannot-open': 'it was sealed, and could not be opened: sealed to a key this agent does not hold, or changed after it was sealed',
+  // protocol-3.mjs `open`: an unknown key, a changed box, changed clear fields, or a box that does
+  // not hold a well-formed envelope of the protocol all end here.
+  'cannot-open': 'it was sealed, and could not be opened: sealed to a key this agent does not hold, changed after it was sealed, or with something inside that is not a well-formed envelope',
   // envelope.mjs `signingInput`: MAX_SIGNING_BYTES, the same limit in every protocol.
   'too-large': 'it was larger than any envelope may be',
 };

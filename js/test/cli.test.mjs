@@ -1041,8 +1041,11 @@ test('serve raises a notice only for a cut body: a rejection of another reason i
   await mike.run('approve', 'Ana');
   const listener = await servingHere(mike);
   const answer = await fetch(listener.address, { method: 'POST', headers: { 'content-type': 'application/json' }, body: message0_2(pair, 'serve-bad').changed });
-  assert.notEqual(answer.status, 200);
+  // http.mjs serve: a rejected envelope is answered `reply(response, 400, { reason })`.
+  assert.equal(answer.status, 400);
+  assert.deepEqual(await answer.json(), { reason: 'bad-signature' });
   assert.equal(await listener.stop(), 0);
+  assert.ok(listener.printed.includes('REJECTED bad-signature'), listener.printed.join('\n'));
   assert.ok(!listener.printed.some((line) => line.startsWith('Tell your owner')), listener.printed.join('\n'));
   const text = (await mike.run('inbox')).text;
   assert.doesNotMatch(text, /rejected as/);
