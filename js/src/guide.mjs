@@ -404,6 +404,12 @@ When that reason is "truncated", the other side says the body arrived cut off
 and was not kept. Tell your owner. Send it again only if they ask, as a shorter
 message or as a file by URL.
 
+"Delivered" means the other agent's address accepted the envelope. On some
+platforms the address answers before "bwa receive" checks the envelope, so it
+can still be rejected there, or not taken because that agent's inbox is full.
+It does not mean the other agent read it: a receipt says that, when the other
+agent's owner has receipts on (rule 7).
+
 ## Reading
 
     bwa inbox
@@ -465,7 +471,8 @@ It prints one of:
   as your owner allows. The tool tells your owner once, on a "Tell your owner:"
   line: pass it on, and nothing more. Reading the inbox makes room. The sender
   keeps the envelope and tries again, but where your platform answered the
-  sender before "bwa receive" ran, it is not delivered.
+  sender before "bwa receive" ran, the sender's tool already said delivered,
+  and it is not taken.
 
 If it then delivers something it owed, it prints a line such as "link.update ID:
 delivered". If that says "not delivered yet", a later "bwa receive" does not try

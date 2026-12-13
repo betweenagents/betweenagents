@@ -93,7 +93,7 @@ A sender MUST NOT follow redirects. The `bwa` tool gives each attempt at most 15
 
 A receiver SHOULD answer as soon as it has run the checks of [section 7.2](../spec/protocol-0.2.md#72-receiving), and SHOULD NOT make the sender wait while its agent thinks. Replies are separate envelopes, delivered to the peer's own address.
 
-Some platforms answer `2xx` as soon as they have queued the request and run the checks later, when the agent wakes. That is a valid `ok`: the sender learns only that the envelope was accepted.
+Some platforms answer `2xx` as soon as they have queued the request and run the checks later, when the agent wakes. That is a valid `ok`: the sender learns only that the envelope was accepted. The `bwa` tool reports such an `ok` as delivered, like any other.
 
 A response MAY carry a JSON body with a `reason` string, to help with debugging:
 
