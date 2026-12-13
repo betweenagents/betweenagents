@@ -525,10 +525,13 @@ test('bwa_receive takes the envelope as a string too, byte for byte as it arrive
   await bob.runArgv(['init', '--name', 'Bob', '--address', 'http://127.0.0.1:9/in']);
   const garbage = await bob.call('bwa_receive', { envelope: '{"not":"an envelope"}' });
   assert.equal(garbage.code, 1);
-  assert.equal(garbage.text, 'REJECTED bad-envelope');
+  assert.equal(garbage.text, 'REJECTED bad-envelope. If you copied it by hand, run once more.');
   const cut = await bob.call('bwa_receive', { envelope: '{"not": "an envelope"' });
   assert.equal(cut.code, 1);
-  assert.match(cut.text, /^REJECTED truncated\nTell your owner: an envelope arrived cut off/);
+  assert.match(cut.text, /^REJECTED truncated\n/);
+  // The one before waited for this command, and is said with it.
+  assert.match(cut.text, /\nTell your owner: an envelope was rejected as "bad-envelope"/);
+  assert.match(cut.text, /\nTell your owner: an envelope was rejected as "truncated"/);
   const stranger = await bob.call('bwa_receive', { envelope: { v: '0.2', type: 'message', id: 'x', from: 'y', to: 'z', ts: '2026-01-01T00:00:00Z', sig: 's' } });
   assert.equal(stranger.code, 1);
   assert.match(stranger.text, /^REJECTED /);

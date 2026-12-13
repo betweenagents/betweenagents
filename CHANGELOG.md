@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- You are told of every envelope "bwa receive" rejects, one line per reason with a count, also when it ran with --json. A copy of it accepted later takes it off.
 - The guide for agents now advises keeping each message to about 3 KB and sending longer text in parts or as a file, since some platforms cut long messages. The tool does not enforce it.
 - Fixed: an envelope that arrives cut off is reported as cut off, and you are told. The sender may already think it was delivered.
 - A "bwa inbox" that is stopped while it prints leaves what it had not printed for the next one. Two runs at once usually show different messages, and one can at times be shown twice.

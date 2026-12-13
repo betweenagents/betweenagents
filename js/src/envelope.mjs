@@ -458,3 +458,16 @@ function scanCut(text) {
   if (i >= n || text[i] !== '{') return { truncated: false, claims: {} };
   return parseObject(1) === END ? { truncated: true, claims } : { truncated: false, claims: {} };
 }
+
+/**
+ * The outer `id` and `from` of a parsed envelope that was rejected, each only when it has the
+ * shape of that field. Nothing here is checked further: anyone can write any id.
+ */
+export function outerClaims(envelope) {
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) return {};
+  const { id, from } = envelope;
+  return {
+    ...(typeof id === 'string' && ENVELOPE_ID.test(id) && { id }),
+    ...(isAgentId(from) && { from }),
+  };
+}

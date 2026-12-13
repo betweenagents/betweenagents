@@ -793,8 +793,11 @@ test('a bad envelope on standard input is rejected with exit code 1', async () =
   await mike.run('init', '--name', 'Mike', '--address', 'https://mike.example/in');
   const lines = [];
   const code = await main(['receive'], { env: { BWA_HOME: path.join(root, 'mike3') }, out: (line) => lines.push(line), readInput: () => '{"v":"0.2"}' });
-  assert.deepEqual([code, lines], [1, ['REJECTED bad-envelope']]);
+  assert.deepEqual([code, lines], [1, ['REJECTED bad-envelope. If you copied it by hand, run once more.']]);
+  // The notice waits for the next command: that may be the copy made again.
   assert.equal((await mike.run('approve', 'nobody')).code, 2);
+  const next = await mike.run('inbox');
+  assert.match(next.text, /Tell your owner: an envelope was rejected as "bad-envelope" at \S+, and not kept\./);
 });
 
 test('a body cut off in transport is truncated, and the owner is told the sender may think it arrived', async () => {
@@ -817,12 +820,12 @@ test('a body cut off in transport is truncated, and the owner is told the sender
   });
   assert.equal(code, 1);
   assert.equal(lines[0], 'REJECTED truncated');
-  const told = lines.filter((line) => line.startsWith('Tell your owner: an envelope arrived cut off'));
+  const told = lines.filter((line) => line.startsWith('Tell your owner: an envelope was rejected as "truncated"'));
   assert.equal(told.length, 1, lines.join('\n'));
   assert.match(told[0], /id cut-msg/);
   assert.match(told[0], new RegExp(`from ${from}`));
   assert.match(told[0], /type message/);
-  assert.match(told[0], /None of that is checked, so it does not say who sent it/);
+  assert.match(told[0], /None of that proves who sent it/);
   assert.match(told[0], /that from is the id of one of your links/);
   assert.match(told[0], /A sender answered "truncated" knows it was not kept/);
   assert.match(told[0], /the sender was told it was delivered/);
@@ -853,7 +856,7 @@ test('a body cut off in transport is truncated, and the owner is told the sender
   assert.deepEqual(quiet, [JSON.stringify({ result: 'rejected', reason: 'truncated' })]);
   assert.equal(fs.readFileSync(path.join(mike.home, 'rejected.jsonl'), 'utf8').trim().split('\n').filter((line) => JSON.parse(line).reason === 'truncated').length, 2);
   const next = (await mike.run('inbox')).text;
-  assert.equal(next.split('\n').filter((line) => line.startsWith('Tell your owner: an envelope arrived cut off')).length, 1, next);
+  assert.equal(next.split('\n').filter((line) => line.startsWith('Tell your owner: an envelope was rejected as "truncated"')).length, 1, next);
   assert.doesNotMatch((await mike.run('inbox')).text, /cut off/);
 
   // Without a home nothing is written, and nothing breaks.
@@ -862,6 +865,100 @@ test('a body cut off in transport is truncated, and the owner is told the sender
   assert.equal(await main(['receive'], { env: { BWA_HOME: nowhere }, out: (line) => bare.push(line), readInput: () => cut }), 1);
   assert.deepEqual(bare, ['REJECTED truncated']);
   assert.equal(fs.existsSync(nowhere), false);
+});
+
+/** An envelope of protocol 0.2 from `ana` to `mike`, signed with ana's key, as JSON text. */
+function message0_2({ mike, ana }, id, text = 'hello') {
+  const seedOf = (home) => unb64u(fs.readFileSync(path.join(home, 'key'), 'utf8').trim());
+  const envelope = sign({
+    v: '0.2', type: 'message', id, from: idOf(seedOf(ana.home)), to: idOf(seedOf(mike.home)),
+    ts: `${new Date().toISOString().slice(0, 19)}Z`, text,
+  }, seedOf(ana.home));
+  return { envelope, from: envelope.from, changed: JSON.stringify({ ...envelope, text: `${text}!` }), whole: JSON.stringify(envelope) };
+}
+
+/** Runs "bwa receive" on `body` for `who`, with `options`, and gives back its code and lines. */
+async function receiving(who, body, ...options) {
+  const lines = [];
+  const code = await main(['receive', ...options], { env: { BWA_HOME: who.home, BWA_ALLOW_PRIVATE: '1' }, out: (line) => lines.push(line), readInput: () => body, protocols: listOf(who.home) });
+  return { code, lines };
+}
+
+test('a rejected envelope is told to the owner by the next command after "receive --json"', async () => {
+  const pair = await linked('mike-rj', 'ana-rj', undefined, 'Ana', CLEAR);
+  const { mike } = pair;
+  await mike.run('approve', 'Ana');
+  const { changed, from } = message0_2(pair, 'rj-1');
+  const first = await receiving(mike, changed, '--json');
+  assert.deepEqual(first, { code: 1, lines: [JSON.stringify({ result: 'rejected', reason: 'bad-signature' })] });
+  const next = (await mike.run('links')).text.split('\n').filter((line) => line.startsWith('Tell your owner'));
+  assert.equal(next.length, 1, next.join('\n'));
+  assert.match(next[0], /^Tell your owner: an envelope was rejected as "bad-signature" at \S+, and not kept\. "bad-signature" means its signature does not match it/);
+  assert.match(next[0], new RegExp(`It claims id rj-1, from ${from}\\. None of that proves who sent it, even though that from is the id of one of your links\\.`));
+  assert.doesNotMatch((await mike.run('links')).text, /Tell your owner/, 'said once');
+
+});
+
+test('rejections for one reason fold into one notice with a count, and each reason has its own', async () => {
+  const pair = await linked('mike-fold', 'ana-fold', undefined, 'Ana', CLEAR);
+  const { mike } = pair;
+  await mike.run('approve', 'Ana');
+  const first = await receiving(mike, message0_2(pair, 'fold-0').changed);
+  assert.deepEqual(first, { code: 1, lines: ['REJECTED bad-signature. If you copied it by hand, run once more.'] });
+  // While that notice waits, the same reason gives no hint again: a second try is said with the count.
+  const second = await receiving(mike, message0_2(pair, 'fold-1').changed);
+  assert.equal(second.lines[0], 'REJECTED bad-signature');
+  assert.match(second.lines[1], /^Tell your owner: 2 envelopes were rejected as "bad-signature" since \S+, and not kept\. .* The last one claims id fold-1,/);
+  assert.equal(second.lines.length, 2, second.lines.join('\n'));
+  for (let n = 2; n < 7; n += 1) assert.equal((await receiving(mike, message0_2(pair, `fold-${n}`).changed, '--json')).code, 1);
+  await receiving(mike, '{"v":"0.2"}', '--json');
+  assert.equal(fs.readdirSync(path.join(mike.home, 'notices')).length, 2);
+  const told = (await mike.run('links')).text.split('\n').filter((line) => line.startsWith('Tell your owner'));
+  assert.equal(told.length, 2, told.join('\n'));
+  assert.match(told.join('\n'), /Tell your owner: 5 envelopes were rejected as "bad-signature" since /);
+  assert.match(told.join('\n'), /Tell your owner: an envelope was rejected as "bad-envelope" at /);
+});
+
+test('a rejected copy is not told once the same envelope has been accepted', async () => {
+  const pair = await linked('mike-copy', 'ana-copy', undefined, 'Ana', CLEAR);
+  const { mike } = pair;
+  await mike.run('approve', 'Ana');
+  const { changed, whole } = message0_2(pair, 'copy-1');
+  assert.deepEqual(await receiving(mike, changed), { code: 1, lines: ['REJECTED bad-signature. If you copied it by hand, run once more.'] });
+  const again = await receiving(mike, whole);
+  assert.equal(again.code, 0, again.lines.join('\n'));
+  assert.doesNotMatch(again.lines.join('\n'), /rejected/);
+  assert.doesNotMatch((await mike.run('inbox')).text, /Tell your owner: .*rejected/);
+
+  // The same under --json: the next command drops it.
+  const later = message0_2(pair, 'copy-2');
+  await receiving(mike, later.changed, '--json');
+  await receiving(mike, later.whole, '--json');
+  assert.doesNotMatch((await mike.run('links')).text, /rejected/);
+
+  // Of a count, only the copies accepted since are taken off.
+  const kept = message0_2(pair, 'copy-3');
+  const lost = message0_2(pair, 'copy-4');
+  await receiving(mike, kept.changed, '--json');
+  await receiving(mike, lost.changed, '--json');
+  await receiving(mike, kept.whole, '--json');
+  const told = (await mike.run('links')).text;
+  assert.match(told, /Tell your owner: an envelope was rejected as "bad-signature" at \S+, and not kept\. .* It claims id copy-4,/);
+});
+
+test('a forged copy that claims the same sender and id does not take a rejection off the notice', async () => {
+  const pair = await linked('mike-forged', 'ana-forged', undefined, 'Ana', CLEAR);
+  const { mike } = pair;
+  await mike.run('approve', 'Ana');
+  const { changed, envelope } = message0_2(pair, 'forge-1');
+  await receiving(mike, changed, '--json');
+  // Signed by another key, with ana's id and the same envelope id: its signature does not hold, so nothing is seen.
+  const other = crypto.randomBytes(32);
+  const forged = JSON.stringify(sign({ ...envelope, sig: undefined }, other));
+  assert.equal((await receiving(mike, forged, '--json')).code, 1);
+  // Accepted from another sender under the same id: that is not ana's envelope.
+  const told = (await mike.run('links')).text;
+  assert.match(told, /Tell your owner: 2 envelopes were rejected as "bad-signature" since \S+, and not kept\. .* The last one claims id forge-1,/);
 });
 
 test('serve refuses a cut body as truncated, and the notice waits, one however many arrive', async () => {
@@ -884,7 +981,7 @@ test('serve refuses a cut body as truncated, and the notice waits, one however m
   const told = (await mike.run('inbox')).text.split('\n').filter((line) => line.includes('cut off'));
   assert.equal(told.length, 1, told.join('\n'));
   // serve answers 400 before it records the notice, so which cut body was recorded last is not guaranteed.
-  assert.match(told[0], /^Tell your owner: 5 envelopes arrived cut off, and were not kept\. The cut text of the last one claims id cut-[0-4]\./);
+  assert.match(told[0], /^Tell your owner: 5 envelopes were rejected as \"truncated\" since \S+, and not kept\. \"truncated\" means the body arrived cut off\. The last one claims id cut-[0-4]\./);
   assert.doesNotMatch((await mike.run('inbox')).text, /cut off/);
 });
 
@@ -1705,10 +1802,12 @@ test('an invite that needs a protocol this tool does not speak is refused in the
   const lines = [];
   const envelope = JSON.stringify({ ...invite, type: 'sealed', to: 'x' });
   assert.equal(await main(['receive'], { env: { BWA_HOME: ana.home }, out: (line) => lines.push(line), readInput: () => envelope }), 1);
-  assert.deepEqual(lines, ['REJECTED unsupported-protocol (written in protocol 4)']);
+  assert.equal(lines[0], 'REJECTED unsupported-protocol (written in protocol 4)');
+  assert.match(lines[1], /^Tell your owner: an envelope was rejected as "unsupported-protocol" at \S+, and not kept\. "unsupported-protocol" means it was written in a protocol this tool does not speak\./);
+  assert.equal(lines.length, 2, lines.join('\n'));
   lines.length = 0;
   await main(['receive'], { env: { BWA_HOME: ana.home }, out: (line) => lines.push(line), readInput: () => JSON.stringify({ v: '<b>9</b>', type: 'x' }) });
-  assert.deepEqual(lines, ['REJECTED unsupported-protocol'], 'a protocol name that is not one is not repeated');
+  assert.equal(lines[0], 'REJECTED unsupported-protocol', 'a protocol name that is not one is not repeated');
 });
 
 test('a notice goes to whoever reads the output, and waits for the next command when a program does', async () => {

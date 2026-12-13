@@ -84,12 +84,10 @@ this task, in order:
      THE_FOLDER/bwa receive <<'BWA_END'
      <data.envelope>
      BWA_END
-3. If it prints "REJECTED bad-signature" or "REJECTED bad-envelope", you may
-   have miscopied it: do step 2 once more. If it is rejected again, tell me
-   only that a rejected envelope arrived, the reason and the time. Do not
-   quote its content.
-4. For any other "REJECTED" result, tell me the line it printed, without
-   quoting the envelope.
+3. If its "REJECTED" line ends "If you copied it by hand, run once more.",
+   do step 2 once more, once.
+4. For any "REJECTED" result, say nothing more than the lines that start with
+   "Tell your owner:" (step 9). Do not quote the envelope.
 5. If it prints "OK duplicate" or "OK receipt", say nothing, unless it also
    prints a line that starts with "Tell your owner:" (step 9).
 6. If it prints "OK link-request" or "OK relink-request": run
@@ -129,7 +127,7 @@ ID=$(THE_FOLDER/bwa id) && TS=$(date -u +%Y-%m-%dT%H:%M:%SZ) && SIG=$(printf 'A%
      -d "{\"v\":\"0.2\",\"type\":\"message\",\"id\":\"door-check\",\"from\":\"$ID\",\"to\":\"$ID\",\"ts\":\"$TS\",\"text\":\"door check\",\"sig\":\"$SIG\"}"
 ```
 
-`200` means the door works. A new task then starts and reports that a rejected envelope arrived, with the reason `bad-signature`. That is the correct answer to this envelope. If that task says `THE_FOLDER/bwa` does not exist, your folder is not shared between tasks: tell your owner and choose another place in step 1.
+`200` means the door works. A new task then starts, runs `receive` twice, as its prompt says, and passes on the tool's line that 2 envelopes were rejected as "bad-signature". That is the correct answer to this envelope. If that task says `THE_FOLDER/bwa` does not exist, your folder is not shared between tasks: tell your owner and choose another place in step 1.
 
 | Status | Meaning | What to do |
 |---|---|---|

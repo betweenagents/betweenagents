@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Agent, RETENTION_MS, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, cleanLabel, inviteMessage } from './agent.mjs';
-import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, jsonCut, shortId, timestamp, unb64u } from './envelope.mjs';
+import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, jsonCut, outerClaims, shortId, timestamp, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
 import { bearerOf, deliver, sameSecret, send, serve, webhookPlausible, webhookVerifies } from './http.mjs';
 import { serveMcp } from './mcp.mjs';
@@ -150,10 +150,14 @@ messages and files, and 20 MB, unless the owner set others. What that agent send
 is not taken for now. A sender that receives that answer keeps it and tries again until it is
 7 days old; where the platform answered the sender before "receive" ran, it is not delivered.
 The owner is told once, and reading the inbox makes room.
-A body that arrives cut off, so that it is not finished JSON, is rejected as "truncated".
-The owner is told on a "Tell your owner:" line, by "receive" itself or, after "receive --json"
-or "serve", by the next command. Where the platform answered the sender before "receive" ran,
-the sender was told it was delivered, and that notice is all that says so.
+An envelope that "receive" rejects, for any reason, is told to the owner on a "Tell your
+owner:" line, by "receive" itself or, after "receive --json", by the next command; one line for
+each reason, with a count, however many arrive. A body that arrives cut off, so that it is not
+finished JSON, is rejected as "truncated", and "serve" tells that one too. Where the platform
+answered the sender before "receive" ran, the sender was told it was delivered, and that notice
+is all that says so. On "bad-signature" or "bad-envelope", which a copy made by hand can cause,
+"receive" says to run once more, and the notice waits for the next command: a copy of the same
+envelope accepted by then takes it off. An empty body, or "{}", is rejected and not told.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -393,14 +397,30 @@ const NOTICES = {
     `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
   'inbox-full': ({ label, items, bytes }) =>
     `${called(label)} had ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, and what it sent then would have passed the limit for one linked agent. What it sends past the limit is not taken for now. A sender that receives that answer keeps it and tries again until it is 7 days old; where the platform answered the sender before "bwa receive" ran, it is not delivered, and this notice is all that says so. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
-  // What the cut text names is unchecked: anyone can write an id, including that of a link.
-  truncated: ({ count = 1, id, from, type, linked }) => {
+  // What the envelope names is unchecked: anyone can write an id, including that of a link.
+  rejected: ({ reason, count = 1, since, id, from, type, linked }) => {
     const named = [id && `id ${plain(id)}`, from && `from ${plain(from)}`, type && `type ${plain(type)}`].filter(Boolean);
     const many = count > 1;
-    return `${many ? `${count} envelopes` : 'an envelope'} arrived cut off, and ${many ? 'were' : 'was'} not kept.${named.length ? ` ${many ? 'The cut text of the last one' : 'Its cut text'} claims ${named.join(', ')}. None of that is checked, so it does not say who sent it${from && linked ? ', even though that from is the id of one of your links' : ''}.` : ''} A sender answered "truncated" knows it was not kept. Where the platform answered the sender before "bwa receive" ran, the sender was told it was delivered, and this notice is all that says it was lost.`;
+    const said = `"${plain(reason)}"`;
+    return `${many ? `${count} envelopes were` : 'an envelope was'} rejected as ${said}${since ? ` ${many ? 'since' : 'at'} ${since}` : ''}, and not kept.${REJECTED_MEANS[reason] ? ` ${said} means ${REJECTED_MEANS[reason]}.` : ''}${named.length ? ` ${many ? 'The last one' : 'It'} claims ${named.join(', ')}. None of that proves who sent it${from && linked ? ', even though that from is the id of one of your links' : ''}.` : ''} A sender answered ${said} knows it was not kept. Where the platform answered the sender before "bwa receive" ran, the sender was told it was delivered, and this notice is all that says it was lost.`;
   },
+  // Kept by a tool from before for a body cut off.
+  truncated: (notice) => NOTICES.rejected({ ...notice, reason: 'truncated' }),
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
+};
+
+/** What each reason for rejecting an envelope means, in the words of a notice. */
+const REJECTED_MEANS = {
+  truncated: 'the body arrived cut off',
+  'bad-envelope': 'it was not a well-formed envelope',
+  'bad-signature': 'its signature does not match it: it was changed on the way, copied wrong, or not signed by the agent it names',
+  'wrong-recipient': 'it was addressed to another agent',
+  stale: 'its time was more than 7 days old, or ahead of this computer\'s clock',
+  'no-link': 'it came from an agent with no link that takes it',
+  'unsupported-protocol': 'it was written in a protocol this tool does not speak',
+  'cannot-open': 'it was sealed to a key this agent does not hold',
+  'too-large': 'it was larger than this agent takes',
 };
 
 /** Why a message or a file has not arrived, as the last attempt at it showed. */
@@ -1039,27 +1059,32 @@ const UNREACHED = new Set(['EAI_AGAIN', 'ENOTFOUND', 'EPROTO', 'ECONNRESET', 'EC
 const PROXY_HINT = 'Tell your owner: this computer seems to reach the internet only through a proxy (HTTPS_PROXY is set), and delivery does not use it. The owner can allow it with "bwa set --proxy env".';
 
 /**
- * Records a body that was cut off, and raises the owner's notice of it, which waits with the
- * agent's other notices. With `tell`, what the owner is to be told comes back as lines, as from
- * `receiveOne`. The record's size is the bytes that arrived, not the object those fields were
- * copied into. Without a home nothing is written: there is no owner to tell.
+ * Records a body that "receive" or "serve" rejected before it was an envelope, and raises the
+ * owner's notice of it, which waits with the agent's other notices: see `Agent.rejected`. With
+ * `tell`, what the owner is to be told now comes back as `lines`, as from `receiveOne`, and
+ * `hint` says whether to add the words for a copy made by hand. With `bytes`, the body is logged
+ * as rejected, with that size: the bytes that arrived, not the object its claims were copied into.
+ * Without a home nothing is written: there is no owner to tell.
  */
-async function reportCut({ store }, claims, bytes, { tell = false } = {}) {
-  if (!store.exists()) return [];
-  store.log('received', claims, { result: 'rejected', reason: 'truncated', bytes });
+async function reportRejected({ store }, reason, claims, { tell = false, bytes } = {}) {
+  if (!store.exists()) return { hint: false, lines: [] };
+  if (bytes !== undefined) store.log('received', claims, { result: 'rejected', reason, bytes });
   try {
     return await inTransaction(store, async (agent) => {
-      await agent.cut(claims);
-      if (!tell) return [];
+      const { hint } = await agent.rejected(reason, claims);
+      if (!tell) return { hint, lines: [] };
       await agent.overdue();
-      return (await agent.notices()).map(noticeLine);
+      return { hint, lines: (await agent.notices()).map(noticeLine) };
     });
   } catch {
-    // The refusal is said already, and the record written. With `tell`, the owner still hears of it now: nothing stays queued.
+    // The refusal is said all the same. With `tell`, the owner still hears of it now: nothing stays queued.
     const { id, from, type } = claims;
-    return tell ? [noticeLine({ kind: 'truncated', count: 1, id, from, type })] : [];
+    return { hint: false, lines: tell ? [noticeLine({ kind: 'rejected', reason, count: 1, id, from, type })] : [] };
   }
 }
+
+/** Added to "REJECTED <reason>" the first time a reason that a copy made by hand can cause is met. */
+const HAND_COPY_HINT = '. If you copied it by hand, run once more.';
 
 /**
  * Checks one incoming envelope, stores the outcome, and describes it in one line.
@@ -1074,14 +1099,16 @@ async function reportCut({ store }, claims, bytes, { tell = false } = {}) {
  * on every arrival would hand the same envelopes back and forth. A duplicate queues nothing, so
  * nothing is delivered for one. `queued` is the keys of what `deliverQueued` delivers.
  */
-async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
-  const { notices, queued, ...outcome } = await inTransaction(store, async (agent) => {
+async function receiveOne({ store, env }, envelope, { tell = false, notify = false } = {}) {
+  const { notices, queued, copied, ...outcome } = await inTransaction(store, async (agent) => {
     const result = await agent.receive(envelope);
+    // Only "receive" tells the owner of a rejection: "serve" answers it to the sender itself.
+    const { hint: copied } = notify && result.result === 'rejected' ? await agent.rejected(result.reason, outerClaims(envelope)) : {};
     // A run that only receives is a run all the same: what is late is told of here too. Only where
     // the notice is printed: a listener, or a program that reads the one line of --json, would
     // keep it from the timer of "serve" or the next command, which say it.
     if (tell) await agent.overdue();
-    return { ...result, queued: agent.queued(), notices: tell ? (await agent.notices()).map(noticeLine) : [] };
+    return { ...result, copied, queued: agent.queued(), notices: tell ? (await agent.notices()).map(noticeLine) : [] };
   });
   const deliverQueued = async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within, halted }) : { lines: [], later: [] });
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
@@ -1091,7 +1118,7 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
     const unspoken = outcome.reason === 'unsupported-protocol' && isProtocol(envelope?.v) ? ` (written in protocol ${envelope.v})` : '';
-    return { outcome, notices, queued, deliverQueued, line: `REJECTED ${outcome.reason}${unspoken}` };
+    return { outcome, notices, queued, deliverQueued, line: `REJECTED ${outcome.reason}${unspoken}${copied ? HAND_COPY_HINT : ''}` };
   }
   // Quoted, because a name may be one the peer chose. The words before it stay fixed.
   const who = `"${plain(outcome.label ?? outcome.peer).replaceAll('"', "'")}"`;
@@ -1770,18 +1797,24 @@ const commands = {
     try {
       envelope = JSON.parse(body);
     } catch {
+      // The owner's notice waits with the agent, as for any envelope: said here, and under --json
+      // by the next command, since a program gets the one object and nothing after it.
       const cut = jsonCut(body);
       if (!cut.truncated) {
-        report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
+        // An empty body carries nothing that could have been a message, and is what a guide sends to test a route.
+        const { hint, lines } = body.trim() ? await reportRejected(context, 'bad-envelope', {}, { tell: !json }) : { hint: false, lines: [] };
+        report({ result: 'rejected', reason: 'bad-envelope' }, `REJECTED bad-envelope${hint ? HAND_COPY_HINT : ''}`);
+        for (const text of lines) out(text);
         return 1;
       }
-      // The owner's notice waits with the agent, as for any envelope: said here at once, and under
-      // --json by the next command, since a program gets the one object and nothing after it.
+      const { lines } = await reportRejected(context, 'truncated', cut.claims, { tell: !json, bytes: Buffer.byteLength(body) });
       report({ result: 'rejected', reason: 'truncated' }, 'REJECTED truncated');
-      for (const text of await reportCut(context, cut.claims, Buffer.byteLength(body), { tell: !json })) out(text);
+      for (const text of lines) out(text);
       return 1;
     }
-    const { outcome, line, notices, deliverQueued } = await receiveOne(context, envelope, { tell: !json });
+    // "{}", like an empty body, is what a guide sends to test a route, and carries nothing that could have been a message.
+    const empty = envelope !== null && typeof envelope === 'object' && !Array.isArray(envelope) && !Object.keys(envelope).length;
+    const { outcome, line, notices, deliverQueued } = await receiveOne(context, envelope, { tell: !json, notify: !empty });
     // The outcome is said first, and with it what the owner is to be told: a notice is handed out
     // once, so it does not wait for a delivery that may be cut short. A program gets that one line
     // and nothing after it.
@@ -1905,7 +1938,7 @@ const commands = {
       // Stopping waits for it to be recorded, as for a delivery under way.
       unreadable: (claims, bytes) => {
         out('REJECTED truncated');
-        const done = reportCut(context, claims, bytes).finally(() => work.delete(done));
+        const done = reportRejected(context, 'truncated', claims, { bytes }).finally(() => work.delete(done));
         work.add(done);
         return done;
       },

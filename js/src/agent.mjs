@@ -375,6 +375,15 @@ const higher = (a, b) => compareProtocols(a, b) > 0;
 /** The protocols a peer said it speaks, in a handshake envelope of protocol `v` with these fields. */
 const listOf = (v, fields) => protocolsOf({ v, ...('protocols' in fields && { protocols: fields.protocols }) });
 
+/** The reasons a copy made by hand can cause: the run that meets one first is told to try once more. */
+const HAND_COPIED = new Set(['bad-signature', 'bad-envelope']);
+
+/** How many rejected envelopes a notice remembers by `from` and `id`, to drop those accepted since. */
+const REJECTED_PAIRS = 50;
+
+/** The reason of a notice of rejected envelopes. "truncated" is the kind a tool from before kept for a body cut off. */
+const rejectedReason = (notice) => (notice?.kind === 'rejected' ? notice.reason : notice?.kind === 'truncated' ? 'truncated' : undefined);
+
 const defined = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined && value !== null));
 
 /**
@@ -488,6 +497,8 @@ export class Agent {
   #readOnly;
   #queued = new Set();
   #ended = [];
+  // Notices of rejected envelopes raised by this run that wait for the next command: see `rejected`.
+  #unsaid = new Set();
   #claimLive;
 
   /**
@@ -747,26 +758,72 @@ export class Agent {
   }
 
   /**
-   * A body arrived cut off, and was not kept. The owner is told in one notice, however many
-   * arrive before a command says it: anyone who can post to this agent can send such bodies, so
-   * a later one is folded into the notice that waits, as a count, as "inbox-full" is told once
-   * until it is read. `claims` are what the cut text names, unchecked, and the latest are kept.
-   * `linked` says only that the `from` it names is the id of a link, which anyone can write.
+   * "bwa receive" rejected an envelope, for `reason`. The owner is told in one notice for each
+   * reason, however many arrive before a command says it: anyone who can post to this agent can
+   * send such envelopes, so a later one is folded into the notice that waits, as a count, as
+   * "inbox-full" is told once until it is read. `claims` are what the envelope names in its outer
+   * fields, shape-checked and unverified, and the latest are kept for the words. `linked` says only
+   * that the `from` it names is the id of a link, which anyone can write.
+   *
+   * Each rejection whose `from` and `id` could be read is kept as a pair, the latest
+   * `REJECTED_PAIRS` of them. When the notice is handed out, a pair that this agent has accepted
+   * since, by a `seen` record, which is written only once a signature held, is taken off the count:
+   * a copy that arrived whole tells the owner nothing they need. One without a pair stays counted.
+   *
+   * A notice raised for a reason that a copy made by hand can cause, "bad-signature" or
+   * "bad-envelope", is not handed out by the run that raised it: that run tells the agent to try
+   * once more, and the next command, which may be that try, says it or drops it. Returns
+   * `{ hint }`, true when this rejection raised such a notice, and false when it was folded into
+   * one that waits.
    */
-  async cut({ id, from, type } = {}) {
+  async rejected(reason, { id, from, type } = {}) {
     const linked = Boolean(from && (await this.#db.get(KEY.link(from)))?.state === 'active') || undefined;
+    const pair = id && from ? [[from, id]] : [];
     for (const key of await this.#db.list('notices')) {
       const notice = await this.#db.get(`notices/${key}`);
-      if (notice?.kind !== 'truncated') continue;
-      await this.#db.put(`notices/${key}`, defined({ kind: 'truncated', count: (notice.count ?? 1) + 1, id, from, type, linked }));
-      return;
+      if (rejectedReason(notice) !== reason) continue;
+      const pairs = [...(notice.pairs ?? []), ...pair].slice(-REJECTED_PAIRS);
+      await this.#db.put(`notices/${key}`, defined({ kind: 'rejected', reason, count: (notice.count ?? 1) + 1, since: notice.since, pairs: pairs.length ? pairs : undefined, id, from, type, linked }));
+      return { hint: false };
     }
-    await this.#notify(defined({ kind: 'truncated', count: 1, id, from, type, linked }));
+    const key = await this.#notify(defined({ kind: 'rejected', reason, count: 1, since: timestamp(this.#now()), pairs: pair.length ? pair : undefined, id, from, type, linked }));
+    if (!HAND_COPIED.has(reason)) return { hint: false };
+    this.#unsaid.add(key);
+    return { hint: true };
+  }
+
+  /** Whether this agent accepted an envelope with this `from` and `id`, by its `seen` records. */
+  async #accepted(from, id) {
+    const name = `${from}.${Buffer.from(id).toString('hex')}`;
+    for (const day of await this.#db.list('seen')) if (await this.#db.get(`seen/${day}/${name}`)) return true;
+    return false;
+  }
+
+  /**
+   * A notice of rejected envelopes as it is to be told now: without those accepted since, or
+   * undefined when none is left.
+   */
+  async #stillRejected(notice) {
+    if (!notice.pairs?.length) return notice;
+    const accepted = new Set();
+    const pairs = [];
+    for (const [from, id] of notice.pairs) {
+      const name = `${from} ${id}`;
+      if (!accepted.has(name) && (await this.#accepted(from, id))) accepted.add(name);
+      if (!accepted.has(name)) pairs.push([from, id]);
+    }
+    const count = (notice.count ?? 1) - (notice.pairs.length - pairs.length);
+    if (count <= 0) return undefined;
+    // The words name the last one: not one that has since arrived whole.
+    const named = notice.from && notice.id && accepted.has(`${notice.from} ${notice.id}`) ? { id: undefined, from: undefined, type: undefined, linked: undefined } : {};
+    return defined({ ...notice, kind: 'rejected', reason: rejectedReason(notice), count, pairs: undefined, ...named });
   }
 
   /** Something the owner is to be told. The command line prints it in fixed words of its own. */
   async #notify(notice) {
-    await this.#db.put(`notices/${pad(this.#now().getTime())}-${b64u(this.#random(6))}`, notice);
+    const key = `${pad(this.#now().getTime())}-${b64u(this.#random(6))}`;
+    await this.#db.put(`notices/${key}`, notice);
+    return key;
   }
 
   /**
@@ -778,8 +835,13 @@ export class Agent {
     const notices = [];
     let waiting;
     for (const key of await this.#db.list('notices')) {
-      const notice = await this.#db.get(`notices/${key}`);
+      if (this.#unsaid.has(key)) continue;
+      let notice = await this.#db.get(`notices/${key}`);
       await this.#db.delete(`notices/${key}`);
+      if (rejectedReason(notice)) {
+        notice = await this.#stillRejected(notice);
+        if (!notice) continue;
+      }
       if (notice?.kind === 'late') {
         if (!waiting) {
           waiting = new Set();
