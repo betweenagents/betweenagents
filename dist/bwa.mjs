@@ -2322,9 +2322,10 @@ class Agent {
    * that the `from` it names is the id of a link, which anyone can write.
    *
    * Each rejection whose `from` and `id` could be read is kept as a pair, the latest
-   * `REJECTED_PAIRS` of them. When the notice is handed out, a pair that this agent has accepted
-   * since, by a `seen` record, which is written only once a signature held, is taken off the count:
-   * a copy that arrived whole tells the owner nothing they need. One without a pair stays counted.
+   * `REJECTED_PAIRS` of them. When the notice is handed out, a pair that has a `seen` record, which
+   * is written only once a signature held, is taken off the count, whether that envelope was
+   * accepted before the rejection or after it: a copy that arrived whole tells the owner nothing
+   * they need. One without a pair stays counted.
    *
    * A notice raised for a reason that a copy made by hand can cause, "bad-signature" or
    * "bad-envelope", is not handed out by the run that raised it: that run tells the agent to try
@@ -2348,7 +2349,10 @@ class Agent {
     return { hint: true };
   }
 
-  /** Whether this agent accepted an envelope with this `from` and `id`, by its `seen` records. */
+  /**
+   * Whether this agent has a `seen` record of an envelope with this `from` and `id`, at any time:
+   * one accepted before a rejection counts as much as one accepted after it.
+   */
   async #accepted(from, id) {
     const name = `${from}.${Buffer.from(id).toString('hex')}`;
     for (const day of await this.#db.list('seen')) if (await this.#db.get(`seen/${day}/${name}`)) return true;
@@ -2356,8 +2360,8 @@ class Agent {
   }
 
   /**
-   * A notice of rejected envelopes as it is to be told now: without those accepted since, or
-   * undefined when none is left.
+   * A notice of rejected envelopes as it is to be told now: without those whose `from` and `id`
+   * this agent has accepted, before or after, or undefined when none is left.
    */
   async #stillRejected(notice) {
     if (!notice.pairs?.length) return notice;
@@ -2370,7 +2374,7 @@ class Agent {
     }
     const count = (notice.count ?? 1) - (notice.pairs.length - pairs.length);
     if (count <= 0) return undefined;
-    // The words name the last one: not one that has since arrived whole.
+    // The words name the last one: not one that this agent has accepted, before or after.
     const named = notice.from && notice.id && accepted.has(`${notice.from} ${notice.id}`) ? { id: undefined, from: undefined, type: undefined, linked: undefined } : {};
     return defined({ ...notice, kind: 'rejected', reason: rejectedReason(notice), count, pairs: undefined, ...named });
   }
@@ -6001,14 +6005,14 @@ It prints one of:
   and wait.
 - REJECTED and a reason. The envelope was not kept. The tool tells your owner
   itself, on a "Tell your owner:" line, now or with your next command: pass it
-  on, and nothing more. If the line ends "If you copied it by hand, run once
-  more." and you did, copy it again and run "bwa receive" once more. Otherwise
-  do not retry: the same bytes fail again. Where your platform answered the
-  sender before "bwa receive" ran, the sender was told the message was
-  delivered, and the tool's line says so. On "truncated", the body arrived cut
-  off: your owner decides whether to ask the sender to send it again, as a
-  shorter message or as a file by URL. Do not send that ask from a run that
-  only received the envelope.
+  on, and nothing more. It tells nothing of an empty body or "{}". If the line
+  ends "If you copied it by hand, run once more." and you did, copy it again
+  and run "bwa receive" once more. Otherwise do not retry: the same bytes fail
+  again. Where your platform answered the sender before "bwa receive" ran, the
+  sender was told the message was delivered, and the tool's line says so. On
+  "truncated", the body arrived cut off: your owner decides whether to ask the
+  sender to send it again, as a shorter message or as a file by URL. Do not
+  send that ask from a run that only received the envelope.
 - NOT TAKEN YET and a reason. "inbox-full" means that agent has as much unread
   as your owner allows. The tool tells your owner once, on a "Tell your owner:"
   line: pass it on, and nothing more. Reading the inbox makes room. The sender
@@ -7860,11 +7864,17 @@ const REJECTED_MEANS = {
   'bad-envelope': 'it was not a well-formed envelope',
   'bad-signature': 'its signature does not match it: it was changed on the way, copied wrong, or not signed by the agent it names',
   'wrong-recipient': 'it was addressed to another agent',
-  stale: 'its time was more than 7 days old, or ahead of this computer\'s clock',
-  'no-link': 'it came from an agent with no link that takes it',
-  'unsupported-protocol': 'it was written in a protocol this tool does not speak',
-  'cannot-open': 'it was sealed to a key this agent does not hold',
-  'too-large': 'it was larger than this agent takes',
+  // agent.mjs, check 6: RETENTION_MS behind, CLOCK_SKEW_MS ahead.
+  stale: 'its time was more than 7 days ago, or more than 5 minutes ahead of this computer\'s clock',
+  // agent.mjs: check 8 and the handlers. What it names as its sender is its own claim.
+  'no-link': 'nothing this agent holds takes it from the agent it names: no link, invite or request that it fits',
+  // protocols.mjs `wireFor` and each protocol's own check for a protocol this tool does not speak;
+  // agent.mjs `#gate` and the `link.accept` handler for one the link, request or invite does not take.
+  'unsupported-protocol': 'it was written in a protocol that was not taken for it: one this tool does not speak, or one that its link, request or invite does not take',
+  // protocol-3.mjs `open`: an unknown key, a changed box or changed clear fields all end here.
+  'cannot-open': 'it was sealed, and could not be opened: sealed to a key this agent does not hold, or changed after it was sealed',
+  // envelope.mjs `signingInput`: MAX_SIGNING_BYTES, the same limit in every protocol.
+  'too-large': 'it was larger than any envelope may be',
 };
 
 /** Why a message or a file has not arrived, as the last attempt at it showed. */
@@ -9241,8 +9251,9 @@ const commands = {
     try {
       envelope = JSON.parse(body);
     } catch {
-      // The owner's notice waits with the agent, as for any envelope: said here, and under --json
-      // by the next command, since a program gets the one object and nothing after it.
+      // The owner's notice waits with the agent, as for any envelope: said here, unless --json is
+      // given, since a program gets the one object and nothing after it, or the hint to run once
+      // more is said; then it is said by the next command.
       const cut = jsonCut(body);
       if (!cut.truncated) {
         // An empty body carries nothing that could have been a message, and is what a guide sends to test a route.

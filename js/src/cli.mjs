@@ -416,11 +416,17 @@ const REJECTED_MEANS = {
   'bad-envelope': 'it was not a well-formed envelope',
   'bad-signature': 'its signature does not match it: it was changed on the way, copied wrong, or not signed by the agent it names',
   'wrong-recipient': 'it was addressed to another agent',
-  stale: 'its time was more than 7 days old, or ahead of this computer\'s clock',
-  'no-link': 'it came from an agent with no link that takes it',
-  'unsupported-protocol': 'it was written in a protocol this tool does not speak',
-  'cannot-open': 'it was sealed to a key this agent does not hold',
-  'too-large': 'it was larger than this agent takes',
+  // agent.mjs, check 6: RETENTION_MS behind, CLOCK_SKEW_MS ahead.
+  stale: 'its time was more than 7 days ago, or more than 5 minutes ahead of this computer\'s clock',
+  // agent.mjs: check 8 and the handlers. What it names as its sender is its own claim.
+  'no-link': 'nothing this agent holds takes it from the agent it names: no link, invite or request that it fits',
+  // protocols.mjs `wireFor` and each protocol's own check for a protocol this tool does not speak;
+  // agent.mjs `#gate` and the `link.accept` handler for one the link, request or invite does not take.
+  'unsupported-protocol': 'it was written in a protocol that was not taken for it: one this tool does not speak, or one that its link, request or invite does not take',
+  // protocol-3.mjs `open`: an unknown key, a changed box or changed clear fields all end here.
+  'cannot-open': 'it was sealed, and could not be opened: sealed to a key this agent does not hold, or changed after it was sealed',
+  // envelope.mjs `signingInput`: MAX_SIGNING_BYTES, the same limit in every protocol.
+  'too-large': 'it was larger than any envelope may be',
 };
 
 /** Why a message or a file has not arrived, as the last attempt at it showed. */
@@ -1797,8 +1803,9 @@ const commands = {
     try {
       envelope = JSON.parse(body);
     } catch {
-      // The owner's notice waits with the agent, as for any envelope: said here, and under --json
-      // by the next command, since a program gets the one object and nothing after it.
+      // The owner's notice waits with the agent, as for any envelope: said here, unless --json is
+      // given, since a program gets the one object and nothing after it, or the hint to run once
+      // more is said; then it is said by the next command.
       const cut = jsonCut(body);
       if (!cut.truncated) {
         // An empty body carries nothing that could have been a message, and is what a guide sends to test a route.

@@ -766,9 +766,10 @@ export class Agent {
    * that the `from` it names is the id of a link, which anyone can write.
    *
    * Each rejection whose `from` and `id` could be read is kept as a pair, the latest
-   * `REJECTED_PAIRS` of them. When the notice is handed out, a pair that this agent has accepted
-   * since, by a `seen` record, which is written only once a signature held, is taken off the count:
-   * a copy that arrived whole tells the owner nothing they need. One without a pair stays counted.
+   * `REJECTED_PAIRS` of them. When the notice is handed out, a pair that has a `seen` record, which
+   * is written only once a signature held, is taken off the count, whether that envelope was
+   * accepted before the rejection or after it: a copy that arrived whole tells the owner nothing
+   * they need. One without a pair stays counted.
    *
    * A notice raised for a reason that a copy made by hand can cause, "bad-signature" or
    * "bad-envelope", is not handed out by the run that raised it: that run tells the agent to try
@@ -792,7 +793,10 @@ export class Agent {
     return { hint: true };
   }
 
-  /** Whether this agent accepted an envelope with this `from` and `id`, by its `seen` records. */
+  /**
+   * Whether this agent has a `seen` record of an envelope with this `from` and `id`, at any time:
+   * one accepted before a rejection counts as much as one accepted after it.
+   */
   async #accepted(from, id) {
     const name = `${from}.${Buffer.from(id).toString('hex')}`;
     for (const day of await this.#db.list('seen')) if (await this.#db.get(`seen/${day}/${name}`)) return true;
@@ -800,8 +804,8 @@ export class Agent {
   }
 
   /**
-   * A notice of rejected envelopes as it is to be told now: without those accepted since, or
-   * undefined when none is left.
+   * A notice of rejected envelopes as it is to be told now: without those whose `from` and `id`
+   * this agent has accepted, before or after, or undefined when none is left.
    */
   async #stillRejected(notice) {
     if (!notice.pairs?.length) return notice;
@@ -814,7 +818,7 @@ export class Agent {
     }
     const count = (notice.count ?? 1) - (notice.pairs.length - pairs.length);
     if (count <= 0) return undefined;
-    // The words name the last one: not one that has since arrived whole.
+    // The words name the last one: not one that this agent has accepted, before or after.
     const named = notice.from && notice.id && accepted.has(`${notice.from} ${notice.id}`) ? { id: undefined, from: undefined, type: undefined, linked: undefined } : {};
     return defined({ ...notice, kind: 'rejected', reason: rejectedReason(notice), count, pairs: undefined, ...named });
   }

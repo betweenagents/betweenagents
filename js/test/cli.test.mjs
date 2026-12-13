@@ -985,6 +985,71 @@ test('serve refuses a cut body as truncated, and the notice waits, one however m
   assert.doesNotMatch((await mike.run('inbox')).text, /cut off/);
 });
 
+test('an empty body, a blank one and "{}" are rejected as bad-envelope, with no hint and no notice', async () => {
+  const mike = agent('mike-empty');
+  await mike.run('init', '--name', 'Mike', '--address', 'https://mike.example/in');
+  for (const body of ['', '  \n\t\n', '{}']) {
+    const got = await receiving(mike, body);
+    assert.deepEqual(got, { code: 1, lines: ['REJECTED bad-envelope'] }, JSON.stringify(body));
+    assert.doesNotMatch((await mike.run('inbox')).text, /Tell your owner/, JSON.stringify(body));
+    assert.doesNotMatch((await mike.run('links')).text, /Tell your owner/, JSON.stringify(body));
+  }
+  const json = await receiving(mike, '{}', '--json');
+  assert.deepEqual(json, { code: 1, lines: [JSON.stringify({ result: 'rejected', reason: 'bad-envelope' })] });
+  assert.doesNotMatch((await mike.run('inbox')).text, /Tell your owner/);
+  // A body that is not empty does raise the notice: the quiet above is for those three only.
+  assert.equal((await receiving(mike, '{"v":"0.2"}')).code, 1);
+  assert.match((await mike.run('inbox')).text, /Tell your owner: an envelope was rejected as "bad-envelope"/);
+});
+
+test('a "truncated" notice queued by an older tool is still told, and a new cut body folds into it', async () => {
+  const mike = agent('mike-oldcut');
+  await mike.run('init', '--name', 'Mike', '--address', 'https://mike.example/in');
+  const old = (name, extra) => {
+    fs.mkdirSync(path.join(mike.home, 'notices'), { recursive: true });
+    const file = path.join(mike.home, 'notices', name);
+    fs.writeFileSync(file, JSON.stringify({ kind: 'truncated', ...extra }));
+    return file;
+  };
+  const alone = old('0000000000000-oldtool.json', {});
+  assert.ok(fs.existsSync(alone));
+  const told = (await mike.run('inbox')).text.split('\n').filter((line) => line.startsWith('Tell your owner'));
+  assert.equal(told.length, 1, told.join('\n'));
+  assert.match(told[0], /rejected as "truncated"/);
+  assert.doesNotMatch((await mike.run('inbox')).text, /Tell your owner/, 'said once');
+
+  // A cut body now folds into the old notice: told in this run with a count of 2, and not twice.
+  old('0000000000001-oldtool.json', {});
+  const cut = '{"id":"cut-new","from":"ana","text":"hello';
+  const got = await receiving(mike, cut);
+  assert.equal(got.code, 1);
+  assert.equal(got.lines[0], 'REJECTED truncated');
+  assert.match(got.lines[1], /^Tell your owner: 2 envelopes were rejected as "truncated"/);
+  assert.equal(got.lines.length, 2, got.lines.join('\n'));
+  assert.doesNotMatch((await mike.run('inbox')).text, /Tell your owner/, 'said once');
+  // Under --json it waits for the next command, still folded with the older one.
+  old('0000000000002-oldtool.json', {});
+  assert.equal((await receiving(mike, cut, '--json')).code, 1);
+  const next = (await mike.run('inbox')).text.split('\n').filter((line) => line.startsWith('Tell your owner'));
+  assert.equal(next.length, 1, next.join('\n'));
+  assert.match(next[0], /^Tell your owner: 2 envelopes were rejected as "truncated"/);
+});
+
+test('serve raises a notice only for a cut body: a rejection of another reason is not told', async () => {
+  const pair = await linked('mike-servebad', 'ana-servebad', undefined, 'Ana', CLEAR);
+  const { mike } = pair;
+  await mike.run('approve', 'Ana');
+  const listener = await servingHere(mike);
+  const answer = await fetch(listener.address, { method: 'POST', headers: { 'content-type': 'application/json' }, body: message0_2(pair, 'serve-bad').changed });
+  assert.notEqual(answer.status, 200);
+  assert.equal(await listener.stop(), 0);
+  assert.ok(!listener.printed.some((line) => line.startsWith('Tell your owner')), listener.printed.join('\n'));
+  const text = (await mike.run('inbox')).text;
+  assert.doesNotMatch(text, /rejected as/);
+  const dir = path.join(mike.home, 'notices');
+  assert.deepEqual(fs.existsSync(dir) ? fs.readdirSync(dir) : [], []);
+});
+
 test('every send states its basis, and the basis is logged', async () => {
   const { mike } = await linked('mike5', 'ana5', undefined, 'Ana', CLEAR);
   await mike.run('approve', 'Ana');
@@ -1803,7 +1868,7 @@ test('an invite that needs a protocol this tool does not speak is refused in the
   const envelope = JSON.stringify({ ...invite, type: 'sealed', to: 'x' });
   assert.equal(await main(['receive'], { env: { BWA_HOME: ana.home }, out: (line) => lines.push(line), readInput: () => envelope }), 1);
   assert.equal(lines[0], 'REJECTED unsupported-protocol (written in protocol 4)');
-  assert.match(lines[1], /^Tell your owner: an envelope was rejected as "unsupported-protocol" at \S+, and not kept\. "unsupported-protocol" means it was written in a protocol this tool does not speak\./);
+  assert.match(lines[1], /^Tell your owner: an envelope was rejected as "unsupported-protocol" at \S+, and not kept\. "unsupported-protocol" means it was written in a protocol that was not taken for it: one this tool does not speak, or one that its link, request or invite does not take\./);
   assert.equal(lines.length, 2, lines.join('\n'));
   lines.length = 0;
   await main(['receive'], { env: { BWA_HOME: ana.home }, out: (line) => lines.push(line), readInput: () => JSON.stringify({ v: '<b>9</b>', type: 'x' }) });

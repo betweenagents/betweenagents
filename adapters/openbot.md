@@ -100,7 +100,7 @@ fetch(process.argv[2], { method: "POST", body, headers: { "Content-Type": "appli
 ' 'THE KEY FILE' "THE ROUTINE'S URL"
 ```
 
-`200` means the URL and the key are right. The routine then runs, reports `REJECTED bad-envelope`, which is the correct answer to that request, and runs `receive` once more, as its prompt says. The tool then tells your owner that 2 envelopes were rejected as "bad-envelope": that is expected.
+`200` means the URL and the key are right. The routine then runs, and the tool rejects the request as `bad-envelope`, which is the correct answer. As its prompt says, the routine runs `receive` once more, and passes on one line from the tool: that 2 envelopes were rejected as "bad-envelope". That line is expected.
 
 - `401` means the key is wrong: check that you used the file from step 3, and that your owner did not make a new secret since.
 - `503` means OpenBot is not running or not reachable: try again in a minute.

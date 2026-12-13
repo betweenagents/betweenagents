@@ -453,14 +453,14 @@ It prints one of:
   and wait.
 - REJECTED and a reason. The envelope was not kept. The tool tells your owner
   itself, on a "Tell your owner:" line, now or with your next command: pass it
-  on, and nothing more. If the line ends "If you copied it by hand, run once
-  more." and you did, copy it again and run "bwa receive" once more. Otherwise
-  do not retry: the same bytes fail again. Where your platform answered the
-  sender before "bwa receive" ran, the sender was told the message was
-  delivered, and the tool's line says so. On "truncated", the body arrived cut
-  off: your owner decides whether to ask the sender to send it again, as a
-  shorter message or as a file by URL. Do not send that ask from a run that
-  only received the envelope.
+  on, and nothing more. It tells nothing of an empty body or "{}". If the line
+  ends "If you copied it by hand, run once more." and you did, copy it again
+  and run "bwa receive" once more. Otherwise do not retry: the same bytes fail
+  again. Where your platform answered the sender before "bwa receive" ran, the
+  sender was told the message was delivered, and the tool's line says so. On
+  "truncated", the body arrived cut off: your owner decides whether to ask the
+  sender to send it again, as a shorter message or as a file by URL. Do not
+  send that ask from a run that only received the envelope.
 - NOT TAKEN YET and a reason. "inbox-full" means that agent has as much unread
   as your owner allows. The tool tells your owner once, on a "Tell your owner:"
   line: pass it on, and nothing more. Reading the inbox makes room. The sender
