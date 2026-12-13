@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Agent, RETENTION_MS, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, cleanLabel, inviteMessage } from './agent.mjs';
-import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, shortId, timestamp, unb64u } from './envelope.mjs';
+import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, jsonCut, shortId, timestamp, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
 import { bearerOf, deliver, sameSecret, send, serve, webhookPlausible, webhookVerifies } from './http.mjs';
 import { serveMcp } from './mcp.mjs';
@@ -150,6 +150,10 @@ messages and files, and 20 MB, unless the owner set others. What that agent send
 is not taken for now. A sender that receives that answer keeps it and tries again until it is
 7 days old; where the platform answered the sender before "receive" ran, it is not delivered.
 The owner is told once, and reading the inbox makes room.
+A body that arrives cut off, so that it is not finished JSON, is rejected as "truncated".
+The owner is told on a "Tell your owner:" line, by "receive" itself or, after "receive --json"
+or "serve", by the next command. Where the platform answered the sender before "receive" ran,
+the sender was told it was delivered, and that notice is all that says so.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -389,6 +393,12 @@ const NOTICES = {
     `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
   'inbox-full': ({ label, items, bytes }) =>
     `${called(label)} had ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, and what it sent then would have passed the limit for one linked agent. What it sends past the limit is not taken for now. A sender that receives that answer keeps it and tries again until it is 7 days old; where the platform answered the sender before "bwa receive" ran, it is not delivered, and this notice is all that says so. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
+  // What the cut text names is unchecked: anyone can write an id, including that of a link.
+  truncated: ({ count = 1, id, from, type, linked }) => {
+    const named = [id && `id ${plain(id)}`, from && `from ${plain(from)}`, type && `type ${plain(type)}`].filter(Boolean);
+    const many = count > 1;
+    return `${many ? `${count} envelopes` : 'an envelope'} arrived cut off, and ${many ? 'were' : 'was'} not kept.${named.length ? ` ${many ? 'The cut text of the last one' : 'Its cut text'} claims ${named.join(', ')}. None of that is checked, so it does not say who sent it${from && linked ? ', even though that from is the id of one of your links' : ''}.` : ''} A sender answered "truncated" knows it was not kept. Where the platform answered the sender before "bwa receive" ran, the sender was told it was delivered, and this notice is all that says it was lost.`;
+  },
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -420,13 +430,15 @@ export const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.
  * `protocols` is a list of protocols in place of this release's own, for tests.
  * `signal` is an AbortSignal that ends "serve", and `every` is how many milliseconds pass between
  * two looks it takes at the outbox.
+ * `afterTake` is for tests: it runs once "inbox" has taken what arrived and before those lines
+ * are printed.
  * `input`, `output` and `log` are what "mcp" serves on: JSON-RPC in and out, and the lines that
  * are not JSON-RPC, which go to standard error. `limits` are its limits on each call, in place of
  * the engine's own.
  */
 export async function main(argv, {
   env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(), clock, protocols,
-  signal, every, input = process.stdin, output = process.stdout, log = (line) => process.stderr.write(`${line}\n`), limits,
+  signal, every, input = process.stdin, output = process.stdout, log = (line) => process.stderr.write(`${line}\n`), limits, afterTake,
 } = {}) {
   let command;
   try {
@@ -451,7 +463,7 @@ export async function main(argv, {
     if (options.link !== undefined && command !== 'set') throw new UsageError(`"${command}" takes no --link. Nothing was changed. Tell one linked agent where to deliver with "bwa set --address URL --link AGENT".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env, clock, protocols });
-    const context = { args, options, store, env, out, readInput, signal, every, tool };
+    const context = { args, options, store, env, out, readInput, signal, every, tool, afterTake };
     const code = (await run(context)) ?? 0;
     const looked = LOOKS(command, options) ? await lookForRelease({ store, tool, fetch, clock }) : [];
     // Last, so that a command's own answer keeps its first line.
@@ -890,8 +902,12 @@ function logSent(store, { basis, ...item }, outcome) {
   store.log('sent', item.envelope, { ...outcome, ...(basis && { basis }), ...(sealed && { type }), ...(sealed && subject) });
 }
 
-/** Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued. */
-async function withAgent(context, use, { quiet = false } = {}) {
+/**
+ * Runs `use(agent)` on the stored agent, saves, then delivers whatever was queued.
+ * `beforeFlush` runs after the save and before that delivery. "inbox" prints there: what it took
+ * stays kept until the lines are printed, and delivery is not where a stopped run loses them.
+ */
+async function withAgent(context, use, { quiet = false, beforeFlush } = {}) {
   const { store, env, out } = context;
   const result = await inTransaction(store, async (agent) => {
     // First, so that what the command writes carries a key that was due to be replaced no longer.
@@ -902,6 +918,7 @@ async function withAgent(context, use, { quiet = false } = {}) {
     await agent.announce();
     return { value, notices: await agent.notices() };
   });
+  if (beforeFlush) await beforeFlush(result.value);
   const report = await flush({ store, env });
   if (!quiet) for (const line of report.lines) out(line);
   context.delivered = report.delivered;
@@ -1020,6 +1037,29 @@ const UNREACHED = new Set(['EAI_AGAIN', 'ENOTFOUND', 'EPROTO', 'ECONNRESET', 'EC
 
 /** Said once by a run whose delivery did not get through while a proxy is set and the owner has not allowed it. */
 const PROXY_HINT = 'Tell your owner: this computer seems to reach the internet only through a proxy (HTTPS_PROXY is set), and delivery does not use it. The owner can allow it with "bwa set --proxy env".';
+
+/**
+ * Records a body that was cut off, and raises the owner's notice of it, which waits with the
+ * agent's other notices. With `tell`, what the owner is to be told comes back as lines, as from
+ * `receiveOne`. The record's size is the bytes that arrived, not the object those fields were
+ * copied into. Without a home nothing is written: there is no owner to tell.
+ */
+async function reportCut({ store }, claims, bytes, { tell = false } = {}) {
+  if (!store.exists()) return [];
+  store.log('received', claims, { result: 'rejected', reason: 'truncated', bytes });
+  try {
+    return await inTransaction(store, async (agent) => {
+      await agent.cut(claims);
+      if (!tell) return [];
+      await agent.overdue();
+      return (await agent.notices()).map(noticeLine);
+    });
+  } catch {
+    // The refusal is said already, and the record written. With `tell`, the owner still hears of it now: nothing stays queued.
+    const { id, from, type } = claims;
+    return tell ? [noticeLine({ kind: 'truncated', count: 1, id, from, type })] : [];
+  }
+}
 
 /**
  * Checks one incoming envelope, stores the outcome, and describes it in one line.
@@ -1638,26 +1678,51 @@ const commands = {
   /** Prints what arrived, grouped by sender, each group under the owner's rules for that sender. */
   async inbox(context) {
     const { store, out } = context;
-    const { items, rules } = await withAgent(context, async (agent) => {
-      const arrived = await agent.read();
-      const senders = new Map();
-      for (const { peer } of arrived) if (!senders.has(peer)) senders.set(peer, await agent.rulesFor(peer));
-      return { items: arrived, rules: senders };
-    }, { quiet: true });
-    if (!items.length) return void out('Nothing new.');
-    out(`${items.length} new. ${UNTRUSTED}`);
-    for (const [sender, applied] of rules) {
-      const own = items.filter(({ peer }) => peer === sender);
-      rulesAbove(out, applied);
-      for (const { peer, kind, data, answers, ...item } of own) {
-        if (answers) {
-          out(`The next item answers what you sent at ${answers.ts}: ${quoted(answers.text)}`);
-          if (answers.note) out(`Your own note on it: ${quoted(answers.note)}`);
+    // Each item is forgotten, and its receipt queued, once its line is printed, and before the
+    // next line: a run stopped while it prints leaves for the next run the items it had not
+    // printed yet, with the data that opens their files, and a second run does not take them
+    // while this one still has them. A signal to stop waits for the item at hand to be forgotten.
+    const show = async ({ claim, items, keys, rules }) => {
+      if (!items.length) return void out('Nothing new.');
+      const keyOf = new Map(items.map((item, index) => [item, keys[index]]));
+      let stop = null;
+      const handlers = Object.keys(STOP_SIGNALS).map((name) => [name, () => { stop ??= name; }]);
+      for (const [name, handler] of handlers) process.on(name, handler);
+      try {
+        out(`${items.length} new. ${UNTRUSTED}`);
+        for (const [sender, applied] of rules) {
+          if (stop) break;
+          rulesAbove(out, applied);
+          for (const entry of items.filter(({ peer }) => peer === sender)) {
+            if (stop) break;
+            const { peer, kind, data, answers, ...item } = entry;
+            if (answers) {
+              out(`The next item answers what you sent at ${answers.ts}: ${quoted(answers.text)}`);
+              if (answers.note) out(`Your own note on it: ${quoted(answers.note)}`);
+            }
+            const saved = data === undefined ? {} : { path: store.saveFile(item.hash, item.filename, unb64u(data)) };
+            out(JSON.stringify({ ...(kind === 'file' && { kind }), ...item, ...saved }));
+            await inTransaction(store, (agent) => agent.shown(claim, [keyOf.get(entry)]));
+          }
         }
-        const saved = data === undefined ? {} : { path: store.saveFile(item.hash, item.filename, unb64u(data)) };
-        out(JSON.stringify({ ...(kind === 'file' && { kind }), ...item, ...saved }));
+      } finally {
+        for (const [name, handler] of handlers) process.removeListener(name, handler);
       }
-    }
+      // Stopped as asked, now that what it printed is forgotten.
+      if (stop) process.kill(process.pid, stop);
+    };
+    await withAgent(context, async (agent) => {
+      const held = await agent.read({ hold: true });
+      const senders = new Map();
+      for (const { peer } of held.items) if (!senders.has(peer)) senders.set(peer, await agent.rulesFor(peer));
+      return { ...held, rules: senders };
+    }, {
+      quiet: true,
+      beforeFlush: async (held) => {
+        if (context.afterTake) await context.afterTake(held);
+        await show(held);
+      },
+    });
   },
 
   async sent(context) {
@@ -1694,11 +1759,26 @@ const commands = {
       if (!json) return void out(line);
       out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: result === 'retry' ? 'retry' : 'rejected', reason }));
     };
-    let envelope;
+    let body;
     try {
-      envelope = JSON.parse(file ? fs.readFileSync(file, 'utf8') : readInput());
+      body = file ? fs.readFileSync(file, 'utf8') : readInput();
     } catch {
       report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
+      return 1;
+    }
+    let envelope;
+    try {
+      envelope = JSON.parse(body);
+    } catch {
+      const cut = jsonCut(body);
+      if (!cut.truncated) {
+        report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
+        return 1;
+      }
+      // The owner's notice waits with the agent, as for any envelope: said here at once, and under
+      // --json by the next command, since a program gets the one object and nothing after it.
+      report({ result: 'rejected', reason: 'truncated' }, 'REJECTED truncated');
+      for (const text of await reportCut(context, cut.claims, Buffer.byteLength(body), { tell: !json })) out(text);
       return 1;
     }
     const { outcome, line, notices, deliverQueued } = await receiveOne(context, envelope, { tell: !json });
@@ -1819,7 +1899,17 @@ const commands = {
         looking = false;
       }
     };
-    const server = await serve({ port: Number(port), host, handle, admit });
+    const server = await serve({
+      port: Number(port), host, handle, admit,
+      // Like what "handle" receives: the line here, and the notice waits for the next command.
+      // Stopping waits for it to be recorded, as for a delivery under way.
+      unreadable: (claims, bytes) => {
+        out('REJECTED truncated');
+        const done = reportCut(context, claims, bytes).finally(() => work.delete(done));
+        work.add(done);
+        return done;
+      },
+    });
     timer = setInterval(() => background(look()), every);
     // The listener keeps the process running, not the timer.
     timer.unref();
