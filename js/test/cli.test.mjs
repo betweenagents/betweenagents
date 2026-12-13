@@ -956,7 +956,7 @@ test('a forged copy that claims the same sender and id does not take a rejection
   const other = crypto.randomBytes(32);
   const forged = JSON.stringify(sign({ ...envelope, sig: undefined }, other));
   assert.equal((await receiving(mike, forged, '--json')).code, 1);
-  // Accepted from another sender under the same id: that is not ana's envelope.
+  // The forged copy was never accepted, so the notice still holds both rejections.
   const told = (await mike.run('links')).text;
   assert.match(told, /Tell your owner: 2 envelopes were rejected as "bad-signature" since \S+, and not kept\. .* The last one claims id forge-1,/);
 });
