@@ -5877,6 +5877,12 @@ When that reason is "truncated", the other side says the body arrived cut off
 and was not kept. Tell your owner. Send it again only if they ask, as a shorter
 message or as a file by URL.
 
+"Delivered" means the other agent's address accepted the envelope. On some
+platforms the address answers before "bwa receive" checks the envelope, so it
+can still be rejected there, or not taken because that agent's inbox is full.
+It does not mean the other agent read it: a receipt says that, when the other
+agent's owner has receipts on (rule 7).
+
 ## Reading
 
     bwa inbox
@@ -5936,7 +5942,8 @@ It prints one of:
   as your owner allows. The tool tells your owner once, on a "Tell your owner:"
   line: pass it on, and nothing more. Reading the inbox makes room. The sender
   keeps the envelope and tries again, but where your platform answered the
-  sender before "bwa receive" ran, it is not delivered.
+  sender before "bwa receive" ran, the sender's tool already said delivered,
+  and it is not taken.
 
 If it then delivers something it owed, it prints a line such as "link.update ID:
 delivered". If that says "not delivered yet", a later "bwa receive" does not try
@@ -7515,7 +7522,8 @@ Receipts are on unless the owner turned them off with "set --receipts off".
 --inbox-items and --inbox-mb limit what one linked agent may leave unread in the inbox: 1000
 messages and files, and 20 MB, unless the owner set others. What that agent sends past either
 is not taken for now. A sender that receives that answer keeps it and tries again until it is
-7 days old; where the platform answered the sender before "receive" ran, it is not delivered.
+7 days old; where the platform answered the sender before "receive" ran, the sender's tool
+already said delivered, and it is not taken.
 The owner is told once, and reading the inbox makes room.
 A body that arrives cut off, so that it is not finished JSON, is rejected as "truncated".
 The owner is told on a "Tell your owner:" line, by "receive" itself or, after "receive --json"
@@ -7759,7 +7767,7 @@ const NOTICES = {
   'relink-expired': ({ label }) =>
     `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
   'inbox-full': ({ label, items, bytes }) =>
-    `${called(label)} had ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, and what it sent then would have passed the limit for one linked agent. What it sends past the limit is not taken for now. A sender that receives that answer keeps it and tries again until it is 7 days old; where the platform answered the sender before "bwa receive" ran, it is not delivered, and this notice is all that says so. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
+    `${called(label)} had ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, and what it sent then would have passed the limit for one linked agent. What it sends past the limit is not taken for now. A sender that receives that answer keeps it and tries again until it is 7 days old; where the platform answered the sender before "bwa receive" ran, the sender's tool already said delivered, and nothing tries it again: this notice is all that says it was not taken. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
   // What the cut text names is unchecked: anyone can write an id, including that of a link.
   truncated: ({ count = 1, id, from, type, linked }) => {
     const named = [id && `id ${plain(id)}`, from && `from ${plain(from)}`, type && `type ${plain(type)}`].filter(Boolean);
@@ -8453,7 +8461,7 @@ async function receiveOne({ store, env }, envelope, { tell = false } = {}) {
   const deliverQueued = async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, tell, within, halted }) : { lines: [], later: [] });
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
   if (outcome.result === 'retry') {
-    return { outcome, notices, queued, deliverQueued, line: `NOT TAKEN YET ${outcome.reason}. A sender that receives this answer keeps the envelope and tries again; where the platform answered the sender first, the envelope is not delivered` };
+    return { outcome, notices, queued, deliverQueued, line: `NOT TAKEN YET ${outcome.reason}. A sender that receives this answer keeps the envelope and tries again; where the platform answered the sender first, the sender's tool already said delivered, and the envelope is not taken` };
   }
   if (outcome.result !== 'ok') {
     // Only the envelope's own `v` is known, and nothing proves who wrote it. Said so that an owner can act.
