@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Agent, RETENTION_MS, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, cleanLabel, inviteMessage } from './agent.mjs';
-import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, shortId, timestamp, unb64u } from './envelope.mjs';
+import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, jsonCut, shortId, timestamp, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
 import { bearerOf, deliver, sameSecret, send, serve, webhookPlausible, webhookVerifies } from './http.mjs';
 import { serveMcp } from './mcp.mjs';
@@ -150,6 +150,10 @@ messages and files, and 20 MB, unless the owner set others. What that agent send
 is not taken for now. A sender that receives that answer keeps it and tries again until it is
 7 days old; where the platform answered the sender before "receive" ran, it is not delivered.
 The owner is told once, and reading the inbox makes room.
+A body that arrives cut off, so that it is not finished JSON, is rejected as "truncated".
+The owner is told on a "Tell your owner:" line, by "receive" itself or, after "receive --json"
+or "serve", by the next command. Where the platform answered the sender before "receive" ran,
+the sender was told it was delivered, and that notice is all that says so.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
@@ -389,6 +393,12 @@ const NOTICES = {
     `your request to make the link with ${called(label)} again ran out unanswered. The link stays as it was. Ask again with "bwa relink AGENT" if you still want it, or link again with an ordinary invite.`,
   'inbox-full': ({ label, items, bytes }) =>
     `${called(label)} had ${items} unread message(s) and file(s) in the inbox, ${bytes >= 1_048_576 ? `${Math.round(bytes / 104_857.6) / 10} MB` : `${Math.ceil(bytes / 1024)} KB`} in all, and what it sent then would have passed the limit for one linked agent. What it sends past the limit is not taken for now. A sender that receives that answer keeps it and tries again until it is 7 days old; where the platform answered the sender before "bwa receive" ran, it is not delivered, and this notice is all that says so. Reading the inbox makes room: "bwa inbox". The limit is changed with "bwa set --inbox-items N --inbox-mb N".`,
+  // What the cut text names is unchecked: anyone can write an id, including that of a link.
+  truncated: ({ count = 1, id, from, type, linked }) => {
+    const named = [id && `id ${plain(id)}`, from && `from ${plain(from)}`, type && `type ${plain(type)}`].filter(Boolean);
+    const many = count > 1;
+    return `${many ? `${count} envelopes` : 'an envelope'} arrived cut off, and ${many ? 'were' : 'was'} not kept.${named.length ? ` ${many ? 'The cut text of the last one' : 'Its cut text'} claims ${named.join(', ')}. None of that is checked, so it does not say who sent it${from && linked ? ', even though that from is the id of one of your links' : ''}.` : ''} A sender answered "truncated" knows it was not kept. Where the platform answered the sender before "bwa receive" ran, the sender was told it was delivered, and this notice is all that says it was lost.`;
+  },
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -1027,6 +1037,29 @@ const UNREACHED = new Set(['EAI_AGAIN', 'ENOTFOUND', 'EPROTO', 'ECONNRESET', 'EC
 
 /** Said once by a run whose delivery did not get through while a proxy is set and the owner has not allowed it. */
 const PROXY_HINT = 'Tell your owner: this computer seems to reach the internet only through a proxy (HTTPS_PROXY is set), and delivery does not use it. The owner can allow it with "bwa set --proxy env".';
+
+/**
+ * Records a body that was cut off, and raises the owner's notice of it, which waits with the
+ * agent's other notices. With `tell`, what the owner is to be told comes back as lines, as from
+ * `receiveOne`. The record's size is the bytes that arrived, not the object those fields were
+ * copied into. Without a home nothing is written: there is no owner to tell.
+ */
+async function reportCut({ store }, claims, bytes, { tell = false } = {}) {
+  if (!store.exists()) return [];
+  store.log('received', claims, { result: 'rejected', reason: 'truncated', bytes });
+  try {
+    return await inTransaction(store, async (agent) => {
+      await agent.cut(claims);
+      if (!tell) return [];
+      await agent.overdue();
+      return (await agent.notices()).map(noticeLine);
+    });
+  } catch {
+    // The refusal is said already, and the record written. With `tell`, the owner still hears of it now: nothing stays queued.
+    const { id, from, type } = claims;
+    return tell ? [noticeLine({ kind: 'truncated', count: 1, id, from, type })] : [];
+  }
+}
 
 /**
  * Checks one incoming envelope, stores the outcome, and describes it in one line.
@@ -1726,11 +1759,26 @@ const commands = {
       if (!json) return void out(line);
       out(JSON.stringify(result === 'ok' ? { result, event, from: plain(label ?? peer), ...(note && { note }) } : { result: result === 'retry' ? 'retry' : 'rejected', reason }));
     };
-    let envelope;
+    let body;
     try {
-      envelope = JSON.parse(file ? fs.readFileSync(file, 'utf8') : readInput());
+      body = file ? fs.readFileSync(file, 'utf8') : readInput();
     } catch {
       report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
+      return 1;
+    }
+    let envelope;
+    try {
+      envelope = JSON.parse(body);
+    } catch {
+      const cut = jsonCut(body);
+      if (!cut.truncated) {
+        report({ result: 'rejected', reason: 'bad-envelope' }, 'REJECTED bad-envelope');
+        return 1;
+      }
+      // The owner's notice waits with the agent, as for any envelope: said here at once, and under
+      // --json by the next command, since a program gets the one object and nothing after it.
+      report({ result: 'rejected', reason: 'truncated' }, 'REJECTED truncated');
+      for (const text of await reportCut(context, cut.claims, Buffer.byteLength(body), { tell: !json })) out(text);
       return 1;
     }
     const { outcome, line, notices, deliverQueued } = await receiveOne(context, envelope, { tell: !json });
@@ -1851,7 +1899,17 @@ const commands = {
         looking = false;
       }
     };
-    const server = await serve({ port: Number(port), host, handle, admit });
+    const server = await serve({
+      port: Number(port), host, handle, admit,
+      // Like what "handle" receives: the line here, and the notice waits for the next command.
+      // Stopping waits for it to be recorded, as for a delivery under way.
+      unreadable: (claims, bytes) => {
+        out('REJECTED truncated');
+        const done = reportCut(context, claims, bytes).finally(() => work.delete(done));
+        work.add(done);
+        return done;
+      },
+    });
     timer = setInterval(() => background(look()), every);
     // The listener keeps the process running, not the timer.
     timer.unref();

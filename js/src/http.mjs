@@ -7,6 +7,7 @@ import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import { Readable } from 'node:stream';
+import { jsonCut } from './envelope.mjs';
 
 const TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 262_144;
@@ -464,8 +465,10 @@ async function refusalReason(response) {
  * It binds to loopback by default: put a TLS proxy or a tunnel in front of it.
  * `admit(headers, body)`, when given, sees each request's headers and exact body before it is
  * parsed. A request it does not admit is answered 401 and never reaches `handle`.
+ * A body that is the start of a JSON object and stops early is `truncated`: the sender
+ * is told, and `unreadable(claims, bytes)` may tell the owner. The response is sent first.
  */
-export function serve({ port, host = '127.0.0.1', handle, admit }) {
+export function serve({ port, host = '127.0.0.1', handle, admit, unreadable }) {
   const reply = (response, status, body, headers = {}) => {
     response.writeHead(status, { 'content-type': 'application/json', ...headers });
     response.end(JSON.stringify(body));
@@ -487,7 +490,19 @@ export function serve({ port, host = '127.0.0.1', handle, admit }) {
       try {
         envelope = JSON.parse(body.toString('utf8'));
       } catch {
-        return reply(response, 400, { reason: 'bad-envelope' });
+        const cut = jsonCut(body.toString('utf8'));
+        const reason = cut.truncated ? 'truncated' : 'bad-envelope';
+        // Answer first. A 500 would be read as "try again", and the sender would keep a body
+        // that can never succeed. Telling the owner happens after, and its failure changes nothing.
+        reply(response, 400, { reason });
+        if (cut.truncated && unreadable) {
+          try {
+            await unreadable(cut.claims, body.length);
+          } catch {
+            // The sender already has the refusal.
+          }
+        }
+        return;
       }
       const { result, reason } = await handle(envelope);
       if (result === 'ok') return reply(response, 200, { result });
