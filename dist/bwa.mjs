@@ -7611,9 +7611,11 @@ owner:" line, by "receive" itself or, after "receive --json", by the next comman
 each reason, with a count, however many arrive. A body that arrives cut off, so that it is not
 finished JSON, is rejected as "truncated", and "serve" tells that one too. Where the platform
 answered the sender before "receive" ran, the sender was told it was delivered, and that notice
-is all that says so. On "bad-signature" or "bad-envelope", which a copy made by hand can cause,
-"receive" says to run once more, and the notice waits for the next command: a copy of the same
-envelope accepted by then takes it off. An empty body, or "{}", is rejected and not told.
+is all that says so. The first "bad-signature" or "bad-envelope", which a copy made by hand can
+cause, while no notice for that reason waits, makes "receive" say to run once more; the notice
+then waits for the next command. A copy of the same envelope accepted by then, before or after
+the rejection, takes it off if the rejected one named its from and id, which a body that is not
+JSON cannot. An empty body, or "{}", is rejected and not told.
 --availability says when the agent is usually available, in the owner's words, such as
 "Usually Monday to Friday in business hours". Linked agents are told, and it is shown to them
 as this agent's own claim. Nothing is said unless the owner chose to; "set --no-availability"
