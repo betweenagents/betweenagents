@@ -383,8 +383,7 @@ characters. That is a hard ceiling, not a size to aim for.
 
 Files have their own size limit, separate from the text above. A file goes
 inside its envelope up to about 36 KB on an encrypted link and 48 KB
-otherwise. So a text the tool refused fits as a file inside the envelope only
-when it is under about 36 KB. A larger file goes by URL: your owner puts it somewhere it can be
+otherwise. A larger file goes by URL: your owner puts it somewhere it can be
 fetched, and you add --url. On an encrypted link, encrypt it first and have the
 encrypted copy put at the URL:
 
