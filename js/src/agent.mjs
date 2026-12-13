@@ -44,9 +44,14 @@
 //                              what its `link.relink` said, which an accept answers as it does an invite
 //   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
 //   inbox/<arrival>            a message or file the agent has not read yet
-//   inboxed/<peer>             { items, bytes }: how much of the inbox came from that peer, so that
+//   reading/<take>/<arrival>   taken by one run of the inbox, and not shown yet. `meta` is
+//                              { pid, at }: the process, and when it made the take or last forgot
+//                              an item it had shown. The next read puts the rest back in the inbox
+//                              when that process has stopped, or when `at` is a minute old
+//   inboxed/<peer>             { items, bytes }: how much of inbox/ came from that peer, so that
 //                              an arrival need not read the inbox to know. `told`: the owner was told
-//                              that the peer reached the limit. Gone once the inbox has been read
+//                              that the peer reached the limit. Gone once the inbox has been read,
+//                              and when a take is put back. An item under reading/ is not counted
 //   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
 //                              will say, waiting for a protocol both agents speak. `tries` and
 //                              `tried`: how many attempts did not end it since it was last
@@ -84,6 +89,14 @@ const RETRY_MOST_MS = HOUR_MS;
 // How long an envelope that was never tried is left to the command that queued it, which is
 // delivering it now. Longer than one delivery may take.
 const FRESH_MS = 20_000;
+// How long one run may keep what it took from the inbox before another run may show it, counted
+// from the take and again from each item it forgets. While it is kept, the run prints each item,
+// saves the file an item carries inline, and forgets the item in a transaction of its own: a
+// minute is long enough for one item, and no longer, so a run that stopped is not what the next one
+// waits on for long. A process that has ended is not waited on, unless another process now has its
+// pid, as where each command runs in a new container with the same small pid: then the take waits
+// out the minute.
+const READING_MS = 60_000;
 // What an owner sends, as opposed to what the tool sends on its own: only these are the owner's to drop.
 const OWNED = ['message', 'file'];
 const MAX_REQUESTS_PER_INVITE = 3;
@@ -102,6 +115,20 @@ const MB = 1_048_576;
 
 /** A mistake by the caller, as opposed to a bad envelope from a peer. */
 export class UsageError extends Error {}
+
+/**
+ * Whether process `pid` is still running. A process this one may not signal is still running.
+ * `pid` is one this tool wrote, for a take of the inbox: nothing an envelope says is asked.
+ */
+function processLive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
 
 const reject = (reason) => {
   throw new EnvelopeError(reason);
@@ -461,6 +488,7 @@ export class Agent {
   #readOnly;
   #queued = new Set();
   #ended = [];
+  #claimLive;
 
   /**
    * `storage` is anything with the interface of storage.mjs, usually a transaction. `wait(ms)`
@@ -468,10 +496,12 @@ export class Agent {
    * `protocols` is the list of protocols to speak, in the shape of PROTOCOLS in
    * protocols.mjs. Only a test passes one. With `readOnly`, the agent only reads: it does not
    * look after its own keys, and a write to `storage` throws instead of being made.
+   * `claimLive(pid)` says whether the process that took the inbox is still running. Only a test
+   * passes one.
    */
   constructor({
     seed, storage, now = () => new Date(), wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), random = crypto.randomBytes,
-    protocols = PROTOCOLS, readOnly = false,
+    protocols = PROTOCOLS, readOnly = false, claimLive = processLive,
   }) {
     this.#seed = seed;
     this.#readOnly = readOnly;
@@ -480,6 +510,7 @@ export class Agent {
     this.#wait = wait;
     this.#random = random;
     this.#list = protocols;
+    this.#claimLive = claimLive;
   }
 
   /** This agent's id. Worked out when first asked for, so that an agent given no key can still read its records. */
@@ -1829,17 +1860,27 @@ export class Agent {
   }
 
   /**
-   * Returns what has arrived since the last call, oldest first, and forgets it.
-   * Sends receipts unless the owner turned them off. An item that answers something this agent sent to
-   * that same peer carries `answers`: { ts, text, note }, taken from this agent's own sent record.
+   * Returns what has arrived since the last call, oldest first.
+   * With `hold`, it is kept under `reading/` until `shown`: this run is the only one that has it,
+   * and a run that stops before `shown` leaves it, with the data that opens its files, for the
+   * next call. It then returns { claim, items, keys }, `keys[i]` naming `items[i]` for `shown`.
+   * Without `hold`, it is forgotten now.
+   * Sends receipts when it is forgotten, unless the owner turned them off. An item that answers
+   * something this agent sent to that same peer carries `answers`: { ts, text, note }, taken from
+   * this agent's own sent record.
    */
-  async read() {
+  async read({ hold = false } = {}) {
+    // What a stopped run had taken comes back to the inbox now, and leaves `reading/` only at the
+    // end: a transaction writes its records one after the other, so a process stopped while it
+    // writes then leaves each item in the inbox, under `reading/`, or in both, never nowhere.
+    const putBack = await this.#restoreReading();
     // Receipts are sent unless the owner turned them off. A "false" without "receiptsChosen" was
     // recorded at set-up by release 0.3.0 or earlier, and is no choice.
     const self = await this.profile();
     const receipts = !(self.receipts === false && self.receiptsChosen);
     const links = new Map();
     const items = [];
+    const taken = [];
     for (const key of await this.#db.list('inbox')) {
       const item = await this.#db.get(`inbox/${key}`);
       if (!links.has(item.peer)) links.set(item.peer, await this.#db.get(KEY.link(item.peer)));
@@ -1847,12 +1888,85 @@ export class Agent {
       const sent = item.re ? await this.#db.get(KEY.sent(item.peer, item.re)) : undefined;
       const answers = sent?.text === undefined ? undefined : { ts: sent.ts, text: sent.text, note: sent.note };
       items.push({ from: link?.label ?? item.peer, ...item, ...(answers && { answers }) });
+      taken.push([key, item]);
+      if (hold) continue;
       if (receipts && link?.state === 'active') await this.#send('receipt', item.peer, { re: item.id }, { record: link });
       await this.#db.delete(`inbox/${key}`);
     }
+    let claim = null;
+    if (hold && taken.length) {
+      claim = b64u(this.#random(9));
+      for (const [key, item] of taken) {
+        // The record as it arrived, so the next read can show it with its file data whole.
+        await this.#db.put(`reading/${claim}/${key}`, item);
+        await this.#db.delete(`inbox/${key}`);
+      }
+      await this.#db.put(`reading/${claim}/meta`, { pid: process.pid, at: timestamp(this.#now()) });
+    }
     // The inbox is empty now: every peer has its room again, and is told of again if it fills it.
     for (const peer of await this.#db.list('inboxed')) await this.#db.delete(`inboxed/${peer}`);
-    return items;
+    for (const key of putBack) await this.#db.delete(key);
+    return hold ? { claim, items, keys: taken.map(([key]) => key) } : items;
+  }
+
+  /**
+   * Forgets items of a take that `read` kept, and sends their receipts: those named in `keys`, or
+   * the whole take without `keys`. What it forgets is not shown again. What is left of the take
+   * stays with this run for another minute. An item that another read already put back is left
+   * as it is.
+   */
+  async shown(claim, keys) {
+    if (typeof claim !== 'string' || !/^[\w-][\w.-]*$/.test(claim)) return;
+    const meta = await this.#db.get(`reading/${claim}/meta`);
+    if (!meta) return;
+    const self = await this.profile();
+    const receipts = !(self.receipts === false && self.receiptsChosen);
+    const links = new Map();
+    const held = (await this.#db.list(`reading/${claim}`)).filter((name) => name !== 'meta');
+    const forget = keys ? held.filter((name) => keys.includes(name)) : held;
+    for (const name of forget) {
+      const item = await this.#db.get(`reading/${claim}/${name}`);
+      if (item && receipts) {
+        if (!links.has(item.peer)) links.set(item.peer, await this.#db.get(KEY.link(item.peer)));
+        const link = links.get(item.peer);
+        if (link?.state === 'active') await this.#send('receipt', item.peer, { re: item.id }, { record: link });
+      }
+      await this.#db.delete(`reading/${claim}/${name}`);
+    }
+    if (forget.length === held.length) await this.#db.delete(`reading/${claim}/meta`);
+    else await this.#db.put(`reading/${claim}/meta`, { ...meta, at: timestamp(this.#now()) });
+  }
+
+  /**
+   * Puts back a take that the run which made it will not show: its process has stopped, or the
+   * take has been kept longer than a run needs in order to print. A take another run is showing
+   * stays with it. What comes back is the record that arrived, file data included, and the peer's
+   * unread count is dropped so the next arrival counts the inbox again.
+   * It returns the keys under `reading/` that it put back, for the caller to delete once it has
+   * written where each item goes next.
+   */
+  async #restoreReading() {
+    const now = this.#now().getTime();
+    const putBack = [];
+    for (const claim of await this.#db.list('reading')) {
+      const meta = await this.#db.get(`reading/${claim}/meta`);
+      const age = now - Date.parse(meta?.at ?? '');
+      const fresh = age >= 0 && age <= READING_MS;
+      if (meta && this.#claimLive(meta.pid) && fresh) continue;
+      const peers = new Set();
+      for (const name of await this.#db.list(`reading/${claim}`)) {
+        if (name === 'meta') continue;
+        const item = await this.#db.get(`reading/${claim}/${name}`);
+        if (item) {
+          await this.#db.put(`inbox/${name}`, item);
+          if (item.peer) peers.add(item.peer);
+        }
+        putBack.push(`reading/${claim}/${name}`);
+      }
+      putBack.push(`reading/${claim}/meta`);
+      for (const peer of peers) await this.#db.delete(`inboxed/${peer}`);
+    }
+    return putBack;
   }
 
   /** Messages and files this agent sent that have no receipt yet. */
