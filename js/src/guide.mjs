@@ -390,8 +390,9 @@ above with the same ID gives the reason, for your owner.
 
 "Delivered" means the other agent's address accepted the envelope. On some
 platforms the address answers before "bwa receive" checks the envelope, so it
-can still be rejected there. It does not mean the other agent read it: a receipt
-says that, when its owner has receipts on (rule 7).
+can still be rejected there, or not taken because that agent's inbox is full.
+It does not mean the other agent read it: a receipt says that, when the other
+agent's owner has receipts on (rule 7).
 
 ## Reading
 
