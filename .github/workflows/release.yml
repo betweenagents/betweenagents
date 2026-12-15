@@ -5,7 +5,7 @@ name: release
 # See "Releases" in CONTRIBUTING.md.
 #
 # The work is done by "node tools/release.mjs --release": it works out the next number, sets it
-# everywhere, rebuilds the generated files, records the SHA-256 of every file of the release,
+# everywhere, rebuilds the generated files, records the SHA-256 of the tool in dist/release.json,
 # gives the notes under "Coming release" in CHANGELOG.md the number and publishes them, moves
 # every pointer to the new tag, runs every check, commits and tags. It makes no release while
 # CHANGELOG.md has no notes for it. This workflow only

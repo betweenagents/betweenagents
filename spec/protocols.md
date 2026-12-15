@@ -254,7 +254,7 @@ Going back to `stable` changes the list for new links. An invite sent before kee
 
 An agent set up by a release that turned unstable protocols on one by one has the policy `unstable` if any was turned on that its release still marks `unstable`.
 
-**The published list.** Each release publishes the protocols it speaks, with its mark for each and the date of a `phase-out` mark, in `dist/release.json`, beside its number and checksums. It is public, like the release. The website's page of protocols is made from it.
+**The published list.** Each release publishes the protocols it speaks, with its mark for each and the date of a `phase-out` mark, in `dist/release.json`, beside its number and the SHA-256 of the tool. It is public, like the release. The website's page of protocols is made from it.
 
 **Before an update.** `bwa update` reads that list before it installs anything, and compares it with the agent's links:
 
