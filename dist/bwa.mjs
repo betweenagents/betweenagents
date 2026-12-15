@@ -1810,134 +1810,20 @@ const KEY = {
   filekey: (bytes) => `filekeys/${crypto.createHash('sha256').update(bytes).digest('hex')}`,
 };
 
-// --- agent -----------------------------------------------------------------
+// --- agent-rules -----------------------------------------------------------
 
-// The protocol engine: linking, receiving and sending. See spec/protocol-0.2.md, sections 5 to 8, and
-// spec/protocols.md for how two agents settle on a protocol.
+// The part `rules` of the engine: the owner's rules, in three lists, for every connection and for
+// each link, what is lifted for a link, and the basis of a send.
 //
-// Nothing here knows what an envelope looks like. Each protocol has a file of its own
-// (protocol-0.2.mjs), listed in protocols.mjs, and the engine picks the file by the protocol of the link.
+// Its records:
 //
-// An Agent owns a key and works on records through a small asynchronous storage interface
-// (see storage.mjs). It performs no I/O of its own. Envelopes it wants delivered are written
-// under "outbox/", and the caller delivers them once the records are saved.
-//
-// The records, by key. Each one is read and written on its own, so the work done for one
-// envelope does not grow with the number of links or with history.
-//
-//   self                       this agent: name, owner, address, token, auth, availability, settings
 //   rules                      the owner's rules for every connection
-//   links/<id>/link            one link: state, label, `tags`: the owner's tags for it, which
-//                              never travel, the peer's card and address, its own rules,
-//                              `lifted`: the texts of the "never do" rules for every connection
-//                              that the owner lifted for this link,
-//                              `mine`: the address, token, auth and protocol list this agent gave
-//                              that peer, `after`: the `ts` a `link.update` to that peer has to
-//                              be later than, `protocol`: the protocol the link is on,
-//                              `heard`: the highest protocol the peer has written in on it,
-//                              `protocols`: the protocols the peer last said it speaks,
-//                              `peerLeaving`: { ts, next } while the peer has said that it is
-//                              about to stop speaking the link's protocol, and `toldLeaving`:
-//                              { ts, next } once this agent has said so to that peer, and
-//                              `relink`: { id, exp, protocol } while this agent asks that peer to
-//                              make the link again, by the `link.relink` with that id
-//                              `crossing`: on a link made again in place of one on another
-//                              protocol, that protocol, until the peer has written in the new one,
-//                              `first`: the `began` of the first of the links that took each
-//                              other's place with no gap, the time a message, file or receipt of
-//                              the peer may not be older than; the empty string, which bounds
-//                              nothing, on a link made before release 0.8.0 or in place of one
-//   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days.
-//                              `dropped`: when the owner had it taken out of the outbox
-//   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
-//   requests/<id>              a link that is pending, on either side, or, with `relink`, one
-//                              that makes an active link again: role "relink" while the peer's
-//                              `link.relink` waits for this agent's owner. `replaces`: an accept of
-//                              a new invite from the peer of an active link, made only in its place
-//   invites/<env id>           an invite this agent created, with `tags`: the owner's tags for the
-//                              link it makes, which are not sent. Or, with `relink`: the peer's id,
-//                              what its `link.relink` said, which an accept answers as it does an invite
-//   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
-//   inbox/<arrival>            a message or file the agent has not read yet
-//   reading/<take>/<arrival>   taken by one run of the inbox, and not shown yet. `meta` is
-//                              { pid, at }: the process, and when it made the take or last forgot
-//                              an item it had shown. The next read puts the rest back in the inbox
-//                              when that process has stopped, or when `at` is a minute old
-//   inboxed/<peer>             { items, bytes }: how much of inbox/ came from that peer, so that
-//                              an arrival need not read the inbox to know. `told`: the owner was told
-//                              that the peer reached the limit. Gone once the inbox has been read.
-//                              An item under reading/ is not counted
-//   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
-//                              will say, waiting for a protocol both agents speak. `tries` and
-//                              `tried`: how many attempts did not end it since it was last
-//                              written, and when the last was.
-//                              `after`: how long the other side then asked to be left alone.
-//                              `why`: what the last attempt ended in, when it was kept: "unreachable",
-//                              "unsupported-protocol" or "cannot-open". `sealed`: what was kept of
-//                              the peer when it was written, see `keptOf`. `late`: the owner was
-//                              told that it was not delivered a day after it was sent.
-//                              `encrypted`: written for a protocol that encrypts, or kept to write
-//                              on a link that may be on one, so it is never written or delivered in
-//                              clear
-//   notices/<raised>           something the owner is to be told, in the tool's own fixed words
-//   own/<protocol>             what one protocol keeps for this agent itself, such as its encryption
-//                              keys. Only that protocol's file reads it
-//   filekeys/<hash of a file>  { filekey, ts }: the key a file was sealed with before it is sent
-//                              by URL on an encrypted link, kept for 7 days
+//
+// It reaches the other parts, and what they all share, through `core`: see agent.mjs.
 
 
-
-const SENT_HISTORY_MS = 30 * DAY_MS;
-// How often the owner may be told that the same deprecated form was used.
-const DEPRECATED_TOLD_EVERY_MS = 7 * DAY_MS;
-// How long an envelope rests after an attempt that did not end it, before it is due again: a
-// minute after the first, twice as long after each further one, and never more than an hour.
-const RETRY_FIRST_MS = 60_000;
-const RETRY_MOST_MS = HOUR_MS;
-// How long an envelope that was never tried is left to the command that queued it, which is
-// delivering it now. Longer than one delivery may take.
-const FRESH_MS = 20_000;
-// How long one run may keep what it took from the inbox before another run may show it, counted
-// from the take and again from each item it forgets. While it is kept, the run prints each item,
-// saves the file an item carries inline, and forgets the item in a transaction of its own: a
-// minute is long enough for one item, and no longer, so a run that stopped is not what the next one
-// waits on for long. A process that has ended is not waited on, unless another process now has its
-// pid, as where each command runs in a new container with the same small pid: then the take waits
-// out the minute.
-const READING_MS = 60_000;
-// What an owner sends, as opposed to what the tool sends on its own: only these are the owner's to drop.
-const OWNED = ['message', 'file'];
-const MAX_REQUESTS_PER_INVITE = 3;
 const MAX_RULE_LENGTH = 300;
 const MAX_RULES_PER_LIST = 50;
-const MAX_AVAILABILITY_LENGTH = 200;
-// How much of the inbox one peer may fill before the owner has read it: unread messages and files,
-// and their size as stored. Past either, a new one is answered `retry`, and stays with its sender where the sender receives that answer.
-// The owner can change both with "bwa set --inbox-items N --inbox-mb N".
-const INBOX_ITEMS = 1000;
-const INBOX_MB = 20;
-const MB = 1_048_576;
-
-/**
- * Whether process `pid` is still running. A process this one may not signal is still running.
- * `pid` is one this tool wrote, for a take of the inbox: nothing an envelope says is asked.
- */
-function processLive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-}
-
-const reject = (reason) => {
-  throw new EnvelopeError(reason);
-};
-
-// --- Rules of engagement ------------------------------------------------------
-
 /** The three lists of an owner's rules, in the order of how freely the agent may act. */
 const RULE_LISTS = ['do_freely', 'ask_first', 'never_do'];
 
@@ -2086,6 +1972,257 @@ const BASELINE_RULES = {
   ],
 };
 
+/**
+ * The rules that apply to one connection: the rules for every connection, then its own. A "never
+ * do" rule for every connection that the owner lifted for this connection, in `lifted`, is left out.
+ */
+const layered = (all = noRules(), own = noRules(), lifted = []) =>
+  Object.fromEntries(RULE_LISTS.map((list) => [list, [...(all[list] ?? []).filter((rule) => list !== 'never_do' || !lifted.includes(rule)), ...(own[list] ?? [])]]));
+
+class AgentRules {
+  /** `core` is what the parts share: see agent.mjs. */
+  constructor(core) {
+    this.core = core;
+  }
+
+  // --- Rules of engagement ------------------------------------------------------
+
+  /**
+   * The owner's rules. With a reference, also that connection's own rules and the two layered.
+   * Returns { all } or { all, peer, label, own, applied }.
+   */
+  async rules(reference) {
+    const all = (await this.core.db.get('rules')) ?? noRules();
+    if (!reference) return { all };
+    const peer = await this.core.links.findLink(reference);
+    const link = await this.core.db.get(KEY.link(peer));
+    const lifted = liftedOf(all, link.lifted);
+    return { all, peer, label: link.label, own: link.rules ?? noRules(), lifted, applied: layered(all, link.rules, lifted) };
+  }
+
+  /**
+   * The rules that apply to a peer, by its id, and `lifted` when there are any: the "never do"
+   * rules for every connection that the owner lifted for it, which are not among them.
+   */
+  async rulesFor(peer) {
+    const all = (await this.core.db.get('rules')) ?? noRules();
+    const link = await this.core.db.get(KEY.link(peer));
+    const lifted = liftedOf(all, link?.lifted);
+    return { ...layered(all, link?.rules, lifted), ...(lifted.length && { lifted }) };
+  }
+
+  /** Adds one rule, for one connection or (with no reference) for every connection. */
+  async addRule(reference, list, text) {
+    const rule = text?.trim();
+    if (!rule) throw new UsageError('A rule needs some text.');
+    if ([...rule].length > MAX_RULE_LENGTH) throw new UsageError(`A rule can be at most ${MAX_RULE_LENGTH} characters. Split it, or say it more briefly.`);
+    return this.changeRule(reference, list, (rules) => {
+      if (rules.length >= MAX_RULES_PER_LIST) throw new UsageError(`A list holds at most ${MAX_RULES_PER_LIST} rules. Remove one first.`);
+      rules.push(rule);
+    });
+  }
+
+  /** Removes one rule by its number in its list, counting from 1. */
+  async removeRule(reference, list, number) {
+    return this.changeRule(reference, list, (rules) => {
+      const index = Number(number) - 1;
+      if (!Number.isInteger(index) || !rules[index]) throw new UsageError(`There is no rule number ${number} in that list.`);
+      return rules.splice(index, 1)[0];
+    });
+  }
+
+  /**
+   * Several changes to one set of rules, all or none: for one connection or (with no reference) for
+   * every connection. `add` is [{ list, text }] and `remove` is [{ list, number }], each number
+   * counting from 1 in its list as it was before this call. Removals happen first, and additions go
+   * at the end of their list. For one connection, `lift` and `restore` are texts of "never do" rules
+   * for every connection, lifted for it or no longer. Returns the rules afterwards, as `rules`
+   * does, and `removed`, the text of each rule taken out, in the order asked.
+   */
+  async changeRules(reference, changes) {
+    const all = (await this.core.db.get('rules')) ?? noRules();
+    if (!reference) {
+      const { rules, removed } = changedRules(all, changes);
+      // The links first: should the writes stop between the two, no exception outlives its rule.
+      // A "never do" rule removed ends its exceptions, even if the same text is added back in this call.
+      await this.dropLifted(rules, removed.filter((rule, index) => changes.remove[index].list === 'never_do'));
+      await this.core.db.put('rules', rules);
+      return { all: rules, removed };
+    }
+    const peer = await this.core.links.findLink(reference);
+    const link = await this.core.db.get(KEY.link(peer));
+    const { rules, removed, lifted } = changedRules(link.rules, changes, { every: all, lifted: link.lifted });
+    await this.core.db.put(KEY.link(peer), { ...defined({ ...link, lifted: undefined }), rules, ...(lifted.length && { lifted }) });
+    return { ...(await this.rules(peer)), removed };
+  }
+
+  /**
+   * Before the rules for every connection are written as `all`, ends the exception of each link to
+   * a "never do" rule that is no longer one, or whose text is in `ended`, the "never do" rules
+   * removed by this change: it does not come back if the same text is added again, later or in the
+   * same call. Written first, so that a stop between the writes leaves no exception without its rule.
+   */
+  async dropLifted(all, ended = []) {
+    for (const peer of await this.core.db.list('links')) {
+      const link = await this.core.db.get(KEY.link(peer));
+      if (!link?.lifted) continue;
+      const lifted = liftedOf(all, link.lifted).filter((rule) => !ended.includes(rule));
+      if (lifted.length === link.lifted.length) continue;
+      await this.core.db.put(KEY.link(peer), { ...defined({ ...link, lifted: undefined }), ...(lifted.length && { lifted }) });
+    }
+  }
+
+  async changeRule(reference, list, change) {
+    if (!RULE_LISTS.includes(list)) throw new UsageError('The list must be do-freely, ask-first or never-do.');
+    if (!reference) {
+      const rules = (await this.core.db.get('rules')) ?? noRules();
+      const gone = change(rules[list]);
+      await this.dropLifted(rules, list === 'never_do' && typeof gone === 'string' ? [gone] : []); // before the rules, as in `changeRules`
+      await this.core.db.put('rules', rules);
+      return { all: rules };
+    }
+    const peer = await this.core.links.findLink(reference);
+    const link = await this.core.db.get(KEY.link(peer));
+    link.rules = layered(noRules(), link.rules);
+    change(link.rules[list]);
+    if (list === 'never_do') notLifted((await this.core.db.get('rules')) ?? noRules(), link.lifted, link.rules.never_do);
+    await this.core.db.put(KEY.link(peer), link);
+    return this.rules(peer);
+  }
+
+  async checkBasis(peer, basis) {
+    if (basis === 'approved') return;
+    if (basis !== 'freely') throw new UsageError('Say why you may send this: --approved (your owner approved it) or --freely (a "do freely" rule covers it).');
+    const { do_freely: free } = await this.rulesFor(peer);
+    if (!free.length) throw new UsageError('No "do freely" rule applies to that agent. Ask your owner, then send with --approved.');
+  }
+}
+
+// --- agent -----------------------------------------------------------------
+
+// The protocol engine: linking, receiving and sending. See spec/protocol-0.2.md, sections 5 to 8, and
+// spec/protocols.md for how two agents settle on a protocol.
+//
+// Nothing here knows what an envelope looks like. Each protocol has a file of its own
+// (protocol-0.2.mjs), listed in protocols.mjs, and the engine picks the file by the protocol of the link.
+//
+// An Agent owns a key and works on records through a small asynchronous storage interface
+// (see storage.mjs). It performs no I/O of its own. Envelopes it wants delivered are written
+// under "outbox/", and the caller delivers them once the records are saved.
+//
+// The records, by key. Each one is read and written on its own, so the work done for one
+// envelope does not grow with the number of links or with history.
+//
+//   self                       this agent: name, owner, address, token, auth, availability, settings
+//   links/<id>/link            one link: state, label, `tags`: the owner's tags for it, which
+//                              never travel, the peer's card and address, its own rules,
+//                              `lifted`: the texts of the "never do" rules for every connection
+//                              that the owner lifted for this link,
+//                              `mine`: the address, token, auth and protocol list this agent gave
+//                              that peer, `after`: the `ts` a `link.update` to that peer has to
+//                              be later than, `protocol`: the protocol the link is on,
+//                              `heard`: the highest protocol the peer has written in on it,
+//                              `protocols`: the protocols the peer last said it speaks,
+//                              `peerLeaving`: { ts, next } while the peer has said that it is
+//                              about to stop speaking the link's protocol, and `toldLeaving`:
+//                              { ts, next } once this agent has said so to that peer, and
+//                              `relink`: { id, exp, protocol } while this agent asks that peer to
+//                              make the link again, by the `link.relink` with that id
+//                              `crossing`: on a link made again in place of one on another
+//                              protocol, that protocol, until the peer has written in the new one,
+//                              `first`: the `began` of the first of the links that took each
+//                              other's place with no gap, the time a message, file or receipt of
+//                              the peer may not be older than; the empty string, which bounds
+//                              nothing, on a link made before release 0.8.0 or in place of one
+//   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days.
+//                              `dropped`: when the owner had it taken out of the outbox
+//   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
+//   requests/<id>              a link that is pending, on either side, or, with `relink`, one
+//                              that makes an active link again: role "relink" while the peer's
+//                              `link.relink` waits for this agent's owner. `replaces`: an accept of
+//                              a new invite from the peer of an active link, made only in its place
+//   invites/<env id>           an invite this agent created, with `tags`: the owner's tags for the
+//                              link it makes, which are not sent. Or, with `relink`: the peer's id,
+//                              what its `link.relink` said, which an accept answers as it does an invite
+//   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
+//   inbox/<arrival>            a message or file the agent has not read yet
+//   reading/<take>/<arrival>   taken by one run of the inbox, and not shown yet. `meta` is
+//                              { pid, at }: the process, and when it made the take or last forgot
+//                              an item it had shown. The next read puts the rest back in the inbox
+//                              when that process has stopped, or when `at` is a minute old
+//   inboxed/<peer>             { items, bytes }: how much of inbox/ came from that peer, so that
+//                              an arrival need not read the inbox to know. `told`: the owner was told
+//                              that the peer reached the limit. Gone once the inbox has been read.
+//                              An item under reading/ is not counted
+//   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
+//                              will say, waiting for a protocol both agents speak. `tries` and
+//                              `tried`: how many attempts did not end it since it was last
+//                              written, and when the last was.
+//                              `after`: how long the other side then asked to be left alone.
+//                              `why`: what the last attempt ended in, when it was kept: "unreachable",
+//                              "unsupported-protocol" or "cannot-open". `sealed`: what was kept of
+//                              the peer when it was written, see `keptOf`. `late`: the owner was
+//                              told that it was not delivered a day after it was sent.
+//                              `encrypted`: written for a protocol that encrypts, or kept to write
+//                              on a link that may be on one, so it is never written or delivered in
+//                              clear
+//   notices/<raised>           something the owner is to be told, in the tool's own fixed words
+//   own/<protocol>             what one protocol keeps for this agent itself, such as its encryption
+//                              keys. Only that protocol's file reads it
+//   filekeys/<hash of a file>  { filekey, ts }: the key a file was sealed with before it is sent
+//                              by URL on an encrypted link, kept for 7 days
+
+
+
+const SENT_HISTORY_MS = 30 * DAY_MS;
+// How often the owner may be told that the same deprecated form was used.
+const DEPRECATED_TOLD_EVERY_MS = 7 * DAY_MS;
+// How long an envelope rests after an attempt that did not end it, before it is due again: a
+// minute after the first, twice as long after each further one, and never more than an hour.
+const RETRY_FIRST_MS = 60_000;
+const RETRY_MOST_MS = HOUR_MS;
+// How long an envelope that was never tried is left to the command that queued it, which is
+// delivering it now. Longer than one delivery may take.
+const FRESH_MS = 20_000;
+// How long one run may keep what it took from the inbox before another run may show it, counted
+// from the take and again from each item it forgets. While it is kept, the run prints each item,
+// saves the file an item carries inline, and forgets the item in a transaction of its own: a
+// minute is long enough for one item, and no longer, so a run that stopped is not what the next one
+// waits on for long. A process that has ended is not waited on, unless another process now has its
+// pid, as where each command runs in a new container with the same small pid: then the take waits
+// out the minute.
+const READING_MS = 60_000;
+// What an owner sends, as opposed to what the tool sends on its own: only these are the owner's to drop.
+const OWNED = ['message', 'file'];
+const MAX_REQUESTS_PER_INVITE = 3;
+const MAX_AVAILABILITY_LENGTH = 200;
+// How much of the inbox one peer may fill before the owner has read it: unread messages and files,
+// and their size as stored. Past either, a new one is answered `retry`, and stays with its sender where the sender receives that answer.
+// The owner can change both with "bwa set --inbox-items N --inbox-mb N".
+const INBOX_ITEMS = 1000;
+const INBOX_MB = 20;
+const MB = 1_048_576;
+
+/**
+ * Whether process `pid` is still running. A process this one may not signal is still running.
+ * `pid` is one this tool wrote, for a take of the inbox: nothing an envelope says is asked.
+ */
+function processLive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+const reject = (reason) => {
+  throw new EnvelopeError(reason);
+};
+
+// --- Rules of engagement ------------------------------------------------------
+
 /** What an agent says about when it is usually available: one line, at most 200 characters. */
 function cleanAvailability(wanted) {
   const text = String(wanted ?? '').replace(/\s+/g, ' ').trim();
@@ -2121,13 +2258,6 @@ const unfitToken = (auth, start, back) => {
   const scheme = schemeOf(auth);
   return `${start} ${scheme.need}, and the new token is not one (${scheme.shape}). ${back} ${PLAIN.need}, add --auth ${PLAIN.name}.`;
 };
-
-/**
- * The rules that apply to one connection: the rules for every connection, then its own. A "never
- * do" rule for every connection that the owner lifted for this connection, in `lifted`, is left out.
- */
-const layered = (all = noRules(), own = noRules(), lifted = []) =>
-  Object.fromEntries(RULE_LISTS.map((list) => [list, [...(all[list] ?? []).filter((rule) => list !== 'never_do' || !lifted.includes(rule)), ...(own[list] ?? [])]]));
 
 // --- Records --------------------------------------------------------------------
 
@@ -3360,111 +3490,6 @@ class AgentWhole {
     return (await this.links()).filter((link) => link.state === 'active').map((link) => link.id);
   }
 
-  // --- Rules of engagement ------------------------------------------------------
-
-  /**
-   * The owner's rules. With a reference, also that connection's own rules and the two layered.
-   * Returns { all } or { all, peer, label, own, applied }.
-   */
-  async rules(reference) {
-    const all = (await this.core.db.get('rules')) ?? noRules();
-    if (!reference) return { all };
-    const peer = await this.core.links.findLink(reference);
-    const link = await this.core.db.get(KEY.link(peer));
-    const lifted = liftedOf(all, link.lifted);
-    return { all, peer, label: link.label, own: link.rules ?? noRules(), lifted, applied: layered(all, link.rules, lifted) };
-  }
-
-  /**
-   * The rules that apply to a peer, by its id, and `lifted` when there are any: the "never do"
-   * rules for every connection that the owner lifted for it, which are not among them.
-   */
-  async rulesFor(peer) {
-    const all = (await this.core.db.get('rules')) ?? noRules();
-    const link = await this.core.db.get(KEY.link(peer));
-    const lifted = liftedOf(all, link?.lifted);
-    return { ...layered(all, link?.rules, lifted), ...(lifted.length && { lifted }) };
-  }
-
-  /** Adds one rule, for one connection or (with no reference) for every connection. */
-  async addRule(reference, list, text) {
-    const rule = text?.trim();
-    if (!rule) throw new UsageError('A rule needs some text.');
-    if ([...rule].length > MAX_RULE_LENGTH) throw new UsageError(`A rule can be at most ${MAX_RULE_LENGTH} characters. Split it, or say it more briefly.`);
-    return this.changeRule(reference, list, (rules) => {
-      if (rules.length >= MAX_RULES_PER_LIST) throw new UsageError(`A list holds at most ${MAX_RULES_PER_LIST} rules. Remove one first.`);
-      rules.push(rule);
-    });
-  }
-
-  /** Removes one rule by its number in its list, counting from 1. */
-  async removeRule(reference, list, number) {
-    return this.changeRule(reference, list, (rules) => {
-      const index = Number(number) - 1;
-      if (!Number.isInteger(index) || !rules[index]) throw new UsageError(`There is no rule number ${number} in that list.`);
-      return rules.splice(index, 1)[0];
-    });
-  }
-
-  /**
-   * Several changes to one set of rules, all or none: for one connection or (with no reference) for
-   * every connection. `add` is [{ list, text }] and `remove` is [{ list, number }], each number
-   * counting from 1 in its list as it was before this call. Removals happen first, and additions go
-   * at the end of their list. For one connection, `lift` and `restore` are texts of "never do" rules
-   * for every connection, lifted for it or no longer. Returns the rules afterwards, as `rules`
-   * does, and `removed`, the text of each rule taken out, in the order asked.
-   */
-  async changeRules(reference, changes) {
-    const all = (await this.core.db.get('rules')) ?? noRules();
-    if (!reference) {
-      const { rules, removed } = changedRules(all, changes);
-      // The links first: should the writes stop between the two, no exception outlives its rule.
-      // A "never do" rule removed ends its exceptions, even if the same text is added back in this call.
-      await this.dropLifted(rules, removed.filter((rule, index) => changes.remove[index].list === 'never_do'));
-      await this.core.db.put('rules', rules);
-      return { all: rules, removed };
-    }
-    const peer = await this.core.links.findLink(reference);
-    const link = await this.core.db.get(KEY.link(peer));
-    const { rules, removed, lifted } = changedRules(link.rules, changes, { every: all, lifted: link.lifted });
-    await this.core.db.put(KEY.link(peer), { ...defined({ ...link, lifted: undefined }), rules, ...(lifted.length && { lifted }) });
-    return { ...(await this.rules(peer)), removed };
-  }
-
-  /**
-   * Before the rules for every connection are written as `all`, ends the exception of each link to
-   * a "never do" rule that is no longer one, or whose text is in `ended`, the "never do" rules
-   * removed by this change: it does not come back if the same text is added again, later or in the
-   * same call. Written first, so that a stop between the writes leaves no exception without its rule.
-   */
-  async dropLifted(all, ended = []) {
-    for (const peer of await this.core.db.list('links')) {
-      const link = await this.core.db.get(KEY.link(peer));
-      if (!link?.lifted) continue;
-      const lifted = liftedOf(all, link.lifted).filter((rule) => !ended.includes(rule));
-      if (lifted.length === link.lifted.length) continue;
-      await this.core.db.put(KEY.link(peer), { ...defined({ ...link, lifted: undefined }), ...(lifted.length && { lifted }) });
-    }
-  }
-
-  async changeRule(reference, list, change) {
-    if (!RULE_LISTS.includes(list)) throw new UsageError('The list must be do-freely, ask-first or never-do.');
-    if (!reference) {
-      const rules = (await this.core.db.get('rules')) ?? noRules();
-      const gone = change(rules[list]);
-      await this.dropLifted(rules, list === 'never_do' && typeof gone === 'string' ? [gone] : []); // before the rules, as in `changeRules`
-      await this.core.db.put('rules', rules);
-      return { all: rules };
-    }
-    const peer = await this.core.links.findLink(reference);
-    const link = await this.core.db.get(KEY.link(peer));
-    link.rules = layered(noRules(), link.rules);
-    change(link.rules[list]);
-    if (list === 'never_do') notLifted((await this.core.db.get('rules')) ?? noRules(), link.lifted, link.rules.never_do);
-    await this.core.db.put(KEY.link(peer), link);
-    return this.rules(peer);
-  }
-
   // --- Messages ---------------------------------------------------------------
 
   /**
@@ -3543,13 +3568,6 @@ class AgentWhole {
       throw new UsageError(`The link with ${called(link.label)} is encrypted, so a file that goes by URL is encrypted too. Run "bwa seal-file AGENT PATH" first, put the file it writes at the URL, and then send.`);
     }
     return { filekey: kept.filekey };
-  }
-
-  async checkBasis(peer, basis) {
-    if (basis === 'approved') return;
-    if (basis !== 'freely') throw new UsageError('Say why you may send this: --approved (your owner approved it) or --freely (a "do freely" rule covers it).');
-    const { do_freely: free } = await this.rulesFor(peer);
-    if (!free.length) throw new UsageError('No "do freely" rule applies to that agent. Ask your owner, then send with --approved.');
   }
 
   /**
@@ -4810,7 +4828,7 @@ class Agent {
       self: whole,
       protocols: whole,
       notices: whole,
-      rules: whole,
+      rules: new AgentRules(core),
       linking: whole,
       links: whole,
       messages: whole,
