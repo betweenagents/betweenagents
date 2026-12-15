@@ -142,6 +142,49 @@ test('the owner is told of a deprecated form once a week at most, in the tool\'s
   assert.equal(again.length, 1, again.join('\n'));
 });
 
+test('"bwa" run with a deprecated form runs the command and tells the owner, once a week', async () => {
+  let now = new Date('2027-03-02T10:00:00Z');
+  const clock = { now: () => now, wait: async (ms) => { now = new Date(now.getTime() + ms); } };
+  const env = { BWA_HOME: path.join(root, 'lee'), BWA_ALLOW_PRIVATE: '1' };
+  assert.equal((await run(['init', '--name', 'Lee', '--address', 'http://127.0.0.1:9/in'], env, clock)).code, 0);
+  // "bwa links" and its --tag as a coming release could mark them, in place of this release's own.
+  const links = DECLARED.get('links');
+  const declarations = new Map(DECLARED).set('links', {
+    ...links,
+    deprecated: { since: '2027-02-20', instead: '"bwa peers"' },
+    options: { ...links.options, tag: { ...links.options.tag, deprecated: { since: '2027-02-25', instead: '"bwa peers --tag"' } } },
+  });
+  const marked = async (argv) => {
+    const lines = [];
+    const code = await main(argv, { env, clock, declarations, out: (line) => lines.push(line), readInput: () => '' });
+    return { code, lines };
+  };
+  const told = (lines) => lines.filter((line) => line.startsWith('Tell your owner:'));
+  const own = (lines) => lines.filter((line) => !line.startsWith('Tell your owner:'));
+
+  const plain = await run(['links'], env, clock);
+  const first = await marked(['links']);
+  assert.equal(first.code, plain.code);
+  assert.deepEqual(own(first.lines), plain.text.split('\n'));
+  // Told by the same run, after the command's own answer.
+  assert.deepEqual(told(first.lines), ['Tell your owner: this agent was run with "bwa links", which is deprecated since 2027-02-20 and goes in a coming release. Use "bwa peers" instead. Following the "Updating" section of your platform\'s guide fixes it: https://betweenagents.org/setup.md leads to it.']);
+
+  // Three days on, with the deprecated option: told of the option, not of the command again.
+  now = new Date('2027-03-05T10:00:00Z');
+  const plainTagged = await run(['links', '--tag', 'friends'], env, clock);
+  const second = await marked(['links', '--tag', 'friends']);
+  assert.equal(second.code, plainTagged.code);
+  assert.deepEqual(own(second.lines), plainTagged.text.split('\n'));
+  const optionLines = told(second.lines);
+  assert.equal(optionLines.length, 1, optionLines.join('\n'));
+  assert.match(optionLines[0], /^Tell your owner: this agent was run with "bwa links --tag", which is deprecated since 2027-02-25 /);
+
+  // Six days after the first: neither again.
+  now = new Date('2027-03-08T10:00:00Z');
+  assert.deepEqual(told((await marked(['links', '--tag', 'friends'])).lines), []);
+  assert.deepEqual(told((await marked(['links'])).lines), []);
+});
+
 test('the release check fails once a deprecated form is 30 days old', () => {
   assert.deepEqual(deprecatedTooLong(COMMANDS), []);
   // "bwa oldie" since 2027-02-20, its --fast since 2027-03-01.

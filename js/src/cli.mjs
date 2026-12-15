@@ -320,10 +320,12 @@ export const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.
  * `input`, `output` and `log` are what "mcp" serves on: JSON-RPC in and out, and the lines that
  * are not JSON-RPC, which go to standard error. `limits` are its limits on each call, in place of
  * the engine's own.
+ * `declarations` is for tests: a map of the commands' declarations, by name, in place of
+ * commands.mjs's own, which a command is looked up in.
  */
 export async function main(argv, {
   env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(), clock, protocols,
-  signal, every, input = process.stdin, output = process.stdout, log = (line) => process.stderr.write(`${line}\n`), limits, afterTake,
+  signal, every, input = process.stdin, output = process.stdout, log = (line) => process.stderr.write(`${line}\n`), limits, afterTake, declarations = DECLARED,
 } = {}) {
   let command;
   try {
@@ -331,7 +333,7 @@ export async function main(argv, {
     const { options, positionals: [, ...args] } = parsed;
     [command] = parsed.positionals;
     if (!command || options.help || command === 'help') return out(usage()) ?? 0;
-    const declared = DECLARED.get(command);
+    const declared = declarations.get(command);
     if (!declared) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
     // An option of another command would be lost without a word.
     const foreign = Object.keys(options).find((option) => option !== 'help' && !Object.hasOwn(declared.options, option));

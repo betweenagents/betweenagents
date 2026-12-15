@@ -157,7 +157,7 @@ Each release marks every protocol it speaks in `js/src/protocols.mjs` as `unstab
 
 A command or an option of the tool is removed only after it was marked deprecated. Each command and its options are declared once, in [`js/src/commands.mjs`](js/src/commands.mjs), and a form that is to go carries `deprecated: { since: 'YYYY-MM-DD', instead: '...' }` there.
 
-- `since` is the date of the pull request that marks it. A release does not rewrite it, and it does not change afterwards.
+- `since` is the date, in UTC, of the pull request that marks it. A release does not rewrite it, and it does not change afterwards.
 - `instead` says what the owner uses in its place, the way the tool prints a command: `"bwa set --protocols unstable"`.
 - From then on, each time the form is used, the owner is told, in the tool's fixed words, what is old, what to use, and that following the "Updating" section of the platform's guide fixes it: at most once a week for each form. `bwa help` marks it.
 - 30 days after `since`, the form goes. `node tools/release.mjs --check` fails while it is still declared, so CI stays red until a pull request removes it. That is on purpose: nobody has to remember.

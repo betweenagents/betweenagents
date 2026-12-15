@@ -82,10 +82,10 @@ const HOUR_MS = 3_600_000;
 export const RETENTION_MS = 7 * DAY_MS;
 const CLOCK_SKEW_MS = 5 * 60_000;
 const SENT_HISTORY_MS = 30 * DAY_MS;
-// How long an envelope rests after an attempt that did not end it, before it is due again: a
-// minute after the first, twice as long after each further one, and never more than an hour.
 // How often the owner may be told that the same deprecated form was used.
 const DEPRECATED_TOLD_EVERY_MS = 7 * DAY_MS;
+// How long an envelope rests after an attempt that did not end it, before it is due again: a
+// minute after the first, twice as long after each further one, and never more than an hour.
 const RETRY_FIRST_MS = 60_000;
 const RETRY_MOST_MS = HOUR_MS;
 // How long an envelope that was never tried is left to the command that queued it, which is
