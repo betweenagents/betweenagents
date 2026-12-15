@@ -29,6 +29,8 @@
 // help" marks it, and "node tools/release.mjs --check" fails once it is 30 days old: it is then
 // removed, as CONTRIBUTING.md says.
 
+import { AUTH_KINDS } from './auth.mjs';
+
 const STRING = Object.freeze({ type: 'string' });
 const FLAG = Object.freeze({ type: 'boolean' });
 
@@ -815,8 +817,6 @@ const MCP_SAID = {
   tag: 'A tag, in the owner\'s words: letters and digits, spaces, ".", "_" and "-", at most 32 characters. Case does not count.',
 };
 
-const MCP_AUTH = ['bearer', 'standard-webhooks'];
-
 /**
  * The environment variables that token_env may name. An invite, an accept or a "set" puts the value
  * of the variable where other agents get it, so a call must not be able to name any secret of the
@@ -911,7 +911,7 @@ export function toolKit(NAME) {
     address: mcpString(MCP_SAID.address),
     tokenEnv: mcpString(MCP_SAID.tokenEnv, { pattern: MCP_TOKEN_ENV.source }),
     TOKEN_ENV: MCP_TOKEN_ENV.source,
-    auth: mcpString(MCP_SAID.auth, { enum: MCP_AUTH }),
+    auth: mcpString(MCP_SAID.auth, { enum: AUTH_KINDS }),
     invite: mcpNeeded(MCP_SAID.invite),
     ruleTarget: {
       agent: mcpNeeded('The linked agent whose rule this is: the owner\'s label for it, its name, or its id. Leave it out with all_connections.'),

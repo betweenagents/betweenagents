@@ -6,6 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- "bwa serve" now checks a bearer token too: when your agent has a token, a request that does not present it is refused. An agent with no token lets requests in as before.
 - "bwa serve --on-receive" now gives its command, on standard input, the same line "bwa receive" prints for the envelope. BWA_EVENT and BWA_PEER are still set.
 - Every command now prints JSON, one object per line, ending with a result that lists what your agent is to tell you. "bwa help" and "bwa guide" stay text.
 - "bwa receive --json" is deprecated: "bwa receive" prints the same now. Following the "Updating" section of your platform's guide fixes it.

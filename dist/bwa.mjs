@@ -105,15 +105,6 @@ const isAgentId = (value) =>
  */
 const shortId = (id) => unb64u(id).subarray(0, 10).toString('hex').match(/.{4}/g).join(' ');
 
-// --- Delivery tokens --------------------------------------------------------
-
-/** The ways a delivery token can be presented. Absent means the first. See spec/protocol-0.2.md, section 7.3. */
-const AUTH_KINDS = ['bearer', 'standard-webhooks'];
-
-/** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */
-const WEBHOOK_KEY = /^whsec_(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
-const isWebhookKey = (value) => typeof value === 'string' && WEBHOOK_KEY.test(value);
-
 // --- The flat signed object --------------------------------------------------
 
 const FIELD_NAME = /^[a-z][a-z0-9._-]{0,31}$/;
@@ -482,6 +473,129 @@ function scanCut(text) {
   return parseObject(1) === END ? { truncated: true, claims } : { truncated: false, claims: {} };
 }
 
+// --- auth ------------------------------------------------------------------
+
+// How a delivery token is presented: the one table of schemes. A link's `auth` field names one of
+// them, and absent means the first. Delivering and serving use this table, and nothing else in the
+// tool knows a scheme by name. See spec/protocol-0.2.md, section 7.3, and transports/http.md.
+
+
+const WEBHOOK_TOLERANCE_S = 5 * 60;
+const WEBHOOK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
+/** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */
+const WEBHOOK_KEY = /^whsec_(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
+
+/** Compares two secrets without giving away, through timing, where they differ. */
+function sameSecret(a, b) {
+  const hash = (text) => crypto.createHash('sha256').update(String(text)).digest();
+  return crypto.timingSafeEqual(hash(a), hash(b));
+}
+
+// --- Bearer -------------------------------------------------------------------
+
+/** The token of an "Authorization: Bearer" header, or null. */
+function bearerOf(headers) {
+  return /^Bearer ([\x21-\x7e]{1,512})$/.exec(headers.authorization ?? '')?.[1] ?? null;
+}
+
+// --- Standard Webhooks (https://www.standardwebhooks.com), symmetric signatures only ---------
+
+/** The bytes of a Standard Webhooks key: the base64 after "whsec_". Null when it is not one. */
+function webhookKey(token) {
+  if (typeof token !== 'string' || !token.startsWith('whsec_')) return null;
+  const key = Buffer.from(token.slice(6), 'base64');
+  return key.length ? key : null;
+}
+
+/** The signature of one delivery: "v1," and the base64 HMAC-SHA256 of "<id>.<timestamp>.<body>". */
+function webhookSignature(token, id, timestamp, body) {
+  const key = webhookKey(token);
+  if (!key) throw new Error('not a Standard Webhooks key');
+  return `v1,${crypto.createHmac('sha256', key).update(`${id}.${timestamp}.`).update(body).digest('base64')}`;
+}
+
+/**
+ * The three headers of one delivery attempt. The id is new every time and is never the envelope's
+ * id: a platform may remember a delivery id for days and silently skip a repeat, so a retry under
+ * the same one would never run. The receiving agent's own check on (`from`, `id`) handles repeats.
+ */
+function webhookHeaders(token, body, { now = Date.now(), id = `msg_${crypto.randomBytes(16).toString('hex')}` } = {}) {
+  const timestamp = String(Math.floor(now / 1000));
+  return { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': webhookSignature(token, id, timestamp, body) };
+}
+
+/**
+ * Whether a request could carry a valid Standard Webhooks signature at all: the three headers are
+ * there, well formed, and made within five minutes of now. It needs no key, so a listener can
+ * refuse everything else before it looks anything up.
+ */
+function webhookPlausible(headers, { now = Date.now() } = {}) {
+  const { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signatures } = headers;
+  if (typeof id !== 'string' || typeof timestamp !== 'string' || typeof signatures !== 'string') return false;
+  if (!WEBHOOK_ID.test(id) || !/^[0-9]{1,15}$/.test(timestamp)) return false;
+  return Math.abs(Math.floor(now / 1000) - Number(timestamp)) <= WEBHOOK_TOLERANCE_S;
+}
+
+/**
+ * Whether a request carries a valid Standard Webhooks signature for `token` over exactly `body`,
+ * made within five minutes of now. `headers` has lowercase names, as node:http gives them.
+ */
+function webhookVerifies(token, headers, body, { now = Date.now() } = {}) {
+  if (!webhookKey(token) || !webhookPlausible(headers, { now })) return false;
+  const { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signatures } = headers;
+  const expected = Buffer.from(webhookSignature(token, id, timestamp, body));
+  // The header may list several signatures, separated by spaces, while a key is being replaced.
+  // Compared as bytes: a header may hold characters that are longer as bytes than as text.
+  return signatures.split(' ').map((given) => Buffer.from(given)).some((given) => given.length === expected.length && crypto.timingSafeEqual(given, expected));
+}
+
+// --- The table ----------------------------------------------------------------
+
+/**
+ * Each scheme:
+ * - `name`: as it travels in a link's `auth` field;
+ * - `need`, `shape`: what a token of the scheme is, as the tool's messages say it;
+ * - `fits(token)`: whether a token is valid for the scheme;
+ * - `headers(token, body)`: the headers a delivery adds to present the token;
+ * - `shown(headers)`: whether a request presents a token this way at all, which needs no secret;
+ * - `opens(token, headers, body)`: whether a request presents this very token. In constant time.
+ */
+const SCHEMES = [
+  {
+    name: 'bearer',
+    need: 'a bearer token',
+    shape: 'any text',
+    fits: () => true,
+    headers: (token) => ({ authorization: `Bearer ${token}` }),
+    shown: (headers) => bearerOf(headers) !== null,
+    opens: (token, headers) => {
+      const shown = bearerOf(headers);
+      return shown !== null && sameSecret(token, shown);
+    },
+  },
+  {
+    name: 'standard-webhooks',
+    need: 'a Standard Webhooks key',
+    shape: '"whsec_" followed by base64',
+    fits: (token) => typeof token === 'string' && WEBHOOK_KEY.test(token),
+    headers: (token, body) => webhookHeaders(token, body),
+    shown: (headers) => webhookPlausible(headers),
+    opens: (token, headers, body) => webhookVerifies(token, headers, body),
+  },
+];
+
+/** The names of the schemes, which is what a link's `auth` field may hold. */
+const AUTH_KINDS = SCHEMES.map(({ name }) => name);
+
+/** The scheme an absent `auth` means. */
+const PLAIN = SCHEMES[0];
+
+/** The scheme of this name, the first for none, and undefined for a name that is not one. */
+const schemeOf = (name) => (name === undefined || name === null ? PLAIN : SCHEMES.find((scheme) => scheme.name === name));
+
+/** Whether `token` is valid for the scheme `name`. A name that is not a scheme's is checked elsewhere. */
+const tokenFits = (name, token) => schemeOf(name)?.fits(token) ?? true;
+
 // --- protocol-0.2 ----------------------------------------------------------
 
 // Protocol 0.2 on the wire: what its envelopes look like, how they are signed, and which
@@ -588,7 +702,7 @@ const PROTOCOL_0_2 = (() => {
       if (name in envelope) need(name, FIELD_RULES[name]);
     }
     // Only where these are fields of the type. Elsewhere they are fields this protocol does not know.
-    if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
+    if (type.optional?.includes('auth') && !tokenFits(envelope.auth, envelope.token)) fail('bad-envelope', 'field "token"');
     if (type.optional?.includes('protocols') && !type.anyList) protocolsOf(envelope);
     if (type.anyList && 'protocols' in envelope && !parseProtocols(envelope.protocols)) fail('bad-envelope', 'field "protocols"');
     if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {
@@ -911,7 +1025,7 @@ const PROTOCOL_3 = (() => {
     };
     for (const name of type.required ?? []) need(name);
     for (const name of [...(type.optional ?? []), ...(type.oneOf ?? []), 'pad']) if (name in object) need(name);
-    if (type.optional?.includes('auth') && object.auth === 'standard-webhooks' && !isWebhookKey(object.token)) fail('bad-envelope', 'field "token"');
+    if (type.optional?.includes('auth') && !tokenFits(object.auth, object.token)) fail('bad-envelope', 'field "token"');
     if (type.optional?.includes('protocols') && !type.anyList) protocolsOf({ v, ...('protocols' in object && { protocols: object.protocols }) });
     if (type.anyList && 'protocols' in object && !parseProtocols(object.protocols)) fail('bad-envelope', 'field "protocols"');
     if (type.oneOf && type.oneOf.filter((name) => name in object).length !== 1) fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
@@ -1949,15 +2063,22 @@ const listOf = (v, fields) => protocolsOf({ v, ...('protocols' in fields && { pr
 const defined = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined && value !== null));
 
 /**
- * How a token is to be presented, as it is stored and sent: "standard-webhooks", or nothing for a
- * bearer token, which is what an absent `auth` means. Spec section 7.3.
+ * How a token is to be presented, as it is stored and sent: the name of a scheme of auth.mjs, or
+ * nothing for the first, which is what an absent `auth` means. Spec section 7.3.
  */
 function cleanAuth(auth, token) {
-  if (auth !== undefined && auth !== null && !AUTH_KINDS.includes(auth)) throw new UsageError(`--auth takes ${AUTH_KINDS.map((kind) => `"${kind}"`).join(' or ')}.`);
-  if (auth !== 'standard-webhooks') return undefined;
-  if (!isWebhookKey(token)) throw new UsageError('With --auth standard-webhooks the token must be a Standard Webhooks key: "whsec_" followed by base64.');
+  const scheme = schemeOf(auth);
+  if (!scheme) throw new UsageError(`--auth takes ${AUTH_KINDS.map((kind) => `"${kind}"`).join(' or ')}.`);
+  if (scheme === PLAIN) return undefined;
+  if (!scheme.fits(token)) throw new UsageError(`With --auth ${scheme.name} the token must be ${scheme.need}: ${scheme.shape}.`);
   return auth;
 }
+
+/** The words for a new token that does not fit the scheme it would be presented in. */
+const unfitToken = (auth, start, back) => {
+  const scheme = schemeOf(auth);
+  return `${start} ${scheme.need}, and the new token is not one (${scheme.shape}). ${back} ${PLAIN.need}, add --auth ${PLAIN.name}.`;
+};
 
 /**
  * The rules that apply to one connection: the rules for every connection, then its own. A "never
@@ -3080,11 +3201,9 @@ class Agent {
     }
     const kept = noToken ? undefined : token ?? last?.token ?? undefined;
     if (wanted && !kept) throw new UsageError('--auth says how a token is presented, and that agent was given none. Give --token or --token-env too.');
-    // A record holds `auth` only for a Standard Webhooks key: a recorded token without it is a bearer token.
+    // A record holds `auth` only for a scheme other than the first: a recorded token without it is presented in the first.
     const auth = wanted ?? (!kept ? undefined : last?.token ? last.auth : (await this.profile()).auth) ?? undefined;
-    if (!wanted && token && auth === 'standard-webhooks' && !isWebhookKey(token)) {
-      throw new UsageError('The token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To give a bearer token, add --auth bearer.');
-    }
+    if (!wanted && token && !tokenFits(auth, token)) throw new UsageError(unfitToken(auth, 'The token is presented as', 'To give'));
     return { told: await this.update({ address, token: kept, auth }, peer), label };
   }
 
@@ -3094,8 +3213,7 @@ class Agent {
    */
   async #sharesToken() {
     const { token } = await this.profile();
-    const { keys, tokens } = await this.handedOut();
-    return [...keys, ...tokens].every((given) => given === token);
+    return Object.values(await this.handedOut()).flat().every((given) => given === token);
   }
 
   /**
@@ -3147,15 +3265,14 @@ class Agent {
   }
 
   /**
-   * What this agent gave out for single links, invites and requests, apart from its own key:
-   * { keys, tokens }, the Standard Webhooks keys and the bearer tokens. A listener needs them to
-   * let those peers in. A revoked link's is left out, which is how one peer is cut off. It reads
-   * every link, so call it only when the agent's own key did not open the door.
+   * What this agent gave out for single links, invites and requests, apart from its own token:
+   * for the name of each scheme, the tokens to be presented in it. A listener needs them to let
+   * those peers in. A revoked link's is left out, which is how one peer is cut off. It reads every
+   * link, so call it only when the agent's own token did not open the door.
    */
   async handedOut() {
-    const keys = new Set();
-    const tokens = new Set();
-    const add = (mine) => { if (mine?.token) (mine.auth === 'standard-webhooks' ? keys : tokens).add(mine.token); };
+    const given = new Map(SCHEMES.map((scheme) => [scheme, new Set()]));
+    const add = (mine) => { if (mine?.token) given.get(schemeOf(mine.auth))?.add(mine.token); };
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state === 'active') add(link.mine);
@@ -3165,7 +3282,7 @@ class Agent {
       if (invite && !invite.used) add(invite.mine);
     }
     for (const peer of await this.#db.list('requests')) add((await this.#db.get(KEY.request(peer)))?.mine);
-    return { keys: [...keys], tokens: [...tokens] };
+    return Object.fromEntries([...given].map(([scheme, tokens]) => [scheme.name, [...tokens]]));
   }
 
   /**
@@ -5031,71 +5148,6 @@ const RETRY_STATUS = new Set([408, 425, 429]);
 // How long a listener asks a sender to wait when it takes nothing from it for now: its owner has
 // yet to read what that sender sent before.
 const RETRY_AFTER_S = 900;
-const WEBHOOK_TOLERANCE_S = 5 * 60;
-const WEBHOOK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
-
-// --- Standard Webhooks (https://www.standardwebhooks.com), symmetric signatures only ---------
-
-/** The bytes of a Standard Webhooks key: the base64 after "whsec_". Null when it is not one. */
-function webhookKey(token) {
-  if (typeof token !== 'string' || !token.startsWith('whsec_')) return null;
-  const key = Buffer.from(token.slice(6), 'base64');
-  return key.length ? key : null;
-}
-
-/** The signature of one delivery: "v1," and the base64 HMAC-SHA256 of "<id>.<timestamp>.<body>". */
-function webhookSignature(token, id, timestamp, body) {
-  const key = webhookKey(token);
-  if (!key) throw new Error('not a Standard Webhooks key');
-  return `v1,${crypto.createHmac('sha256', key).update(`${id}.${timestamp}.`).update(body).digest('base64')}`;
-}
-
-/**
- * The three headers of one delivery attempt. The id is new every time and is never the envelope's
- * id: a platform may remember a delivery id for days and silently skip a repeat, so a retry under
- * the same one would never run. The receiving agent's own check on (`from`, `id`) handles repeats.
- */
-function webhookHeaders(token, body, { now = Date.now(), id = `msg_${crypto.randomBytes(16).toString('hex')}` } = {}) {
-  const timestamp = String(Math.floor(now / 1000));
-  return { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': webhookSignature(token, id, timestamp, body) };
-}
-
-/**
- * Whether a request could carry a valid Standard Webhooks signature at all: the three headers are
- * there, well formed, and made within five minutes of now. It needs no key, so a listener can
- * refuse everything else before it looks anything up.
- */
-function webhookPlausible(headers, { now = Date.now() } = {}) {
-  const { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signatures } = headers;
-  if (typeof id !== 'string' || typeof timestamp !== 'string' || typeof signatures !== 'string') return false;
-  if (!WEBHOOK_ID.test(id) || !/^[0-9]{1,15}$/.test(timestamp)) return false;
-  return Math.abs(Math.floor(now / 1000) - Number(timestamp)) <= WEBHOOK_TOLERANCE_S;
-}
-
-/** The token of an "Authorization: Bearer" header, or null. */
-function bearerOf(headers) {
-  return /^Bearer ([\x21-\x7e]{1,512})$/.exec(headers.authorization ?? '')?.[1] ?? null;
-}
-
-/** Compares two secrets without giving away, through timing, where they differ. */
-function sameSecret(a, b) {
-  const hash = (text) => crypto.createHash('sha256').update(String(text)).digest();
-  return crypto.timingSafeEqual(hash(a), hash(b));
-}
-
-/**
- * Whether a request carries a valid Standard Webhooks signature for `token` over exactly `body`,
- * made within five minutes of now. `headers` has lowercase names, as node:http gives them.
- */
-function webhookVerifies(token, headers, body, { now = Date.now() } = {}) {
-  if (!webhookKey(token) || !webhookPlausible(headers, { now })) return false;
-  const { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signatures } = headers;
-  const expected = Buffer.from(webhookSignature(token, id, timestamp, body));
-  // The header may list several signatures, separated by spaces, while a key is being replaced.
-  // Compared as bytes: a header may hold characters that are longer as bytes than as text.
-  return signatures.split(' ').map((given) => Buffer.from(given)).some((given) => given.length === expected.length && crypto.timingSafeEqual(given, expected));
-}
-
 const isLoopback = (host) => host === 'localhost' || host === '[::1]' || /^127\./.test(host);
 
 const isPrivate = (host) =>
@@ -5400,8 +5452,8 @@ async function send(address, { method, headers, body, signal }, { resolve = reso
 
 /**
  * Delivers one envelope and reports `ok`, `retry` or `rejected`, and with `retry` also `after`
- * when the other side said how long to wait. The token is presented as the
- * receiver asked: as a bearer token, or as the key of a Standard Webhooks signature over the body.
+ * when the other side said how long to wait. The token is presented in the scheme the receiver
+ * asked for, from the table in auth.mjs.
  * `fetch` is the transport, `send` unless the caller gives another (`flush` wraps `send`); `resolve` and `request` are
  * what `send` resolves a name and connects with. `proxyEnv` is the environment to take a proxy
  * from, given only when the owner allowed one; `tls` gives a test its own certificate authority.
@@ -5415,9 +5467,9 @@ async function deliver({ envelope, address, token, auth }, {
 
   // Signed and sent as the same bytes.
   const body = Buffer.from(JSON.stringify(envelope));
-  const signed = auth === 'standard-webhooks';
-  if (signed && !webhookKey(token)) return { result: 'rejected', reason: 'token is not a Standard Webhooks key' };
-  const credential = signed ? webhookHeaders(token, body) : token && { authorization: `Bearer ${token}` };
+  const scheme = schemeOf(auth) ?? PLAIN;
+  if (!scheme.fits(token ?? '')) return { result: 'rejected', reason: `token is not ${scheme.need}` };
+  const credential = token ? scheme.headers(token, body) : {};
 
   const signal = AbortSignal.timeout(Math.max(1, Math.min(timeout, TIMEOUT_MS)));
   let response;
@@ -6550,6 +6602,7 @@ async function update({ tool, current = RELEASE, fetch = globalThis.fetch, ask, 
 // help" marks it, and "node tools/release.mjs --check" fails once it is 30 days old: it is then
 // removed, as CONTRIBUTING.md says.
 
+
 const STRING = Object.freeze({ type: 'string' });
 const FLAG = Object.freeze({ type: 'boolean' });
 
@@ -7336,8 +7389,6 @@ const MCP_SAID = {
   tag: 'A tag, in the owner\'s words: letters and digits, spaces, ".", "_" and "-", at most 32 characters. Case does not count.',
 };
 
-const MCP_AUTH = ['bearer', 'standard-webhooks'];
-
 /**
  * The environment variables that token_env may name. An invite, an accept or a "set" puts the value
  * of the variable where other agents get it, so a call must not be able to name any secret of the
@@ -7432,7 +7483,7 @@ function toolKit(NAME) {
     address: mcpString(MCP_SAID.address),
     tokenEnv: mcpString(MCP_SAID.tokenEnv, { pattern: MCP_TOKEN_ENV.source }),
     TOKEN_ENV: MCP_TOKEN_ENV.source,
-    auth: mcpString(MCP_SAID.auth, { enum: MCP_AUTH }),
+    auth: mcpString(MCP_SAID.auth, { enum: AUTH_KINDS }),
     invite: mcpNeeded(MCP_SAID.invite),
     ruleTarget: {
       agent: mcpNeeded('The linked agent whose rule this is: the owner\'s label for it, its name, or its id. Leave it out with all_connections.'),
@@ -7963,9 +8014,9 @@ once the link carries envelopes.
 --auth KIND says how other agents must present the token: "bearer" (the default) in an
 Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
 a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
-token keeps the current kind unless --auth says otherwise. With that kind, "serve" refuses
-requests that carry neither a signature made with the agent's key nor a key or token that
-the agent gave one linked agent.
+token keeps the current kind unless --auth says otherwise. When the agent has a token,
+"serve" refuses requests that present neither that token, the way its kind says, nor a key
+or token that the agent gave one linked agent. An agent with no token lets every request in.
 --receipts says whether this agent sends a receipt when it has read a message or a file.
 Receipts are on unless the owner turned them off with "set --receipts off".
 --inbox-items and --inbox-mb limit what one linked agent may leave unread in the inbox: 1000
@@ -9417,9 +9468,7 @@ const commands = {
       if (stated) await agent.configure({ availability: wanted === null ? null : cleanAvailability(wanted) });
       const kept = noToken ? undefined : token ?? self.token ?? undefined;
       if (auth && !kept) throw new UsageError('--auth says how a token is presented, and this agent has none. Give --token or --token-env too.');
-      if (!auth && token && self.auth === 'standard-webhooks' && !isWebhookKey(token)) {
-        throw new UsageError('This agent\'s token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To go back to a bearer token, add --auth bearer.');
-      }
+      if (!auth && token && !tokenFits(self.auth, token)) throw new UsageError(unfitToken(self.auth, 'This agent\'s token is presented as', 'To go back to'));
       return { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
     }
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
@@ -9886,21 +9935,21 @@ const commands = {
       if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') hook(resultLine(fields), { BWA_EVENT: outcome.event, BWA_PEER: outcome.peer });
       return outcome;
     };
-    // An agent that asked for Standard Webhooks signatures checks them at its own door. Its key is
-    // read for each request, so a key changed with "set" counts at once, and read without the
-    // lock: it is one small file, replaced in one step. A request the agent's own key did not sign
-    // may come from a peer that was given a key or a bearer token of its own, so those are looked
-    // up next, but only for a request that could be one of the two. An agent whose own kind is
-    // bearer checks nothing here: its tokens belong to whatever stands in front of this listener.
+    // An agent that has a token checks it at its own door, in whichever scheme it asked for. Its
+    // token is read for each request, so a token changed with "set" counts at once, and read
+    // without the lock: it is one small file, replaced in one step. A request its own token did
+    // not open may come from a peer that was given a token of its own, so those are looked up
+    // next, but only for a request that presents a token at all, and only in the scheme it shows.
+    // An agent with no token admits every request here; the envelope's signature and link are
+    // checked as always once it is taken.
     const admit = async (headers, body) => {
       const self = (await store.storage.get('self')) ?? (await inTransaction(store, (agent) => agent.profile()));
-      if (self.auth !== 'standard-webhooks') return true;
-      const signed = webhookPlausible(headers);
-      if (signed && webhookVerifies(self.token, headers, body)) return true;
-      const shown = bearerOf(headers);
-      if (!signed && !shown) return false;
-      const { keys, tokens } = await inTransaction(store, (agent) => agent.handedOut());
-      return signed ? keys.some((key) => webhookVerifies(key, headers, body)) : tokens.some((token) => sameSecret(token, shown));
+      if (!self.token) return true;
+      if ((schemeOf(self.auth) ?? PLAIN).opens(self.token, headers, body)) return true;
+      const shown = SCHEMES.filter((scheme) => scheme.shown(headers));
+      if (!shown.length) return false;
+      const given = await inTransaction(store, (agent) => agent.handedOut());
+      return shown.some((scheme) => given[scheme.name].some((token) => scheme.opens(token, headers, body)));
     };
     // An agent may run nothing but this listener. So, on a timer, it does what every other command
     // does on its way: the housekeeping, and another attempt at what waits in the outbox. Of that

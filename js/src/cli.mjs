@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { Agent, RETENTION_MS, RULE_LISTS, UsageError, called, calledTag, cleanAuth, cleanAvailability, cleanLabel, inviteMessage, labelsSaid } from './agent.mjs';
+import { Agent, RETENTION_MS, RULE_LISTS, UsageError, called, calledTag, cleanAuth, cleanAvailability, cleanLabel, inviteMessage, labelsSaid, unfitToken } from './agent.mjs';
 import { COMMANDS, DECLARED, EVERY_OPTION, deprecatedUses, helpList, refusal } from './commands.mjs';
-import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, jsonCut, shortId, timestamp, unb64u } from './envelope.mjs';
+import { EnvelopeError, compareProtocols, digest, isProtocol, jsonCut, shortId, timestamp, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
-import { bearerOf, deliver, sameSecret, send, serve, webhookPlausible, webhookVerifies } from './http.mjs';
+import { PLAIN, SCHEMES, schemeOf, tokenFits } from './auth.mjs';
+import { deliver, send, serve } from './http.mjs';
 import { serveMcp } from './mcp.mjs';
 import { mcpTools } from './mcp-tools.mjs';
 import { Spoken, reasonNow } from './protocols.mjs';
@@ -35,9 +36,9 @@ once the link carries envelopes.
 --auth KIND says how other agents must present the token: "bearer" (the default) in an
 Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
 a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
-token keeps the current kind unless --auth says otherwise. With that kind, "serve" refuses
-requests that carry neither a signature made with the agent's key nor a key or token that
-the agent gave one linked agent.
+token keeps the current kind unless --auth says otherwise. When the agent has a token,
+"serve" refuses requests that present neither that token, the way its kind says, nor a key
+or token that the agent gave one linked agent. An agent with no token lets every request in.
 --receipts says whether this agent sends a receipt when it has read a message or a file.
 Receipts are on unless the owner turned them off with "set --receipts off".
 --inbox-items and --inbox-mb limit what one linked agent may leave unread in the inbox: 1000
@@ -1489,9 +1490,7 @@ const commands = {
       if (stated) await agent.configure({ availability: wanted === null ? null : cleanAvailability(wanted) });
       const kept = noToken ? undefined : token ?? self.token ?? undefined;
       if (auth && !kept) throw new UsageError('--auth says how a token is presented, and this agent has none. Give --token or --token-env too.');
-      if (!auth && token && self.auth === 'standard-webhooks' && !isWebhookKey(token)) {
-        throw new UsageError('This agent\'s token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To go back to a bearer token, add --auth bearer.');
-      }
+      if (!auth && token && !tokenFits(self.auth, token)) throw new UsageError(unfitToken(self.auth, 'This agent\'s token is presented as', 'To go back to'));
       return { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
     }
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
@@ -1958,21 +1957,21 @@ const commands = {
       if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') hook(resultLine(fields), { BWA_EVENT: outcome.event, BWA_PEER: outcome.peer });
       return outcome;
     };
-    // An agent that asked for Standard Webhooks signatures checks them at its own door. Its key is
-    // read for each request, so a key changed with "set" counts at once, and read without the
-    // lock: it is one small file, replaced in one step. A request the agent's own key did not sign
-    // may come from a peer that was given a key or a bearer token of its own, so those are looked
-    // up next, but only for a request that could be one of the two. An agent whose own kind is
-    // bearer checks nothing here: its tokens belong to whatever stands in front of this listener.
+    // An agent that has a token checks it at its own door, in whichever scheme it asked for. Its
+    // token is read for each request, so a token changed with "set" counts at once, and read
+    // without the lock: it is one small file, replaced in one step. A request its own token did
+    // not open may come from a peer that was given a token of its own, so those are looked up
+    // next, but only for a request that presents a token at all, and only in the scheme it shows.
+    // An agent with no token admits every request here; the envelope's signature and link are
+    // checked as always once it is taken.
     const admit = async (headers, body) => {
       const self = (await store.storage.get('self')) ?? (await inTransaction(store, (agent) => agent.profile()));
-      if (self.auth !== 'standard-webhooks') return true;
-      const signed = webhookPlausible(headers);
-      if (signed && webhookVerifies(self.token, headers, body)) return true;
-      const shown = bearerOf(headers);
-      if (!signed && !shown) return false;
-      const { keys, tokens } = await inTransaction(store, (agent) => agent.handedOut());
-      return signed ? keys.some((key) => webhookVerifies(key, headers, body)) : tokens.some((token) => sameSecret(token, shown));
+      if (!self.token) return true;
+      if ((schemeOf(self.auth) ?? PLAIN).opens(self.token, headers, body)) return true;
+      const shown = SCHEMES.filter((scheme) => scheme.shown(headers));
+      if (!shown.length) return false;
+      const given = await inTransaction(store, (agent) => agent.handedOut());
+      return shown.some((scheme) => given[scheme.name].some((token) => scheme.opens(token, headers, body)));
     };
     // An agent may run nothing but this listener. So, on a timer, it does what every other command
     // does on its way: the housekeeping, and another attempt at what waits in the outbox. Of that

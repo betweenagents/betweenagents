@@ -10,7 +10,8 @@ import { after, test } from 'node:test';
 import { COMMAND_NAMES, loadedFiles, main } from '../src/cli.mjs';
 import { codeAndText, read, strings } from './output.mjs';
 import { b64u, idOf, inviteString, proofFor, readInvite, sign, unb64u } from '../src/envelope.mjs';
-import { serve, webhookHeaders } from '../src/http.mjs';
+import { webhookHeaders } from '../src/auth.mjs';
+import { serve } from '../src/http.mjs';
 import { BASELINE_RULES } from '../src/agent.mjs';
 import { Store } from '../src/store.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
@@ -684,10 +685,56 @@ test('an agent that asks for Standard Webhooks is reached by signed requests, an
   assert.deepEqual([refused.code, /add --auth bearer/.test(refused.text)], [2, true]);
   assert.match((await ana.run('set', '--no-token', '--auth', 'bearer')).text, /does not go with --no-token/);
 
-  // Back to a bearer token: peers are told, and the listener stops asking for signatures.
+  // Back to a bearer token: peers are told, and the listener asks for that token in its place.
   assert.match((await ana.run('set', '--token', 'k1', '--auth', 'bearer')).text, /link\.update \S+: delivered/);
   assert.match((await mike.run('send', 'Ana', 'Still on?', '--approved')).text, /message \S+: delivered/);
+  assert.equal(await post({}), 401);
+  assert.equal(await signedWith(key), 401, 'the old key opens nothing');
+  assert.equal(await post({ authorization: 'Bearer k1' }), 400, 'let in, then refused as an envelope');
+});
+
+test('an agent with a bearer token is reached with it, and its own serve refuses the rest', async () => {
+  const mike = agent('mike-bt');
+  const ana = agent('ana-bt');
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', await mike.listen());
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/', '--token', 'ana-token');
+  const { address } = await serving(ana);
+  await ana.run('set', '--address', address);
+
+  // A peer that holds the token reaches the agent.
+  assert.match((await ana.run('accept', (await mike.run('invite')).text)).text, /link\.accept \S+: delivered/);
+  assert.match((await mike.run('approve', 'Ana')).text, /link\.confirm \S+: delivered/);
+  assert.match((await mike.run('send', 'Ana', 'Lunch on Sunday?', '--approved')).text, /message \S+: delivered/);
+  assert.equal((await ana.run('inbox')).json.objects[0].item.text, 'Lunch on Sunday?');
+
+  // A request without it is answered as one with a wrong signature, under either scheme.
+  const post = (headers) => fetch(address, { method: 'POST', headers, body: '{}' }).then((response) => response.status);
+  assert.equal(await post({}), 401);
+  assert.equal(await post({ authorization: 'Bearer ana-tokeN' }), 401);
+  assert.equal(await post(webhookHeaders('whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', Buffer.from('{}'))), 401);
+  assert.equal(await post({ authorization: 'Bearer ana-token' }), 400, 'let in, then refused as an envelope');
+
+  // A token given to one linked agent opens the door too, and a key given to one as a signature.
+  await ana.run('invite', '--address', address, '--token', 'per-link-token');
+  assert.equal(await post({ authorization: 'Bearer per-link-token' }), 400);
+  const other = 'whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+  await ana.run('invite', '--address', address, '--token', other, '--auth', 'standard-webhooks');
+  assert.equal(await post(webhookHeaders(other, Buffer.from('{}'))), 400);
+  assert.equal(await post({ authorization: `Bearer ${other}` }), 401, 'a key is presented only as a signature');
+
+  // The token is read for each request: a new one counts at once.
+  await ana.run('set', '--token', 'ana-token-2');
+  assert.equal(await post({ authorization: 'Bearer ana-token' }), 401);
+  assert.equal(await post({ authorization: 'Bearer ana-token-2' }), 400);
+});
+
+test('an agent with no token lets every request in at its own serve, and checks the envelope', async () => {
+  const ana = agent('ana-nt');
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/');
+  const { address } = await serving(ana);
+  const post = (headers) => fetch(address, { method: 'POST', headers, body: '{}' }).then((response) => response.status);
   assert.equal(await post({}), 400);
+  assert.equal(await post({ authorization: 'Bearer anything' }), 400);
 });
 
 test('receive delivers what the envelope it took in queued, and nothing else', async () => {

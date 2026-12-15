@@ -73,9 +73,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import {
-  AUTH_KINDS, FIRST_PROTOCOL, MAX_PROTOCOLS, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
-  isAgentId, isWebhookKey, nextOf, parseProtocols, pickProtocol, proofFor, readInvite, sameProof, timestamp, protocolsOf,
+  FIRST_PROTOCOL, MAX_PROTOCOLS, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
+  isAgentId, nextOf, parseProtocols, pickProtocol, proofFor, readInvite, sameProof, timestamp, protocolsOf,
 } from './envelope.mjs';
+import { AUTH_KINDS, PLAIN, SCHEMES, schemeOf, tokenFits } from './auth.mjs';
 import { POLICIES, PROTOCOLS, Spoken, listedUnder, policyOf } from './protocols.mjs';
 
 const DAY_MS = 86_400_000;
@@ -406,15 +407,22 @@ const listOf = (v, fields) => protocolsOf({ v, ...('protocols' in fields && { pr
 const defined = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined && value !== null));
 
 /**
- * How a token is to be presented, as it is stored and sent: "standard-webhooks", or nothing for a
- * bearer token, which is what an absent `auth` means. Spec section 7.3.
+ * How a token is to be presented, as it is stored and sent: the name of a scheme of auth.mjs, or
+ * nothing for the first, which is what an absent `auth` means. Spec section 7.3.
  */
 export function cleanAuth(auth, token) {
-  if (auth !== undefined && auth !== null && !AUTH_KINDS.includes(auth)) throw new UsageError(`--auth takes ${AUTH_KINDS.map((kind) => `"${kind}"`).join(' or ')}.`);
-  if (auth !== 'standard-webhooks') return undefined;
-  if (!isWebhookKey(token)) throw new UsageError('With --auth standard-webhooks the token must be a Standard Webhooks key: "whsec_" followed by base64.');
+  const scheme = schemeOf(auth);
+  if (!scheme) throw new UsageError(`--auth takes ${AUTH_KINDS.map((kind) => `"${kind}"`).join(' or ')}.`);
+  if (scheme === PLAIN) return undefined;
+  if (!scheme.fits(token)) throw new UsageError(`With --auth ${scheme.name} the token must be ${scheme.need}: ${scheme.shape}.`);
   return auth;
 }
+
+/** The words for a new token that does not fit the scheme it would be presented in. */
+export const unfitToken = (auth, start, back) => {
+  const scheme = schemeOf(auth);
+  return `${start} ${scheme.need}, and the new token is not one (${scheme.shape}). ${back} ${PLAIN.need}, add --auth ${PLAIN.name}.`;
+};
 
 /**
  * The rules that apply to one connection: the rules for every connection, then its own. A "never
@@ -1537,11 +1545,9 @@ export class Agent {
     }
     const kept = noToken ? undefined : token ?? last?.token ?? undefined;
     if (wanted && !kept) throw new UsageError('--auth says how a token is presented, and that agent was given none. Give --token or --token-env too.');
-    // A record holds `auth` only for a Standard Webhooks key: a recorded token without it is a bearer token.
+    // A record holds `auth` only for a scheme other than the first: a recorded token without it is presented in the first.
     const auth = wanted ?? (!kept ? undefined : last?.token ? last.auth : (await this.profile()).auth) ?? undefined;
-    if (!wanted && token && auth === 'standard-webhooks' && !isWebhookKey(token)) {
-      throw new UsageError('The token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To give a bearer token, add --auth bearer.');
-    }
+    if (!wanted && token && !tokenFits(auth, token)) throw new UsageError(unfitToken(auth, 'The token is presented as', 'To give'));
     return { told: await this.update({ address, token: kept, auth }, peer), label };
   }
 
@@ -1551,8 +1557,7 @@ export class Agent {
    */
   async #sharesToken() {
     const { token } = await this.profile();
-    const { keys, tokens } = await this.handedOut();
-    return [...keys, ...tokens].every((given) => given === token);
+    return Object.values(await this.handedOut()).flat().every((given) => given === token);
   }
 
   /**
@@ -1604,15 +1609,14 @@ export class Agent {
   }
 
   /**
-   * What this agent gave out for single links, invites and requests, apart from its own key:
-   * { keys, tokens }, the Standard Webhooks keys and the bearer tokens. A listener needs them to
-   * let those peers in. A revoked link's is left out, which is how one peer is cut off. It reads
-   * every link, so call it only when the agent's own key did not open the door.
+   * What this agent gave out for single links, invites and requests, apart from its own token:
+   * for the name of each scheme, the tokens to be presented in it. A listener needs them to let
+   * those peers in. A revoked link's is left out, which is how one peer is cut off. It reads every
+   * link, so call it only when the agent's own token did not open the door.
    */
   async handedOut() {
-    const keys = new Set();
-    const tokens = new Set();
-    const add = (mine) => { if (mine?.token) (mine.auth === 'standard-webhooks' ? keys : tokens).add(mine.token); };
+    const given = new Map(SCHEMES.map((scheme) => [scheme, new Set()]));
+    const add = (mine) => { if (mine?.token) given.get(schemeOf(mine.auth))?.add(mine.token); };
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state === 'active') add(link.mine);
@@ -1622,7 +1626,7 @@ export class Agent {
       if (invite && !invite.used) add(invite.mine);
     }
     for (const peer of await this.#db.list('requests')) add((await this.#db.get(KEY.request(peer)))?.mine);
-    return { keys: [...keys], tokens: [...tokens] };
+    return Object.fromEntries([...given].map(([scheme, tokens]) => [scheme.name, [...tokens]]));
   }
 
   /**

@@ -46,6 +46,8 @@ If the receiver stated a `token` next to its address ([section 7.3](../spec/prot
 
 The token exists for platforms whose inbound URL refuses requests without a credential. It is not what proves who sent the envelope. The envelope's signature does that, and the receiving agent runs every check of [section 7.2](../spec/protocol-0.2.md#72-receiving) whichever way the token arrived.
 
+Where the address is the `bwa` tool's own listener, `bwa serve`, the listener is that inbound URL. When the agent has a token, it answers `401` to a request that does not present it in the agent's own scheme, nor present a token the agent gave one linked agent in that token's scheme. An agent with no token lets every request through to the checks of section 7.2.
+
 ### `bearer`, or no `auth`
 
 The sender adds `Authorization: Bearer <token>`.

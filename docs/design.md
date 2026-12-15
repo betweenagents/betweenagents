@@ -92,6 +92,7 @@ The tool keeps the owner's rules and shows them above each sender's messages, be
 | `src/storage.mjs` | Keyed records behind a small asynchronous interface, in memory or in files. |
 | `src/agent.mjs` | The protocol engine: links, rules, receiving, sending. It performs no I/O of its own and takes its clock and its storage as arguments. |
 | `src/store.mjs` | An agent's home on disk: its key, its records, its log and the files it received. |
+| `src/auth.mjs` | The table of auth schemes: for each, whether a token is valid for it, the headers it adds to a delivery, and whether a request presents a given token. Nothing else knows a scheme by name. |
 | `src/http.mjs` | The HTTP binding: deliver and listen. |
 | `src/update.mjs` | The tool's release number, which only a release changes, and `bwa update`. |
 | `src/mcp.mjs` | An MCP server over stdio that knows nothing of betweenagents: the handshake and the revisions of MCP, the list of tools, the check of arguments, one call at a time and its limits. |
