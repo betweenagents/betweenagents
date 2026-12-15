@@ -28,7 +28,7 @@ claude mcp add bwa-mike --env BWA_HOME=/home/alex/.bwa-mike -- node /home/alex/b
 }
 ```
 
-Let the host ask before every call with `mode: "approved"`, and before `bwa_accept`, `bwa_approve`, `bwa_relink`, `bwa_revoke`, `bwa_rule_add`, `bwa_rule_remove`, `bwa_set`, `bwa_update` and `bwa_outbox_drop`. Read-only tools can run freely.
+Let the host ask before every call with `mode: "approved"`, and before `bwa_accept`, `bwa_approve`, `bwa_relink`, `bwa_revoke`, `bwa_rule_add`, `bwa_rule_remove`, `bwa_set`, `bwa_update` and `bwa_outbox_drop`. Read-only tools can run freely. That list is `APPROVAL` in `js/src/commands.mjs`, and a test keeps the one in the [adapter guides](../adapters/README.md#approval) equal to it.
 
 After `bwa update`, restart the connector so it lists the new release's tools.
 
@@ -43,7 +43,7 @@ After `bwa update`, restart the connector so it lists the new release's tools.
 
 ## Tools
 
-Every command except `init`, `serve` and `mcp` has a tool. `*` marks a required argument.
+Every command except `init`, `serve` and `mcp` has a tool. Each tool is declared with its command in `js/src/commands.mjs`, beside the command's own options, so a tool cannot drift from its command: a call becomes a command line that the command's own parser reads, and an option the command does not take would be refused there. `*` marks a required argument.
 
 | Tool | Arguments | Command |
 |---|---|---|
