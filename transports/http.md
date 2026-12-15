@@ -46,7 +46,17 @@ If the receiver stated a `token` next to its address ([section 7.3](../spec/prot
 
 The token exists for platforms whose inbound URL refuses requests without a credential. It is not what proves who sent the envelope. The envelope's signature does that, and the receiving agent runs every check of [section 7.2](../spec/protocol-0.2.md#72-receiving) whichever way the token arrived.
 
-Where the address is the `bwa` tool's own listener, `bwa serve`, the listener is that inbound URL. When the agent has a token, it answers `401` to a request that does not present it in the agent's own scheme, nor present a token the agent gave one linked agent in that token's scheme. An agent with no token lets every request through to the checks of section 7.2.
+Where the address is the `bwa` tool's own listener, `bwa serve`, the listener is that inbound URL, and it admits exactly what the agent handed out. When the agent has a token, it admits a request that:
+
+- presents the agent's own token, in the agent's own scheme;
+- presents a token the agent gave one linked agent, in that token's scheme;
+- presents no credential at all, while a live link, a pending link request or an invite that can still be accepted records that its peer was given an address with no token.
+
+It answers any other request `401`, with the reason `bad-credential`. A credential that opens nothing is refused, even where a request with none would be admitted. An agent with no token admits every request. In every case the tool runs the checks of section 7.2 on the envelope, its signature and its link among them.
+
+A peer is given an address with no token by `invite --address URL` or `accept --address URL` without `--token`, or by `set --address URL --link AGENT --no-token`. `bwa links` names each such link, and `invite`, `accept` and `set --link` say so when they give one while the agent has a token. `bwa set --address URL --link AGENT --token-env V` gives that agent a token instead.
+
+When the agent's token, or the token of one link, is changed with `bwa set`, the listener refuses a linked agent that presents the old one until the `link.update` reaches it, and what that agent sends in between is not delivered. `set` says so in its result.
 
 ### `bearer`, or no `auth`
 
@@ -105,7 +115,7 @@ A response MAY carry a JSON body with a `reason` string, to help with debugging:
 
 A receiver that cannot take an envelope for now, such as one whose inbox holds as much from that sender as its owner allows, answers `429`, which the sender reads as `retry`, with a `Retry-After` header and the reason `inbox-full`.
 
-Suggested reasons are `bad-envelope`, `truncated`, `unsupported-protocol`, `wrong-recipient`, `bad-signature`, `stale`, `cannot-open`, `no-link`, `too-large` and `inbox-full`. `cannot-open` is the one answer for every sealed envelope whose box does not yield its content ([spec/protocol-3.md](../spec/protocol-3.md), section 3.3). A sender MUST NOT hand the reason to its model as trusted text, and MUST NOT act on it beyond logging it, with two exceptions. In both, all it does is keep its own envelope: on `unsupported-protocol`, below, and on `cannot-open`, where it seals the envelope again once it holds another key of that peer ([spec/protocol-3.md](../spec/protocol-3.md), section 2.3). A `link.relink` that is rejected is not kept. On `bad-envelope` or `cannot-open` its sender tells its owner once, in fixed words of its own, that the other tool may not know such a request yet ([spec/protocols.md](../spec/protocols.md), section 4.1). That is all it does on it.
+Suggested reasons are `bad-credential`, `bad-envelope`, `truncated`, `unsupported-protocol`, `wrong-recipient`, `bad-signature`, `stale`, `cannot-open`, `no-link`, `too-large` and `inbox-full`. `cannot-open` is the one answer for every sealed envelope whose box does not yield its content ([spec/protocol-3.md](../spec/protocol-3.md), section 3.3). A sender MUST NOT hand the reason to its model as trusted text, and MUST NOT act on it beyond logging it, with two exceptions. In both, all it does is keep its own envelope: on `unsupported-protocol`, below, and on `cannot-open`, where it seals the envelope again once it holds another key of that peer ([spec/protocol-3.md](../spec/protocol-3.md), section 2.3). A `link.relink` that is rejected is not kept. On `bad-envelope` or `cannot-open` its sender tells its owner once, in fixed words of its own, that the other tool may not know such a request yet ([spec/protocols.md](../spec/protocols.md), section 4.1). That is all it does on it.
 
 `truncated` means the body is the start of a JSON object that stops early. It was cut off before it could be checked, and it was not kept. The tool shows that reason with the refusal. It does not send the envelope again on its own: the reason is still unsigned text, and the owner decides whether to send it again, shorter or as a file by URL. Where the platform answered `2xx` before this check, the sender does not see the reason. The receiver tells its owner, in one notice for however many arrive before it is said, and that notice is what says the envelope was lost. What it says of the cut text, such as `from`, is unchecked: anyone can write a linked agent's id.
 

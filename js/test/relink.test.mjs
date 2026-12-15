@@ -881,13 +881,13 @@ test('a revoke ends a new invite accepted from the peer of an active link: its c
   await link();
   // Ana's owner accepts a new invite of Mike's, giving a token of its own for the new link.
   await agents.ana.accept((await agents.mike.invite()).string, { address: 'https://ana.example/bwa', token: 'new-link-token-0123456789' });
-  assert.ok((await agents.ana.handedOut()).bearer.includes('new-link-token-0123456789'));
+  assert.ok((await agents.ana.handedOut()).tokens.bearer.includes('new-link-token-0123456789'));
   await carry('ana', { only: (type) => type === 'link.accept' });
   await agents.mike.approve('Ana');
   // Ana's owner revokes the link before Mike's confirm arrives.
   await agents.ana.revoke('Mike');
   assert.equal(await storages.ana.get(`requests/${agents.mike.id}`), undefined, 'the request ends with the link');
-  assert.ok(!(await agents.ana.handedOut()).bearer.includes('new-link-token-0123456789'));
+  assert.ok(!(await agents.ana.handedOut()).tokens.bearer.includes('new-link-token-0123456789'));
   const carried = await carry('mike', { only: (type) => type === 'link.confirm' });
   assert.deepEqual(carried.map(([, type, answer]) => [type, answer]), [['link.confirm', 'no-link']]);
   assert.equal((await recordOf('ana', 'mike')).state, 'revoked');

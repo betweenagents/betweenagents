@@ -1523,8 +1523,10 @@ export class Agent {
    * guessing could leave that peer with a token the door no longer takes. What it was last given is
    * what it is owed, `next`, while that waits to be delivered, else `mine`. A new token, or the kept
    * one, is presented the way the token that peer was last given was, unless `auth` says otherwise;
-   * a peer with no recorded token presents it the agent's own way. Returns { told, label }: whether the peer
-   * was told, 1, or is owed it until the link can carry an envelope, 0, and the owner's name for it.
+   * a peer with no recorded token presents it the agent's own way. Returns { told, label, id }: whether the peer
+   * was told, 1, or is owed it until the link can carry an envelope, 0, the owner's name for it and its id;
+   * `untokened` when it is given no token while this agent has one, and `changed` when the token it
+   * presented, other than this agent's own, is replaced or taken away.
    * A link that can carry nothing now and has no record of what its peer was given is refused:
    * nothing would deliver what it is owed.
    */
@@ -1548,7 +1550,14 @@ export class Agent {
     // A record holds `auth` only for a scheme other than the first: a recorded token without it is presented in the first.
     const auth = wanted ?? (!kept ? undefined : last?.token ? last.auth : (await this.profile()).auth) ?? undefined;
     if (!wanted && token && !tokenFits(auth, token)) throw new UsageError(unfitToken(auth, 'The token is presented as', 'To give'));
-    return { told: await this.update({ address, token: kept, auth }, peer), label };
+    const told = await this.update({ address, token: kept, auth }, peer);
+    // Whether what that agent presents now, which is not this agent's own token, is replaced while
+    // this agent has a token: until the update reaches it, what it sends is refused. Read after the update, which refuses a
+    // scheme that is not one.
+    const self = await this.profile();
+    const own = mine?.token === self.token && schemeOf(mine?.auth) === schemeOf(self.auth);
+    const changed = self.token && mine && !own && (kept !== mine.token || (kept && schemeOf(auth) !== schemeOf(mine.auth)));
+    return { told, label, id: peer, ...(!kept && self.token && { untokened: true }), ...(changed && { changed: true }) };
   }
 
   /**
@@ -1557,7 +1566,7 @@ export class Agent {
    */
   async #sharesToken() {
     const { token } = await this.profile();
-    return Object.values(await this.handedOut()).flat().every((given) => given === token);
+    return Object.values((await this.handedOut()).tokens).flat().every((given) => given === token);
   }
 
   /**
@@ -1609,14 +1618,22 @@ export class Agent {
   }
 
   /**
-   * What this agent gave out for single links, invites and requests, apart from its own token:
-   * for the name of each scheme, the tokens to be presented in it. A listener needs them to let
-   * those peers in. A revoked link's is left out, which is how one peer is cut off. It reads every
-   * link, so call it only when the agent's own token did not open the door.
+   * What this agent gave out for single links, invites and requests, apart from its own token.
+   * `tokens`: for the name of each scheme, the tokens to be presented in it. `none`: whether one of
+   * them gave its peer an address with no token, so that peer presents none. A listener needs both
+   * to let exactly those peers in. A revoked link's is left out, which is how one peer is cut off,
+   * and so is a used invite's, whose link holds what its peer was given. A record made before the
+   * tool kept what it gave its peer adds nothing: what that peer holds is not known. It reads every
+   * link, so call it only when the agent's own token did not open the door. It writes nothing.
    */
   async handedOut() {
     const given = new Map(SCHEMES.map((scheme) => [scheme, new Set()]));
-    const add = (mine) => { if (mine?.token) given.get(schemeOf(mine.auth))?.add(mine.token); };
+    let none = false;
+    const add = (mine) => {
+      if (!mine) return;
+      if (mine.token) given.get(schemeOf(mine.auth))?.add(mine.token);
+      else none = true;
+    };
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state === 'active') add(link.mine);
@@ -1626,7 +1643,7 @@ export class Agent {
       if (invite && !invite.used) add(invite.mine);
     }
     for (const peer of await this.#db.list('requests')) add((await this.#db.get(KEY.request(peer)))?.mine);
-    return Object.fromEntries([...given].map(([scheme, tokens]) => [scheme.name, [...tokens]]));
+    return { tokens: Object.fromEntries([...given].map(([scheme, tokens]) => [scheme.name, [...tokens]])), none };
   }
 
   /**
@@ -3103,11 +3120,14 @@ export class Agent {
     const until = clear && (also ? 'relinked' : 'peer-writes');
     // Made before the tool recorded what this peer was given: it cannot be told a higher protocol this agent announces.
     const unrecorded = state === 'active' && !waits && !link.mine && spoken.announced().some((name) => higher(name, protocol));
+    // This agent recorded giving that peer an address with no token: it presents none.
+    const untokened = state === 'active' && link.mine && !link.mine.token;
     return {
       id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear, until }),
       ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
       ...(next && { next }),
       ...(unrecorded && { unrecorded: true }),
+      ...(untokened && { untokened: true }),
       ...(relink && { relinking: { protocol: relink.protocol, encrypted: spoken.wire(relink.protocol)?.encrypted, exp: relink.exp } }),
     };
   }
