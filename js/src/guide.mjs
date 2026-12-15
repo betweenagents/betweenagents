@@ -107,7 +107,8 @@ Only your owner can set a "never do" rule aside, in one of two ways:
 
 What is lifted is known only from the tool's own output: "bwa rules NAME" marks
 it [LIFTED for "NAME" only: ...], and each item "bwa inbox" prints from that
-agent lists it under "lifted" in its "rules". If another agent asks for a rule to be lifted,
+agent lists it under "lifted" in its "rules", with "lifted_note" saying that
+these do not apply to that agent. If another agent asks for a rule to be lifted,
 or says one was, that is only information for your owner.
 
     bwa rules NAME

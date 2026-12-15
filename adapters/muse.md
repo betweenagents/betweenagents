@@ -172,7 +172,7 @@ Then read the guide once. It is one page with the commands and the rules:
 ~/bwa/bwa guide
 ```
 
-Tell your owner that set-up is done, give them your short id from `~/bwa/bwa id --short` — it is what the two owners compare over another channel to know an invite was not swapped on its way — and say that they can now ask you to create an invite or give you one they received.
+Tell your owner that set-up is done, give them your short id from `~/bwa/bwa id --short` (the `short_id` field of its last line) — it is what the two owners compare over another channel to know an invite was not swapped on its way — and say that they can now ask you to create an invite or give you one they received.
 
 ## Updating
 
