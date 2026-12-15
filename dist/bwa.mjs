@@ -8652,6 +8652,46 @@ async function withAgent(context, use, { quiet = false, beforeFlush } = {}) {
 }
 
 /**
+ * What one attempt's answer means, as one kind, read once:
+ * - "delivered": the other side took it;
+ * - "retry": it was not taken now, and stays to be tried again;
+ * - "unspoken": the other side answered that it does not speak the envelope's protocol. The one
+ *   reason a sender acts on, and only by being careful: it keeps its own envelope. The reason is
+ *   unsigned text from whoever answered at the address. See transports/http.md;
+ * - "sealed-out": an envelope that can be written again, which the other side could not open. It
+ *   may hold a new key, and tells it on this very envelope. It is kept, and sealed again when the
+ *   key arrives;
+ * - "unsent": refused by this tool before anything was sent, such as for an address that points at
+ *   a private network: the other side never answered;
+ * - "rejected": refused for good by whoever answered at the address, which also wrote the reason.
+ * `why`, for what is kept, is the reason a late notice gives. An answer in HTTP, such as 503, came
+ * from the other side: it is there, and did not take it now. A 502 or 504 is a gateway's answer for
+ * an agent behind it that it could not reach.
+ */
+function attemptKind(outcome, { answered, sealable }) {
+  if (outcome.result === 'ok') return { kind: 'delivered' };
+  if (outcome.result === 'retry') return { kind: 'retry', why: /^http (?!50[24])\d{3}$/.test(outcome.reason ?? '') ? 'busy' : 'unreachable' };
+  if (reasonNow(outcome.reason) === 'unsupported-protocol') return { kind: 'unspoken', why: 'unsupported-protocol' };
+  if (outcome.reason === 'cannot-open' && sealable) return { kind: 'sealed-out', why: 'cannot-open' };
+  return { kind: answered ? 'rejected' : 'unsent' };
+}
+
+/** The kinds of attempt that leave the envelope in the outbox, to rest before it is tried again. */
+const KEPT = ['retry', 'unspoken', 'sealed-out'];
+/** The kinds that end it: what "deliveries" and a send's answer say became of it. */
+const ENDED = ['delivered', 'unsent', 'rejected'];
+
+/** What the line of an attempt says after the envelope's type and id, by its kind. */
+const ATTEMPT_SAYS = {
+  delivered: () => 'delivered',
+  retry: ({ outcome }) => `not delivered yet, will retry (${outcome.reason})`,
+  unspoken: ({ item }) => `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again`,
+  'sealed-out': () => 'not delivered: the other side answered that it could not open it. Kept, and sealed again when that agent\'s new key arrives',
+  unsent: ({ outcome }) => `not sent: this tool refused to send it (${plain(outcome.reason ?? '')}), and does not try again`,
+  rejected: () => 'rejected by the other side',
+};
+
+/**
  * Tries to deliver everything in the outbox, or of it only the envelopes with the keys in `only`.
  * Returns one entry per envelope in `lines`, and `proxy` when the owner is to hear that a proxy
  * seems needed. An entry is the tool's sentence, or, for an envelope the other side refused for
@@ -8660,6 +8700,9 @@ async function withAgent(context, use, { quiet = false, beforeFlush } = {}) {
  * The home is not locked while delivering: other runs can carry on meanwhile.
  * `within` is how many milliseconds all of it may take. What is not delivered by then stays queued.
  * Once `halted()` is true, no further delivery is begun.
+ *
+ * Each attempt's answer is read once, into its kind (`attemptKind`), and what is logged, recorded
+ * and said of it follows from that kind alone.
  */
 async function flush({ store, env, only, within, halted }) {
   const until = within && Date.now() + within;
@@ -8668,15 +8711,12 @@ async function flush({ store, env, only, within, halted }) {
   // A proxy only when the owner allowed one: never because a variable is set.
   const proxyEnv = proxy === 'env' ? env : undefined;
   const lines = [];
-  // What became of each envelope this run tried: delivered, refused for good by the other side, or
-  // not sent at all because this tool refused it.
+  // What became of each envelope this run tried and that the attempt ended: delivered, refused for
+  // good by the other side, or not sent at all because this tool refused it.
   const delivered = new Map();
   let unreached = false;
-  const finished = [];
-  const refused = [];
-  const unopened = [];
-  const unrelinked = [];
-  const tried = [];
+  // Every attempt of this run, with its kind, recorded together once the attempts are done.
+  const attempts = [];
   for (const { key, basis, ...item } of queued) {
     // A sealed envelope does not show what it is. The agent that wrote it knows.
     // An envelope that was kept before it was written has its type with what it says.
@@ -8696,62 +8736,37 @@ async function flush({ store, env, only, within, halted }) {
       return response;
     };
     const outcome = await deliver(item, { allowPrivate, proxyEnv, fetch: post, ...(until && { timeout: until - Date.now() }) });
-    const unsent = outcome.result === 'rejected' && !answered;
-    if (outcome.result === 'ok') delivered.set(item.envelope.id, 'delivered');
-    if (outcome.result === 'retry' && UNREACHED.has(outcome.reason)) unreached = true;
-    // The one reason a sender acts on, and only by being careful: it keeps its own envelope. The
-    // reason is unsigned text from whoever answered at the address. See transports/http.md.
-    const unspoken = outcome.result === 'rejected' && reasonNow(outcome.reason) === 'unsupported-protocol';
-    // And one more, for an envelope that can be written again: the other side may hold a new key,
-    // and tells it on this very envelope. It is kept, and sealed again when the key arrives.
-    const sealedOut = outcome.result === 'rejected' && outcome.reason === 'cannot-open' && Boolean(item.content);
+    const { kind, why } = attemptKind(outcome, { answered, sealable: Boolean(item.content) });
+    if (kind === 'retry' && UNREACHED.has(outcome.reason)) unreached = true;
+    if (ENDED.includes(kind)) delivered.set(item.envelope.id, kind);
     // The log holds each send in full once, on the attempt that ends it: so the line of a delivery
     // has its envelope, and "stats" counts it from that one line. An attempt that leaves the
     // envelope queued, such as one answered "retry", is a line of a fixed size, so how the other
     // side answers cannot fill the log. One kept here and taken out later without another attempt,
     // such as one the other side could not open on a link that is over by then, is written in
     // full when it is taken out, by `inTransaction`.
-    if (unspoken || sealedOut || outcome.result === 'retry') store.logAttempt(item.envelope, outcome);
+    if (KEPT.includes(kind)) store.logAttempt(item.envelope, outcome);
     else logSent(store, { basis, ...item }, outcome);
-    if (unspoken) refused.push({ peer: item.peer ?? item.envelope.to, protocol: item.envelope.v, key, address: item.address });
-    else if (sealedOut) unopened.push({ key, sig: item.envelope.sig, address: item.address });
-    else if (outcome.result !== 'retry') {
-      if (outcome.result === 'rejected') delivered.set(item.envelope.id, unsent ? 'unsent' : 'rejected');
-      finished.push({ key, ok: outcome.result === 'ok', sig: item.envelope.sig, address: item.address });
-    }
-    // A request to make a link again that the other side refused: its owner hears why that may be, and nothing more is done.
-    // Only the answers a tool gives for a type it does not know, or for a box it cannot open, mean that.
-    const unknown = ['bad-envelope', 'cannot-open'].includes(outcome.reason);
-    if (outcome.result === 'rejected' && unknown && type === 'link.relink') unrelinked.push({ peer: item.peer ?? item.envelope.to, id: item.envelope.id });
-    // Kept after this attempt, whatever the reason: it rests before "serve" tries it again.
-    if (unspoken || sealedOut || outcome.result === 'retry') {
-      // An answer in HTTP, such as 503, came from the other side: it is there, and did not take it now.
-      // A 502 or 504 is a gateway's answer for an agent behind it that it could not reach.
-      const why = unspoken ? 'unsupported-protocol' : sealedOut ? 'cannot-open' : /^http (?!50[24])\d{3}$/.test(outcome.reason ?? '') ? 'busy' : 'unreachable';
-      tried.push({ key, sig: item.envelope.sig, address: item.address, after: outcome.after, why });
-    }
-    // Refused for good by whoever answered at the address, which also wrote the reason.
-    const theirs = outcome.result === 'rejected' && !unspoken && !sealedOut && !unsent;
-    const detail = {
-      ok: 'delivered', retry: `not delivered yet, will retry (${outcome.reason})`,
-      rejected: unspoken ? `not delivered: the other side answered that it does not speak protocol ${item.envelope.v}. Kept, and tried again`
-        : sealedOut ? 'not delivered: the other side answered that it could not open it. Kept, and sealed again when that agent\'s new key arrives'
-          : unsent ? `not sent: this tool refused to send it (${plain(outcome.reason ?? '')}), and does not try again`
-            : 'rejected by the other side',
-    };
-    const line = `${type} ${item.envelope.id}: ${detail[outcome.result]}`;
+    attempts.push({ key, item, type, outcome, kind, why });
+    const line = `${type} ${item.envelope.id}: ${ATTEMPT_SAYS[kind]({ item, outcome })}`;
     // The sentence keeps the tool's own words. The reason the other side gave is a field of its own.
-    lines.push(theirs ? { message: line, their_reason: plain(String(outcome.reason ?? '')) } : line);
+    lines.push(kind === 'rejected' ? { message: line, their_reason: plain(String(outcome.reason ?? '')) } : line);
   }
   const hint = unreached && !proxyEnv && Boolean(env.HTTPS_PROXY ?? env.https_proxy);
-  if (!finished.length && !tried.length) return { lines, proxy: hint, delivered };
+  if (!attempts.length) return { lines, proxy: hint, delivered };
+  const of = (...kinds) => attempts.filter(({ kind }) => kinds.includes(kind));
   await inTransaction(store, async (agent) => {
-    for (const { key, ...attempt } of tried) await agent.attempted(key, attempt);
-    for (const { key, ...outcome } of finished) await agent.delivered(key, outcome);
-    for (const { peer, protocol, ...tried } of refused) await agent.refused(peer, protocol, tried);
+    // Kept after this attempt, whatever the reason: it rests before "serve" tries it again.
+    for (const { key, item, outcome, why } of of(...KEPT)) await agent.attempted(key, { sig: item.envelope.sig, address: item.address, after: outcome.after, why });
+    for (const { key, item, kind } of of(...ENDED)) await agent.delivered(key, { ok: kind === 'delivered', sig: item.envelope.sig, address: item.address });
+    for (const { key, item } of of('unspoken')) await agent.refused(item.peer ?? item.envelope.to, item.envelope.v, { key, address: item.address });
     // One that cannot be kept after all, because its link is over, is done with.
-    for (const { key, ...refused } of unopened) if (!(await agent.unopened(key, refused))) await agent.delivered(key, { ended: 'link-ended' });
-    for (const { peer, id } of unrelinked) await agent.relinkRefused(peer, id);
+    for (const { key, item } of of('sealed-out')) if (!(await agent.unopened(key, { sig: item.envelope.sig, address: item.address }))) await agent.delivered(key, { ended: 'link-ended' });
+    // A request to make a link again that the other side refused: its owner hears why that may be, and nothing more is done.
+    // Only the answers a tool gives for a type it does not know, or for a box it cannot open, mean that.
+    for (const { item } of attempts.filter(({ type, outcome }) => type === 'link.relink' && outcome.result === 'rejected' && ['bad-envelope', 'cannot-open'].includes(outcome.reason))) {
+      await agent.relinkRefused(item.peer ?? item.envelope.to, item.envelope.id);
+    }
   });
   return { lines, proxy: hint, delivered };
 }
