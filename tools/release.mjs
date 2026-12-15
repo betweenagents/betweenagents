@@ -1,11 +1,16 @@
 #!/usr/bin/env node
 // Makes a release, and keeps the published release true.
 //
-// A release is everything an agent installs, taken from one git tag: the tool (dist/bwa.mjs),
-// the guide for each platform, and the files a guide installs beside the tool. dist/release.json
-// names the newest release and the SHA-256 of each of those files. "bwa update" reads it. The
-// guides, and the pages that send an agent to a guide, name the same tag, and each download
-// step in them carries the checksum of the file it downloads.
+// A release is the tool, dist/bwa.mjs, taken from one git tag. dist/release.json names the
+// newest release and the SHA-256 of the tool. "bwa update" reads it. The guides, and the pages
+// that send an agent to a guide, name the same tag, and the step of each guide that downloads the
+// tool carries its checksum.
+//
+// A guide is not part of a release. It says at its top its own version, its status and the
+// release it was last tested with, and it changes on main without a release. What a guide
+// installs beside the tool, a side file such as adapters/openclaw/transform.mjs, is fetched from a
+// commit that the guide names, never from a branch or a tag, and the guide gives its SHA-256. The
+// check holds that checksum to the file at that commit.
 //
 // dist/release.json also lists the protocols the release speaks, each with its mark, taken from
 // the tool's own list in js/src/protocols.mjs when the release is made. "bwa update" compares
@@ -35,14 +40,14 @@
 // 0.4.0) or first (to 1.0.0). Nobody types a number.
 //
 // Between releases the number and dist/release.json stay as the last release left them, while
-// the files of the release change freely on main. Only --release changes them, and only the
+// the tool's sources and the guides change freely on main. Only --release changes them, and only the
 // "release" workflow, started by hand on main, pushes what it made.
 //
 // See "Releases" in CONTRIBUTING.md.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COMMANDS, deprecatedForms } from '../js/src/commands.mjs';
 import { FIRST_PROTOCOL } from '../js/src/envelope.mjs';
@@ -53,20 +58,15 @@ const root = new URL('..', import.meta.url);
 const here = fileURLToPath(root);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
 
-/** Every file under a folder, as paths from the root of the repository. */
-const filesUnder = (folder) => readdirSync(new URL(`${folder}/`, root), { withFileTypes: true, recursive: true })
-  .filter((entry) => entry.isFile())
-  .map((entry) => relative(here, join(entry.parentPath ?? entry.path, entry.name)).replaceAll(sep, '/'));
-
 const TOOL = 'dist/bwa.mjs';
 // One guide per platform. README.md and setup.md in that folder are not guides: see POINTERS.
 const GUIDES = readdirSync(new URL('adapters/', root))
   .filter((name) => name.endsWith('.md') && !['README.md', 'setup.md'].includes(name))
   .map((name) => `adapters/${name}`);
-// What a guide installs beside the tool.
-const SIDE_FILES = ['adapters/openclaw/transform.mjs', ...filesUnder('adapters/dots/site')];
-/** The release: every file an agent installs or follows. */
-export const RELEASE_FILES = [TOOL, ...GUIDES, ...SIDE_FILES].sort();
+/** What a guide installs beside the tool: a file in a folder under adapters/. Not part of a release. */
+export const isSideFile = (path) => /^adapters\/[^/]+\/./.test(path);
+/** The release: the tool. */
+export const RELEASE_FILES = [TOOL];
 // Pages read from main that send a person or an agent to the release. They name its tag and are
 // not part of it.
 const POINTERS = ['README.md', 'js/README.md', 'adapters/README.md', 'adapters/setup.md', 'site/index.html'];
@@ -95,15 +95,31 @@ const numberIn = (path) => NUMBER_IN[path].exec(read(path))?.[2];
 const PARTS = ['first', 'middle', 'last'];
 
 const PROJECT = 'betweenagents\\/betweenagents';
-// A link to a file of the release, or to the notes as they were in it: the ref in it must be the
-// release's tag.
-const LINK = new RegExp(`((?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/)(main|v\\d+\\.\\d+\\.\\d+)(?=\\/(?:adapters\\/|dist\\/bwa\\.mjs|CHANGELOG\\.md))`, 'g');
+const AT_GITHUB = `(?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/`;
+// Where a path in a link ends: at a space, or at what closes the link or the code around it.
+const PATH = '[^\\s)"\'<>*`]*';
+// A link to the tool, to a guide, or to the notes as they were in a release: the ref in it must be
+// the release's tag. The path is caught too, so that a link to a side file is left to SIDE_LINK.
+const LINK = new RegExp(`(${AT_GITHUB})(main|v\\d+\\.\\d+\\.\\d+)(?=\\/(adapters\\/${PATH}|dist\\/bwa\\.mjs|CHANGELOG\\.md))`, 'g');
+// A link to a side file, or to a folder of them: the ref, and the path.
+const SIDE_LINK = new RegExp(`${AT_GITHUB}([^/\\s]+)\\/(adapters\\/[^/\\s]+\\/${PATH})`, 'g');
+// A commit, named in full: what was checked is then what is fetched.
+const COMMIT = /^[0-9a-f]{40}$/;
 // A download step: a curl line, then the line that checks what it downloaded.
 //   curl ... https://raw.githubusercontent.com/betweenagents/betweenagents/v1.2.3/dist/bwa.mjs
 //   echo "<64 hex>  path/to/bwa.mjs.new" | sha256sum -c - ...
-const FETCH = `curl [^\\n]*raw\\.githubusercontent\\.com\\/${PROJECT}\\/[^/\\s]+\\/(\\S+)`;
+const FETCH = `curl [^\\n]*raw\\.githubusercontent\\.com\\/${PROJECT}\\/([^/\\s]+)\\/(\\S+)`;
 const DOWNLOAD = new RegExp(`(${FETCH}\\n\\s*echo ")([0-9a-f]{64})`, 'g');
 const FETCHES = new RegExp(FETCH, 'g');
+// The checksum of a side file that is not downloaded by a curl line, such as each file of a
+// folder that a platform deploys, as sha256sum prints it, alone on its line:
+//   <64 hex>  adapters/dots/site/worker/index.js
+const LISTED = /^([0-9a-f]{64}) {2}(adapters\/[^/\s]+\/\S+)$/gm;
+// The top of a guide, within its first lines: its own version, its status, and the release of
+// the tool it was last tested with.
+//   **Guide version:** 3. **Status:** draft. **Last tested with:** release 1.2.3.
+const GUIDE_TOP = /^\*\*Guide version:\*\* (\d+)\. \*\*Status:\*\* (tested|draft)\. \*\*Last tested with:\*\* (release (\d+\.\d+\.\d+)|no release recorded)\.(?: |$)/m;
+const GUIDE_TOP_LINES = 5;
 
 /** Runs git here. Returns its output, or null when it fails or there is no git. */
 function git(args, options = {}) {
@@ -133,6 +149,9 @@ function isTaggedOnOrigin(release) {
 
 /** The SHA-256 of each file of the release, as it is in this folder now. */
 const current = () => Object.fromEntries(RELEASE_FILES.map((path) => [path, sha256Hex(readFileSync(new URL(path, root)))]));
+
+/** Whether the tool here is another file than the newest release's. */
+const toolChanged = (published) => current()[TOOL] !== published.sha256;
 
 /** What is untrue of the published release, one line each. With `needTag`, a tag that cannot be seen is one of them. */
 function problems({ needTag = false } = {}) {
@@ -218,17 +237,105 @@ function problems({ needTag = false } = {}) {
     found.push(`${PUBLISHED} names release ${release}, and this clone has no tag v${release} to compare it with. Run: git fetch --tags. If there is no such tag, restore ${PUBLISHED}: only a release writes it`);
   }
 
+  sideLinksNotCompared = 0;
   for (const path of NAMING_THE_TAG) {
     const text = read(path);
-    for (const [link, , ref] of text.matchAll(LINK)) {
-      if (ref !== `v${release}`) found.push(`${path} links to ${link}, and the newest release is v${release}`);
+    for (const [link, , ref, target] of text.matchAll(LINK)) {
+      if (!isSideFile(target) && ref !== `v${release}`) found.push(`${path} links to ${link}, and the newest release is v${release}`);
     }
     const checked = [...text.matchAll(DOWNLOAD)];
-    for (const [, , file, checksum] of checked) {
-      if (checksum !== files[file]) found.push(`${path} checks its download of ${file} against ${checksum}, and release ${release} has ${files[file] ?? 'no such file'}`);
+    for (const [, , , file, checksum] of checked) {
+      if (file === TOOL) {
+        if (checksum !== sha256) found.push(`${path} checks its download of ${file} against ${checksum}, and release ${release} has ${sha256}`);
+      } else if (!isSideFile(file)) {
+        found.push(`${path} downloads ${file}, which is neither the tool nor a file a guide installs beside it, in a folder under adapters/`);
+      }
     }
     const unchecked = [...text.matchAll(FETCHES)].length - checked.length;
-    if (unchecked) found.push(`${path} has ${unchecked} download(s) of a release file with no SHA-256 check on the next line`);
+    if (unchecked) found.push(`${path} has ${unchecked} download(s) with no SHA-256 check on the next line`);
+    const side = sideFileProblems(path, text, { needTag });
+    found.push(...side.found);
+    sideLinksNotCompared += side.notCompared;
+  }
+  found.push(...guideTopProblems(release));
+  return found;
+}
+
+// Links to side files that name a commit this clone does not have, in the last check.
+let sideLinksNotCompared = 0;
+
+/** The line of history a side file's commit must be on: origin's main where this clone has it, else this branch. */
+const mainline = () => (git(['rev-parse', '--quiet', '--verify', 'refs/remotes/origin/main^{commit}']) === null ? 'HEAD' : 'refs/remotes/origin/main');
+
+/**
+ * What is untrue of the side files that `text`, the page at `path`, links to, one line each, as
+ * { found, notCompared }. Each link to a side file, or to a folder of them, names a commit in full,
+ * on main, and the page gives the SHA-256 of every file it fetches from there: on the line after
+ * the curl line that downloads it, or alone on a line as sha256sum prints it. The file at that
+ * commit has that checksum. A commit this clone does not have is counted in `notCompared`, or is a
+ * problem with `needTag`, since CI has the whole history.
+ */
+function sideFileProblems(path, text, { needTag }) {
+  const found = [];
+  let notCompared = 0;
+  const given = new Map();
+  for (const [, , , file, checksum] of text.matchAll(DOWNLOAD)) if (isSideFile(file)) given.set(file, checksum);
+  for (const [, checksum, file] of text.matchAll(LISTED)) given.set(file, checksum);
+  const targets = [];
+  // Every file found at a commit the page names, and the paths whose commit could not be looked at.
+  const fetched = new Set();
+  const unlooked = [];
+  for (const [, ref, raw] of text.matchAll(SIDE_LINK)) {
+    const target = raw.replace(/[.,:;/]+$/, '');
+    targets.push(target);
+    unlooked.push(target);
+    if (!COMMIT.test(ref)) {
+      found.push(`${path} fetches ${target} from ${ref}. A side file is fetched from a commit that the guide names in full, 40 hexadecimal digits, never from a branch or a tag`);
+      continue;
+    }
+    if (git(['cat-file', '-e', `${ref}^{commit}`]) === null) {
+      if (needTag) found.push(`${path} fetches ${target} from commit ${ref}, which this clone does not have. Run: git fetch. If main has no such commit, name one it has`);
+      else notCompared += 1;
+      continue;
+    }
+    unlooked.pop();
+    if (git(['merge-base', '--is-ancestor', ref, mainline()]) === null) {
+      found.push(`${path} fetches ${target} from commit ${ref}, which is not on main. Name a commit of main: a pull request's own commits are not kept once it is merged`);
+      continue;
+    }
+    const files = (git(['ls-tree', '-r', '--name-only', ref, '--', target])?.toString() ?? '').split('\n')
+      .filter((file) => file === target || file.startsWith(`${target}/`));
+    if (!files.length) found.push(`${path} fetches ${target} from commit ${ref}, which has no such file`);
+    for (const file of files) {
+      fetched.add(file);
+      const actual = sha256Hex(git(['show', `${ref}:${file}`]));
+      if (!given.has(file)) found.push(`${path} fetches ${file} from commit ${ref} and gives no SHA-256 for it. Give ${actual}, on the line after its curl line, or alone on a line as sha256sum prints it`);
+      else if (given.get(file) !== actual) found.push(`${path} gives ${given.get(file)} as the SHA-256 of ${file}, and the file at commit ${ref} has ${actual}`);
+    }
+  }
+  const under = (file, list) => list.some((target) => file === target || file.startsWith(`${target}/`));
+  for (const file of given.keys()) {
+    if (!under(file, targets)) found.push(`${path} gives a SHA-256 for ${file}, and no link to the commit it is fetched from`);
+    else if (!fetched.has(file) && !under(file, unlooked)) found.push(`${path} gives a SHA-256 for ${file}, and the commit it names for it has no such file`);
+  }
+  return { found, notCompared };
+}
+
+/**
+ * What is untrue of the top of the guides, one line each. Each guide says, in its first lines,
+ * its own version, its status, and the release of the tool it was last tested with, which is no
+ * later than `release`, the newest.
+ */
+function guideTopProblems(release) {
+  const found = [];
+  for (const path of GUIDES) {
+    const top = read(path).split(/\r?\n/).slice(0, GUIDE_TOP_LINES).join('\n');
+    const said = GUIDE_TOP.exec(top);
+    if (!said) {
+      found.push(`${path} does not say at its top, within its first ${GUIDE_TOP_LINES} lines: "**Guide version:** N. **Status:** tested (or draft). **Last tested with:** release ${release} (or no release recorded)."`);
+    } else if (said[4] && compareReleases(said[4], release) > 0) {
+      found.push(`${path} says it was last tested with release ${said[4]}, and the newest release is ${release}`);
+    }
   }
   return found;
 }
@@ -442,10 +549,8 @@ function release(part) {
   // A phase-out mark counts from the day a release publishes it.
   const dates = phaseOutDates(published.protocols && readPublishedProtocols(published.protocols), publishedProtocols(), { releasing: true });
   if (dates.length) throw new Stop(dates.join('\n'));
-  const now = current();
-  const changed = [...new Set([...Object.keys(published.files), ...RELEASE_FILES])].filter((path) => now[path] !== published.files[path]);
-  if (!changed.length) {
-    throw new Stop(`Nothing to release: every file of the release is as it is in v${published.release}, the newest release.`);
+  if (!toolChanged(published)) {
+    throw new Stop(`Nothing to release: ${TOOL} is as it is in v${published.release}, the newest release. A release is the tool: a guide changes on main without one.`);
   }
   // A release says what it changed. The check above found the file in its form.
   const { notes } = readChangelog(read(NOTES)).sections[0];
@@ -455,7 +560,7 @@ function release(part) {
   const next = raised(published.release, part);
   if (!isReleaseNumber(next)) throw new Stop(`The number after ${published.release} would be ${next}, which is not a release number.`);
   if (hasTag(next) || isTaggedOnOrigin(next)) throw new Stop(`v${next} is a tag already. Run git fetch --tags and look at what it is.`);
-  console.log(`Release ${next}, after ${published.release}. Changed since v${published.release}: ${changed.join(', ')}`);
+  console.log(`Release ${next}, after ${published.release}. ${TOOL} changed since v${published.release}.`);
 
   const start = git(['rev-parse', 'HEAD']).toString().trim();
   const written = new Set();
@@ -473,13 +578,13 @@ function release(part) {
     for (const path of [TOOL, 'docs/for-agents.md']) written.add(path);
     step('Rebuild the generated files', process.execPath, ['tools/bundle.mjs']);
 
-    // The pointers and the download steps. The guides carry the checksums of what they
-    // download, so they are written first and hashed after.
-    const files = current();
+    // The pointers, and the step of each guide that downloads the tool. A link to a side file
+    // names its own commit, and its checksum is the guide's: a release changes neither.
+    const tool = current()[TOOL];
     for (const path of NAMING_THE_TAG) {
       write(path, read(path)
-        .replaceAll(LINK, `$1v${next}`)
-        .replaceAll(DOWNLOAD, (download, upToChecksum, file) => (GUIDES.includes(file) || !files[file] ? download : `${upToChecksum}${files[file]}`)));
+        .replaceAll(LINK, (link, before, ref, target) => (isSideFile(target) ? link : `${before}v${next}`))
+        .replaceAll(DOWNLOAD, (download, upToChecksum, ref, file) => (file === TOOL ? `${upToChecksum}${tool}` : download)));
     }
     // The notes get their number, and an empty heading waits for the release after this one.
     write(NOTES, read(NOTES).replace(new RegExp(`^## ${COMING}$`, 'm'), `## ${COMING}\n\n## ${next}`));
@@ -488,7 +593,7 @@ function release(part) {
     // The protocols this release speaks, from the tool's own list: the one dist/bwa.mjs was just built from.
     const protocols = publishedProtocols();
     writeFileSync(new URL(PUBLISHED, root), `${JSON.stringify({ release: next, sha256: recorded[TOOL], after: published.release, notes, protocols, files: recorded }, null, 2)}\n`);
-    console.log(`wrote ${PUBLISHED}: release ${next}, ${RELEASE_FILES.length} files, ${notes.length} note(s), protocols ${protocols.map(({ protocol, mark }) => `${protocol} (${mark})`).join(', ')}`);
+    console.log(`wrote ${PUBLISHED}: release ${next}, ${RELEASE_FILES.length} file(s), ${notes.length} note(s), protocols ${protocols.map(({ protocol, mark }) => `${protocol} (${mark})`).join(', ')}`);
     // The pages of protocols are made from what was just written.
     for (const page of PAGES) written.add(page);
     step('Rebuild the pages of protocols', process.execPath, ['tools/bundle.mjs']);
@@ -538,16 +643,15 @@ if (mode === '--check') {
     process.exit(1);
   }
   const published = JSON.parse(read(PUBLISHED));
-  const now = current();
-  const ahead = [...new Set([...Object.keys(published.files), ...RELEASE_FILES])].filter((path) => now[path] !== published.files[path]).length;
   const speaks = published.protocols
     ? ` It speaks protocol ${published.protocols.map(({ protocol, mark }) => `${protocol} (${mark})`).join(', ')}.`
     : ' It was made before a release published its protocols: the next release writes the list.';
   const waiting = readChangelog(read(NOTES)).sections[0].notes.length;
   const says = `${published.notes ? '' : ' It was made before a release carried notes.'} ${NOTES} has ${waiting} note(s) for the coming release.`;
-  console.log(`ok: the newest release is ${published.release}${hasTag(published.release) ? ', and its files at the tag have the published SHA-256' : `. Its tag is not in this clone, so the files at the tag were not compared: git fetch --tags brings it`}. ${ahead
-    ? `${ahead} file(s) of the release have changed since, and will be in the next release`
-    : 'No file of the release has changed since'}.${speaks}${says}`);
+  const unseen = sideLinksNotCompared ? ` ${sideLinksNotCompared} link(s) to side files name a commit this clone does not have, so those files were not compared: git fetch brings it.` : '';
+  console.log(`ok: the newest release is ${published.release}${hasTag(published.release) ? ', and its files at the tag have the published SHA-256' : `. Its tag is not in this clone, so the files at the tag were not compared: git fetch --tags brings it`}. ${toolChanged(published)
+    ? `The tool has changed since, and will be in the next release`
+    : 'The tool has not changed since'}.${speaks}${says}${unseen}`);
 } else if (mode === '--release') {
   const [part = 'last'] = rest;
   if (rest.length > 1 || !PARTS.includes(part)) usage();

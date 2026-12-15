@@ -38,10 +38,14 @@ const published = JSON.parse(fs.readFileSync(path.join(repo, 'dist/release.json'
 const [first, middle, last] = published.release.split('.').map(Number);
 
 let count = 0;
+// A link to a side file in a guide: at a commit, which the copy's own history replaces.
+const SIDE_AT = /(github(?:usercontent)?\.com\/betweenagents\/betweenagents\/(?:tree\/|blob\/)?)([0-9a-f]{40})(?=\/(adapters\/[^/\s]+\/[^\s)"'<>*`]*))/g;
+
 /**
- * A copy of this repository as it would be just after a release: on main, with one commit, the
- * tag of the release on it, and every file of the release as published. The files of the
- * release are taken from the tag when this clone has it, so the copy is right between releases too.
+ * A copy of this repository as it would be just after a release: on main, with the tag of the
+ * release on its first commit, and the tool as published. The tool is taken from the tag when
+ * this clone has it, so the copy is right between releases too. Each side file is as it is at the
+ * commit its guide names, and in a second commit the guides name the copy's first one instead.
  */
 function scratch() {
   const directory = path.join(root, `copy-${count += 1}`);
@@ -64,24 +68,39 @@ function scratch() {
     fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
     fs.copyFileSync(path.join(repo, file), path.join(directory, file));
   }
-  for (const [file, checksum] of Object.entries(published.files)) {
-    if (sha256Hex(fs.readFileSync(path.join(directory, file))) === checksum) continue;
+  for (const file of RELEASE_FILES) {
+    if (sha256Hex(fs.readFileSync(path.join(directory, file))) === published.files[file]) continue;
     const released = spawnSync('git', ['show', `refs/tags/v${published.release}:${file}`], { cwd: repo, maxBuffer: 16_777_216 });
     if (released.status !== 0) return null; // no tag here to take the released file from
     fs.writeFileSync(path.join(directory, file), released.stdout);
   }
+  const guides = tracked.filter((file) => /^adapters\/[^/]+\.md$/.test(file));
+  for (const guide of guides) {
+    for (const [, , commit, target] of read(guide).matchAll(SIDE_AT)) {
+      const listed = spawnSync('git', ['ls-tree', '-r', '--name-only', commit, '--', target.replace(/[.,:;/]+$/, '')], { cwd: repo, encoding: 'utf8' });
+      if (listed.status !== 0) return null; // no such commit here to take the side file from
+      for (const file of listed.stdout.split('\n').filter(Boolean)) {
+        fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
+        fs.writeFileSync(path.join(directory, file), execFileSync('git', ['show', `${commit}:${file}`], { cwd: repo, maxBuffer: 16_777_216 }));
+      }
+    }
+  }
   // Just after a release, the published list is the tool's own. The sources here may speak a
-  // protocol that the newest real release does not yet: the copy's release then published it.
-  if (published.protocols) write('dist/release.json', `${JSON.stringify({ ...published, protocols: publishedProtocols() }, null, 2)}\n`);
+  // protocol that the newest real release does not yet: the copy's release then published it. The
+  // checksums are of the tool only, as a release writes them now.
+  write('dist/release.json', `${JSON.stringify({ ...published, ...(published.protocols && { protocols: publishedProtocols() }), files: { 'dist/bwa.mjs': published.sha256 } }, null, 2)}\n`);
   // Just after a release, no note waits for the coming one.
   write('CHANGELOG.md', read('CHANGELOG.md').replace(/^(## Coming release\n)[^]*?(?=^## )/m, '$1\n'));
   git('init', '--quiet', '--initial-branch=main');
   git('add', '-A');
   git('commit', '--quiet', '-m', `Release v${published.release}`);
   git('tag', `v${published.release}`);
+  const initial = git('rev-parse', 'HEAD');
+  for (const guide of guides) write(guide, read(guide).replace(SIDE_AT, `$1${initial}`));
+  if (git('status', '--porcelain')) git('commit', '--quiet', '-am', 'The guides name the side files at a commit of this copy');
   /** Adds a note for the coming release, as a pull request does. */
   const note = (line) => write('CHANGELOG.md', read('CHANGELOG.md').replace(/^## Coming release\n/m, `$&\n- ${line}\n`));
-  return { directory, git, tool, read, write, commit, note, head: () => git('rev-parse', 'HEAD') };
+  return { directory, git, tool, read, write, commit, note, initial, head: () => git('rev-parse', 'HEAD') };
 }
 
 /** The scratch copy, or a skip when it cannot be made here. */
@@ -97,14 +116,20 @@ const TRANSFORM = 'adapters/openclaw/transform.mjs';
 test('between releases a file of the release changes freely, and the number does not', { skip: nested }, (t) => {
   const copy = copyOrSkip(t);
   if (!copy) return;
-  assert.match(copy.tool('--check', '--need-tag').text, /^ok: the newest release is .* No file of the release has changed since\. It (speaks protocol|was made before a release published its protocols)[^\n]* CHANGELOG\.md has 0 note\(s\) for the coming release\.\n$/);
+  assert.match(copy.tool('--check', '--need-tag').text, /^ok: the newest release is .* The tool has not changed since\. It (speaks protocol|was made before a release published its protocols)[^\n]* CHANGELOG\.md has 0 note\(s\) for the coming release\.\n$/);
 
+  // A guide and a side file are not part of the release: the guide still names the side file at
+  // its commit, where it is as the guide checks it.
   copy.write(GUIDE, `${copy.read(GUIDE)}\nOne more line.\n`);
   copy.write(TRANSFORM, `${copy.read(TRANSFORM)}// changed\n`);
   copy.commit('Change a guide and the transform');
   const check = copy.tool('--check', '--need-tag');
   assert.equal(check.status, 0, check.text);
-  assert.match(check.text, /2 file\(s\) of the release have changed since, and will be in the next release/);
+  assert.match(check.text, /The tool has not changed since\./);
+  copy.write('js/src/cli.mjs', `${copy.read('js/src/cli.mjs')}// changed\n`);
+  execFileSync(process.execPath, ['tools/bundle.mjs'], { cwd: copy.directory, env: ENV });
+  copy.commit('Change the tool');
+  assert.match(copy.tool('--check', '--need-tag').text, /The tool has changed since, and will be in the next release\./);
 
   // Raising the number by hand is refused.
   const raised = `${first}.${middle}.${last + 1}`;
@@ -127,12 +152,12 @@ test('the check guards the published checksums, the pointers and the download st
     copy.write(file, original[file]);
   };
   const other = 'f'.repeat(64);
-  broken('dist/release.json', original['dist/release.json'].replaceAll(published.files[TRANSFORM], other), /transform\.mjs at the tag v.* is not the file dist\/release\.json gives for it/);
+  broken('dist/release.json', original['dist/release.json'].replaceAll(published.sha256, other), /dist\/bwa\.mjs at the tag v.* is not the file dist\/release\.json gives for it/);
   broken('adapters/setup.md', original['adapters/setup.md'].replace(`/v${published.release}/adapters/dots.md`, '/main/adapters/dots.md'), /adapters\/setup\.md links to .*main, and the newest release is v/);
   // The notes a guide sends an owner to are those of the release too.
   broken(GUIDE, `${original[GUIDE]}\nhttps://github.com/betweenagents/betweenagents/blob/main/CHANGELOG.md\n`, /adapters\/openclaw\.md links to .*blob\/main, and the newest release is v/);
-  broken(GUIDE, original[GUIDE].replace(published.files[TRANSFORM], other), /checks its download of adapters\/openclaw\/transform\.mjs against f+, and release/);
-  broken(GUIDE, original[GUIDE].replace(/\n\s*echo "[0-9a-f]{64}/, '\necho "no check'), /1 download\(s\) of a release file with no SHA-256 check/);
+  broken(GUIDE, original[GUIDE].replace(published.sha256, other), /checks its download of dist\/bwa\.mjs against f+, and release .* has [0-9a-f]{64}$/m);
+  broken(GUIDE, original[GUIDE].replace(/\n\s*echo "[0-9a-f]{64}/, '\necho "no check'), /1 download\(s\) with no SHA-256 check/);
 
   // Without the tag, the files at the tag cannot be compared: plain --check says so, CI's fails.
   copy.git('tag', '-d', `v${published.release}`);
@@ -140,6 +165,108 @@ test('the check guards the published checksums, the pointers and the download st
   const needed = copy.tool('--check', '--need-tag');
   assert.equal(needed.status, 1);
   assert.match(needed.text, /this clone has no tag v/);
+});
+
+test('a guide is added without a release, and changes nothing a release writes', { skip: nested }, (t) => {
+  const copy = copyOrSkip(t);
+  if (!copy) return;
+  const before = copy.read('dist/release.json');
+  const tool = /curl [^\n]*\/dist\/bwa\.mjs\n\s*echo "[0-9a-f]{64}  [^"]*" \| sha256sum -c - \\\n\s*&& mv [^\n]*/.exec(copy.read(GUIDE))[0];
+  const guide = (top) => `# betweenagents on Newplatform\n\n${top}\n\nThis page is written for the agent.\n\n\`\`\`bash\n${tool}\n\`\`\`\n`;
+  copy.write('adapters/newplatform.md', guide('**Guide version:** 1. **Status:** draft. **Last tested with:** no release recorded.'));
+  copy.commit('A guide for a new platform');
+  const check = copy.tool('--check', '--need-tag');
+  assert.equal(check.status, 0, check.text);
+  assert.match(check.text, /The tool has not changed since\./);
+  assert.match(copy.tool('--release').text, /Nothing to release: dist\/bwa\.mjs is as it is in v/);
+  assert.equal(copy.read('dist/release.json'), before, 'the release\'s files do not change');
+
+  // Its top says its version, its status and the release it was last tested with.
+  for (const [top, reason] of [
+    ['**Status:** draft.', /adapters\/newplatform\.md does not say at its top, within its first 5 lines: "\*\*Guide version:\*\* N\./],
+    ['**Guide version:** one. **Status:** draft. **Last tested with:** no release recorded.', /newplatform\.md does not say at its top/],
+    ['**Guide version:** 1. **Status:** finished. **Last tested with:** no release recorded.', /newplatform\.md does not say at its top/],
+    [`**Guide version:** 2. **Status:** tested. **Last tested with:** release ${first}.${middle}.${last + 1}.`, new RegExp(`newplatform\\.md says it was last tested with release ${first}\\.${middle}\\.${last + 1}, and the newest release is ${published.release}`)],
+  ]) {
+    copy.write('adapters/newplatform.md', guide(top));
+    const said = copy.tool('--check', '--need-tag');
+    assert.equal(said.status, 1, said.text);
+    assert.match(said.text, reason);
+  }
+  copy.write('adapters/newplatform.md', guide(`**Guide version:** 2. **Status:** tested. **Last tested with:** release ${published.release}.`));
+  assert.equal(copy.tool('--check', '--need-tag').status, 0);
+});
+
+test('a side file is fetched from a commit of main that the guide names, with the SHA-256 it gives', { skip: nested }, (t) => {
+  const copy = copyOrSkip(t);
+  if (!copy) return;
+  const original = copy.read(GUIDE);
+  const checksum = sha256Hex(fs.readFileSync(path.join(copy.directory, TRANSFORM)));
+  assert.ok(original.includes(`/${copy.initial}/${TRANSFORM}\n`) && original.includes(`echo "${checksum}  `), 'the guide names the commit and the checksum');
+  const broken = (text, reason, ...flags) => {
+    copy.write(GUIDE, text);
+    const { status, text: said } = copy.tool('--check', ...flags);
+    assert.equal(status, 1, said);
+    assert.match(said, reason);
+    copy.write(GUIDE, original);
+  };
+  // Never a branch or a tag.
+  broken(original.replace(copy.initial, 'main'), /openclaw\.md fetches adapters\/openclaw\/transform\.mjs from main\. A side file is fetched from a commit that the guide names in full/);
+  broken(original.replace(copy.initial, `v${published.release}`), /fetches adapters\/openclaw\/transform\.mjs from v.*never from a branch or a tag/);
+  broken(original.replace(copy.initial, copy.initial.slice(0, 12)), /from [0-9a-f]{12}\. A side file is fetched from a commit that the guide names in full/);
+  // The checksum is the file's at that commit.
+  broken(original.replace(checksum, 'f'.repeat(64)), new RegExp(`gives f{64} as the SHA-256 of adapters/openclaw/transform\\.mjs, and the file at commit ${copy.initial} has ${checksum}`));
+  // A commit this clone has not got: CI, which has the whole history, fails; a clone says so.
+  const unknown = 'a'.repeat(40);
+  broken(original.replace(copy.initial, unknown), new RegExp(`fetches adapters/openclaw/transform\\.mjs from commit ${unknown}, which this clone does not have`), '--need-tag');
+  copy.write(GUIDE, original.replace(copy.initial, unknown));
+  const plain = copy.tool('--check');
+  assert.equal(plain.status, 0, plain.text);
+  assert.match(plain.text, /1 link\(s\) to side files name a commit this clone does not have, so those files were not compared/);
+  copy.write(GUIDE, original);
+  // A commit that is not on main: a pull request's own commits are gone once it is merged.
+  copy.git('checkout', '--quiet', '-b', 'side');
+  copy.write(TRANSFORM, `${copy.read(TRANSFORM)}// on a branch\n`);
+  copy.commit('A transform on a branch');
+  const branch = copy.head();
+  copy.git('checkout', '--quiet', 'main');
+  broken(original.replace(copy.initial, branch), /which is not on main\. Name a commit of main/);
+  // A folder that a platform deploys: every file in it has its checksum, alone on its line.
+  const door = 'adapters/dots.md';
+  const doors = copy.read(door);
+  const listed = /^([0-9a-f]{64}) {2}adapters\/dots\/site\/worker\/index\.js$/m.exec(doors);
+  assert.ok(listed, 'the dots guide lists the checksum of each file of the door');
+  copy.write(door, doors.replace(listed[0], ''));
+  assert.match(copy.tool('--check').text, /dots\.md fetches adapters\/dots\/site\/worker\/index\.js from commit [0-9a-f]{40} and gives no SHA-256 for it\. Give [0-9a-f]{64}/);
+  copy.write(door, `${doors}\n${'0'.repeat(64)}  adapters/dots/site/elsewhere.js\n`);
+  assert.match(copy.tool('--check').text, /dots\.md gives a SHA-256 for adapters\/dots\/site\/elsewhere\.js, and the commit it names for it has no such file/);
+  copy.write(door, `${doors}\n${'0'.repeat(64)}  adapters/another/file.js\n`);
+  assert.match(copy.tool('--check').text, /dots\.md gives a SHA-256 for adapters\/another\/file\.js, and no link to the commit it is fetched from/);
+  copy.write(door, doors);
+  // A side file changed on main leaves the guide as it is: it still names the file it checked.
+  copy.write(TRANSFORM, `${copy.read(TRANSFORM)}// changed on main\n`);
+  copy.commit('Change the transform');
+  assert.equal(copy.tool('--check', '--need-tag').status, 0);
+  // Naming the new commit, with the new file's checksum, passes too; with the old checksum, not.
+  const now = copy.head();
+  const changed = sha256Hex(fs.readFileSync(path.join(copy.directory, TRANSFORM)));
+  broken(original.replace(copy.initial, now), /gives [0-9a-f]{64} as the SHA-256 of adapters\/openclaw\/transform\.mjs, and the file at commit/);
+  copy.write(GUIDE, original.replace(copy.initial, now).replace(checksum, changed));
+  assert.equal(copy.tool('--check', '--need-tag').status, 0);
+});
+
+test('the check takes dist/release.json as a release before this one wrote it, with a checksum for each guide', { skip: nested }, (t) => {
+  const copy = copyOrSkip(t);
+  if (!copy) return;
+  const now = JSON.parse(copy.read('dist/release.json'));
+  const atTag = (file) => sha256Hex(execFileSync('git', ['show', `v${published.release}:${file}`], { cwd: copy.directory, env: ENV }));
+  const older = { ...now, files: { 'adapters/dots.md': atTag('adapters/dots.md'), [TRANSFORM]: atTag(TRANSFORM), ...now.files } };
+  copy.write('dist/release.json', `${JSON.stringify(older, null, 2)}\n`);
+  const check = copy.tool('--check', '--need-tag');
+  assert.equal(check.status, 0, check.text);
+  // Its entries are still what the files were at the tag.
+  copy.write('dist/release.json', `${JSON.stringify({ ...older, files: { ...older.files, [TRANSFORM]: 'f'.repeat(64) } }, null, 2)}\n`);
+  assert.match(copy.tool('--check', '--need-tag').text, /transform\.mjs at the tag v.* is not the file dist\/release\.json gives for it/);
 });
 
 test('a release is refused when nothing changed, off main, or with uncommitted changes', { skip: nested }, (t) => {
@@ -153,7 +280,7 @@ test('a release is refused when nothing changed, off main, or with uncommitted c
     assert.match(text, /No release was made\.\n$/);
     assert.equal(copy.git('tag'), `v${published.release}`);
   };
-  refused(/Nothing to release: every file of the release is as it is in v/);
+  refused(/Nothing to release: dist\/bwa\.mjs is as it is in v/);
   assert.equal(copy.head(), start);
   assert.equal(copy.git('status', '--porcelain'), '');
 
@@ -163,9 +290,16 @@ test('a release is refused when nothing changed, off main, or with uncommitted c
   copy.commit('An idea');
   refused(/Nothing to release/, 'middle');
 
+  // Nor is a change to a guide or a side file: a release is the tool.
+  copy.write(GUIDE, `${copy.read(GUIDE)}\nOne more line.\n`);
   copy.write(TRANSFORM, `${copy.read(TRANSFORM)}// changed\n`);
   copy.note('The transform changed.');
-  copy.commit('Change the transform');
+  copy.commit('Change a guide and the transform');
+  refused(/Nothing to release: dist\/bwa\.mjs is as it is in v.*A release is the tool: a guide changes on main without one\./);
+
+  copy.write('js/src/cli.mjs', `${copy.read('js/src/cli.mjs')}// changed\n`);
+  execFileSync(process.execPath, ['tools/bundle.mjs'], { cwd: copy.directory, env: ENV });
+  copy.commit('Change the tool');
   copy.git('checkout', '--quiet', '-b', 'other');
   refused(/this is not the branch main/);
   copy.git('checkout', '--quiet', 'main');
@@ -188,6 +322,7 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   copy.write(GUIDE, `${copy.read(GUIDE)}\nThe notes: https://github.com/betweenagents/betweenagents/blob/v${published.release}/CHANGELOG.md\n`);
   execFileSync(process.execPath, ['tools/bundle.mjs'], { cwd: copy.directory, env: ENV });
   copy.commit('Change the transform and the tool');
+  const sideStep = /curl [^\n]*\/adapters\/openclaw\/transform\.mjs\n\s*echo "[0-9a-f]{64}/.exec(copy.read(GUIDE))[0];
 
   // A release says what it changed: with no note under the coming release, none is made.
   const silent = copy.tool('--release');
@@ -212,16 +347,15 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   assert.equal(copy.git('log', '-1', '--format=%s'), `Release v${next}`);
   assert.equal(copy.git('status', '--porcelain'), '');
 
-  // The number everywhere, and the SHA-256 of every file of the release.
+  // The number everywhere, and the SHA-256 of the tool, the one file of the release.
   assert.equal(JSON.parse(copy.read('js/package.json')).version, next);
   assert.match(copy.read('js/src/update.mjs'), new RegExp(`RELEASE = '${next}'`));
   assert.match(copy.read('dist/bwa.mjs'), new RegExp(`^#!/usr/bin/env node\n// betweenagents release ${next}:`));
   const now = JSON.parse(copy.read('dist/release.json'));
   assert.equal(now.release, next);
-  assert.deepEqual(Object.keys(now.files), Object.keys(published.files));
-  for (const [file, checksum] of Object.entries(now.files)) assert.equal(checksum, sha256Hex(fs.readFileSync(path.join(copy.directory, file))), file);
+  assert.deepEqual(Object.keys(now.files), ['dist/bwa.mjs']);
   assert.equal(now.sha256, now.files['dist/bwa.mjs']);
-  assert.notEqual(now.files[TRANSFORM], published.files[TRANSFORM]);
+  assert.equal(now.sha256, sha256Hex(fs.readFileSync(path.join(copy.directory, 'dist/bwa.mjs'))));
 
   // Every pointer and download line names the new tag, with the new checksums.
   for (const file of ['README.md', 'adapters/setup.md', 'site/index.html', 'adapters/dots.md', 'adapters/grok-bot.md', GUIDE]) {
@@ -229,15 +363,17 @@ test('a release sets the number, the checksums and the pointers, commits and tag
     assert.ok(!copy.read(file).includes(`/v${published.release}/`), file);
   }
   assert.ok(copy.read(GUIDE).includes(`echo "${now.files['dist/bwa.mjs']}`));
-  assert.ok(copy.read(GUIDE).includes(`echo "${now.files[TRANSFORM]}`));
+  // The guide's side file keeps its commit and its checksum: a release does not touch them.
+  assert.ok(copy.read(GUIDE).includes(sideStep), 'the step that downloads the transform is as it was');
+  assert.ok(sideStep.includes(`/${copy.initial}/adapters/openclaw/transform.mjs`));
   assert.ok(copy.read(GUIDE).includes(`/blob/v${next}/CHANGELOG.md`), 'the guide sends an owner to the notes as they are in this release');
   const speaks = publishedProtocols().map(({ protocol, mark }) => `${protocol.replace('.', '\\.')} \\(${mark}\\)`).join(', ');
-  assert.match(copy.tool('--check', '--need-tag').text, new RegExp(`^ok: the newest release is ${next}, .* No file of the release has changed since\\. It speaks protocol ${speaks}\\. CHANGELOG\\.md has 0 note\\(s\\) for the coming release\\.\n$`));
+  assert.match(copy.tool('--check', '--need-tag').text, new RegExp(`^ok: the newest release is ${next}, .* The tool has not changed since\\. It speaks protocol ${speaks}\\. CHANGELOG\\.md has 0 note\\(s\\) for the coming release\\.\n$`));
 
   // The protocols the release speaks, from the tool's own list, and the page made from them.
   assert.deepEqual(now.protocols, publishedProtocols());
   assert.deepEqual(Object.keys(now), ['release', 'sha256', 'after', 'notes', 'protocols', 'files']);
-  assert.match(made.text, new RegExp(`wrote dist/release\\.json: release ${next}, \\d+ files, 2 note\\(s\\), protocols ${speaks}`));
+  assert.match(made.text, new RegExp(`wrote dist/release\\.json: release ${next}, 1 file\\(s\\), 2 note\\(s\\), protocols ${speaks}`));
   const page = copy.read('site/protocols.html');
   assert.ok(page.includes(`<th scope="col" role="columnheader">In release ${next}</th>`) && page.includes(`<td role="cell" data-label="In release ${next}"><code>stable</code></td>`), 'the page names the new release and its mark');
   assert.ok(!page.includes('before a release published its protocols'));
@@ -319,6 +455,10 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   assert.match(copy.tool('--release').text, /Nothing to release/);
   copy.write(GUIDE, `${copy.read(GUIDE)}\nOne more line.\n`);
   copy.commit('Change a guide');
+  assert.match(copy.tool('--release', 'middle').text, /Nothing to release/);
+  copy.write('js/src/cli.mjs', `${copy.read('js/src/cli.mjs')}// changed again\n`);
+  execFileSync(process.execPath, ['tools/bundle.mjs'], { cwd: copy.directory, env: ENV });
+  copy.commit('Change the tool');
   assert.match(copy.tool('--release', 'middle').text, /CHANGELOG\.md has no notes under "## Coming release"/);
   copy.note('A guide has one more line.');
   copy.commit('Say what changed');
@@ -333,12 +473,13 @@ test('a release sets the number, the checksums and the pointers, commits and tag
 test('a release that fails a check leaves no commit, no tag and no changed file', { skip: nested }, (t) => {
   const copy = copyOrSkip(t);
   if (!copy) return;
-  copy.write(TRANSFORM, `${copy.read(TRANSFORM)}// changed\n`);
+  copy.write('js/src/cli.mjs', `${copy.read('js/src/cli.mjs')}// changed\n`);
+  execFileSync(process.execPath, ['tools/bundle.mjs'], { cwd: copy.directory, env: ENV });
   // A broken test vector: the first of the checks fails, after the release's files are written.
   const vectors = fs.readdirSync(path.join(copy.directory, 'vectors')).find((name) => name.endsWith('.json') && copy.read(`vectors/${name}`).includes('"signature": "'));
   copy.write(`vectors/${vectors}`, copy.read(`vectors/${vectors}`).replace(/"signature": "(.)/, (whole, letter) => `"signature": "${letter === 'A' ? 'B' : 'A'}`));
-  copy.note('The transform changed.');
-  copy.commit('Change the transform, and break a vector');
+  copy.note('The tool changed.');
+  copy.commit('Change the tool, and break a vector');
   const start = copy.head();
 
   const { status, text } = copy.tool('--release');
