@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { main } from '../src/cli.mjs';
+import { LAYOUT } from '../src/layout.mjs';
 import { read } from './output.mjs';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
@@ -36,14 +37,19 @@ function agent(tag) {
       return { code, text: json.text, said: json.said, raw: json.raw, json };
     };
   };
-  if (tag) {
-    const released = spawnSync('git', ['show', `refs/tags/${tag}:dist/bwa.mjs`], { cwd: repo, maxBuffer: 16_777_216 });
-    if (released.status !== 0) return null;
+  /** The released tool of `release` on this agent's home, as after the owner put it in place. False without the tag. */
+  const onRelease = (release) => {
+    const released = spawnSync('git', ['show', `refs/tags/${release}:dist/bwa.mjs`], { cwd: repo, maxBuffer: 16_777_216 });
+    if (released.status !== 0) return false;
     fs.writeFileSync(path.join(directory, 'bwa.mjs'), released.stdout);
     run = async (...argv) => {
       const { status, stdout } = spawnSync(process.execPath, [path.join(directory, 'bwa.mjs'), ...argv], { encoding: 'utf8', env: { ...process.env, ...env } });
       return { code: status, text: stdout.trim() };
     };
+    return true;
+  };
+  if (tag) {
+    if (!onRelease(tag)) return null;
   } else {
     sources();
   }
@@ -67,7 +73,7 @@ function agent(tag) {
   // What a send prints here, where no address answers: a released tool said "Sent as" for a
   // message it only queued, and the tool of these sources says "Queued as".
   const queued = () => (current ? /^Queued as [\w-]+; not delivered yet, tried again for up to 7 days\.$/m : /^Sent as /m);
-  return { run: (...argv) => run(...argv), carry, update: sources, queued };
+  return { run: (...argv) => run(...argv), carry, update: sources, to: onRelease, queued, home: env.BWA_HOME };
 }
 
 /**
@@ -216,4 +222,84 @@ test('two agents of release 0.7.1 on the default policy move their link to proto
   await settle(mike, ana);
   assert.deepEqual(await protocols(mike, ana), ['3', '3']);
   await exchange(mike, ana, '3');
+});
+
+// Every release from 0.3.0 to 0.9.1, in order: what an owner who updated each time ran.
+const RELEASES = ['v0.3.0', 'v0.4.0', 'v0.5.0', 'v0.6.0', 'v0.7.0', 'v0.7.1', 'v0.8.0', 'v0.8.1', 'v0.8.2', 'v0.8.3', 'v0.9.0', 'v0.9.1'];
+const recordOf = (home, ...parts) => JSON.parse(fs.readFileSync(path.join(home, ...parts), 'utf8'));
+const linkOf = (home) => recordOf(home, 'links', fs.readdirSync(path.join(home, 'links'))[0], 'link.json');
+
+test('a home set up with release 0.3.0 and carried to 0.9.1 is brought up once by this tool, and keeps what it held', async (t) => {
+  const mike = agent('v0.3.0');
+  if (!mike) return void t.skip('needs the tag v0.3.0: git fetch --tags');
+  const ana = agent('v0.3.0');
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', CLOSED);
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', CLOSED);
+  await link(mike, ana);
+  // A message Mike leaves unread, and then a link nothing goes over while the owner updates each time.
+  assert.match((await ana.run('send', 'Mike', 'Unread since 0.3.0', '--approved')).text, ana.queued());
+  await ana.carry(mike);
+  for (const release of RELEASES.slice(1)) {
+    if (!mike.to(release)) return void t.skip(`needs the tag ${release}: git fetch --tags`);
+    assert.equal((await mike.run('links')).code, 0);
+  }
+  // What release 0.9.1 left: receipts "off" that nobody chose, a link without protocols, an inbox without counts.
+  const self = recordOf(mike.home, 'self.json');
+  assert.deepEqual([self.receipts, self.receiptsChosen, self.layout], [false, undefined, undefined]);
+  const old = linkOf(mike.home);
+  assert.deepEqual([old.protocol, old.heard, old.protocols, old.mine.protocols, Boolean(old.mine.address)], [undefined, undefined, undefined, '0.2,3', true], 'the link has `mine`: a later release told the peer its list');
+  assert.equal(fs.existsSync(path.join(mike.home, 'inboxed')), false);
+  assert.equal(fs.existsSync(path.join(mike.home, 'state.json')), false, 'release 0.3.0 already wrote one record per file');
+
+  mike.update();
+  assert.equal((await mike.run('links')).code, 0);
+  const now = recordOf(mike.home, 'self.json');
+  assert.deepEqual([now.layout, 'receipts' in now], [LAYOUT, false], 'receipts are sent, as they were');
+  const brought = linkOf(mike.home);
+  assert.deepEqual([brought.protocol, brought.heard, brought.protocols, brought.mine.protocols], ['0.2', '0.2', ['0.2'], '0.2,3']);
+  const [counted] = fs.readdirSync(path.join(mike.home, 'inboxed'));
+  assert.equal(recordOf(mike.home, 'inboxed', counted).items, 1);
+
+  // Ana's home, set up with release 0.3.0 too, is brought up by this tool directly. The link moves
+  // up, and the message left unread is still there.
+  await settle(mike, ana);
+  ana.update();
+  await ana.run('links');
+  await settle(mike, ana);
+  assert.deepEqual(await protocols(mike, ana), ['3', '3']);
+  assert.match((await mike.run('inbox')).raw, /Unread since 0\.3\.0/);
+  await settle(mike, ana); // its receipt
+  await exchange(mike, ana, '3');
+});
+
+test('a home of release 0.9.1 on which the owner turned receipts off keeps them off', async (t) => {
+  const mike = agent('v0.9.1');
+  if (!mike) return void t.skip('needs the tag v0.9.1: git fetch --tags');
+  await mike.run('init', '--name', 'Mike', '--address', CLOSED);
+  assert.equal((await mike.run('set', '--receipts', 'off')).code, 0);
+  mike.update();
+  assert.equal((await mike.run('links')).code, 0);
+  const self = recordOf(mike.home, 'self.json');
+  assert.deepEqual([self.receipts, self.layout], [false, LAYOUT]);
+});
+
+test('a home written by a newer layout is refused with a plain message, and nothing is written', async (t) => {
+  const mike = agent('v0.9.1');
+  if (!mike) return void t.skip('needs the tag v0.9.1: git fetch --tags');
+  await mike.run('init', '--name', 'Mike', '--address', CLOSED);
+  mike.update();
+  await mike.run('links');
+  const file = path.join(mike.home, 'self.json');
+  fs.writeFileSync(file, JSON.stringify({ ...recordOf(mike.home, 'self.json'), layout: LAYOUT + 1 }));
+  const files = () => fs.readdirSync(mike.home, { recursive: true }).sort().map((name) => {
+    const full = path.join(mike.home, name);
+    return fs.statSync(full).isFile() ? `${name} ${fs.readFileSync(full, 'utf8')}` : name;
+  });
+  const before = files();
+  for (const argv of [['links'], ['invite'], ['inbox']]) {
+    const refused = await mike.run(...argv);
+    assert.equal(refused.code, 2);
+    assert.equal(refused.json.result.message, `The agent in ${mike.home} was written by a newer release of bwa (home layout ${LAYOUT + 1}; this tool knows up to ${LAYOUT}). Nothing was changed. Use that release or a newer one: "bwa update" installs the newest.`);
+  }
+  assert.deepEqual(files(), before, 'nothing written');
 });

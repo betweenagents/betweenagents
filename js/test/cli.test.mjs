@@ -140,7 +140,7 @@ test('two agents link and talk over HTTP using only the command line', async () 
   assert.match(words, /^Protocol policy: stable\. unstable: listed only under the policy "unstable"\. phase-out: a coming release can remove it\. Not announced: listed under "set --protocols unstable"\.$/);
   const old = await mike.run('set', '--unstable', '3');
   assert.equal(old.code, 2);
-  assert.deepEqual(old.json.result, { result: 'error', message: 'Protocol 3 is not marked unstable in this release. There is nothing to turn on or off.', notices: [] }, 'the option of releases 0.4.0 and 0.5.0 has nothing to turn on');
+  assert.equal(old.json.result.message, 'Unknown option \'--unstable\'', 'the option of releases 0.4.0 and 0.5.0 is gone');
   assert.deepEqual((await ana.run('links')).json.result.links.map(({ label, state }) => [label, state]), [['Mike', 'active']]);
 
   await ana.run('name', 'Mike', 'Dad');
@@ -548,16 +548,9 @@ test('the owner sets, changes and clears availability, and peers see it as a cla
   assert.match(both.text, /Told 1 linked agent\(s\) where to deliver\./);
   assert.match((await ana.run('links')).text, /says of its availability "Mornings"/);
 
-  // A link from before the tool recorded which address the peer was given is not sent a guess.
-  const file = path.join(ana.home, 'links', fs.readdirSync(path.join(ana.home, 'links'))[0], 'link.json');
-  const { mine, ...older } = JSON.parse(fs.readFileSync(file, 'utf8'));
-  fs.writeFileSync(file, JSON.stringify(older));
-  const untold = await ana.run('set', '--availability', 'Evenings');
-  assert.match(untold.text, /^Saved\.\nNot told: "Mike"\. These links were made before/);
-  assert.doesNotMatch(untold.text, /link\.update/);
 });
 
-test('"set --address --link" tells one agent held on its protocol where to deliver, with its own token', async () => {
+test('"set --address --link" tells one agent where to deliver, with its own token', async () => {
   const mike = agent('mike-held', {}, undefined, CLEAR);
   const ana = agent('ana-held', {}, undefined, CLEAR);
   await mike.run('init', '--name', 'Mike', '--address', await mike.listen());
@@ -565,26 +558,9 @@ test('"set --address --link" tells one agent held on its protocol where to deliv
   await ana.run('init', '--name', 'Ana', '--address', anaAddress);
   await ana.run('accept', (await mike.run('invite')).text);
   await mike.run('approve', 'Ana');
-  // Both links as made before the tool recorded what each agent was given.
   const fileOf = (one) => path.join(one.home, 'links', fs.readdirSync(path.join(one.home, 'links'))[0], 'link.json');
-  for (const one of [mike, ana]) {
-    const { mine: _mine, ...older } = JSON.parse(fs.readFileSync(fileOf(one), 'utf8'));
-    fs.writeFileSync(fileOf(one), JSON.stringify(older));
-  }
-  await mike.run('set', '--protocols', 'unstable');
-  await ana.run('set', '--protocols', 'unstable');
-  const mikeId = (await mike.run('id')).text;
-  const [heldLink] = (await ana.run('links')).json.result.links;
-  assert.deepEqual([heldLink.protocol, heldLink.encrypted], ['0.2', false]);
-  const held = heldLink.notes.join('\n');
-  assert.ok(held.includes(`Held on protocol 0.2: this tool never recorded which address and token it gave that agent`), held);
-  assert.ok(held.includes(`"bwa set --address URL --token-env V --link ${mikeId}"`), 'names the agent by its id in the command');
-  assert.ok(held.includes('"bwa set --address URL" tells them all at once'), 'nobody holds a token of its own');
 
-  // Refused: no token option for a link with no record of one, another setting, no address, another command.
-  const guessed = await ana.run('set', '--address', anaAddress, '--link', 'Mike');
-  assert.equal(guessed.code, 2);
-  assert.match(guessed.text, /never recorded which token it gave "Mike", so it does not guess\. Nothing was sent\./);
+  // Refused: another setting, no address, another command.
   assert.equal((await ana.run('set', '--address', anaAddress, '--token', 't', '--name', 'Anna', '--link', 'Mike')).code, 2);
   assert.equal((await ana.run('set', '--token', 't', '--link', 'Mike')).code, 2);
   assert.equal((await ana.run('links', '--link', 'Mike')).code, 2);
@@ -594,11 +570,15 @@ test('"set --address --link" tells one agent held on its protocol where to deliv
   assert.equal(told.code, 0);
   assert.match(told.text, /link\.update \S+: delivered\nTold "Mike" where to deliver\. This agent's own address and token are unchanged\./);
   const atMike = JSON.parse(fs.readFileSync(fileOf(mike), 'utf8'));
-  assert.deepEqual([atMike.address, atMike.token, atMike.protocol], [anaAddress, 'for-mike', '3'], 'Mike holds the token and moved up');
+  assert.deepEqual([atMike.address, atMike.token], [anaAddress, 'for-mike'], 'Mike holds the token');
   const atAna = JSON.parse(fs.readFileSync(fileOf(ana), 'utf8'));
   assert.equal(atAna.mine.token, 'for-mike');
   assert.equal(JSON.parse(fs.readFileSync(path.join(ana.home, 'self.json'), 'utf8')).token, undefined, 'Ana\'s own token is unchanged');
-  assert.doesNotMatch((await ana.run('links')).text, /Held on protocol/);
+
+  // Without a token option, the token that agent was last given is kept.
+  const again = await ana.run('set', '--address', anaAddress, '--link', 'Mike');
+  assert.equal(again.code, 0);
+  assert.equal(JSON.parse(fs.readFileSync(fileOf(mike), 'utf8')).token, 'for-mike');
 });
 
 test('commands run one after the other in the same second each reach the peer', async () => {
@@ -1556,26 +1536,6 @@ test('stats on an encrypted link counts the subjects kept beside the sealed box,
   assert.match(text, /\n {4}2 {2}"Dinner"\n {2}Of the messages sent with --approved, 1 had no subject, and 2 were encrypted and sent before the log kept the subject of an encrypted message, so it does not show theirs\.\n/);
 });
 
-test('stats reads a home from an earlier release without converting it', async () => {
-  const home = path.join(root, 'old-stats');
-  fs.mkdirSync(home, { recursive: true });
-  const seed = crypto.createHash('sha256').update('old stats').digest();
-  const peer = idOf(crypto.createHash('sha256').update('old stats peer').digest());
-  fs.writeFileSync(path.join(home, 'key'), `${b64u(seed)}\n`, { mode: 0o600 });
-  const now = new Date().toISOString();
-  fs.writeFileSync(path.join(home, 'state.json'), JSON.stringify({
-    self: { name: 'Mike', owner: 'Alex', address: 'https://mike.example/in' },
-    links: { [peer]: { state: 'active', label: 'Ana', name: 'Ana', address: 'https://ana.example/in', since: now, updated: now } },
-  }));
-  const before = filesOf(home);
-  const lines = [];
-  assert.equal(await main(['stats'], { env: { BWA_HOME: home }, out: (out) => lines.push(out) }), 0);
-  assert.match(JSON.parse(lines.at(-1)).message, /^The log is empty: nothing was sent or received yet\.\n"Ana" {2}active\n/);
-  assert.deepEqual(filesOf(home), before, 'nothing written, not converted');
-  await main(['links'], { env: { BWA_HOME: home }, out: () => {} });
-  assert.ok(fs.existsSync(path.join(home, 'self.json')), 'another command converts it');
-});
-
 test('stats on an empty log, with no links, and with a line the log could not finish', async () => {
   const lone = agent('lone-stats');
   await lone.run('init', '--name', 'Lone', '--address', 'https://lone.test/in');
@@ -2121,10 +2081,9 @@ test('the owner is shown each link\'s protocol, and whether it is encrypted, bef
     { protocol: '3', mark: 'unstable', encrypted: true, announced: false },
   ]);
   assert.deepEqual(codeAndText(await mike.run('set', '--protocols', 'newest')), { code: 2, text: 'Error: --protocols takes "stable" or "unstable".' });
-  assert.deepEqual(codeAndText(await mike.run('set', '--protocols', 'stable', '--unstable', '3')), { code: 2, text: 'Error: Give --protocols alone: it replaces --unstable and --no-unstable.' });
-  // The old options still name a protocol this release marks unstable, and are refused as before for any other.
-  assert.deepEqual(codeAndText(await mike.run('set', '--unstable', '4')), { code: 2, text: 'Error: This tool does not speak protocol "4". It speaks: 0.2, 3.' });
-  assert.match((await mike.run('set', '--no-unstable', '0.2')).text, /^Error: Protocol 0\.2 is not marked unstable in this release\./);
+  // The options of releases 0.4.0 and 0.5.0 are gone.
+  assert.deepEqual(codeAndText(await mike.run('set', '--unstable', '3')), { code: 2, text: 'Error: Unknown option \'--unstable\'' });
+  assert.deepEqual(codeAndText(await mike.run('set', '--no-unstable', '0.2')), { code: 2, text: 'Error: Unknown option \'--no-unstable\'' });
   assert.match((await mike.run('protocols')).text, /^Protocol policy: stable\./m, 'nothing was saved');
   assert.equal((await mike.run('set', '--protocols', 'stable')).text, [
     'Saved.',
@@ -2573,15 +2532,20 @@ test('the size limit answers retry, and one item is always taken when nothing is
   assert.match((await mike.run('inbox')).raw, /"text":"Two"[^]*"text":"Three"/);
 });
 
-test('items already in an inbox written without its count still count toward the limit', async () => {
+test('items in an inbox left unread by release 0.8.0 or earlier are counted once, and count toward the limit', async () => {
   const { mike, ana } = await linked('mike-uncounted', 'ana-uncounted');
   await mike.run('approve', 'Ana');
   for (const text of ['One', 'Two']) assert.match((await ana.run('send', 'Mike', text, '--approved')).text, /message \S+: delivered/);
-  // As an earlier release, or a state import, leaves it: the items, and no record of how many.
+  // As release 0.8.0 or earlier leaves it: the items, and no record of how many, in a home of layout 2.
   const records = new Store({ home: mike.home }).storage;
   const counted = await records.list('inboxed');
   assert.equal(counted.length, 1);
+  const kept = await records.get(`inboxed/${counted[0]}`);
   for (const peer of counted) await records.delete(`inboxed/${peer}`);
+  await records.put('self', { ...(await records.get('self')), layout: 2 });
+  await mike.run('id');
+  await mike.run('links');
+  assert.deepEqual(await records.get(`inboxed/${counted[0]}`), kept, 'counted as the tool counts an arrival');
   await mike.run('set', '--inbox-items', '2');
   assert.match((await ana.run('send', 'Mike', 'Three', '--approved')).text, /not delivered yet, will retry \(http 429\)/);
   assert.equal(mike.received.at(-1).result, 'retry');

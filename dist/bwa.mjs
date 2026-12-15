@@ -2032,7 +2032,7 @@ const mineOf = ({ address, token, auth, availability }, hello) => ({
  * told, `mine`, and in those it told before, `offered`. An offer made is kept: the peer may have
  * acted on a list it was given before the owner changed the policy. See spec/protocols.md, section 5.2.
  */
-const offeredOf = (link) => [...new Set([...(link.offered ?? []), ...(parseProtocols(link.mine?.protocols ?? FIRST_PROTOCOL) ?? [])])].sort(compareProtocols);
+const offeredOf = (link) => [...new Set([...(link.offered ?? []), ...(parseProtocols(link.mine.protocols) ?? [])])].sort(compareProtocols);
 
 /**
  * One short text for what a handshake said beyond the protocol list, such as an encryption key,
@@ -2042,8 +2042,8 @@ function saidOf({ protocols: _protocols, ...more }) {
   return Object.keys(more).length ? hashOf(JSON.stringify(Object.entries(more).sort(([a], [b]) => (a < b ? -1 : 1)))) : undefined;
 }
 
-/** Whether a peer that holds `mine` has been told everything `hello` says. A link from before lists was told the first protocol only. */
-const toldAll = (mine, hello) => (mine?.protocols ?? FIRST_PROTOCOL) === hello.protocols && mine?.said === saidOf(hello);
+/** Whether a peer that holds `mine` has been told everything `hello` says. */
+const toldAll = (mine, hello) => mine.protocols === hello.protocols && mine.said === saidOf(hello);
 
 /**
  * Whether an envelope of a peer, created at `ts`, is as new as what a link or a request rests
@@ -2064,8 +2064,8 @@ const fresher = (record, ts) => ts > (record.updated ?? '');
 /** One short text for what is kept of a peer, such as its encryption key. */
 const keptOf = (record) => hashOf(JSON.stringify(Object.entries(record.kept ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))));
 
-/** The protocol a link or a request is on. One made before protocols were recorded is on the first. */
-const protocolOf = (record) => record?.protocol ?? FIRST_PROTOCOL;
+/** The protocol a link or a request is on. */
+const protocolOf = (record) => record?.protocol;
 
 const higher = (a, b) => compareProtocols(a, b) > 0;
 
@@ -2128,35 +2128,6 @@ async function setUp(storage, self, rules = BASELINE_RULES) {
 
 /** A label with "-2", "-3"... added, still within the length limit. */
 const withSuffix = (base, n) => `${[...base].slice(0, MAX_LABEL_LENGTH - String(n).length - 1).join('')}-${n}`;
-
-/** Converts the single state object kept by earlier protocols into records. */
-async function importState(storage, state) {
-  const invites = structuredClone(state.invites ?? {});
-  for (const invite of Object.values(invites)) invite.requests = [];
-  for (const [peer, request] of Object.entries(state.requests ?? {})) {
-    await storage.put(KEY.request(peer), request);
-    if (request.role === 'inviter') invites[request.invite]?.requests.push(peer);
-  }
-  for (const [id, invite] of Object.entries(invites)) await storage.put(KEY.invite(id), invite);
-  const taken = new Set();
-  for (const [peer, link] of Object.entries(state.links ?? {})) {
-    const base = cleanLabel(link.label, peer);
-    let label = base;
-    for (let n = 2; taken.has(label.toLowerCase()); n += 1) label = withSuffix(base, n);
-    taken.add(label.toLowerCase());
-    await storage.put(KEY.link(peer), { ...link, label, rules: noRules() });
-    await storage.put(KEY.label(label), { id: peer });
-  }
-  for (const [id, { to, ts, confirmed }] of Object.entries(state.sent ?? {})) await storage.put(KEY.sent(to, id), { ts, confirmed });
-  for (const [key, ts] of Object.entries(state.seen ?? {})) {
-    const [from, id] = key.split(' ');
-    await storage.put(KEY.seen(from, id, ts), { ts });
-  }
-  // Numbered from zero, so they sort before anything that arrives later.
-  for (const [index, item] of (state.inbox ?? []).entries()) await storage.put(`inbox/${pad(index)}`, item);
-  for (const [index, item] of (state.outbox ?? []).entries()) await storage.put(`outbox/${pad(index)}-${item.envelope.id}`, item);
-  await setUp(storage, state.self);
-}
 
 /** The message an owner forwards to the person they want to link with. Spec section 5.1. */
 function inviteMessage({ name, owner, string, about }) {
@@ -2233,7 +2204,8 @@ class Agent {
   async configure(changes) {
     const self = await this.profile();
     for (const [name, value] of Object.entries(changes)) if (value !== undefined) self[name] = value;
-    // Release 0.3.0 and earlier recorded "receipts: false" at set-up, whoever chose. This says that the owner did.
+    // Only "receipts" counts here. "receiptsChosen" is still written so that release 0.9.1 or
+    // earlier, should one be put back by hand, reads the owner's choice as one (layout.mjs, step 1).
     if (changes.receipts !== undefined) self.receiptsChosen = true;
     await this.#db.put('self', self);
     return self;
@@ -2544,9 +2516,7 @@ class Agent {
   async #warn(peer, link) {
     const protocol = protocolOf(link);
     if ((await this.#spoken()).mark(protocol) !== 'phase-out' || link.warned === protocol) return link;
-    // A link made before the tool recorded what it gave its peer is held there: the owner hears how to tell that peer once.
-    const unrecorded = link.state === 'active' && !link.mine;
-    await this.#notify({ kind: 'phase-out', peer, label: link.label, protocol, ...(unrecorded && { unrecorded: true, ...((await this.#sharesToken()) && { shared: true }) }) });
+    await this.#notify({ kind: 'phase-out', peer, label: link.label, protocol });
     return { ...link, warned: protocol };
   }
 
@@ -2558,12 +2528,11 @@ class Agent {
   async #move(peer, link, protocol) {
     const spoken = await this.#spoken();
     const from = protocolOf(link);
-    // A link made before protocols were recorded has no `heard`: its peer has used only the old protocol.
     // A refusal in the protocol it leaves says nothing about the one it moves to.
     // Nor does what either agent said about leaving it.
     // Nor does an old link that this one was made again in place of.
     const { refused: _refused, peerLeaving: _peerLeaving, toldLeaving: _toldLeaving, crossing: _crossing, reconfirm: _reconfirm, ...rest } = link;
-    let moved = { ...rest, protocol, heard: link.heard ?? from, encrypted: spoken.wire(protocol).encrypted };
+    let moved = { ...rest, protocol, encrypted: spoken.wire(protocol).encrypted };
     // Moved by this agent's own doing: the peer has not written in the new protocol yet, and what it
     // still writes in the old one is accepted until it does. When that one is in clear, the owner is told.
     const clear = moved.heard !== protocol && moved.encrypted && spoken.wire(moved.heard)?.encrypted === false ? moved.heard : undefined;
@@ -2581,7 +2550,7 @@ class Agent {
    * the one it is on, whatever its mark. Returns the link as it now is.
    */
   async #settle(peer, link) {
-    const target = pickProtocol(await this.#usable(link), link.protocols ?? [protocolOf(link)]);
+    const target = pickProtocol(await this.#usable(link), link.protocols);
     if (target && higher(target, protocolOf(link))) return this.#move(peer, link, target);
     await this.#requeue(peer, link);
     return link;
@@ -2657,10 +2626,7 @@ class Agent {
         link = { ...link, waited: spoken.signature() };
         await this.#db.put(KEY.link(peer), link);
       }
-      // A link made before lists existed: its peer takes this agent to speak the first protocol only.
       if (!link.owes && toldAll(link.mine, await this.#hello(protocolOf(link)))) continue;
-      // Made before the tool recorded which address this peer was given. See setAvailability.
-      if (!link.mine) continue;
       told += await this.#tell(peer, link.mine, self);
     }
     // The peer of a pending link is told when what a protocol adds to the handshake changed, such
@@ -2699,7 +2665,7 @@ class Agent {
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state !== 'active' || protocols.includes(protocolOf(link)) || !spoken.wire(protocolOf(link))) continue;
-      const peerSpeaks = (link.protocols ?? []).filter((name) => listed.includes(name) && higher(name, protocolOf(link)));
+      const peerSpeaks = link.protocols.filter((name) => listed.includes(name) && higher(name, protocolOf(link)));
       links.push({ ...(await this.#describe(peer, link)), peerSpeaks });
     }
     return links;
@@ -2713,10 +2679,7 @@ class Agent {
    * list (spec/protocols.md, section 6.1). It is queued like any other envelope too, so it is
    * delivered by this tool or by the one that replaces it.
    *
-   * Returns { next, told, untold }: the protocols named, and the owner's names for the agents
-   * that were and were not told. A link made before the tool recorded which address its peer was
-   * given cannot be told: a `link.update` carries an address, and a guess could move the peer
-   * to another one.
+   * Returns { next, told }: the protocols named, and the owner's names for the agents told.
    */
   async leave(release) {
     const self = await this.profile();
@@ -2724,13 +2687,8 @@ class Agent {
     const announced = listedUnder(release, policyOf(self, this.#list));
     const next = formatProtocols((announced.length ? announced : listedUnder(release, 'unstable')).slice(-MAX_PROTOCOLS));
     const told = [];
-    const untold = [];
     for (const { id: peer, label } of await this.wouldWait(release)) {
       const link = await this.#db.get(KEY.link(peer));
-      if (!link.mine) {
-        untold.push(label);
-        continue;
-      }
       const hello = await this.#hello(protocolOf(link));
       const { address, token, auth } = link.next ?? link.mine;
       // Fixed to the protocol the link is on: it says something about that protocol, and is never written again in another.
@@ -2743,7 +2701,7 @@ class Agent {
     }
     // Remembered where every command looks, so that a tool that was not replaced after all takes it back.
     if (told.length) await this.configure({ toldLeaving: timestamp(this.#now()) });
-    return { next: next.split(','), told, untold };
+    return { next: next.split(','), told };
   }
 
   /**
@@ -2756,7 +2714,7 @@ class Agent {
     let told = 0;
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
-      if (link?.state === 'active' && link.toldLeaving && link.mine && !(await this.#stalled(link))) told += await this.#tell(peer, link.mine, self);
+      if (link?.state === 'active' && link.toldLeaving && !(await this.#stalled(link))) told += await this.#tell(peer, link.mine, self);
     }
     if (self.toldLeaving) await this.configure({ toldLeaving: null });
     return told;
@@ -2920,7 +2878,7 @@ class Agent {
     if (request?.role === 'inviter') throw new UsageError(`${called(link.label)} has accepted a new invite of this agent, and it waits for the owner's approval. See "bwa requests".`);
     if (request) throw new UsageError(`The link with ${called(link.label)} is being made again already, and waits for the other agent. Try again once that is done, or after ${request.exp ?? 'it runs out'}.`);
     const spoken = await this.#spoken();
-    const theirs = link.protocols ?? [protocolOf(link)];
+    const theirs = link.protocols;
     const target = pickProtocol(spoken.announced(), theirs);
     if (!target) {
       throw new UsageError(`${called(link.label)} last said that it speaks protocol ${theirs.join(', ')}, and this tool announces ${spoken.announced().join(', ')}. There is no protocol to make the link again on until one of the two tools is updated.`);
@@ -3082,8 +3040,7 @@ class Agent {
       if (!link || (wanted !== undefined && !(link.tags ?? []).some((had) => had.toLowerCase() === wanted))) continue;
       links.push(await this.#describe(peer, link));
     }
-    if (!links.some(({ unrecorded }) => unrecorded) || !(await this.#sharesToken())) return links;
-    return links.map((link) => (link.unrecorded ? { ...link, shared: true } : link));
+    return links;
   }
 
   /** One link, found as every command finds an agent: by id, by the owner's label, or by the start of its id. */
@@ -3186,9 +3143,7 @@ class Agent {
   /**
    * Tells the peer of one active link an address, and the token it is to present, for this agent,
    * and records them as what that peer was given. The agent's own defaults stay as they are. With
-   * no token and no `noToken`, the peer keeps the token it was last given, which is known only when
-   * it was recorded: for a link made before the tool recorded it, the owner has to say which, since
-   * guessing could leave that peer with a token the door no longer takes. What it was last given is
+   * no token and no `noToken`, the peer keeps the token it was last given. What it was last given is
    * what it is owed, `next`, while that waits to be delivered, else `mine`. A new token, or the kept
    * one, is presented the way the token that peer was last given was, unless `auth` says otherwise;
    * a peer with no recorded token presents it the agent's own way. Returns { told, label, id }: whether the peer
@@ -3196,8 +3151,6 @@ class Agent {
    * `untokened` when it is given no token while this agent has one, and `cut`, the owner's names
    * for the agents whose earlier credential no longer opens the door, as `shutOut` says. While nothing
    * can be written to the peer, it holds what it held, so nothing changes at the door.
-   * A link that can carry nothing now and has no record of what its peer was given is refused:
-   * nothing would deliver what it is owed.
    */
   async updateLink(reference, { address, token, auth: wanted, noToken }) {
     if (!address) throw new UsageError('An address is required.');
@@ -3205,19 +3158,12 @@ class Agent {
     const peer = await this.#activePeer(reference);
     const link = await this.#db.get(KEY.link(peer));
     const { mine, label } = link;
-    // What a link is owed is delivered only on a link that records what its peer was given.
-    if (!mine && !(await this.#reach(link)).length) {
-      throw new UsageError(`Nothing can be written to ${called(cleanLabel(label, peer))} now, and this tool never recorded what it gave that agent, so nothing would tell it later. Nothing was changed. See "bwa links", and run this again once the link carries envelopes.`);
-    }
     // What that agent was last given: what it is owed, while that waits to be delivered, else what it holds.
     const last = link.next ?? mine;
-    if (!token && !noToken && !last) {
-      throw new UsageError(`This tool never recorded which token it gave ${called(cleanLabel(label, peer))}, so it does not guess. Nothing was sent. Give the token that agent is to present with --token-env V or --token T, or --no-token if it presents none.`);
-    }
-    const kept = noToken ? undefined : token ?? last?.token ?? undefined;
+    const kept = noToken ? undefined : token ?? last.token ?? undefined;
     if (wanted && !kept) throw new UsageError('--auth says how a token is presented, and that agent was given none. Give --token or --token-env too.');
     // A record holds `auth` only for a scheme other than the first: a recorded token without it is presented in the first.
-    const auth = wanted ?? (!kept ? undefined : last?.token ? last.auth : (await this.profile()).auth) ?? undefined;
+    const auth = wanted ?? (!kept ? undefined : last.token ? last.auth : (await this.profile()).auth) ?? undefined;
     if (!wanted && token && !tokenFits(auth, token)) throw new UsageError(unfitToken(auth, 'The token is presented as', 'To give'));
     const held = await this.presented();
     const told = await this.update({ address, token: kept, auth }, peer);
@@ -3230,8 +3176,7 @@ class Agent {
   /**
    * What each linked agent, and each agent of a pending link, presents at this agent's door now:
    * by its id, { mine, label }, `mine` being what it was last told. What it is owed while that
-   * waits to be delivered is not what it holds. A link made before the tool recorded what it gave
-   * its peer has no `mine`. A request that has run its course, as `#lapsed` says, is left out, as
+   * waits to be delivered is not what it holds. A request that has run its course, as `#lapsed` says, is left out, as
    * `handedOut` leaves it out, even while `prune` has not deleted it yet.
    */
   async presented() {
@@ -3264,47 +3209,30 @@ class Agent {
   }
 
   /**
-   * Whether every token and key this agent recorded giving a linked agent is its own token: then
-   * an update to every linked agent at once leaves none with another token than it had.
-   */
-  async #sharesToken() {
-    const { token } = await this.profile();
-    return Object.values((await this.handedOut()).tokens).flat().every((given) => given === token);
-  }
-
-  /**
    * Sets what this agent says about when it is usually available, or clears it with null, and
    * tells every active peer and every peer of a pending link, so that an owner who is still to
    * approve sees what holds now. It is the owner's choice to state it at all. Each peer is told again
-   * the address and token it was given, since a `link.update` always carries them. A link made
-   * before those were recorded is left alone, because guessing could move that peer to another
-   * address. Returns { told, untold }: how many peers were told, and the labels of those that were not.
+   * the address and token it was given, since a `link.update` always carries them. A pending
+   * request whose invite is gone has nothing to repeat, and is left alone. Returns { told }: how
+   * many peers were told.
    */
   async setAvailability(wanted) {
     const availability = wanted === null ? null : cleanAvailability(wanted);
     const self = await this.configure({ availability });
-    const untold = [];
     let told = 0;
     for (const peer of await this.#activePeers()) {
-      const { mine, label } = await this.#db.get(KEY.link(peer));
-      if (!mine) {
-        untold.push(label);
-        continue;
-      }
+      const { mine } = await this.#db.get(KEY.link(peer));
       told += (await this.#tell(peer, mine, self)) ? 1 : 0;
     }
     for (const [peer, request, mine] of await this.#pendingPeers()) {
-      if (!mine) {
-        untold.push(request.label ?? cleanLabel(request.name, peer));
-        continue;
-      }
+      if (!mine) continue;
       const hello = await this.#hello(protocolOf(request));
       const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability, ...hello }, request, { fixed: true });
       if (!after) continue;
       await this.#db.put(KEY.request(peer), { ...request, after, said: saidOf(hello) ?? '' });
       told += 1;
     }
-    return { told, untold };
+    return { told };
   }
 
   /**
@@ -3665,10 +3593,9 @@ class Agent {
     // end: a transaction writes its records one after the other, so a process stopped while it
     // writes then leaves each item in the inbox, under `reading/`, or in both, never nowhere.
     const putBack = await this.#restoreReading();
-    // Receipts are sent unless the owner turned them off. A "false" without "receiptsChosen" was
-    // recorded at set-up by release 0.3.0 or earlier, and is no choice.
+    // Receipts are sent unless the owner turned them off.
     const self = await this.profile();
-    const receipts = !(self.receipts === false && self.receiptsChosen);
+    const receipts = self.receipts !== false;
     const links = new Map();
     const items = [];
     const taken = [];
@@ -3711,7 +3638,7 @@ class Agent {
     const meta = await this.#db.get(`reading/${claim}/meta`);
     if (!meta) return;
     const self = await this.profile();
-    const receipts = !(self.receipts === false && self.receiptsChosen);
+    const receipts = self.receipts !== false;
     const links = new Map();
     const held = (await this.#db.list(`reading/${claim}`)).filter((name) => name !== 'meta');
     const forget = keys ? held.filter((name) => keys.includes(name)) : held;
@@ -4040,12 +3967,12 @@ class Agent {
       // moved the link up, or its tool no longer speaks the old protocol. Its envelope is proof
       // that it speaks the new one, opened or not, and only there can it still be told a key.
       const moved = await this.#move(peer, { ...link, heard: v }, v);
-      if (moved.mine) await this.#tell(peer, moved.mine, await this.profile());
+      await this.#tell(peer, moved.mine, await this.profile());
       return;
     }
     if (peerLeaving && ts > peerLeaving.ts && !peerLeaving.next.split(',').includes(v)) link = await this.#resume(peer, link);
     const lately = link.retold && this.#now().getTime() - Date.parse(link.retold) < DAY_MS;
-    if (!link.mine || lately || (await this.#stalled(link))) return;
+    if (lately || (await this.#stalled(link))) return;
     await this.#db.put(KEY.link(peer), { ...link, retold: timestamp(this.#now()) });
     // `#resume` has told a peer that was owed an update already.
     if (!(owes && !link.owes)) await this.#tell(peer, link.mine, await this.profile());
@@ -4110,7 +4037,7 @@ class Agent {
       await this.#db.put(KEY.link(peer), rest);
       await this.#notify({ kind: 'relink-unconfirmed', peer, label: link.label, protocol, from: v });
     }
-    if (higher(link.heard ?? protocol, v)) {
+    if (higher(link.heard, v)) {
       // This agent answered the peer's request to make the link again, or accepted its new invite: the
       // peer may write on the new link, in the protocol of that answer, before the confirm reaches this agent.
       const request = await this.#db.get(KEY.request(peer));
@@ -4170,10 +4097,10 @@ class Agent {
     }
     if (higher(v, protocol) && (await this.#spoken()).wire(v).ready(link.kept ?? {})) {
       const moved = await this.#move(peer, { ...link, heard: v }, v);
-      if (moved.mine) await this.#tell(peer, moved.mine, await this.profile());
+      await this.#tell(peer, moved.mine, await this.profile());
       return { from: protocol, to: v };
     }
-    if (higher(v, link.heard ?? protocol)) await this.#db.put(KEY.link(peer), { ...link, heard: v });
+    if (higher(v, link.heard)) await this.#db.put(KEY.link(peer), { ...link, heard: v });
     return undefined;
   }
 
@@ -4254,7 +4181,7 @@ class Agent {
       if (invite.relink && timestamp(this.#now()) > invite.exp) return 'ignored';
       // The acceptor writes in the highest protocol of both lists. An invite from before lists was in the first protocol.
       const protocols = listOf(v, fields);
-      if (pickProtocol(invite.protocols ?? [FIRST_PROTOCOL], protocols) !== v) reject('unsupported-protocol');
+      if (pickProtocol(invite.protocols, protocols) !== v) reject('unsupported-protocol');
       const others = [];
       for (const peer of invite.requests) {
         if (peer !== from && (await this.#db.get(KEY.request(peer)))?.invite === re) others.push(peer);
@@ -4465,21 +4392,11 @@ class Agent {
   }
 
   /**
-   * How many unread items, and bytes of them, a peer has in the inbox. Kept in its own record; an
-   * inbox written by an earlier release has none, and is counted once.
+   * How many unread items, and bytes of them, a peer has in the inbox, as its own record keeps
+   * them. No record is none: the inbox holds nothing of that peer's.
    */
   async #inboxed(peer) {
-    const kept = await this.#db.get(`inboxed/${peer}`);
-    if (kept) return kept;
-    let items = 0;
-    let bytes = 0;
-    for (const key of await this.#db.list('inbox')) {
-      const item = await this.#db.get(`inbox/${key}`);
-      if (item?.peer !== peer) continue;
-      items += 1;
-      bytes += Buffer.byteLength(JSON.stringify(item));
-    }
-    return { items, bytes };
+    return (await this.#db.get(`inboxed/${peer}`)) ?? { items: 0, bytes: 0 };
   }
 
   /** The owner's limits on what one peer may leave unread: { maxItems, maxBytes }. */
@@ -4548,7 +4465,7 @@ class Agent {
     // A link that waits for a common protocol asks again once a day, in case the peer was updated.
     for (const peer of await db.list('links')) {
       const link = await db.get(KEY.link(peer));
-      if (link?.state !== 'active' || !link.mine) continue;
+      if (link?.state !== 'active') continue;
       const stalled = await this.#stalled(link);
       if (stalled === 'peer' || stalled === 'self') await this.#tell(peer, link.mine, self);
     }
@@ -4839,15 +4756,12 @@ class Agent {
     if (clear) encrypted = false;
     // Why: the link is being made again, or the peer has yet to write in the link's protocol.
     const until = clear && (also ? 'relinked' : 'peer-writes');
-    // Made before the tool recorded what this peer was given: it cannot be told a higher protocol this agent announces.
-    const unrecorded = state === 'active' && !waits && !link.mine && spoken.announced().some((name) => higher(name, protocol));
     // This agent recorded giving that peer an address with no token: it presents none.
-    const untokened = state === 'active' && link.mine && !link.mine.token;
+    const untokened = state === 'active' && !link.mine.token;
     return {
       id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear, until }),
       ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
       ...(next && { next }),
-      ...(unrecorded && { unrecorded: true }),
       ...(untokened && { untokened: true }),
       ...(relink && { relinking: { protocol: relink.protocol, encrypted: spoken.wire(relink.protocol)?.encrypted, exp: relink.exp } }),
     };
@@ -4888,12 +4802,120 @@ class Agent {
   }
 }
 
+// --- layout ----------------------------------------------------------------
+
+// The layout of a home: which shape its records have. `self` carries its number as `layout`; a
+// home without one was written by release 0.9.1 or earlier, and is layout 0.
+//
+// Support starts at release 0.8.0, and every agent in use was set up with release 0.3.0 or later,
+// so a home is one that 0.3.0 wrote and later releases carried forward. Such a home can still hold
+// records in the shape an old release wrote them, and the engine knows one shape only: the
+// newest. So a home of a lower layout is brought up once, when it is opened, while it is locked,
+// by the steps below, each of which moves it one number. They are written with whatever the
+// command that opened the home writes, in the same transaction: a command that stops half way
+// leaves the home as it was, and the next one brings it up again.
+//
+// A home of a higher layout than this tool knows was written by a newer release. It is refused,
+// and nothing is written.
+//
+// Each step rewrites a record so that it says what the engine read it as before: it never loses
+// what the owner chose, and where an old record cannot say whether the owner chose, it keeps the
+// reading the engine had.
+
+
+/** The steps, in order: STEPS[n] moves a home from layout n to layout n + 1. */
+const STEPS = [
+  // 0 → 1. Release 0.3.0 and earlier recorded "receipts: false" at set-up, whoever chose, and later
+  // releases read it as no choice unless "receiptsChosen" said the owner made it. So a "false"
+  // without "receiptsChosen" is taken out: receipts are sent, as they were. One the owner chose stays.
+  async function receipts(records, self) {
+    if (self.receipts === false && !self.receiptsChosen) delete self.receipts;
+  },
+
+  // 1 → 2. Release 0.3.0 recorded no protocol on a link, a request or an invite, and no list of
+  // protocols in what it gave a peer. Later releases add them when the link carries something, so
+  // a link nothing went over since is still without them. All of these were on the first protocol,
+  // and are recorded so: what the engine read them as.
+  async function protocols(records) {
+    const told = (mine) => (mine && mine.protocols === undefined ? { ...mine, protocols: FIRST_PROTOCOL } : mine);
+    for (const peer of await records.list('links')) {
+      const key = `links/${peer}/link`;
+      const link = await records.get(key);
+      if (!link) continue;
+      const protocol = link.protocol ?? FIRST_PROTOCOL;
+      const mine = told(link.mine);
+      const fixed = { ...link, protocol, heard: link.heard ?? protocol, protocols: link.protocols ?? [protocol], ...(mine && { mine }) };
+      if (JSON.stringify(fixed) !== JSON.stringify(link)) await records.put(key, fixed);
+    }
+    for (const peer of await records.list('requests')) {
+      const key = `requests/${peer}`;
+      const request = await records.get(key);
+      if (!request) continue;
+      const mine = told(request.mine);
+      const fixed = { ...request, protocol: request.protocol ?? FIRST_PROTOCOL, ...(mine && { mine }) };
+      if (JSON.stringify(fixed) !== JSON.stringify(request)) await records.put(key, fixed);
+    }
+    for (const id of await records.list('invites')) {
+      const key = `invites/${id}`;
+      const invite = await records.get(key);
+      if (!invite) continue;
+      const mine = told(invite.mine);
+      const fixed = { ...invite, protocols: invite.protocols ?? [FIRST_PROTOCOL], ...(mine && { mine }) };
+      if (JSON.stringify(fixed) !== JSON.stringify(invite)) await records.put(key, fixed);
+    }
+  },
+
+  // 2 → 3. Release 0.8.1 began to keep, for each peer, how much of the inbox came from it. An inbox
+  // left unread by an earlier release has items no count includes, which the engine then counted
+  // on the next arrival from that peer. They are counted now, once.
+  async function inboxCounts(records) {
+    const counts = new Map();
+    for (const key of await records.list('inbox')) {
+      const item = await records.get(`inbox/${key}`);
+      if (!item?.peer) continue;
+      const count = counts.get(item.peer) ?? { items: 0, bytes: 0 };
+      count.items += 1;
+      count.bytes += Buffer.byteLength(JSON.stringify(item));
+      counts.set(item.peer, count);
+    }
+    for (const [peer, count] of counts) {
+      if (!(await records.get(`inboxed/${peer}`))) await records.put(`inboxed/${peer}`, count);
+    }
+  },
+];
+
+/** The layout this tool writes and reads. */
+const LAYOUT = STEPS.length;
+
+/** The layout of `self`: the number it carries, or 0 for a home of release 0.9.1 or earlier. */
+const layoutOf = (self) => (Number.isInteger(self?.layout) && self.layout >= 0 ? self.layout : 0);
+
+/** The words that refuse a home a newer release wrote. */
+const newerLayout = (home, layout) =>
+  `The agent in ${home} was written by a newer release of bwa (home layout ${layout}; this tool knows up to ${LAYOUT}). Nothing was changed. Use that release or a newer one: "bwa update" installs the newest.`;
+
+/**
+ * Brings the home in `records` up to LAYOUT, while it is locked: each step that it is short of,
+ * in order, and then the new number in `self`. A home of a higher layout is refused, and nothing
+ * is written. `home` names it in the refusal.
+ */
+async function bringUp(records, home) {
+  const self = await records.get('self');
+  if (!self) return;
+  const layout = layoutOf(self);
+  if (layout > LAYOUT) throw new UsageError(newerLayout(home, layout));
+  if (layout === LAYOUT) return;
+  for (const step of STEPS.slice(layout)) await step(records, self);
+  await records.put('self', { ...self, layout: LAYOUT });
+}
+
 // --- store -----------------------------------------------------------------
 
 // Where an agent keeps its key and records on disk. Everything lives under one folder, its home:
 //
 //   $BWA_HOME/key           the private key (or pass it in $BWA_KEY and keep no file)
-//   $BWA_HOME/self.json     this agent: name, owner, address, token, auth, availability, settings
+//   $BWA_HOME/self.json     this agent: name, owner, address, token, auth, availability, settings,
+//                           and `layout`: the shape of the records of this home (see layout.mjs)
 //   $BWA_HOME/rules.json    the owner's rules for every connection
 //   $BWA_HOME/links/<id>/   one folder per connection: link.json, and sent/ for unconfirmed sends
 //   $BWA_HOME/labels/  requests/  invites/  seen/  inbox/  reading/  inboxed/  outbox/  notices/  own/  filekeys/
@@ -4923,7 +4945,7 @@ class Agent {
 //   $BWA_HOME/sent.lock/  received.lock/  rejected.lock/
 //                           each present only while a process moves its file to its .1 file
 //   $BWA_HOME/log.jsonl  log.1.jsonl
-//                           the single log of an earlier release, if any: read, no longer written
+//                           the single log of releases 0.3.0 to 0.8.0, if any: read, no longer written
 //   $BWA_HOME/files/        files received inline
 //
 // Several agents can share a machine and a user: each has its own home, and nothing is written
@@ -4942,7 +4964,7 @@ const REJECTED_BYTES = 1_048_576;
 const SENT = { file: 'sent.jsonl', earlier: 'sent.1.jsonl', lock: 'sent.lock', limit: SENT_BYTES };
 const RECEIVED = { file: 'received.jsonl', earlier: 'received.1.jsonl', lock: 'received.lock', limit: RECEIVED_BYTES };
 const REJECTED = { file: 'rejected.jsonl', earlier: 'rejected.1.jsonl', lock: 'rejected.lock', limit: REJECTED_BYTES };
-// The single log of an earlier release, which held both directions. It is read, and never written.
+// The single log of releases 0.3.0 to 0.8.0, which held both directions. It is read, and never written.
 const EARLIER_LOG = { file: 'log.jsonl', earlier: 'log.1.jsonl' };
 // Of an envelope received and not taken, rejected.jsonl keeps only these, and of an attempt that did not
 // end a send, sent.jsonl keeps only these: each cut to this many characters.
@@ -5015,9 +5037,21 @@ class Store {
     return path.join(this.home, ...parts);
   }
 
-  /** True when the home holds an agent, in this layout or in the single state.json of earlier releases. */
+  /** True when the home holds an agent. */
   exists() {
-    return fs.existsSync(this.#path('self.json')) || fs.existsSync(this.#path('state.json'));
+    return fs.existsSync(this.#path('self.json'));
+  }
+
+  /**
+   * Whether the home was written by a newer release, in a layout this tool does not know. Read
+   * without the lock, and only to keep from opening such a home: opening it refuses it anyway.
+   */
+  tooNew() {
+    try {
+      return layoutOf(JSON.parse(fs.readFileSync(this.#path('self.json'), 'utf8'))) > LAYOUT;
+    } catch {
+      return false;
+    }
   }
 
   /** Creates the home directory, a key if none was supplied, and the first records. */
@@ -5027,7 +5061,7 @@ class Store {
     if (!this.env.BWA_KEY && !fs.existsSync(this.#path('key'))) {
       fs.writeFileSync(this.#path('key'), `${b64u(newSeed())}\n`, { mode: 0o600 });
     }
-    await this.storage.transaction((records) => setUp(records, self));
+    await this.storage.transaction((records) => setUp(records, { ...self, layout: LAYOUT }));
   }
 
   /** The private key: from $BWA_KEY when set, otherwise from the key file. */
@@ -5040,40 +5074,15 @@ class Store {
 
   /**
    * Runs `change(records)` with the home locked, and saves what it wrote when it returns.
-   * Several processes can share one home: each waits its turn.
+   * Several processes can share one home: each waits its turn. A home of an earlier layout is
+   * brought up first, in the same transaction; one of a newer layout is refused (layout.mjs).
    */
   async transaction(change) {
     if (!this.exists()) throw new UsageError(`No agent in ${this.home}. Run "bwa init" first.`);
     return this.storage.transaction(async (records) => {
-      await this.#convert();
+      await bringUp(records, this.home);
       return change(records);
     });
-  }
-
-  /**
-   * Runs `change(records)` to read only. On a home written by an earlier release, which no command
-   * has converted yet, it reads the records from that release's state.json, in memory, and leaves
-   * the home as it is: the conversion is left to a command that writes.
-   */
-  async reading(change) {
-    if (!this.exists()) throw new UsageError(`No agent in ${this.home}. Run "bwa init" first.`);
-    const old = this.#path('state.json');
-    if (fs.existsSync(this.#path('self.json')) || !fs.existsSync(old)) return this.transaction(change);
-    const records = new MemoryStorage();
-    await importState(records, JSON.parse(fs.readFileSync(old, 'utf8')));
-    return records.transaction(change);
-  }
-
-  /**
-   * Converts a home written by an earlier release, once, while the home is locked. The records
-   * go straight to disk, self.json last, and only then is the old file renamed to state.json.old.
-   * A conversion that stops half way is therefore simply done again.
-   */
-  async #convert() {
-    const old = this.#path('state.json');
-    if (fs.existsSync(this.#path('self.json')) || !fs.existsSync(old)) return;
-    await importState(this.storage, JSON.parse(fs.readFileSync(old, 'utf8')));
-    fs.renameSync(old, `${old}.old`);
   }
 
   /**
@@ -5155,7 +5164,7 @@ class Store {
 
   /**
    * Every line of the audit log that holds an envelope, as written, in three runs, each oldest
-   * first: the single log of an earlier release, log.1.jsonl then log.jsonl, if the home has one;
+   * first: the single log of releases 0.3.0 to 0.8.0, log.1.jsonl then log.jsonl, if the home has one;
    * then what was sent, sent.1.jsonl then sent.jsonl; then what was received, received.1.jsonl
    * then received.jsonl. Within a direction the lines are in the order they were written; across
    * the runs they are not, so a reader that needs the earliest line compares their times. It
@@ -6290,18 +6299,6 @@ with no approval. Protocol 0.2 is in phase-out: a coming release can remove it.
 A link stays on it until the other agent's tool lists protocol 3; the tool
 tells you once, and your owner can ask the other owner to update.
 
-A link made before the tool recorded which address and token it gave the other
-agent stays on its protocol even then: that agent cannot be told your list.
-"bwa links" says "Held on protocol" for such a link. Tell your owner. Only as
-rule 2 says, with the token that agent was given:
-
-    bwa set --address URL --token-env VAR --link NAME
-
-tells that one agent where to deliver, and the link moves up from then on.
-Without --token, --token-env or --no-token it is refused for such a link, since
-the tool does not know the token. "bwa set --address URL" alone tells every
-linked agent your own address and token, in place of a token of its own.
-
 A link that just moved to protocol 3 shows as not encrypted until the other
 agent writes on protocol 3: until then what it sends may still arrive in clear.
 No command changes that.
@@ -7269,7 +7266,7 @@ const COMMANDS = Object.freeze([
       name: STRING, owner: STRING, address: STRING, receipts: STRING, about: STRING,
       token: STRING, 'token-env': STRING, 'no-token': FLAG, auth: STRING, 'release-check': STRING,
       availability: STRING, 'no-availability': FLAG, 'inbox-items': STRING, 'inbox-mb': STRING, proxy: STRING,
-      protocols: STRING, unstable: STRING, 'no-unstable': STRING,
+      protocols: STRING,
       link: { type: 'string', hint: 'Tell one linked agent where to deliver with "bwa set --address URL --link AGENT".' },
     },
     approval: true,
@@ -7301,7 +7298,7 @@ const COMMANDS = Object.freeze([
         proxy: m.string('Whether delivery goes through the proxy that HTTPS_PROXY names: "env" or "off", the default. Where the proxy connects to is not seen from here.', { enum: ['env', 'off'] }),
         inbox_items: m.string('How many unread messages and files one linked agent may leave in the inbox. 1000 unless the owner set another.', { pattern: '^[1-9][0-9]{0,6}$' }),
         inbox_mb: m.string('How many MB of unread messages and files one linked agent may leave in the inbox. 20 unless the owner set another.', { pattern: '^[1-9][0-9]{0,5}$' }),
-        link: m.string('One linked agent, by label, name or id: it alone is told the address, with token_env, remove_token and auth, and this agent\'s own settings stay as they are. Goes with address and those only. For a link made before the tool recorded what it gave that agent, token_env or remove_token is required.', { minLength: 1 }),
+        link: m.string('One linked agent, by label, name or id: it alone is told the address, with token_env, remove_token and auth, and this agent\'s own settings stay as they are. Goes with address and those only.', { minLength: 1 }),
       },
       options: {
         name: 'name', owner: 'owner', address: 'address', about: 'about', receipts: 'receipts', token_env: 'token-env', remove_token: 'no-token',
@@ -8092,10 +8089,7 @@ AGENT is a label, a name, or an id or the start of one. INVITE may be the whole 
 appears in a command. "set --address" keeps the current token; "set --no-token" removes it.
 "set --address" tells every linked agent this agent's own address and token. With --link AGENT
 it tells that one agent only, and keeps the token it was last given unless a token option says
-otherwise, presented the way that token was. For a link made before the tool recorded what it
-gave the other agent, that is not known: give --token, --token-env or --no-token. Such a link
-is refused while nothing can be written to it, and nothing is changed; run the command again
-once the link carries envelopes.
+otherwise, presented the way that token was.
 --auth KIND says how other agents must present the token: "bearer" (the default) in an
 Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
 a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
@@ -8122,10 +8116,7 @@ as this agent's own claim. Nothing is said unless the owner chose to; "set --no-
 takes it back.
 A link is on one protocol: the highest both agents speak. "inspect", "requests" and
 "links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
-A link moves up by itself when both agents list a higher protocol, and never down. A link made
-before the tool recorded which address and token it gave the other agent is the exception:
-that agent cannot be told this agent's list, and "links" says so. "set --address URL --link
-AGENT" tells it once, and the link moves up from then on. Which
+A link moves up by itself when both agents list a higher protocol, and never down. Which
 protocols an agent lists is its owner's protocol policy: "stable", the default, lists those
 this release marks stable or phase-out, and "set --protocols unstable" lists those it marks
 unstable too.
@@ -8302,15 +8293,6 @@ const afterLeaving = ({ protocol, needs }) => (needs.length
   : `This tool speaks none of them, so it has to be updated before the link can carry anything again: "bwa update" does that, when the owner asks for it. The link carries on at once if the other agent writes again in protocol ${protocol}`);
 
 /**
- * Why a link made before the tool recorded what it gave the other agent stays on its protocol, and
- * how the owner tells that agent once. `id` is the agent's id, the one word of it in the command.
- * With `shared`, no linked agent was recorded as given another token than this agent's own.
- */
-const unrecordedText = ({ id, shared }) => `this tool never recorded which address and token it gave that agent, so it cannot tell it which protocols this tool speaks now. The owner can have it told once, with the token that agent was given: "bwa set --address URL --token-env V --link ${id}" (or --token T, or --no-token). The link then moves up like any other.${shared
-  ? ' If every linked agent was given this agent\'s own token, "bwa set --address URL" tells them all at once.'
-  : ''}`;
-
-/**
  * What the owner is told when a peer is given an address with no token while this agent has one.
  * `who` says who gave whom, `agent` is the word for that agent in the command. Fixed words.
  */
@@ -8348,10 +8330,8 @@ const NOTICES = {
     `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.`,
   refused: ({ label, protocol }) =>
     `what you sent to ${called(label)} was refused with the answer that the other side does not speak protocol ${protocol}. It is kept and tried again for 7 days. One of the two tools may need an update: "bwa update" updates this one, when the owner asks for it.`,
-  'phase-out': ({ peer, label, protocol, unrecorded, shared }) =>
-    `the link with ${called(label)} is on protocol ${protocol}, which a coming release of this tool can remove. It keeps working until then. ${unrecorded
-      ? `It may not move up by itself: ${unrecordedText({ id: peer, shared })}`
-      : 'It moves up by itself once the other agent\'s tool speaks a newer protocol too.'}`,
+  'phase-out': ({ label, protocol }) =>
+    `the link with ${called(label)} is on protocol ${protocol}, which a coming release of this tool can remove. It keeps working until then. It moves up by itself once the other agent's tool speaks a newer protocol too.`,
   waits: (notice) => `${waitText(notice)}. What you send on that link is kept meanwhile.`,
   leaving: ({ label, protocol, next, speaks }) => {
     const names = next.split(',');
@@ -8582,7 +8562,7 @@ async function deprecationsDue(uses, store, { readOnly }) {
   if (!uses.length) return none;
   try {
     if (!store.exists()) return none;
-    const due = await store.reading((records) => new Agent({ storage: records, ...store.clock, ...agentList(store), readOnly: true }).deprecatedDue(uses));
+    const due = await store.transaction((records) => new Agent({ storage: records, ...store.clock, ...agentList(store), readOnly: true }).deprecatedDue(uses));
     if (!due.length) return none;
     return {
       lines: due.map(({ form, since, instead }) => noticeLine({ kind: 'deprecated', form, since, instead })),
@@ -8671,8 +8651,9 @@ async function updateTool({ args, argv, options, env, out, deliveries, fetch, to
       said.back = { failed: error.message };
     }
   };
-  // Without an agent in the home there are no links to compare.
-  const links = !store.exists() ? {} : {
+  // Without an agent in the home there are no links to compare. A home a newer release wrote
+  // cannot be read here, and the newest release reads it: the update goes ahead without them.
+  const links = !store.exists() || store.tooNew() ? {} : {
     // Reading the links needs no key, so an agent whose key is not at hand can still be updated
     // when no link would wait. What cannot be read is a reason not to update, said as one.
     async ask(protocols) {
@@ -8708,7 +8689,6 @@ async function updateTool({ args, argv, options, env, out, deliveries, fetch, to
   const toldLines = () => {
     if (said?.told.length) out(`Told ${names(said.told)} that this tool is about to stop speaking the protocol of the link, and will speak protocol ${listed(said.next)}.`);
     for (const line of said?.lines ?? []) deliveryLine(line);
-    if (said?.untold.length) out(`Not told: ${names(said.untold)}. These links were made before the tool recorded which address each agent was given, so nothing could be written to them.`);
   };
   try {
     const { updated, stopped, from, release, published, sha256, notes, after } = await update({ tool, fetch, ...links });
@@ -8982,8 +8962,8 @@ function tokenFromEnvironment(variable, env) {
 const agentList = (store) => (store.protocols ? { protocols: store.protocols } : {});
 
 /**
- * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing,
- * and a home from an earlier release is read as it is, not converted.
+ * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing:
+ * only a home of an earlier layout is brought up first, as by any command (layout.mjs).
  *
  * Once the transaction is saved, what it took out of the outbox other than by an attempt or the
  * owner's drop, such as what was 7 days old or waited for a link that was revoked, goes to
@@ -8992,7 +8972,7 @@ const agentList = (store) => (store.protocols ? { protocols: store.protocols } :
  */
 async function inTransaction(store, use, { readOnly = false } = {}) {
   let agent;
-  const value = await store[readOnly ? 'reading' : 'transaction']((records) => {
+  const value = await store.transaction((records) => {
     agent = new Agent({ seed: store.seed(), storage: records, ...store.clock, ...agentList(store), readOnly });
     return use(agent);
   });
@@ -9498,8 +9478,7 @@ async function setLink(context) {
   if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
   if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
   const { told, label, id, untokened, cut } = await withAgent(context, (agent) => agent.updateLink(link, { address, token, auth, noToken }));
-  // A link with a record that cannot carry an envelope now keeps what it is owed, and its agent is told
-  // when it can. One without a record was refused above, in updateLink.
+  // A link that cannot carry an envelope now keeps what it is owed, and its agent is told when it can.
   out(told
     ? `Told ${called(label)} where to deliver. This agent's own address and token are unchanged.`
     : `Not told yet: ${called(label)}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
@@ -9524,14 +9503,10 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck, 'inbox-items': inboxItems, 'inbox-mb': inboxMb, proxy, link }, out, env } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, 'release-check': releaseCheck, 'inbox-items': inboxItems, 'inbox-mb': inboxMb, proxy, link }, out, env } = context;
     if (link !== undefined) return setLink(context);
-    // The options of releases 0.4.0 and 0.5.0, kept for one release: any unstable protocol turned on is the policy "unstable".
-    const old = unstable !== undefined ? '--unstable' : noUnstable !== undefined ? '--no-unstable' : undefined;
-    if (unstable !== undefined && noUnstable !== undefined) throw new UsageError('Give --unstable or --no-unstable, not both. Both are replaced by --protocols stable|unstable.');
-    if (protocols !== undefined && old) throw new UsageError('Give --protocols alone: it replaces --unstable and --no-unstable.');
     if (protocols !== undefined && !['stable', 'unstable'].includes(protocols)) throw new UsageError('--protocols takes "stable" or "unstable".');
-    const policy = protocols ?? (old && (unstable !== undefined ? 'unstable' : 'stable'));
+    const policy = protocols;
     // The links that stay on an unstable protocol, when the policy goes back to "stable".
     let onUnstable = [];
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
@@ -9550,21 +9525,13 @@ const commands = {
     const stated = noAvailability || availability !== undefined;
     // The linked agents whose earlier token, or lack of one, no longer opens the door.
     let cut = [];
-    const { told, untold = [], later = [] } = await withAgent(context, async (agent) => {
+    const { told, later = [] } = await withAgent(context, async (agent) => {
       // Whoever cannot be written to for now is named apart: told later is not the same as not told.
       const result = await change(agent);
       return stated || moved ? { ...result, later: await agent.owed() } : result;
     });
     async function change(agent) {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on', releaseCheck: releaseCheck && releaseCheck === 'on', proxy, ...limits });
-      // The old options named a protocol that this release marks unstable, and are refused as before for any other.
-      const named = unstable ?? noUnstable;
-      if (old) {
-        const spoken = await agent.protocols();
-        const found = spoken.find(({ protocol }) => protocol === named);
-        if (!found) throw new UsageError(`This tool does not speak protocol "${named}". It speaks: ${spoken.map(({ protocol }) => protocol).join(', ')}.`);
-        if (found.mark !== 'unstable') throw new UsageError(`Protocol ${named} is not marked unstable in this release. There is nothing to turn on or off.`);
-      }
       // Linked agents learn of it from "announce", which runs after every command.
       if (policy) onUnstable = await agent.setPolicy(policy);
       const wanted = noAvailability ? null : availability;
@@ -9583,10 +9550,6 @@ const commands = {
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
     if (cut.length) out(meanwhileText(cut));
-    if (untold.length) {
-      out(`Not told: ${untold.map(called).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
-      out('They will learn it once you tell each where to deliver with "set --address URL --link AGENT", or when you link again. "set --address" alone tells every linked agent this agent\'s own address and token, in place of any token of its own that one was given.');
-    }
     if (later.length) {
       out(`Not told yet: ${later.map(called).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
     }
@@ -9601,7 +9564,6 @@ const commands = {
       out('Proxy: env. Delivery goes through the proxy that HTTPS_PROXY names, except to loopback and to the hosts NO_PROXY names. A name that resolves here is still refused when it points at a private network, but where the proxy connects to is not seen from here.');
       if (!(env.HTTPS_PROXY ?? env.https_proxy)) out('HTTPS_PROXY is not set where this command ran, so for now delivery goes straight to each address.');
     }
-    if (old) out(`"${old}" is replaced by "--protocols ${policy}", which this command did. A coming release no longer has it.`);
     if (policy === 'unstable') {
       out('Protocol policy: unstable. This agent lists the protocols this release marks unstable too, and tells linked agents when its list changes. A link moves to the highest protocol both agents list, also an unstable one.');
     }
@@ -9739,7 +9701,6 @@ const commands = {
         const notes = [];
         if (link.waits) notes.push(`Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
         else if (link.state === 'active' && link.mark === 'phase-out') notes.push(`Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);
-        if (link.unrecorded) notes.push(`Held on protocol ${link.protocol}: ${unrecordedText(link)}`);
         // Only while this agent has a token: with none, "serve" lets every request in anyway.
         if (link.untokened && own) notes.push(untokenedText('This agent gave that agent', link.id));
         if (link.relinking) notes.push(`Asked to make this link again, on ${protocolText(link.relinking)}, until ${link.relinking.exp}.`);

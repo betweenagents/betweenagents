@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { main } from '../src/cli.mjs';
-import { b64u, idOf, sign, timestamp } from '../src/envelope.mjs';
+import { LAYOUT } from '../src/layout.mjs';
 import { FileStorage, MemoryStorage } from '../src/storage.mjs';
 import { RECEIVED_BYTES, REJECTED_BYTES, SENT_BYTES, Store } from '../src/store.mjs';
 
@@ -140,50 +139,6 @@ test('a message for one connection leaves every other connection\'s files untouc
   assert.deepEqual(removed, []);
   assert.deepEqual(changed.map((file) => file.split(path.sep)[0]).sort(), ['inbox', 'inboxed', 'received.jsonl', 'seen']);
   fs.rmSync(root, { recursive: true });
-});
-
-test('a home written by an earlier release is converted once, and keeps its links, key and unread items', async () => {
-  const home = temporaryHome();
-  const seed = crypto.createHash('sha256').update('old mike').digest();
-  const peerSeed = crypto.createHash('sha256').update('old ana').digest();
-  const peer = idOf(peerSeed);
-  const now = timestamp(new Date());
-  fs.writeFileSync(path.join(home, 'key'), `${b64u(seed)}\n`, { mode: 0o600 });
-  const state = {
-    self: { receipts: false, name: 'Mike', owner: 'Alex', address: 'https://mike.example/in' },
-    invites: { i1: { secret: 's'.repeat(22), exp: now, purpose: 'Family plans', used: true } },
-    requests: {},
-    links: { [peer]: { state: 'active', label: 'Daughter!', name: 'Ana', address: 'https://ana.example/in', since: now, updated: now } },
-    seen: { [`${peer} m1`]: now },
-    inbox: [{ kind: 'message', peer, id: 'm1', ts: now, text: 'Lunch on Sunday?' }],
-    sent: { s1: { to: peer, ts: now, confirmed: null } },
-    outbox: [],
-  };
-  fs.writeFileSync(path.join(home, 'state.json'), JSON.stringify(state));
-
-  const lines = [];
-  const run = (...argv) => main(argv, { env: { BWA_HOME: home }, out: (line) => lines.push(line) });
-  await run('links');
-  assert.deepEqual(JSON.parse(lines.at(-1)).links.map(({ label, state, id }) => [label, state, id]), [['Daughter', 'active', peer]]);
-  assert.equal(fs.existsSync(path.join(home, 'state.json')), false);
-  assert.equal(fs.existsSync(path.join(home, 'state.json.old')), true, 'the old file is kept');
-
-  lines.length = 0;
-  await run('id');
-  assert.equal(JSON.parse(lines[0]).id, idOf(seed), 'the key is the same');
-
-  lines.length = 0;
-  await run('inbox');
-  const [{ item, rules }] = lines.map((line) => JSON.parse(line));
-  assert.equal(item.text, 'Lunch on Sunday?');
-  assert.deepEqual(rules.do_freely, []);
-
-  const duplicate = sign({ v: '0.2', type: 'message', id: 'm1', from: peer, to: idOf(seed), ts: now, text: 'Lunch on Sunday?' }, peerSeed);
-  fs.writeFileSync(path.join(home, 'again.json'), JSON.stringify(duplicate));
-  lines.length = 0;
-  await run('receive', path.join(home, 'again.json'));
-  assert.deepEqual(JSON.parse(lines[0]), { result: 'ok', message: 'OK duplicate from "Daughter"', event: 'duplicate', from: 'Daughter', warning: WARNING, notices: [] }, 'the ids it had seen are still known');
-  fs.rmSync(home, { recursive: true });
 });
 
 test('the log moves to sent.1.jsonl at its limit, keeping one earlier file, and is read across both', async () => {
@@ -366,5 +321,22 @@ test('the single log of an earlier release is still read, and new lines go to th
   const ids = [];
   for await (const { envelope } of store.readLog()) ids.push(envelope.id);
   assert.deepEqual(ids, ['o0', 'o1', 'o2', 'm1', 'r1'], 'the earlier log first, then what was sent, then what was received');
+  fs.rmSync(home, { recursive: true });
+});
+
+test('a new home carries the layout of this tool, and a home of a newer layout is refused with nothing written', async () => {
+  const home = temporaryHome();
+  const lines = [];
+  const run = (...argv) => main(argv, { env: { BWA_HOME: home }, out: (line) => lines.push(line) });
+  assert.equal(await run('init', '--name', 'Mike', '--address', 'https://mike.example/in'), 0);
+  const file = path.join(home, 'self.json');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).layout, LAYOUT);
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), layout: LAYOUT + 1 }));
+  const before = fs.readdirSync(home, { recursive: true }).sort();
+  lines.length = 0;
+  assert.equal(await run('set', '--name', 'Anna'), 2);
+  assert.match(JSON.parse(lines.at(-1)).message, /was written by a newer release of bwa \(home layout \d+; this tool knows up to \d+\)\. Nothing was changed\./);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).name, 'Mike');
+  assert.deepEqual(fs.readdirSync(home, { recursive: true }).sort(), before);
   fs.rmSync(home, { recursive: true });
 });

@@ -15,6 +15,7 @@ import {
   verifySignature, protocolsOf,
 } from '../src/envelope.mjs';
 import { MemoryStorage } from '../src/storage.mjs';
+import { bringUp } from '../src/layout.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
 import { PROTOCOL_3 } from '../src/protocol-3.mjs';
 import { Spoken, PROTOCOLS, policyOf, publishedProtocols, readPublishedProtocols, reasonNow } from '../src/protocols.mjs';
@@ -704,11 +705,13 @@ async function asMadeBefore(storage, peer) {
   await storage.put(key, link);
 }
 
-test('a link made before protocols were recorded still accepts the old protocol after this agent moved', async () => {
+test('a link made before protocols were recorded, brought up once, still accepts the old protocol after this agent moved', async () => {
   const { agents, release, link, linkOf, storages, clock } = await world({ mike: OLD, ana: OLD });
   await link();
   await asMadeBefore(storages.mike, agents.ana.id);
   await asMadeBefore(storages.ana, agents.mike.id);
+  // The step of layout.mjs rewrites such a link once, when the home is opened.
+  for (const storage of [storages.mike, storages.ana]) await storage.transaction((records) => bringUp(records, 'home'));
   clock.now += MINUTE;
   const mike = release('mike', OLD_AND_OPEN3);
   const ana = release('ana', OLD_AND_OPEN3);
@@ -721,88 +724,6 @@ test('a link made before protocols were recorded still accepts the old protocol 
   assert.equal((await mike.receive(update)).event, 'link-updated');
   assert.equal((await linkOf('mike')).protocol, '3', 'Mike moved');
   assert.deepEqual(await mike.receive(message), { result: 'ok', event: 'message', peer: ana.id, label: 'Ana' }, 'and what Ana wrote in 0.2 is not lost');
-});
-
-test('a link without a record of what its peer was given moves, and nothing its peer sends meanwhile is lost', async () => {
-  const { agents, release, link, linkOf, settle, storages, clock } = await world({ mike: OLD, ana: OLD });
-  await link();
-  await asMadeBefore(storages.mike, agents.ana.id);
-  const key = `links/${agents.ana.id}/link`;
-  const { mine: _mine, ...old } = await storages.mike.get(key);
-  await storages.mike.put(key, old); // as a link made before the tool recorded `mine`
-  clock.now += MINUTE;
-  const mike = release('mike', OLD_AND_OPEN3);
-  const ana = release('ana', OLD_AND_OPEN3);
-  await ana.announce();
-  await settle();
-  await mike.announce();
-  assert.equal((await linkOf('mike')).protocol, '3');
-  assert.equal((await mike.outbox()).length, 0, 'Mike cannot send a link.update: it does not know which address Ana holds');
-  await ana.send('Mike', { text: 'still in 0.2', ...APPROVED });
-  await settle();
-  assert.deepEqual((await mike.read()).map(({ text }) => text), ['still in 0.2']);
-  await mike.send('Ana', { text: 'in 3', ...APPROVED });
-  await settle();
-  assert.equal((await linkOf('ana')).protocol, '3', 'Ana follows the first envelope Mike sends');
-});
-
-/** Takes `mine` off both sides of a link, as on links made with release 0.3.0 or earlier. */
-async function withoutMine(storages, agents, pairs) {
-  for (const [name, other] of pairs) {
-    const key = `links/${agents[other].id}/link`;
-    const { mine: _mine, ...old } = await storages[name].get(key);
-    await storages[name].put(key, old);
-  }
-}
-
-test('one link without a record of what its peer was given is told its address and its own token, and moves up; no other link hears', async () => {
-  const LEAVING = [{ wire: PROTOCOL_0_2, mark: 'phase-out', since: '2026-12-01' }, ...OPEN3];
-  const { agents, release, link, settle, storages, clock } = await world({ mike: OLD, ana: OLD, eve: OLD });
-  await link();
-  await link('mike', 'eve');
-  await withoutMine(storages, agents, [['mike', 'ana'], ['ana', 'mike'], ['mike', 'eve'], ['eve', 'mike']]);
-  clock.now += MINUTE;
-  const mike = release('mike', LEAVING);
-  const ana = release('ana', OLD_AND_OPEN3);
-  release('eve', OLD_AND_OPEN3);
-  await mike.announce();
-  await ana.announce();
-  await settle();
-  const held = (name) => mike.links().then((links) => links.find(({ label }) => label === name));
-  assert.deepEqual([(await held('Ana')).protocol, (await held('Ana')).unrecorded, (await held('Ana')).shared], ['0.2', true, true], 'held on 0.2, and nobody holds a token of its own');
-  assert.deepEqual((await mike.notices()).filter(({ kind }) => kind === 'phase-out').map(({ label, unrecorded, shared }) => [label, unrecorded, shared]).sort(),
-    [['Ana', true, true], ['Eve', true, true]], 'the warning says why the link does not move up by itself');
-  assert.equal((await mike.outbox()).length, 0);
-
-  await assert.rejects(mike.updateLink('Ana', { address: 'https://mike.example/bwa' }), /never recorded which token/, 'no guessing');
-  assert.equal((await mike.outbox()).length, 0, 'and nothing was sent');
-
-  const self = await mike.profile();
-  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/bwa', token: 'for-ana' }), toldAna(agents, 1), 'with no token of its own, the agent lets everything in: no flag');
-  const queued = await mike.outbox();
-  assert.deepEqual(queued.map(({ envelope }) => [envelope.to, envelope.type]), [[ana.id, 'link.update']], 'Ana only');
-  const key = `links/${ana.id}/link`;
-  assert.deepEqual([(await storages.mike.get(key)).mine.address, (await storages.mike.get(key)).mine.token], ['https://mike.example/bwa', 'for-ana'], 'recorded as what Ana was given');
-  assert.equal((await storages.mike.get(`links/${agents.eve.id}/link`)).mine, undefined, 'Eve\'s link is as it was');
-  assert.deepEqual(await mike.profile(), self, 'the agent\'s own address and token are unchanged');
-  assert.equal((await held('Ana')).shared, undefined, 'Ana now holds a token of its own');
-  assert.equal((await held('Eve')).unrecorded, true);
-
-  await settle();
-  assert.equal((await ana.links())[0].protocol, '3', 'Ana moved on the update');
-  await ana.send('Mike', { text: 'on 3', ...APPROVED });
-  await settle();
-  assert.deepEqual([(await held('Ana')).protocol, (await held('Ana')).unrecorded], ['3', undefined], 'and Mike followed');
-  assert.deepEqual((await mike.read()).map(({ text }) => text), ['on 3']);
-  assert.equal((await held('Eve')).protocol, '0.2', 'Eve was told nothing');
-
-  // Told again without a token option: Ana keeps the token it was given.
-  clock.now += MINUTE;
-  await mike.updateLink('Ana', { address: 'https://mike.example/moved' });
-  assert.deepEqual([(await storages.mike.get(key)).mine.address, (await storages.mike.get(key)).mine.token], ['https://mike.example/moved', 'for-ana']);
-  await mike.updateLink('Ana', { address: 'https://mike.example/moved', noToken: true });
-  assert.equal((await storages.mike.get(key)).mine.token, undefined, '--no-token takes it away');
-  await assert.rejects(mike.updateLink('Ana', { address: 'https://mike.example/moved', auth: 'bearer' }), /--auth says how a token is presented/);
 });
 
 test('a token told to one link is presented the way that link\'s token was, never the agent\'s own way', async () => {
@@ -834,25 +755,6 @@ test('a token told to one link is presented the way that link\'s token was, neve
   assert.deepEqual(await given(), ['plain', undefined], '--auth wins');
   assert.deepEqual([(await mike.profile()).token, (await mike.profile()).auth], [null, null], 'the agent\'s own settings are its own');
   assert.ok(self.auth === 'standard-webhooks');
-});
-
-test('a link that waits and has no record of what its peer was given is not told an update nothing would deliver', async () => {
-  const { agents, release, link, storages, clock } = await world({ mike: OLD, ana: OLD });
-  await link();
-  await withoutMine(storages, agents, [['mike', 'ana']]);
-  clock.now += MINUTE;
-  // Keyed protocol 3, and the two never exchanged what it needs: Mike can write nothing to Ana.
-  const mike = release('mike', ONLY3);
-  await mike.announce();
-  const key = `links/${agents.ana.id}/link`;
-  const before = await storages.mike.get(key);
-  const self = await mike.profile();
-  await assert.rejects(mike.updateLink('Ana', { address: 'https://mike.example/moved', token: 'for-ana' }),
-    /Nothing can be written to "Ana" now.*Nothing was changed\. See "bwa links", and run this again once the link carries envelopes\./);
-  assert.equal((await mike.outbox()).length, 0, 'nothing was sent');
-  assert.deepEqual(await storages.mike.get(key), before, 'nothing was stored: no owed update that nothing would deliver');
-  assert.deepEqual(await mike.profile(), self);
-  assert.deepEqual(await mike.owed(), []);
 });
 
 test('a second --link on a link that waits keeps the token the owner gave it last, not the one the peer holds', async () => {
@@ -1024,7 +926,7 @@ test('an agent says which linked agents are owed an update that could not be wri
   clock.now += MINUTE;
   const mike = release('mike', ONLY3); // keyed, and Ana's key was never exchanged: nothing can be written
   assert.deepEqual(await mike.owed(), []);
-  assert.deepEqual(await mike.setAvailability('Weekdays'), { told: 0, untold: [] });
+  assert.deepEqual(await mike.setAvailability('Weekdays'), { told: 0 });
   assert.deepEqual(await mike.owed(), ['Ana']);
   assert.equal(await mike.update({ address: 'https://new.example/bwa' }), 0);
   assert.deepEqual(await mike.owed(), ['Ana']);
@@ -1051,7 +953,7 @@ test('an agent tells its peer before it drops the link\'s protocol, and the peer
   assert.deepEqual(await mike.outbox(), []);
 
   // The owner went ahead: the notice is an ordinary signed envelope in the outbox, in the link's protocol.
-  assert.deepEqual(await mike.leave(releaseOf(OPEN3)), { next: ['3'], told: ['Ana'], untold: [] });
+  assert.deepEqual(await mike.leave(releaseOf(OPEN3)), { next: ['3'], told: ['Ana'] });
   const [{ envelope }] = await mike.outbox();
   assert.deepEqual([envelope.v, envelope.type, envelope.protocols, envelope.next], ['0.2', 'link.update', '0.2', '3']);
   assert.doesNotThrow(() => { PROTOCOL_0_2.outer(envelope); PROTOCOL_0_2.verify(envelope); });
@@ -1068,7 +970,7 @@ test('an agent tells its peer before it drops the link\'s protocol, and the peer
   assert.deepEqual([kept.held, kept.protocol, kept.next], ['leaving', '0.2', ['3']]);
   assert.deepEqual(await ana.outbox(), []);
   assert.deepEqual((await ana.waiting()).map(({ type, to, protocol, waits }) => [type, to, protocol, waits]), [['message', 'Mike', '0.2', 'leaving']]);
-  assert.deepEqual(await ana.setAvailability('Weekdays'), { told: 0, untold: [] }, 'nor is an update written to be refused');
+  assert.deepEqual(await ana.setAvailability('Weekdays'), { told: 0 }, 'nor is an update written to be refused');
   assert.deepEqual(await ana.owed(), ['Mike']);
   assert.deepEqual(await ana.outbox(), []);
 
@@ -1154,7 +1056,7 @@ test('`next` that names the link\'s protocol, or comes on a pending link, makes 
   await link();
   const { mike, ana, sam } = agents;
   // A release that keeps 0.2 and adds 3 leaves no link waiting, so nobody is told anything.
-  assert.deepEqual(await mike.leave(releaseOf(OLD_AND_OPEN3)), { next: ['0.2', '3'], told: [], untold: [] });
+  assert.deepEqual(await mike.leave(releaseOf(OLD_AND_OPEN3)), { next: ['0.2', '3'], told: [] });
   assert.deepEqual(await mike.outbox(), []);
 
   // Hand-made, as another implementation might send it: `next` names the protocol of the link.
@@ -1190,17 +1092,6 @@ test('a protocol that leaves `next` to the shared code still cannot bring text t
   assert.deepEqual([(await linkOf('ana')).waits, await noticesOf('ana')], [undefined, []]);
   assert.equal((await ana.receive(update('t2', '4'))).event, 'link-updated');
   assert.deepEqual(await ana.notices(), [{ kind: 'leaving', peer: mike.id, label: 'Mike', protocol: '3', next: '4', speaks: '3' }]);
-});
-
-test('a link whose peer was never told an address cannot be told, and its owner hears so', async () => {
-  const { agents, link, storages } = await world({ mike: OLD, ana: OLD });
-  await link();
-  const { mike, ana } = agents;
-  const key = `links/${ana.id}/link`;
-  const { mine: _mine, ...before } = await storages.mike.get(key);
-  await storages.mike.put(key, before); // as a link made before the tool recorded it
-  assert.deepEqual(await mike.leave(releaseOf(OPEN3)), { next: ['3'], told: [], untold: ['Ana'] });
-  assert.deepEqual(await mike.outbox(), []);
 });
 
 test('a link that waits because its peer is leaving can still be revoked, and the peer is told where it may read', async () => {

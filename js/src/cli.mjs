@@ -29,10 +29,7 @@ AGENT is a label, a name, or an id or the start of one. INVITE may be the whole 
 appears in a command. "set --address" keeps the current token; "set --no-token" removes it.
 "set --address" tells every linked agent this agent's own address and token. With --link AGENT
 it tells that one agent only, and keeps the token it was last given unless a token option says
-otherwise, presented the way that token was. For a link made before the tool recorded what it
-gave the other agent, that is not known: give --token, --token-env or --no-token. Such a link
-is refused while nothing can be written to it, and nothing is changed; run the command again
-once the link carries envelopes.
+otherwise, presented the way that token was.
 --auth KIND says how other agents must present the token: "bearer" (the default) in an
 Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
 a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
@@ -59,10 +56,7 @@ as this agent's own claim. Nothing is said unless the owner chose to; "set --no-
 takes it back.
 A link is on one protocol: the highest both agents speak. "inspect", "requests" and
 "links" show it, and whether it is encrypted, so that the owner can refuse a link in clear.
-A link moves up by itself when both agents list a higher protocol, and never down. A link made
-before the tool recorded which address and token it gave the other agent is the exception:
-that agent cannot be told this agent's list, and "links" says so. "set --address URL --link
-AGENT" tells it once, and the link moves up from then on. Which
+A link moves up by itself when both agents list a higher protocol, and never down. Which
 protocols an agent lists is its owner's protocol policy: "stable", the default, lists those
 this release marks stable or phase-out, and "set --protocols unstable" lists those it marks
 unstable too.
@@ -239,15 +233,6 @@ const afterLeaving = ({ protocol, needs }) => (needs.length
   : `This tool speaks none of them, so it has to be updated before the link can carry anything again: "bwa update" does that, when the owner asks for it. The link carries on at once if the other agent writes again in protocol ${protocol}`);
 
 /**
- * Why a link made before the tool recorded what it gave the other agent stays on its protocol, and
- * how the owner tells that agent once. `id` is the agent's id, the one word of it in the command.
- * With `shared`, no linked agent was recorded as given another token than this agent's own.
- */
-const unrecordedText = ({ id, shared }) => `this tool never recorded which address and token it gave that agent, so it cannot tell it which protocols this tool speaks now. The owner can have it told once, with the token that agent was given: "bwa set --address URL --token-env V --link ${id}" (or --token T, or --no-token). The link then moves up like any other.${shared
-  ? ' If every linked agent was given this agent\'s own token, "bwa set --address URL" tells them all at once.'
-  : ''}`;
-
-/**
  * What the owner is told when a peer is given an address with no token while this agent has one.
  * `who` says who gave whom, `agent` is the word for that agent in the command. Fixed words.
  */
@@ -285,10 +270,8 @@ const NOTICES = {
     `${called(label)} speaks protocol ${protocols.replaceAll(',', ', ')}, which this tool does not. This tool speaks ${speaks.replaceAll(',', ', ')}. A newer release of this tool may exist: "bwa update" installs it, when the owner asks for it.`,
   refused: ({ label, protocol }) =>
     `what you sent to ${called(label)} was refused with the answer that the other side does not speak protocol ${protocol}. It is kept and tried again for 7 days. One of the two tools may need an update: "bwa update" updates this one, when the owner asks for it.`,
-  'phase-out': ({ peer, label, protocol, unrecorded, shared }) =>
-    `the link with ${called(label)} is on protocol ${protocol}, which a coming release of this tool can remove. It keeps working until then. ${unrecorded
-      ? `It may not move up by itself: ${unrecordedText({ id: peer, shared })}`
-      : 'It moves up by itself once the other agent\'s tool speaks a newer protocol too.'}`,
+  'phase-out': ({ label, protocol }) =>
+    `the link with ${called(label)} is on protocol ${protocol}, which a coming release of this tool can remove. It keeps working until then. It moves up by itself once the other agent's tool speaks a newer protocol too.`,
   waits: (notice) => `${waitText(notice)}. What you send on that link is kept meanwhile.`,
   leaving: ({ label, protocol, next, speaks }) => {
     const names = next.split(',');
@@ -519,7 +502,7 @@ async function deprecationsDue(uses, store, { readOnly }) {
   if (!uses.length) return none;
   try {
     if (!store.exists()) return none;
-    const due = await store.reading((records) => new Agent({ storage: records, ...store.clock, ...agentList(store), readOnly: true }).deprecatedDue(uses));
+    const due = await store.transaction((records) => new Agent({ storage: records, ...store.clock, ...agentList(store), readOnly: true }).deprecatedDue(uses));
     if (!due.length) return none;
     return {
       lines: due.map(({ form, since, instead }) => noticeLine({ kind: 'deprecated', form, since, instead })),
@@ -608,8 +591,9 @@ async function updateTool({ args, argv, options, env, out, deliveries, fetch, to
       said.back = { failed: error.message };
     }
   };
-  // Without an agent in the home there are no links to compare.
-  const links = !store.exists() ? {} : {
+  // Without an agent in the home there are no links to compare. A home a newer release wrote
+  // cannot be read here, and the newest release reads it: the update goes ahead without them.
+  const links = !store.exists() || store.tooNew() ? {} : {
     // Reading the links needs no key, so an agent whose key is not at hand can still be updated
     // when no link would wait. What cannot be read is a reason not to update, said as one.
     async ask(protocols) {
@@ -645,7 +629,6 @@ async function updateTool({ args, argv, options, env, out, deliveries, fetch, to
   const toldLines = () => {
     if (said?.told.length) out(`Told ${names(said.told)} that this tool is about to stop speaking the protocol of the link, and will speak protocol ${listed(said.next)}.`);
     for (const line of said?.lines ?? []) deliveryLine(line);
-    if (said?.untold.length) out(`Not told: ${names(said.untold)}. These links were made before the tool recorded which address each agent was given, so nothing could be written to them.`);
   };
   try {
     const { updated, stopped, from, release, published, sha256, notes, after } = await update({ tool, fetch, ...links });
@@ -919,8 +902,8 @@ function tokenFromEnvironment(variable, env) {
 const agentList = (store) => (store.protocols ? { protocols: store.protocols } : {});
 
 /**
- * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing,
- * and a home from an earlier release is read as it is, not converted.
+ * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing:
+ * only a home of an earlier layout is brought up first, as by any command (layout.mjs).
  *
  * Once the transaction is saved, what it took out of the outbox other than by an attempt or the
  * owner's drop, such as what was 7 days old or waited for a link that was revoked, goes to
@@ -929,7 +912,7 @@ const agentList = (store) => (store.protocols ? { protocols: store.protocols } :
  */
 async function inTransaction(store, use, { readOnly = false } = {}) {
   let agent;
-  const value = await store[readOnly ? 'reading' : 'transaction']((records) => {
+  const value = await store.transaction((records) => {
     agent = new Agent({ seed: store.seed(), storage: records, ...store.clock, ...agentList(store), readOnly });
     return use(agent);
   });
@@ -1435,8 +1418,7 @@ async function setLink(context) {
   if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
   if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
   const { told, label, id, untokened, cut } = await withAgent(context, (agent) => agent.updateLink(link, { address, token, auth, noToken }));
-  // A link with a record that cannot carry an envelope now keeps what it is owed, and its agent is told
-  // when it can. One without a record was refused above, in updateLink.
+  // A link that cannot carry an envelope now keeps what it is owed, and its agent is told when it can.
   out(told
     ? `Told ${called(label)} where to deliver. This agent's own address and token are unchanged.`
     : `Not told yet: ${called(label)}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
@@ -1461,14 +1443,10 @@ const commands = {
   },
 
   async set(context) {
-    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, unstable, 'no-unstable': noUnstable, 'release-check': releaseCheck, 'inbox-items': inboxItems, 'inbox-mb': inboxMb, proxy, link }, out, env } = context;
+    const { options: { name, owner, address, token, auth, receipts, about, 'no-token': noToken, availability, 'no-availability': noAvailability, protocols, 'release-check': releaseCheck, 'inbox-items': inboxItems, 'inbox-mb': inboxMb, proxy, link }, out, env } = context;
     if (link !== undefined) return setLink(context);
-    // The options of releases 0.4.0 and 0.5.0, kept for one release: any unstable protocol turned on is the policy "unstable".
-    const old = unstable !== undefined ? '--unstable' : noUnstable !== undefined ? '--no-unstable' : undefined;
-    if (unstable !== undefined && noUnstable !== undefined) throw new UsageError('Give --unstable or --no-unstable, not both. Both are replaced by --protocols stable|unstable.');
-    if (protocols !== undefined && old) throw new UsageError('Give --protocols alone: it replaces --unstable and --no-unstable.');
     if (protocols !== undefined && !['stable', 'unstable'].includes(protocols)) throw new UsageError('--protocols takes "stable" or "unstable".');
-    const policy = protocols ?? (old && (unstable !== undefined ? 'unstable' : 'stable'));
+    const policy = protocols;
     // The links that stay on an unstable protocol, when the policy goes back to "stable".
     let onUnstable = [];
     if (receipts && !['on', 'off'].includes(receipts)) throw new UsageError('--receipts takes "on" or "off".');
@@ -1487,21 +1465,13 @@ const commands = {
     const stated = noAvailability || availability !== undefined;
     // The linked agents whose earlier token, or lack of one, no longer opens the door.
     let cut = [];
-    const { told, untold = [], later = [] } = await withAgent(context, async (agent) => {
+    const { told, later = [] } = await withAgent(context, async (agent) => {
       // Whoever cannot be written to for now is named apart: told later is not the same as not told.
       const result = await change(agent);
       return stated || moved ? { ...result, later: await agent.owed() } : result;
     });
     async function change(agent) {
       const self = await agent.configure({ name, owner, about, receipts: receipts && receipts === 'on', releaseCheck: releaseCheck && releaseCheck === 'on', proxy, ...limits });
-      // The old options named a protocol that this release marks unstable, and are refused as before for any other.
-      const named = unstable ?? noUnstable;
-      if (old) {
-        const spoken = await agent.protocols();
-        const found = spoken.find(({ protocol }) => protocol === named);
-        if (!found) throw new UsageError(`This tool does not speak protocol "${named}". It speaks: ${spoken.map(({ protocol }) => protocol).join(', ')}.`);
-        if (found.mark !== 'unstable') throw new UsageError(`Protocol ${named} is not marked unstable in this release. There is nothing to turn on or off.`);
-      }
       // Linked agents learn of it from "announce", which runs after every command.
       if (policy) onUnstable = await agent.setPolicy(policy);
       const wanted = noAvailability ? null : availability;
@@ -1520,10 +1490,6 @@ const commands = {
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
     if (cut.length) out(meanwhileText(cut));
-    if (untold.length) {
-      out(`Not told: ${untold.map(called).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
-      out('They will learn it once you tell each where to deliver with "set --address URL --link AGENT", or when you link again. "set --address" alone tells every linked agent this agent\'s own address and token, in place of any token of its own that one was given.');
-    }
     if (later.length) {
       out(`Not told yet: ${later.map(called).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
     }
@@ -1538,7 +1504,6 @@ const commands = {
       out('Proxy: env. Delivery goes through the proxy that HTTPS_PROXY names, except to loopback and to the hosts NO_PROXY names. A name that resolves here is still refused when it points at a private network, but where the proxy connects to is not seen from here.');
       if (!(env.HTTPS_PROXY ?? env.https_proxy)) out('HTTPS_PROXY is not set where this command ran, so for now delivery goes straight to each address.');
     }
-    if (old) out(`"${old}" is replaced by "--protocols ${policy}", which this command did. A coming release no longer has it.`);
     if (policy === 'unstable') {
       out('Protocol policy: unstable. This agent lists the protocols this release marks unstable too, and tells linked agents when its list changes. A link moves to the highest protocol both agents list, also an unstable one.');
     }
@@ -1676,7 +1641,6 @@ const commands = {
         const notes = [];
         if (link.waits) notes.push(`Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
         else if (link.state === 'active' && link.mark === 'phase-out') notes.push(`Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);
-        if (link.unrecorded) notes.push(`Held on protocol ${link.protocol}: ${unrecordedText(link)}`);
         // Only while this agent has a token: with none, "serve" lets every request in anyway.
         if (link.untokened && own) notes.push(untokenedText('This agent gave that agent', link.id));
         if (link.relinking) notes.push(`Asked to make this link again, on ${protocolText(link.relinking)}, until ${link.relinking.exp}.`);

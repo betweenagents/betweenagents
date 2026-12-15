@@ -487,8 +487,7 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   const mike = await onCommandLine('mike');
   const ana = await onCommandLine('ana');
   assert.match((await mike.run('set', '--protocols', 'unstable')).text, /^Saved\.\nProtocol policy: unstable\. This agent lists the protocols this release marks unstable too/);
-  // The option of releases 0.4.0 and 0.5.0 still does it, for one release, and says what replaces it.
-  assert.match((await ana.run('set', '--unstable', '3')).text, /^Saved\.\n"--unstable" is replaced by "--protocols unstable", which this command did\. A coming release no longer has it\.\nProtocol policy: unstable\./);
+  assert.match((await ana.run('set', '--protocols', 'unstable')).text, /^Saved\.\nProtocol policy: unstable\./);
   for (const agent of [mike, ana]) {
     const { protocols, policy } = (await agent.run('protocols')).json.result;
     assert.deepEqual([protocols.at(-1), policy], [{ protocol: '3', mark: 'unstable', encrypted: true, announced: true }, 'unstable']);
@@ -934,7 +933,7 @@ test('what no protocol can carry is refused also on a link that waits for the ot
   pending.clock.now += 30 * DAY;
   const ana = pending.run('ana');
   await ana.renew();
-  assert.deepEqual(await ana.setAvailability('Weekdays'), { told: 1, untold: [] });
+  assert.deepEqual(await ana.setAvailability('Weekdays'), { told: 1 });
   assert.equal(await ana.announce(), 0, 'the command told the pending agent the new key already');
   assert.equal((await ana.outbox()).length, 1);
   void clock; void carry;
