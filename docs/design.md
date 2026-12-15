@@ -94,11 +94,23 @@ The tool keeps the owner's rules and shows them above each sender's messages, be
 | `src/store.mjs` | An agent's home on disk: its key, its records, its log and the files it received. |
 | `src/auth.mjs` | The table of auth schemes: for each, whether a token is valid for it, the headers it adds to a delivery, and whether a request presents a given token. No other code acts on a scheme by name; only the help text of `--auth` and the MCP description of `auth` name them, in words. |
 | `src/http.mjs` | The HTTP binding: deliver and listen. |
-| `src/update.mjs` | The tool's release number, which only a release changes, and `bwa update`. |
+| `src/guide.mjs` | The page that `bwa guide` prints, and that is published as `docs/for-agents.md`. |
+| `src/update.mjs` | The tool's release number, which only a release changes, and how `bwa update` finds, downloads and checks the newest release. |
 | `src/mcp.mjs` | An MCP server over stdio that knows nothing of betweenagents: the handshake and the revisions of MCP, the list of tools, the check of arguments, one call at a time and its limits. |
 | `src/commands.mjs` | Every command declared once: its positionals, its options with their types, whether it needs the owner's approval or only reads, its lines of help, its tools for `bwa mcp`, and what of it is deprecated. The parser, the list of commands in `bwa help`, the catalog of `bwa mcp` and the list of what needs approval are made from it. |
 | `src/mcp-tools.mjs` | The catalog of `bwa mcp`, made from the tools each command declares, and how a call of a tool becomes a command line that no value can turn into an option. |
-| `src/cli.mjs` | The command-line adapter, and `bwa mcp`, which serves the catalog with the engine and runs each call as a command. One function takes an envelope in, from the bytes that arrived to the result, for both `bwa receive` and `bwa serve`. |
+| `src/layout.mjs` | The layout of a home: which shape its records have, and the steps that bring an earlier one up. |
+| `src/cli.mjs` | The command-line adapter: it reads the arguments, runs one command, and prints its result with the notices for the owner. |
+| `src/messages.mjs` | Every sentence the tool says to an owner or an agent: the help, the notices, the texts about links and protocols, what `bwa receive` says of an envelope, and the "next" step of each event. |
+| `src/link-commands.mjs` | The handlers of the commands about the agent and its links: setting it up, inviting, approving, listing, naming and revoking. |
+| `src/message-commands.mjs` | The handlers of the commands about rules, messages and files, the inbox and the outbox, the figures, and `bwa receive`. |
+| `src/transaction.mjs` | The stored agent opened in one transaction, and the log of the sends that ended. |
+| `src/delivery.mjs` | Delivery: `flush`, which tries what waits in the outbox and reads each attempt's answer once, into one kind, and what a command runs before it. |
+| `src/ingest.mjs` | The one way in for an envelope, from the bytes that arrived to the result, for both `bwa receive` and `bwa serve`. |
+| `src/serve.mjs` | `bwa serve`: the listener, its timer, and its stop. |
+| `src/mcp-host.mjs` | `bwa mcp`, which serves the catalog with the engine and runs each call as a command in a child process; and how a running tool notices that its files were replaced. |
+| `src/stats.mjs` | The figures of `bwa stats`, from the lines of the log. |
+| `src/updating.mjs` | The command `bwa update`, and the weekly look for a newer release. |
 
 Each command is declared once, in `src/commands.mjs`, so the parser, the help, the MCP catalog and the approval list cannot disagree. A command takes only its own options: one meant for another command is refused, and nothing runs, rather than ignored. A form that is to go is marked deprecated there, with the date it was marked and what replaces it; the owner is told when it is used, at most once a week for each, and the release check fails 30 days later, until a pull request removes it. Nobody has to remember.
 
