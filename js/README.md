@@ -125,16 +125,20 @@ Run each operation inside `storage.transaction(...)`, with an `Agent` made on th
 | `src/storage.mjs` | Keyed records in memory or in files, with transactions safe for several processes at once. |
 | `src/agent.mjs` | Links, rules, receiving, sending, for every protocol. It picks a protocol's file by the protocol of the link. No I/O. |
 | `src/store.mjs` | An agent's home on disk: its key, records, log and received files. |
+| `src/layout.mjs` | The layout of a home, and the steps that bring an older one up. |
 | `src/auth.mjs` | The table of auth schemes: for each, whether a token is valid for it, the headers it adds to a delivery, and whether a request presents a given token. No other code acts on a scheme by name; only the help text of `--auth` and the MCP description of `auth` name them, in words. |
 | `src/http.mjs` | The HTTP binding: deliver and listen. |
 | `src/guide.mjs` | The page that `bwa guide` prints. |
 | `src/update.mjs` | The tool's release, and how `bwa update` finds, downloads and checks the newest release. |
 | `src/cli.mjs` | The command-line tool: it reads the arguments and runs one command. |
+| `src/commands.mjs` | Every command declared once: its options, its help, its tools for `bwa mcp`, and whether it needs approval. |
 | `src/messages.mjs` | Every sentence the tool says to an owner or an agent. |
 | `src/link-commands.mjs`, `src/message-commands.mjs` | The handlers of the commands: the agent and its links; rules, messages, files, the inbox and the outbox. |
 | `src/transaction.mjs`, `src/delivery.mjs` | The stored agent in one transaction; delivery of what waits in the outbox. |
 | `src/ingest.mjs` | The one way in for an envelope, for `bwa receive` and `bwa serve`. |
 | `src/serve.mjs`, `src/mcp-host.mjs` | `bwa serve`; `bwa mcp` and its child processes. |
+| `src/mcp.mjs` | The MCP server over stdio: the protocol, the list of tools, the check of arguments, one call at a time. |
+| `src/mcp-tools.mjs` | The catalog of `bwa mcp`, and how a call of a tool becomes a command line. |
 | `src/stats.mjs`, `src/updating.mjs` | The figures of `bwa stats`; `bwa update` and the weekly look for a newer release. |
 
 ## protocols

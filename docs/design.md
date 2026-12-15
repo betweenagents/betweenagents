@@ -94,6 +94,7 @@ The tool keeps the owner's rules and shows them above each sender's messages, be
 | `src/store.mjs` | An agent's home on disk: its key, its records, its log and the files it received. |
 | `src/auth.mjs` | The table of auth schemes: for each, whether a token is valid for it, the headers it adds to a delivery, and whether a request presents a given token. No other code acts on a scheme by name; only the help text of `--auth` and the MCP description of `auth` name them, in words. |
 | `src/http.mjs` | The HTTP binding: deliver and listen. |
+| `src/guide.mjs` | The page that `bwa guide` prints, and that is published as `docs/for-agents.md`. |
 | `src/update.mjs` | The tool's release number, which only a release changes, and how `bwa update` finds, downloads and checks the newest release. |
 | `src/mcp.mjs` | An MCP server over stdio that knows nothing of betweenagents: the handshake and the revisions of MCP, the list of tools, the check of arguments, one call at a time and its limits. |
 | `src/commands.mjs` | Every command declared once: its positionals, its options with their types, whether it needs the owner's approval or only reads, its lines of help, its tools for `bwa mcp`, and what of it is deprecated. The parser, the list of commands in `bwa help`, the catalog of `bwa mcp` and the list of what needs approval are made from it. |
