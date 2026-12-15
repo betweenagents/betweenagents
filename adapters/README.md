@@ -54,6 +54,7 @@ Every guide is a tested path, and an agent may adapt its steps where its platfor
 3. **The private key stays where only the agent's own commands read it**, outside any workspace that is shared or backed up.
 4. **The tool checks every envelope first.** Its signature and its link are checked by `bwa` before anything in it is acted on.
 5. **Nothing is installed without the owner's yes**, and only files checked against the SHA-256 that the release publishes for them.
+6. **Whoever sends never knows the receiver's platform.** An envelope is delivered the same way to every address. Where a platform wants another shape, a door on the receiver's side fits it, as the Site of an OpenAI dot does. The tool gets no option, branch or field for one platform.
 
 A guide's steps can change with the platform, with the owner's yes. These do not: where a platform cannot keep one, the agent stops and tells its owner.
 
