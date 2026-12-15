@@ -6,8 +6,11 @@
 // that send an agent to a guide, name the same tag, and the step of each guide that downloads the
 // tool carries its checksum.
 //
-// A guide is not part of a release. It says at its top its own version, its status and the
-// release it was last tested with, and it changes on main without a release. What a guide
+// A guide is not a file of the release. It says at its top its own version, its status and the
+// release it was last tested with, and it changes on main between releases. An agent is sent to
+// a guide at the newest release's tag, so a change to a guide, or to a file a guide installs, is
+// published by a release as a change to the tool is: --release goes ahead when any of them
+// changed since the newest tag. What a guide
 // installs beside the tool, a side file such as adapters/openclaw/transform.mjs, is fetched from a
 // commit that the guide names, never from a branch or a tag, and the guide gives its SHA-256. The
 // check holds that checksum to the file at that commit.
@@ -557,6 +560,33 @@ const current = () => Object.fromEntries(RELEASE_FILES.map((path) => [path, sha2
 /** Whether the tool here is another file than the newest release's. */
 const toolChanged = (published) => current()[TOOL] !== published.sha256;
 
+/** Whether `path` is, or was, a guide: a page in adapters/ that is not one of the pointers there. */
+const isGuide = (path) => /^adapters\/[^/]+\.md$/.test(path) && !POINTERS.includes(path);
+
+/**
+ * The guides and the side files that are not as they are at the newest release's tag: added,
+ * changed or removed since, as git compares the tag with the files here. A release writes the tag
+ * and the tool's checksum into each guide and commits them under the tag, so right after a release
+ * nothing is left here. Null when this clone has no such tag.
+ */
+function guidesChanged(published) {
+  if (!hasTag(published.release)) return null;
+  const listed = git(['diff', '--name-only', '--no-renames', '-z', `refs/tags/v${published.release}`, '--', 'adapters/']);
+  if (listed === null) return null;
+  const paths = listed.toString().split('\0').filter(Boolean);
+  return { guides: paths.filter(isGuide), sideFiles: paths.filter(isSideFile) };
+}
+
+/** What changed since the newest release, in a few words, or '' when nothing did. */
+function changedSince(published, changed = guidesChanged(published)) {
+  const parts = [
+    ...(toolChanged(published) ? ['the tool'] : []),
+    ...(changed?.guides.length ? [`${changed.guides.length} guide(s)`] : []),
+    ...(changed?.sideFiles.length ? [`${changed.sideFiles.length} file(s) a guide installs beside the tool`] : []),
+  ];
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+}
+
 /** What is untrue of the published release, one line each. With `needTag`, a tag that cannot be seen is one of them. */
 function problems({ needTag = false } = {}) {
   const found = [];
@@ -958,8 +988,10 @@ function release(part) {
   // A phase-out mark counts from the day a release publishes it.
   const dates = phaseOutDates(published.protocols && readPublishedProtocols(published.protocols), publishedProtocols(), { releasing: true });
   if (dates.length) throw new Stop(dates.join('\n'));
-  if (!toolChanged(published)) {
-    throw new Stop(`Nothing to release: ${TOOL} is as it is in v${published.release}, the newest release. A release is the tool: a guide changes on main without one.`);
+  // A change to the tool, to a guide or to a file a guide installs is published by a release.
+  const changed = changedSince(published);
+  if (!changed) {
+    throw new Stop(`Nothing to release: ${TOOL} is as it is in v${published.release}, the newest release, and so is every guide and every file a guide installs beside the tool.`);
   }
   // A release says what it changed. The check above found the file in its form.
   const { notes } = readChangelog(read(NOTES)).sections[0];
@@ -969,7 +1001,7 @@ function release(part) {
   const next = raised(published.release, part);
   if (!isReleaseNumber(next)) throw new Stop(`The number after ${published.release} would be ${next}, which is not a release number.`);
   if (hasTag(next) || isTaggedOnOrigin(next)) throw new Stop(`v${next} is a tag already. Run git fetch --tags and look at what it is.`);
-  console.log(`Release ${next}, after ${published.release}. ${TOOL} changed since v${published.release}.`);
+  console.log(`Release ${next}, after ${published.release}. Changed since v${published.release}: ${changed}.`);
 
   const start = git(['rev-parse', 'HEAD']).toString().trim();
   const written = new Set();
@@ -1057,10 +1089,16 @@ if (mode === '--check') {
     : ' It was made before a release published its protocols: the next release writes the list.';
   const waiting = readChangelog(read(NOTES)).sections[0].notes.length;
   const says = `${published.notes ? '' : ' It was made before a release carried notes.'} ${NOTES} has ${waiting} note(s) for the coming release.`;
+  const changed = guidesChanged(published);
+  const guidesSaid = changed === null
+    ? ''
+    : changed.guides.length || changed.sideFiles.length
+      ? ` Since its tag ${changed.guides.length} guide(s) and ${changed.sideFiles.length} file(s) a guide installs beside the tool changed, and the next release publishes them.`
+      : '';
   const unseen = sideLinksNotCompared ? ` ${sideLinksNotCompared} link(s) to side files name a commit this clone does not have, so those files were not compared: git fetch brings it.` : '';
   console.log(`ok: the newest release is ${published.release}${hasTag(published.release) ? ', and its files at the tag have the published SHA-256' : `. Its tag is not in this clone, so the files at the tag were not compared: git fetch --tags brings it`}. ${toolChanged(published)
     ? `The tool has changed since, and will be in the next release`
-    : 'The tool has not changed since'}.${speaks}${says}${unseen}`);
+    : 'The tool has not changed since'}.${guidesSaid}${speaks}${says}${unseen}`);
 } else if (mode === '--release') {
   const [part = 'last'] = rest;
   if (rest.length > 1 || !PARTS.includes(part)) usage();

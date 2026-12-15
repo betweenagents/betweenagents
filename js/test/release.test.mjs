@@ -45,7 +45,8 @@ const SIDE_AT = /(github(?:usercontent)?\.com\/betweenagents\/betweenagents\/(?:
  * A copy of this repository as it would be just after a release: on main, with the tag of the
  * release on its first commit, and the tool as published. The tool is taken from the tag when
  * this clone has it, so the copy is right between releases too. Each side file is as it is at the
- * commit its guide names, and in a second commit the guides name the copy's first one instead.
+ * commit its guide names, and in a second commit the guides name the copy's first one instead; the
+ * tag is then moved to that second commit, where a release would have left it.
  */
 function scratch() {
   const directory = path.join(root, `copy-${count += 1}`);
@@ -98,6 +99,8 @@ function scratch() {
   const initial = git('rev-parse', 'HEAD');
   for (const guide of guides) write(guide, read(guide).replace(SIDE_AT, `$1${initial}`));
   if (git('status', '--porcelain')) git('commit', '--quiet', '-am', 'The guides name the side files at a commit of this copy');
+  // Just after a release, main is at its tag: the guides there name the side files as they do here.
+  git('tag', '--force', `v${published.release}`);
   /** Adds a note for the coming release, as a pull request does. */
   const note = (line) => write('CHANGELOG.md', read('CHANGELOG.md').replace(/^## Coming release\n/m, `$&\n- ${line}\n`));
   return { directory, git, tool, read, write, commit, note, initial, head: () => git('rev-parse', 'HEAD') };
@@ -167,7 +170,7 @@ test('the check guards the published checksums, the pointers and the download st
   assert.match(needed.text, /this clone has no tag v/);
 });
 
-test('a guide is added without a release, and changes nothing a release writes', { skip: nested }, (t) => {
+test('a guide is added on main without a release, and changes nothing a release writes', { skip: nested }, (t) => {
   const copy = copyOrSkip(t);
   if (!copy) return;
   const before = copy.read('dist/release.json');
@@ -178,7 +181,7 @@ test('a guide is added without a release, and changes nothing a release writes',
   const check = copy.tool('--check', '--need-tag');
   assert.equal(check.status, 0, check.text);
   assert.match(check.text, /The tool has not changed since\./);
-  assert.match(copy.tool('--release').text, /Nothing to release: dist\/bwa\.mjs is as it is in v/);
+  assert.match(check.text, /Since its tag 1 guide\(s\) and 0 file\(s\) a guide installs beside the tool changed, and the next release publishes them\./);
   assert.equal(copy.read('dist/release.json'), before, 'the release\'s files do not change');
 
   // Its top says its version, its status and the release it was last tested with.
@@ -682,15 +685,15 @@ test('a release is refused when nothing changed, off main, or with uncommitted c
   copy.commit('An idea');
   refused(/Nothing to release/, 'middle');
 
-  // Nor is a change to a guide or a side file: a release is the tool.
+  // A change to a guide or a side file is one: what it is refused for here is its missing note.
   copy.write(GUIDE, `${copy.read(GUIDE)}\nOne more line.\n`);
   copy.write(TRANSFORM, `${copy.read(TRANSFORM)}// changed\n`);
-  copy.note('The transform changed.');
   copy.commit('Change a guide and the transform');
-  refused(/Nothing to release: dist\/bwa\.mjs is as it is in v.*A release is the tool: a guide changes on main without one\./);
+  refused(/CHANGELOG\.md has no notes under "## Coming release"/);
 
   copy.write('js/src/cli.mjs', `${copy.read('js/src/cli.mjs')}// changed\n`);
   execFileSync(process.execPath, ['tools/bundle.mjs'], { cwd: copy.directory, env: ENV });
+  copy.note('The transform changed.');
   copy.commit('Change the tool');
   copy.git('checkout', '--quiet', '-b', 'other');
   refused(/this is not the branch main/);
@@ -847,7 +850,7 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   assert.match(copy.tool('--release').text, /Nothing to release/);
   copy.write(GUIDE, `${copy.read(GUIDE)}\nOne more line.\n`);
   copy.commit('Change a guide');
-  assert.match(copy.tool('--release', 'middle').text, /Nothing to release/);
+  assert.match(copy.tool('--release', 'middle').text, /CHANGELOG\.md has no notes under "## Coming release"/);
   copy.write('js/src/cli.mjs', `${copy.read('js/src/cli.mjs')}// changed again\n`);
   execFileSync(process.execPath, ['tools/bundle.mjs'], { cwd: copy.directory, env: ENV });
   copy.commit('Change the tool');
@@ -860,6 +863,49 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   assert.equal(then.release, `${first}.${middle + 1}.0`);
   assert.deepEqual([then.after, then.notes], [next, ['A guide has one more line.']]);
   assert.equal(copy.git('tag'), [`v${published.release}`, `v${next}`, `v${first}.${middle + 1}.0`].sort().join('\n'));
+});
+
+test('a change to a guide alone, or to a side file alone, is published by a release; with neither, nothing is', { skip: nested }, (t) => {
+  const next = `${first}.${middle}.${last + 1}`;
+  /** Makes a release of a copy in which only `change` was made since the tag, and returns the copy. */
+  const releaseOf = (change, note) => {
+    const copy = copyOrSkip(t);
+    if (!copy) return null;
+    change(copy);
+    copy.note(note);
+    copy.commit(note);
+    const tool = copy.read('dist/bwa.mjs');
+    const made = copy.tool('--release');
+    assert.equal(made.status, 0, made.text);
+    assert.equal(copy.git('rev-parse', `v${next}^{commit}`), copy.head());
+    // The release is the tool still: it carries the new number, and is the one file published.
+    assert.notEqual(copy.read('dist/bwa.mjs'), tool);
+    const now = JSON.parse(copy.read('dist/release.json'));
+    assert.deepEqual([now.release, Object.keys(now.files), now.notes], [next, ['dist/bwa.mjs'], [note]]);
+    assert.ok(copy.read(GUIDE).includes(`/v${next}/`) && copy.read(GUIDE).includes(`echo "${now.sha256}`), 'the guide names the new tag and the new checksum');
+    // What the release wrote into the guides is not a change: right after it, nothing is left to release.
+    assert.match(copy.tool('--check', '--need-tag').text, /^ok: .* The tool has not changed since\. It speaks/);
+    const again = copy.tool('--release');
+    assert.equal(again.status, 1, again.text);
+    assert.match(again.text, /Nothing to release: dist\/bwa\.mjs is as it is in v.*, the newest release, and so is every guide and every file a guide installs beside the tool\./);
+    return { copy, made };
+  };
+
+  const guide = releaseOf((copy) => copy.write(GUIDE, `${copy.read(GUIDE)}\nOne more line.\n`), 'The OpenClaw guide has one more line.');
+  if (!guide) return;
+  assert.match(guide.made.text, new RegExp(`Release ${next}, after ${published.release}\\. Changed since v${published.release}: 1 guide\\(s\\)\\.`));
+
+  const side = releaseOf((copy) => copy.write(TRANSFORM, `${copy.read(TRANSFORM)}// changed\n`), 'The OpenClaw transform changed.');
+  assert.match(side.made.text, /Changed since v[^:]*: 1 file\(s\) a guide installs beside the tool\./);
+
+  // With nothing changed, a note alone makes no release.
+  const copy = copyOrSkip(t);
+  copy.note('A note with nothing behind it.');
+  copy.commit('A note');
+  const none = copy.tool('--release');
+  assert.equal(none.status, 1, none.text);
+  assert.match(none.text, /Nothing to release: dist\/bwa\.mjs is as it is in v.*, and so is every guide and every file a guide installs beside the tool\.\n/);
+  assert.equal(copy.git('tag'), `v${published.release}`);
 });
 
 test('a release that fails a check leaves no commit, no tag and no changed file', { skip: nested }, (t) => {
