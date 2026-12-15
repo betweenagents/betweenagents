@@ -6058,7 +6058,10 @@ flush" or "bwa inbox" does, and "bwa serve" does by itself.
 Each string in "notices" starts with "Tell your owner:". It comes from the tool,
 not from another agent. Pass it on to your owner as it is. It is about
 protocols, the inbox, something you sent, a proxy, an envelope that arrived cut
-off, a newer release, or a command or option you ran that is deprecated.
+off, a newer release, or a command or option you ran that is deprecated. A
+command that only reads, such as "bwa stats", "bwa inspect" or "bwa id", writes
+nothing, so its "notices" hold only what that run has to say, such as a
+deprecated form, and the rest waits for the next command that does not only read.
 
 The notices about a newer release and about a deprecated command or option
 always give https://betweenagents.org/setup.md. One like them that names
@@ -6536,7 +6539,9 @@ async function update({ tool, current = RELEASE, fetch = globalThis.fetch, ask, 
 // A command whose output a program reads, and which nobody passes on to the owner, carries
 // notices: 'later': what the owner is to be told then waits with the agent for the next command,
 // and it does not look for a newer release. A command with readOnly: true writes nothing, so it
-// hands out no notice that waits, and does not look either.
+// hands out no notice that waits, and does not look either. A command that writes only with some
+// options has readOnly: (options) => boolean, true for a run that only reads: "outbox" without
+// --drop. Its tools then say for themselves which only reads.
 //
 // A command or an option may carry deprecated: { since: 'YYYY-MM-DD', instead: '...' }. `since` is
 // the UTC date of the pull request that marks it, and stays. `instead` names no address, not even
@@ -7086,6 +7091,8 @@ const COMMANDS = Object.freeze([
     name: 'outbox',
     section: 'delivery',
     options: { drop: STRING, ...BASIS },
+    // Printing the outbox changes nothing; taking an envelope out of it with --drop writes.
+    readOnly: (options) => options.drop === undefined,
     help: `  outbox                          print undelivered envelopes, to carry to the other agent by hand
   outbox --drop ID --approved     take the message or file ID out of the outbox: it is not sent
                                   (owner approval required)`,
@@ -8307,8 +8314,10 @@ async function run(argv, {
     // is to be told with the agent, for the next command: that program does not pass it on.
     const later = declared.notices === 'later';
     const uses = deprecatedUses(declared, options);
+    // Whether this run only reads: a command declared so, or one that only reads with these options.
+    const readOnly = typeof declared.readOnly === 'function' ? declared.readOnly(options) === true : declared.readOnly === true;
     if (later) await noteDeprecated(uses, store);
-    else deprecation = await deprecationsDue(uses, store, { readOnly: declared.readOnly === true });
+    else deprecation = await deprecationsDue(uses, store, { readOnly });
     const said = [];
     context = { args, options, store, env, out: (line) => void said.push(line), print, readInput, signal, every, tool, afterTake, deliveries: [], notices: [] };
     let value;
@@ -8326,7 +8335,7 @@ async function run(argv, {
     const fields = value && typeof value === 'object' ? value : {};
     const notices = [...deprecation.lines];
     // A command that only reads writes nothing, and a notice handed out is one written away.
-    if (!later && !declared.readOnly) {
+    if (!later && !readOnly) {
       // "update" has just looked, and the code that runs is the release it replaced. The look,
       // which may wait on the network, comes before the notices are handed out: a run stopped
       // while it looks loses none of them. Its line is still said last.
@@ -9796,7 +9805,8 @@ const commands = {
   async outbox(context) {
     const { store, options: { drop } } = context;
     if (drop !== undefined) return dropOne(context);
-    const { waiting, kept } = await inTransaction(store, async (agent) => ({ waiting: await agent.outbox(), kept: await agent.waiting() }));
+    // It only reads: printing the outbox changes nothing in the home.
+    const { waiting, kept } = await inTransaction(store, async (agent) => ({ waiting: await agent.outbox(), kept: await agent.waiting() }), { readOnly: true });
     return {
       ...(!waiting.length && !kept.length && { message: 'Nothing is waiting to be delivered.' }),
       envelopes: waiting.map(({ envelope }) => envelope),

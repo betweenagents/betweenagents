@@ -798,6 +798,28 @@ test('some commands never look, nor does a copy in a clone of the repository', a
   assert.equal(clone.self().releaseLooked, undefined);
 });
 
+test('"bwa outbox" only reads: it hands out no notice that waits and does not look; the next command that writes does both', async () => {
+  const mike = looking({ [NEWEST_RELEASE_URL]: published(NEXT) });
+  await mike.run('init', '--name', 'Mike', '--address', 'https://mike.example/in');
+  assert.equal(mike.looks(), 1);
+  // A week later the look is due, and a notice waits with the agent: "receive --json", whose
+  // output a program reads, leaves the line about its deprecated option for the next command.
+  mike.later(8);
+  await mike.run('receive', '--json', path.join(mike.directory, 'none.json'));
+  const self = JSON.stringify(mike.self());
+  const printed = await mike.run('outbox');
+  assert.equal(printed.code, 0);
+  assert.deepEqual(printed.json.result.notices, []);
+  assert.equal(mike.looks(), 1, '"outbox" looked for a release');
+  assert.equal(JSON.stringify(mike.self()), self, '"outbox" changed the home');
+  // "links" does not only read: it hands the waiting notice out, and looks.
+  const notices = (await mike.run('links')).json.result.notices;
+  assert.equal(notices.length, 2, notices.join('\n'));
+  assert.match(notices[0], /^Tell your owner: .*--json/);
+  assert.equal(notices[1], told(NEXT));
+  assert.equal(mike.looks(), 2);
+});
+
 test('what a linked agent sends never starts a look', async (t) => {
   const { mike, ana, net } = await linkedPair(t, { [NEWEST_RELEASE_URL]: published(NEXT) });
   assert.equal(ana.requests.length, 1, 'Ana looked at her first command');

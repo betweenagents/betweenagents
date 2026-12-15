@@ -18,7 +18,9 @@
 // A command whose output a program reads, and which nobody passes on to the owner, carries
 // notices: 'later': what the owner is to be told then waits with the agent for the next command,
 // and it does not look for a newer release. A command with readOnly: true writes nothing, so it
-// hands out no notice that waits, and does not look either.
+// hands out no notice that waits, and does not look either. A command that writes only with some
+// options has readOnly: (options) => boolean, true for a run that only reads: "outbox" without
+// --drop. Its tools then say for themselves which only reads.
 //
 // A command or an option may carry deprecated: { since: 'YYYY-MM-DD', instead: '...' }. `since` is
 // the UTC date of the pull request that marks it, and stays. `instead` names no address, not even
@@ -568,6 +570,8 @@ export const COMMANDS = Object.freeze([
     name: 'outbox',
     section: 'delivery',
     options: { drop: STRING, ...BASIS },
+    // Printing the outbox changes nothing; taking an envelope out of it with --drop writes.
+    readOnly: (options) => options.drop === undefined,
     help: `  outbox                          print undelivered envelopes, to carry to the other agent by hand
   outbox --drop ID --approved     take the message or file ID out of the outbox: it is not sent
                                   (owner approval required)`,

@@ -386,8 +386,10 @@ async function run(argv, {
     // is to be told with the agent, for the next command: that program does not pass it on.
     const later = declared.notices === 'later';
     const uses = deprecatedUses(declared, options);
+    // Whether this run only reads: a command declared so, or one that only reads with these options.
+    const readOnly = typeof declared.readOnly === 'function' ? declared.readOnly(options) === true : declared.readOnly === true;
     if (later) await noteDeprecated(uses, store);
-    else deprecation = await deprecationsDue(uses, store, { readOnly: declared.readOnly === true });
+    else deprecation = await deprecationsDue(uses, store, { readOnly });
     const said = [];
     context = { args, options, store, env, out: (line) => void said.push(line), print, readInput, signal, every, tool, afterTake, deliveries: [], notices: [] };
     let value;
@@ -405,7 +407,7 @@ async function run(argv, {
     const fields = value && typeof value === 'object' ? value : {};
     const notices = [...deprecation.lines];
     // A command that only reads writes nothing, and a notice handed out is one written away.
-    if (!later && !declared.readOnly) {
+    if (!later && !readOnly) {
       // "update" has just looked, and the code that runs is the release it replaced. The look,
       // which may wait on the network, comes before the notices are handed out: a run stopped
       // while it looks loses none of them. Its line is still said last.
@@ -1875,7 +1877,8 @@ const commands = {
   async outbox(context) {
     const { store, options: { drop } } = context;
     if (drop !== undefined) return dropOne(context);
-    const { waiting, kept } = await inTransaction(store, async (agent) => ({ waiting: await agent.outbox(), kept: await agent.waiting() }));
+    // It only reads: printing the outbox changes nothing in the home.
+    const { waiting, kept } = await inTransaction(store, async (agent) => ({ waiting: await agent.outbox(), kept: await agent.waiting() }), { readOnly: true });
     return {
       ...(!waiting.length && !kept.length && { message: 'Nothing is waiting to be delivered.' }),
       envelopes: waiting.map(({ envelope }) => envelope),
