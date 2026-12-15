@@ -71,26 +71,22 @@
 //   filekeys/<hash of a file>  { filekey, ts }: the key a file was sealed with before it is sent
 //                              by URL on an encrypted link, kept for 7 days
 
-import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import {
-  MAX_PROTOCOLS, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
-  isAgentId, nextOf, parseProtocols, pickProtocol, proofFor, readInvite, sameProof, timestamp, protocolsOf,
+  b64u, compareProtocols, digest, EnvelopeError, formatProtocols, idOf, inviteString, isAgentId,
+  MAX_PROTOCOLS, nextOf, parseProtocols, pickProtocol, proofFor, protocolsOf, readInvite, sameProof,
+  timestamp, unb64u,
 } from './envelope.mjs';
-import { AUTH_KINDS, PLAIN, SCHEMES, schemeOf, tokenFits } from './auth.mjs';
-import { POLICIES, PROTOCOLS, Spoken, listedUnder, policyOf } from './protocols.mjs';
+import { PLAIN, schemeOf, SCHEMES, tokenFits } from './auth.mjs';
+import { listedUnder, POLICIES, policyOf, PROTOCOLS, Spoken } from './protocols.mjs';
+import {
+  acceptable, called, calledTag, cleanAuth, cleanLabel, cleanTag, CLOCK_SKEW_MS, DAY_MS, defined,
+  hashOf, higher, HOUR_MS, joinTags, KEY, MAX_LABEL_LENGTH, mineOf, offeredOf, pad, protocolOf,
+  RELINK_DAYS, RETENTION_MS, saidOf, toldAll, UsageError,
+} from './agent-records.mjs';
 
-export const DAY_MS = 86_400_000;
-export const HOUR_MS = 3_600_000;
-export const RETENTION_MS = 7 * DAY_MS;
+export { RETENTION_MS, UsageError, labelsSaid, called, calledTag, cleanLabel, cleanTag, cleanAuth } from './agent-records.mjs';
 
-/**
- * Whether an invite of this agent's can still be accepted: it is unused, and a `link.accept` of it
- * could still arrive. That is until 7 days after its `exp`: an accept is created before `exp`, and
- * an envelope lives 7 days. `now` in milliseconds.
- */
-export const acceptable = (invite, now) => Boolean(invite) && !invite.used && now - Date.parse(invite.exp) <= RETENTION_MS;
-export const CLOCK_SKEW_MS = 5 * 60_000;
 const SENT_HISTORY_MS = 30 * DAY_MS;
 // How often the owner may be told that the same deprecated form was used.
 const DEPRECATED_TOLD_EVERY_MS = 7 * DAY_MS;
@@ -114,19 +110,13 @@ const OWNED = ['message', 'file'];
 const MAX_REQUESTS_PER_INVITE = 3;
 const MAX_RULE_LENGTH = 300;
 const MAX_RULES_PER_LIST = 50;
-export const MAX_LABEL_LENGTH = 32;
 const MAX_AVAILABILITY_LENGTH = 200;
-// How long a request to make a link again stays open: as long as an envelope may be on its way.
-export const RELINK_DAYS = 7;
 // How much of the inbox one peer may fill before the owner has read it: unread messages and files,
 // and their size as stored. Past either, a new one is answered `retry`, and stays with its sender where the sender receives that answer.
 // The owner can change both with "bwa set --inbox-items N --inbox-mb N".
 export const INBOX_ITEMS = 1000;
 export const INBOX_MB = 20;
 const MB = 1_048_576;
-
-/** A mistake by the caller, as opposed to a bad envelope from a peer. */
-export class UsageError extends Error {}
 
 /**
  * Whether process `pid` is still running. A process this one may not signal is still running.
@@ -296,60 +286,6 @@ export const BASELINE_RULES = {
   ],
 };
 
-/** Text inside one of the tool's sentences, in double quotes, with any double quote in it shown as an apostrophe. */
-const inQuotes = (text) => `"${String(text).replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').replaceAll('"', "'")}"`;
-
-/**
- * The labels that one run of a command put in the tool's sentences, as `called` rendered them: a
- * Set, for the run that set one. A result that holds one of them carries "warning".
- */
-export const labelsSaid = new AsyncLocalStorage();
-
-/**
- * A link's label, or a name an agent claimed, inside one of the tool's sentences: always in double
- * quotes, with any double quote in it shown as an apostrophe. Every sentence that holds a label
- * renders it here, and nowhere else, and the run is told of it. Without a label, the tool's own
- * words "an agent" stand in its place.
- */
-export const called = (label) => {
-  if (label === undefined || label === null) return inQuotes('an agent');
-  const said = inQuotes(label);
-  labelsSaid.getStore()?.add(said);
-  return said;
-};
-
-/** One of the owner's tags inside a sentence, quoted as a label is. A tag is only ever the owner's own text. */
-export const calledTag = (tag) => inQuotes(tag);
-
-/**
- * A label safe to print: letters and digits of any script, spaces, ".", "_" and "-", at most
- * 32 characters. A default label is the name a peer claimed, so nothing else of it survives.
- */
-export function cleanLabel(wanted, peer) {
-  const kept = String(wanted ?? '').replace(/[^\p{L}\p{N}\s._-]/gu, '').replace(/\s+/g, ' ').trim();
-  return [...kept].slice(0, MAX_LABEL_LENGTH).join('').trim() || `agent-${peer.slice(0, 6)}`;
-}
-
-/**
- * One of the owner's tags for a link: the characters and the limit of a label, with runs of spaces
- * made one. Unlike a label, which may start as a name a peer claimed, a tag is only ever the
- * owner's own text, so text that does not fit is refused rather than cut down.
- */
-export function cleanTag(wanted) {
-  const tag = String(wanted ?? '').replace(/\s+/g, ' ').trim();
-  if (!tag) throw new UsageError('Say the tag: a few words, such as "website contacts".');
-  if (/[^\p{L}\p{N} ._-]/u.test(tag)) throw new UsageError('A tag holds letters and digits, spaces, ".", "_" and "-", and nothing else.');
-  if ([...tag].length > MAX_LABEL_LENGTH) throw new UsageError(`A tag can be at most ${MAX_LABEL_LENGTH} characters.`);
-  return tag;
-}
-
-/** Tags together, each once: case does not count, and the spelling first given stays. */
-export function joinTags(...lists) {
-  const tags = [];
-  for (const tag of lists.flat()) if (tag && !tags.some((had) => had.toLowerCase() === tag.toLowerCase())) tags.push(tag);
-  return tags;
-}
-
 /** What an agent says about when it is usually available: one line, at most 200 characters. */
 export function cleanAvailability(wanted) {
   const text = String(wanted ?? '').replace(/\s+/g, ' ').trim();
@@ -357,33 +293,6 @@ export function cleanAvailability(wanted) {
   if ([...text].length > MAX_AVAILABILITY_LENGTH) throw new UsageError(`An availability can be at most ${MAX_AVAILABILITY_LENGTH} characters.`);
   return text;
 }
-
-/**
- * What one peer holds about this agent: the address, token and auth it was given, kept so that a
- * later `link.update` can repeat them, and the availability it was last told.
- */
-export const mineOf = ({ address, token, auth, availability }, hello) => ({
-  address, ...(token && { token }), ...(token && auth && { auth }), ...(availability && { availability }),
-  ...(hello && { protocols: hello.protocols }), ...(hello && saidOf(hello) && { said: saidOf(hello) }),
-});
-
-/**
- * Every protocol this agent has listed to the peer of a link, on that link: in the list it last
- * told, `mine`, and in those it told before, `offered`. An offer made is kept: the peer may have
- * acted on a list it was given before the owner changed the policy. See spec/protocols.md, section 5.2.
- */
-export const offeredOf = (link) => [...new Set([...(link.offered ?? []), ...(parseProtocols(link.mine.protocols) ?? [])])].sort(compareProtocols);
-
-/**
- * One short text for what a handshake said beyond the protocol list, such as an encryption key,
- * or undefined when it said nothing more. Kept with `mine`, so that a peer is told when it changes.
- */
-export function saidOf({ protocols: _protocols, ...more }) {
-  return Object.keys(more).length ? hashOf(JSON.stringify(Object.entries(more).sort(([a], [b]) => (a < b ? -1 : 1)))) : undefined;
-}
-
-/** Whether a peer that holds `mine` has been told everything `hello` says. */
-export const toldAll = (mine, hello) => mine.protocols === hello.protocols && mine.said === saidOf(hello);
 
 /**
  * Whether an envelope of a peer, created at `ts`, is as new as what a link or a request rests
@@ -404,27 +313,8 @@ const fresher = (record, ts) => ts > (record.updated ?? '');
 /** One short text for what is kept of a peer, such as its encryption key. */
 const keptOf = (record) => hashOf(JSON.stringify(Object.entries(record.kept ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))));
 
-/** The protocol a link or a request is on. */
-export const protocolOf = (record) => record?.protocol;
-
-export const higher = (a, b) => compareProtocols(a, b) > 0;
-
 /** The protocols a peer said it speaks, in a handshake envelope of protocol `v` with these fields. */
 const listOf = (v, fields) => protocolsOf({ v, ...('protocols' in fields && { protocols: fields.protocols }) });
-
-export const defined = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined && value !== null));
-
-/**
- * How a token is to be presented, as it is stored and sent: the name of a scheme of auth.mjs, or
- * nothing for the first, which is what an absent `auth` means. Spec section 7.3.
- */
-export function cleanAuth(auth, token) {
-  const scheme = schemeOf(auth);
-  if (!scheme) throw new UsageError(`--auth takes ${AUTH_KINDS.map((kind) => `"${kind}"`).join(' or ')}.`);
-  if (scheme === PLAIN) return undefined;
-  if (!scheme.fits(token)) throw new UsageError(`With --auth ${scheme.name} the token must be ${scheme.need}: ${scheme.shape}.`);
-  return auth;
-}
 
 /** The words for a new token that does not fit the scheme it would be presented in. */
 export const unfitToken = (auth, start, back) => {
@@ -440,25 +330,6 @@ const layered = (all = noRules(), own = noRules(), lifted = []) =>
   Object.fromEntries(RULE_LISTS.map((list) => [list, [...(all[list] ?? []).filter((rule) => list !== 'never_do' || !lifted.includes(rule)), ...(own[list] ?? [])]]));
 
 // --- Records --------------------------------------------------------------------
-
-export function hashOf(text) {
-  return crypto.createHash('sha256').update(text).digest('base64url');
-}
-export const pad = (number) => String(number).padStart(13, '0');
-
-export const KEY = {
-  link: (peer) => `links/${peer}/link`,
-  sentFolder: (peer) => `links/${peer}/sent`,
-  sent: (peer, id) => `links/${peer}/sent/${id}`,
-  // Labels are compared without case, and hashed so that any text makes a safe key.
-  label: (label) => `labels/${hashOf(label.toLowerCase())}`,
-  request: (peer) => `requests/${peer}`,
-  invite: (id) => `invites/${id}`,
-  // The id is hex, so two ids that differ only in case stay apart on any file system.
-  seen: (from, id, ts) => `seen/${ts.slice(0, 10)}/${from}.${Buffer.from(id).toString('hex')}`,
-  own: (protocol) => `own/${protocol}`,
-  filekey: (bytes) => `filekeys/${crypto.createHash('sha256').update(bytes).digest('hex')}`,
-};
 
 /** Writes the records of a new agent. "self" comes last: its presence means the agent exists. */
 export async function setUp(storage, self, rules = BASELINE_RULES) {
