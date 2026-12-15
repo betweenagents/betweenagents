@@ -1088,8 +1088,9 @@ async function receiveOne({ store, env }, envelope) {
  * What "receive" says of an envelope: the fields of its one line. Of what the peer chose, only the
  * name it goes by, in "from", and nothing else. For a protocol this tool does not speak, the
  * envelope's own `v`, when it is a protocol name: nothing proves who wrote it, and it is said so
- * that an owner can act. "message" is the sentence "receive" has always said of that outcome, word
- * for word: the prompts that run it look for those words.
+ * that an owner can act. "message" is, word for word, the sentence the text form of "receive" printed
+ * of that outcome before every command printed JSON: the prompts that run it look for those words.
+ * "OK …" and "REJECTED …" read as at release 0.9.1, and "NOT TAKEN YET …" as reworded on main since.
  */
 const receiveFields = ({ result, reason, event, label, peer, note }, envelope) => {
   if (result === 'ok') {
@@ -1427,11 +1428,11 @@ const commands = {
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
     if (untold.length) {
-      out(`Not told: ${untold.map((label) => `"${plain(label)}"`).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
+      out(`Not told: ${untold.map(called).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
       out('They will learn it once you tell each where to deliver with "set --address URL --link AGENT", or when you link again. "set --address" alone tells every linked agent this agent\'s own address and token, in place of any token of its own that one was given.');
     }
     if (later.length) {
-      out(`Not told yet: ${later.map((label) => `"${plain(label)}"`).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
+      out(`Not told yet: ${later.map(called).join(', ')}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
     }
     if (limits.inboxItems || limits.inboxMb) {
       const { maxItems, maxBytes } = await inTransaction(context.store, (agent) => agent.inboxLimits(), { readOnly: true });

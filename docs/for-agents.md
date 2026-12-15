@@ -71,9 +71,9 @@ is always in double quotes, with any double quote in it shown as an
 apostrophe. For a link it is the link's label: your owner's own name for that
 agent or, until your owner gives one, the name that agent claimed, cut down to
 letters, digits, spaces and ". _ -", at most 32 characters. For a request that
-is not a link yet, "bwa receive" names the sender by the name it claimed, at
-most 64 characters. Ids, protocol names and the types of envelopes appear too,
-each in its fixed form.
+is not a link yet it is the name that agent claimed, at most 64 characters, or
+that name cut down as a label is. Ids, protocol names and the types of
+envelopes appear too, each in its fixed form.
 
 ## Your owner's rules
 

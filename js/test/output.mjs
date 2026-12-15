@@ -44,8 +44,7 @@ export function read(lines, argv) {
   // The result's own strings: its deliveries, its message, and then the rest, in the order of its keys.
   const stringsOf = (object) => {
     if (object !== result) return strings({ ...object, result: undefined });
-    const { result: word, deliveries: entries, message: words, ...rest } = object;
-    return [...deliveries, ...message, ...strings(rest)];
+    return [...deliveries, ...message, ...strings({ ...object, result: undefined, deliveries: undefined, message: undefined })];
   };
   const text = objects.flatMap(stringsOf);
   return { objects, result, text: text.join('\n'), said, raw: lines.join('\n') };
