@@ -434,11 +434,25 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const FETCH = `(?:curl|wget)[ \\t](?:\\\\\\n|[^\\n])*${AT_GITHUB}([^/\\s]+)\\/(\\S+)`;
 const DOWNLOAD = new RegExp(`(${FETCH}\\n\\s*echo ")([0-9a-f]{64})`, 'g');
 const FETCHES = new RegExp(FETCH, 'g');
-// A line of a guide on which curl or wget stands as a command, followed by a space or a tab.
-const DOWNLOADER = /(?<![\w./-])(?:curl|wget)[ \t]/;
-// A line that only checks a door: it names nothing of GitHub, and throws away what it gets or
-// sends a POST.
-const DOOR_CHECK = (line) => !/github/i.test(line) && (/(?:^|\s)-o \/dev\/null(?:\s|$)/.test(line) || /(?:^|\s)-X POST(?:\s|$)/.test(line));
+// A name of a command that downloads, curl or wget, in any letter case, as a run of letters inside
+// no longer word. A shell reads past quotes and backslashes, so these are set aside before it is
+// looked for: whatever a shell could run as curl or wget is one. Only prose that names the
+// command alone, in backticks, as in "the `curl` line of step 1", does not.
+const DOWNLOADER = /(?<![a-z])(?:curl|wget)(?![a-z])/gi;
+const NAMED_IN_PROSE = /`(?:curl|wget)`/g;
+const downloaders = (text) => text.replace(NAMED_IN_PROSE, '').replace(/['"\\]/g, '').match(DOWNLOADER)?.length ?? 0;
+// The command of a download line, written plainly: curl or wget, alone, followed by a space or a tab.
+const PLAIN_COMMAND = /(?<![\w./\\'"$`{}-])(?:curl|wget)[ \t]/g;
+// The options a door check may carry, and the argument each takes. Nothing else stands on it but
+// its one address.
+const DOOR_OPTIONS = new Map([
+  ['-o', (arg) => arg === '/dev/null'],
+  ['-X', (arg) => arg === 'POST'],
+  ['-w', (arg) => !/%output/i.test(arg)],
+  ['-H', () => true],
+  ['-d', () => true],
+]);
+const DOOR_FLAGS = /^-[sSfL]+$/;
 // The one address a download line may hold: a file of this repository, written whole and
 // literally, in a form the check holds to a ref and a checksum.
 const PLAIN_DOWNLOAD = new RegExp(`^https:\\/\\/(?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/[^/\\s]+\\/[^\\s]+$`);
@@ -446,23 +460,109 @@ const PLAIN_DOWNLOAD = new RegExp(`^https:\\/\\/(?:raw\\.githubusercontent\\.com
 const NOT_PLAIN = /['"\\{}[\]$`]/;
 
 /**
+ * `text` with each quoted part, its quotes included, and each character after a backslash written
+ * as "_", so that what is not "_" is what a shell reads outside quotes. Null when a quote is not
+ * closed.
+ */
+function outsideQuotes(text) {
+  let out = '';
+  for (let at = 0; at < text.length; at += 1) {
+    const char = text[at];
+    let end = at;
+    if (char === "'") end = text.indexOf("'", at + 1);
+    else if (char === '"') {
+      for (end = at + 1; end < text.length && text[end] !== '"'; end += text[end] === '\\' ? 2 : 1);
+      if (end >= text.length) end = -1;
+    } else if (char === '\\') end = Math.min(at + 1, text.length - 1);
+    if (end < 0) return null;
+    out += char === '\\' ? `\\${'_'.repeat(end - at)}` : end > at || char === "'" || char === '"' ? '_'.repeat(end - at + 1) : char;
+    at = end;
+  }
+  return out;
+}
+
+/**
+ * Whether the command `text` only checks a door, `masked` being `text` as outsideQuotes gives it:
+ * curl, written plainly, with one address that names nothing of GitHub, the options of
+ * DOOR_OPTIONS and DOOR_FLAGS alone, and what it gets thrown away with "-o /dev/null" or sent to
+ * the terminal by a POST. Nothing outside quotes takes its output or runs anything: no pipe, no
+ * redirection, no "$", no parenthesis or brace, and no command substitution even within quotes.
+ */
+function onlyChecksADoor(text, masked) {
+  if (/github/i.test(text) || /`|\$\(/.test(text) || /[^\w\s./:@=%,+-]/.test(masked)) return false;
+  const words = [...masked.matchAll(/\S+/g)].map((word) => text.slice(word.index, word.index + word[0].length));
+  if (words[0] !== 'curl') return false;
+  let addresses = 0;
+  let thrownAway = false;
+  for (let at = 1; at < words.length; at += 1) {
+    const word = words[at];
+    if (DOOR_FLAGS.test(word)) continue;
+    if (DOOR_OPTIONS.has(word)) {
+      at += 1;
+      if (at >= words.length || !DOOR_OPTIONS.get(word)(words[at])) return false;
+      if (word === '-o' || word === '-X') thrownAway = true;
+    } else if (word.startsWith('-')) return false;
+    else addresses += 1;
+  }
+  return addresses === 1 && thrownAway;
+}
+
+/**
+ * The guide `text` as a shell reads it, one command line each: a line that ends in a "\" goes on
+ * with the next. Each comes with the lines of the guide it was written on.
+ */
+function commandLines(text) {
+  const found = [];
+  let lines = [];
+  for (const line of text.split('\n')) {
+    lines.push(line);
+    if (/\\[ \t]*$/.test(line)) continue;
+    found.push({ line: lines.map((one) => one.replace(/\\[ \t]*$/, '')).join(''), lines });
+    lines = [];
+  }
+  if (lines.length) found.push({ line: lines.join('\n'), lines });
+  return found;
+}
+
+/**
  * What is wrong with the lines of the guide `text`, at `path`, that download, one line each. A
- * line downloads when curl or wget stands on it as a command, unless it only checks a door. Such a
- * line holds exactly one address, a word with "://" or "github" in it, on that line alone, with no
- * quote, backslash, brace, bracket, "$" or backtick in it, and that address is a file of this
- * repository in a form the check holds. This needs no reader's grammar: the check guards against
- * mistakes, and a guide written to deceive is for review to find.
+ * line, joined to the next after a "\" at its end, downloads when a shell could run curl or wget
+ * on it, unless each command on it that does only checks a door: such commands are set aside, and
+ * the rest of the line, if it still names curl or wget, is a download line. A download line is
+ * written on one line of the guide, names curl or wget once, plainly as its command, and holds
+ * exactly one address, a word with "://" or "github" in it, with no quote, backslash, brace,
+ * bracket, "$" or backtick in it, and that address is a file of this repository in a form the
+ * check holds. This needs no reader's grammar: the check guards against mistakes, and a guide
+ * written to deceive is for review to find.
  */
 export function downloadLineProblems(path, text) {
   const found = [];
-  for (const line of text.split('\n')) {
-    if (!DOWNLOADER.test(line) || DOOR_CHECK(line)) continue;
-    const refuse = (why) => found.push(`${path} has a download line that ${why}: ${line.trim()}. Write it on one line, with one address, written whole and literally: raw.githubusercontent.com/betweenagents/betweenagents/REF/PATH at the release's tag, or at a commit for a side file`);
-    if (/\\\s*$/.test(line)) {
+  for (const { line, lines } of commandLines(text)) {
+    if (!downloaders(line)) continue;
+    // Each command on the line, between "&&", "||", ";" and "&" outside quotes, that only checks
+    // a door is set aside.
+    let rest = line;
+    const masked = outsideQuotes(line);
+    if (masked !== null) {
+      let start = 0;
+      for (const end of [...[...masked.matchAll(/&&|\|\||[;&]/g)].map((separator) => separator.index), masked.length]) {
+        const command = line.slice(start, end);
+        if (downloaders(command) && onlyChecksADoor(command, masked.slice(start, end))) rest = `${rest.slice(0, start)}${' '.repeat(end - start)}${rest.slice(end)}`;
+        start = end + (masked.startsWith('&&', end) || masked.startsWith('||', end) ? 2 : 1);
+      }
+    }
+    if (!downloaders(rest)) continue;
+    const written = lines.map((one) => one.trim()).join(' ');
+    const refuse = (why) => found.push(`${path} has a download line that ${why}: ${written}. Write it on one line, with one address, written whole and literally: raw.githubusercontent.com/betweenagents/betweenagents/REF/PATH at the release's tag, or at a commit for a side file`);
+    if (lines.length > 1 || /\\\s*$/.test(rest)) {
       refuse('goes on to the next line');
       continue;
     }
-    const addresses = line.split(/\s+/).filter((word) => word.includes('://') || /github/i.test(word));
+    if (downloaders(rest) !== 1 || (rest.match(PLAIN_COMMAND)?.length ?? 0) !== 1) {
+      refuse('does not name curl or wget once, written plainly as its command');
+      continue;
+    }
+    const addresses = rest.split(/\s+/).filter((word) => word.includes('://') || /github/i.test(word));
     if (addresses.length !== 1) refuse(`holds ${addresses.length} addresses, not one`);
     else if (NOT_PLAIN.test(addresses[0])) refuse('has a quote, a backslash, a brace, a bracket, a "$" or a backtick in its address');
     else if (!PLAIN_DOWNLOAD.test(addresses[0]) || addressProblems(path, addresses[0]).length) refuse('downloads from an address the check does not hold');
