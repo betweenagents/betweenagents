@@ -61,7 +61,7 @@ node --test
 
 ## 7. Releases
 
-A release is the tool, `dist/bwa.mjs`, taken from one git tag. [`tools/release.mjs`](tools/release.mjs) names it. A guide for a platform is not part of a release, nor is what a guide installs beside the tool: see [Guides](#guides) below. A new platform adds a guide, and makes no release.
+A release is the tool, `dist/bwa.mjs`, taken from one git tag. [`tools/release.mjs`](tools/release.mjs) names it. A guide for a platform is not a file of the release, nor is what a guide installs beside the tool: see [Guides](#guides) below. But agents are sent to a guide at the newest release's tag, so a change to a guide, a new platform's guide included, is published by a release like a change to the tool.
 
 Releases are numbered with three numbers, such as `1.2.3`, and are separate from protocols. The tag of a release is `v` followed by its number.
 
@@ -82,7 +82,7 @@ A copy of `dist/bwa.mjs` taken from `main` between releases is not a release. `b
 
 ### Guides
 
-A guide changes on `main` like any document, without a release. It says at its top, in its first five lines, its own version, its status, and the release of the tool it was last tested with:
+A guide changes on `main` like any document, between releases. It says at its top, in its first five lines, its own version, its status, and the release of the tool it was last tested with:
 
 ```
 **Guide version:** 3. **Status:** draft. **Last tested with:** release 1.2.3.
@@ -90,7 +90,7 @@ A guide changes on `main` like any document, without a release. It says at its t
 
 The version is a whole number, raised by a pull request that changes what the guide tells an agent to do. The status is `tested` or `draft`. The release is one that was made, or the guide says "no release recorded"; the check refuses only a release later than the newest. The pointers name the newest release's tag, so an agent reads a guide as it was when the newest release was made.
 
-So a change to a guide, a fix or a new commit and checksum for a side file included, reaches agents only when the next release moves the pointers to its tag, and a release needs a change to the tool: `node tools/release.mjs --release` stops with "Nothing to release" while the tool is as it is at the newest tag. Until then the guide on `main` is ahead of the one agents read.
+So a change to a guide, a fix or a new commit and checksum for a side file included, reaches agents when the next release moves the pointers to its tag, and such a change is reason enough for a release: `node tools/release.mjs --release` goes ahead when, since the newest tag, the tool, a guide or a side file changed. It counts each guide and side file that was added, changed or removed since the tag, comparing the files here with the tag, where the previous release had already written its tag and checksum, so what a release writes is never a change for the next one. Until then the guide on `main` is ahead of the one agents read. A pull request that changes what a guide tells an agent adds its line to `CHANGELOG.md`, as rule 1 says: the release needs it.
 
 Every guide takes the tool from the newest release's tag and checks it against that release's SHA-256, which a release writes into it.
 
@@ -137,7 +137,7 @@ The check guards against mistakes. It reads plain addresses, written whole and l
 
 Release 0.3.0 was made before a release listed its protocols, and its `dist/release.json` has no list. For such a release the check says so, has no list to compare, and takes it to speak protocol 0.2, marked nothing. Every release after 0.3.0 must have the list.
 
-It does not fail because the tool changed since the tag. It says whether it did.
+It does not fail because the tool, a guide or a side file changed since the tag. It says whether the tool did, and, where it sees the tag, how many guides and side files did.
 
 The check compares with the tag only where it can see it. A clone needs `git fetch --tags` for that, and without the tag the check says that it skipped the comparison. CI fetches the tags and runs `node tools/release.mjs --check --need-tag`, which fails when the tag is missing.
 
@@ -148,7 +148,7 @@ The check compares with the tag only where it can see it. A clone needs `git fet
 
 The workflow runs `node tools/release.mjs --release`, which:
 
-1. stops if this is not a clean `main`, if the newest release does not pass the check, or if the tool did not change since the newest tag. Then there is nothing to release, and it says so: a change to a guide alone makes no release. It also stops if `CHANGELOG.md` has no note under "Coming release": a release says what it changed. Add the notes in a pull request, and release then;
+1. stops if this is not a clean `main`, if the newest release does not pass the check, or if neither the tool, nor a guide, nor a side file changed since the newest tag. Then there is nothing to release, and it says so. A change to a guide or a side file alone is released like a change to the tool: the tool's file still changes, since it carries the number, so `bwa update` installs it and prints the notes. It also stops if `CHANGELOG.md` has no note under "Coming release": a release says what it changed. Add the notes in a pull request, and release then;
 2. works out the next number and sets it in both places;
 3. rebuilds the generated files;
 4. writes the new tag into every link to the tool, a guide or `CHANGELOG.md` in the pointers and the guides, the tool's checksum into the step of each guide that downloads it, and into `dist/release.json` the number, the SHA-256 of the tool, the protocols the release speaks, from the tool's own list in `js/src/protocols.mjs`, and the notes of the release with the number of the release before it. In `CHANGELOG.md` it gives "Coming release" the new number and puts an empty "Coming release" above it. Then it makes the website's page of protocols, and the page at `/protocol/latest/`, again from `dist/release.json`;
