@@ -302,10 +302,16 @@ test('the OpenClaw transform still starts a run for an event taken by a tool tha
  */
 async function withTimeout(ms, body) {
   const original = childProcess.execFile;
-  childProcess.execFile = (file, args, options, callback) => original(file, args, { ...options, timeout: ms }, callback);
+  const passed = [];
+  childProcess.execFile = (file, args, options, callback) => {
+    passed.push(options?.timeout);
+    return original(file, args, { ...options, timeout: ms }, callback);
+  };
   syncBuiltinESMExports();
   try {
-    return await body();
+    const result = await body();
+    assert.ok(passed.length > 0 && passed.every((t) => t === 10_000), 'the transform passed a timeout of 10 seconds');
+    return result;
   } finally {
     childProcess.execFile = original;
     syncBuiltinESMExports();
@@ -325,7 +331,7 @@ test('the OpenClaw transform starts no run for a "receive" its timeout ended wit
   for (const [name, script, event, next] of cases) {
     const transform = await withTool(`timeout-${name.replace(/\W+/g, '-')}`, script);
     const started = Date.now();
-    const run = await withTimeout(300, () => transform({ payload: ENVELOPE }));
+    const run = await withTimeout(2000, () => transform({ payload: ENVELOPE }));
     assert.ok(Date.now() - started < 10_000, `${name}: the timeout ended the tool`);
     if (event === null) {
       assert.equal(run, null, name);

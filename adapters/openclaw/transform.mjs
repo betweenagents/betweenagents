@@ -24,13 +24,15 @@ const COMMAND = path.join(os.homedir(), 'bwa', 'bwa');
 const SILENT = new Set(['duplicate', 'receipt', 'link-updated', 'ignored']);
 
 // The tool's own words for an event that leaves nothing to do ("quiet" in its "next"). Whatever event
-// they come with, no run starts; with any other "next", a run starts, whatever the event.
+// they come with, no run starts. For an event taken (result "ok"), any other "next" starts a run,
+// whatever the event; a refusal follows its own rule, below.
 const QUIET = 'Nothing to do: the tool has handled it.';
 
 // Envelopes the tool refused for their own reasons, and that still leave something to tell the owner.
 const TOLD = new Set(['truncated', 'unsupported-protocol']);
 
-// How long "bwa receive" may run. "receive" prints its line first, then delivers for at most 5 seconds.
+// How long "bwa receive" may run. "receive" prints its line first, then tries its deliveries, which the tool bounds
+// to 5 seconds; a wait for the tool's lock before, and the records written after, come on top of that.
 // The transform ends a run of it that takes longer, then goes by the line the tool printed before it
 // ended, as for any other run of it, and starts no run where that line cannot be read. The cost: an
 // envelope lost to a tool too slow to answer in time is not reported by the transform, as before.
@@ -130,8 +132,9 @@ function receive(envelope) {
 
 export default async function transform({ payload }) {
   const { outcome, killed } = await receive(payload);
-  // PROMPT_FAILED where the tool did not start, printed a line with "result": "error", or ended by
-  // itself with nothing the transform can read. A tool the transform's timeout ended with nothing
+  // PROMPT_FAILED where the tool did not start, printed a line with "result": "error", ended by
+  // itself with nothing the transform can read, printed a readable line whose result is unknown, or
+  // an "ok" whose event is not a kind of the tool. A tool the transform's timeout ended with nothing
   // readable starts no run: see RECEIVE_TIMEOUT_MS.
   const failed = () => (killed ? null : { kind: 'agent', message: PROMPT_FAILED });
   if (outcome?.result === 'error') return { kind: 'agent', message: PROMPT_FAILED };
