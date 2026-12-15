@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
-import { main } from '../src/cli.mjs';
+import { NEXT, main } from '../src/cli.mjs';
 import { b64u, idOf, sign, timestamp } from '../src/envelope.mjs';
 import { FileStorage, MemoryStorage } from '../src/storage.mjs';
 import { RECEIVED_BYTES, REJECTED_BYTES, SENT_BYTES, Store } from '../src/store.mjs';
@@ -182,7 +182,7 @@ test('a home written by an earlier release is converted once, and keeps its link
   fs.writeFileSync(path.join(home, 'again.json'), JSON.stringify(duplicate));
   lines.length = 0;
   await run('receive', path.join(home, 'again.json'));
-  assert.deepEqual(JSON.parse(lines[0]), { result: 'ok', message: 'OK duplicate from "Daughter"', event: 'duplicate', from: 'Daughter', warning: WARNING, notices: [] }, 'the ids it had seen are still known');
+  assert.deepEqual(JSON.parse(lines[0]), { result: 'ok', message: 'OK duplicate from "Daughter"', event: 'duplicate', from: 'Daughter', next: NEXT.quiet, warning: WARNING, notices: [] }, 'the ids it had seen are still known');
   fs.rmSync(home, { recursive: true });
 });
 

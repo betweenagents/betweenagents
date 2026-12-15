@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { publishedProtocols } from '../src/protocols.mjs';
 import { sha256Hex } from '../src/update.mjs';
-import { RELEASE_FILES, phaseOutDates, readChangelog, removedTooEarly } from '../../tools/release.mjs';
+import { RELEASE_FILES, addressProblems, phaseOutDates, readChangelog, removedTooEarly } from '../../tools/release.mjs';
 
 // tools/release.mjs, tried in scratch copies of this repository that have their own git history
 // and their own local tag. Nothing here touches the network, the real clone or its tags.
@@ -253,6 +253,50 @@ test('a side file is fetched from a commit of main that the guide names, with th
   broken(original.replace(copy.initial, now), /gives [0-9a-f]{64} as the SHA-256 of adapters\/openclaw\/transform\.mjs, and the file at commit/);
   copy.write(GUIDE, original.replace(copy.initial, now).replace(checksum, changed));
   assert.equal(copy.tool('--check', '--need-tag').status, 0);
+  // Where this clone has origin's main, the commit must be on it: one only on this branch is not.
+  copy.git('update-ref', 'refs/remotes/origin/main', copy.initial);
+  const behind = copy.tool('--check', '--need-tag');
+  assert.equal(behind.status, 1, behind.text);
+  assert.match(behind.text, new RegExp(`fetches adapters/openclaw/transform\\.mjs from commit ${now}, which is not on main`));
+  copy.git('update-ref', '-d', 'refs/remotes/origin/main');
+  copy.write(GUIDE, original);
+  // Every SHA-256 the guide gives for a file is the file's: a right one on a line of its own does
+  // not make up for a wrong one beside the download.
+  broken(`${original.replace(checksum, 'f'.repeat(64))}\n${checksum}  ${TRANSFORM}\n`, /gives f{64} as the SHA-256 of adapters\/openclaw\/transform\.mjs/);
+  // A link to a guide at a commit is held to the release's tag, as one at a branch is.
+  broken(`${original}\nhttps://github.com/betweenagents/betweenagents/blob/${copy.initial}/adapters/openclaw.md\n`, new RegExp(`openclaw\\.md links to \\S*/blob/${copy.initial}, and the newest release is v`));
+  // An address of a file in a form the check cannot hold is refused, downloaded or not.
+  broken(original.replace(`raw.githubusercontent.com/betweenagents/betweenagents/${copy.initial}/`, `github.com/betweenagents/betweenagents/raw/${copy.initial}/`), /names github\.com\/betweenagents\/betweenagents\/raw\/[0-9a-f]{40}\/adapters\/openclaw\/transform\.mjs, an address of this repository in a form the check cannot hold/);
+  broken(`${original}\nhttps://codeload.github.com/betweenagents/betweenagents/zip/main\n`, /names codeload\.github\.com\/betweenagents\/betweenagents\/zip\/main, an address/);
+});
+
+test('every address of a file of this repository in a guide is one the check holds to a commit and a checksum', () => {
+  const at = 'adapters/x.md';
+  const held = [
+    'https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/dist/bwa.mjs',
+    'https://github.com/betweenagents/betweenagents/blob/v0.9.1/adapters/README.md#invariants',
+    `https://github.com/betweenagents/betweenagents/tree/${'a'.repeat(40)}/adapters/dots/site`,
+    'https://github.com/betweenagents/betweenagents',
+    'https://github.com/betweenagents/betweenagents/issues, or the site',
+    'https://github.com/betweenagents/betweenagents/issues/143.',
+  ];
+  for (const address of held) assert.deepEqual(addressProblems(at, `See ${address}\n`), [], address);
+  const refused = [
+    'https://github.com/betweenagents/betweenagents/raw/v0.9.1/dist/bwa.mjs',
+    'https://github.com/betweenagents/betweenagents/tree/refs/heads/main/adapters/openclaw/transform.mjs',
+    'https://raw.githubusercontent.com/betweenagents/betweenagents/refs/heads/main/adapters/openclaw/transform.mjs',
+    'https://codeload.github.com/betweenagents/betweenagents/tar.gz/main',
+    'https://github.com/betweenagents/betweenagents/archive/refs/heads/main.zip',
+    'https://api.github.com/repos/betweenagents/betweenagents/contents/adapters/openclaw/transform.mjs',
+    'https://www.github.com/betweenagents/betweenagents/blob/main/adapters/openclaw/transform.mjs',
+    'https://github.com/BetweenAgents/betweenagents/blob/main/adapters/openclaw/transform.mjs',
+    'https://github.com/betweenagents/betweenagents/releases/download/v0.9.1/bwa.mjs',
+  ];
+  for (const address of refused) {
+    const [found, ...more] = addressProblems(at, `curl -fsSL -o x ${address}\n`);
+    assert.match(found ?? '', /in a form the check cannot hold to a commit and a checksum/, address);
+    assert.deepEqual(more, [], address);
+  }
 });
 
 test('the check takes dist/release.json as a release before this one wrote it, with a checksum for each guide', { skip: nested }, (t) => {

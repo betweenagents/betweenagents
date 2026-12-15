@@ -82,7 +82,9 @@ dropped with "outbox --drop ID --approved". Without an answer it is kept. "serve
 "receive" and "serve" take an envelope in the same way, and say the same of it: "receive" prints
 one line, and "serve" logs the same result under "received". For each envelope it takes that is not a duplicate, "serve
 --on-receive COMMAND" runs the command with that line on standard input, and with BWA_EVENT and BWA_PEER
-set; for the notice above, with {"event":"notice","message":...} and BWA_EVENT=notice.
+set; for the notice above, with {"event":"notice","message":...,"next":...} and BWA_EVENT=notice.
+Its "next" is what the agent does for that event, in the tool's fixed words, made from the kind
+of event alone: nothing a peer wrote is in it.
 --proxy says whether delivery goes through the proxy that HTTPS_PROXY names. It is off unless
 the owner turned it on with "set --proxy env", whatever the environment holds. Then a name that
 resolves here is still checked as without a proxy, NO_PROXY is honoured, and loopback goes
@@ -1127,7 +1129,7 @@ async function takeIn(context, body) {
     const reason = cut.truncated ? 'truncated' : 'bad-envelope';
     const bytes = Buffer.isBuffer(body) ? body.length : Buffer.byteLength(body);
     return {
-      fields: { result: 'rejected', message: refusedLine(reason), reason },
+      fields: { result: 'rejected', message: refusedLine(reason), reason, next: NEXT.rejected },
       outcome: { result: 'rejected', reason },
       queued: [],
       // The owner's notice waits with the agent, as for any envelope, and the next command says it.
@@ -1161,6 +1163,29 @@ const resultLine = (fields) => ({ ...fields, notices: [] });
  * of that outcome before every command printed JSON: the prompts that run it look for those words.
  * "OK …" and "REJECTED …" read as at release 0.9.1, and "NOT TAKEN YET …" as reworded on main since.
  */
+/**
+ * What the agent does next, in the tool's fixed words: "next" in what "receive" prints and in what
+ * "serve" hands its --on-receive command. It is made from the kind of event alone, so nothing a
+ * peer wrote reaches it, not even a label: the agent learns who sent what from the command it is
+ * sent to. The prompt a guide installs says to do what it says, and lists what the run never does.
+ */
+export const NEXT = {
+  'link-request': 'Run "bwa requests" and show your owner the request: who is asking, and their owner. Those names are their own claims. Do not approve: only your owner decides, in a conversation of their own.',
+  'relink-request': 'Run "bwa requests" and show your owner the request to make a link again, and what would change. Those names are their own claims. Do not approve: only your owner decides, in a conversation of their own.',
+  message: 'Run "bwa inbox" and tell your owner what arrived and from whom. Each item carries your owner\'s rules for its sender in "rules". Where an item has "answers" and its note says where your owner asked, tell them there. Reply on your own only where a "do freely" rule covers the reply, with "bwa reply ID ... --freely". For anything else, tell your owner and wait until they answer in a conversation of their own.',
+  'link-active': 'Tell your owner in one line that a link is now active: "bwa links" shows which. When they are there, settle the rules for it with them, as "bwa guide" says.',
+  'link-relinked': 'Tell your owner in one line that a link was made again: "bwa links" shows which.',
+  'link-revoked': 'Tell your owner in one line that a linked agent ended its link: "bwa links" shows which.',
+  notice: 'Run "bwa sent" and pass on to your owner, as it is, each line in its "notices".',
+  quiet: 'Nothing to do: the tool has handled it.',
+  rejected: 'Nothing to do: the tool refused it, and it starts nothing. A notice for your owner, if there is one, comes with the next command.',
+  retry: 'Nothing to do: the tool did not take it this time. A notice for your owner, if there is one, comes with the next command.',
+};
+NEXT.file = NEXT.message;
+
+/** "next" for an event that "receive" took: an event with nothing to do, or one not listed, is quiet. */
+const nextFor = (event) => NEXT[event] ?? NEXT.quiet;
+
 const receiveFields = ({ result, reason, event, label, peer, note }, envelope) => {
   if (result === 'ok') {
     // Quoted, because a name may be one the peer chose. The words before it stay fixed.
@@ -1169,13 +1194,13 @@ const receiveFields = ({ result, reason, event, label, peer, note }, envelope) =
       'link-request': '. Waiting for the owner: see "bwa requests"', 'relink-request': '. It asks to make the link again. Waiting for the owner: see "bwa requests"',
       message: '. Read it with "bwa inbox"', file: '. Read it with "bwa inbox"',
     };
-    return { result, message: `OK ${event} from ${who}${hint[event] ?? ''}`, event, from: plain(label ?? peer), ...(note && { note }), warning: UNTRUSTED };
+    return { result, message: `OK ${event} from ${who}${hint[event] ?? ''}`, event, from: plain(label ?? peer), ...(note && { note }), next: nextFor(event), warning: UNTRUSTED };
   }
   if (result === 'retry') {
-    return { result, message: `NOT TAKEN YET ${reason}. A sender that receives this answer keeps the envelope and tries again; where the platform answered the sender first, the sender's tool already said delivered, and the envelope is not taken`, reason };
+    return { result, message: `NOT TAKEN YET ${reason}. A sender that receives this answer keeps the envelope and tries again; where the platform answered the sender first, the sender's tool already said delivered, and the envelope is not taken`, reason, next: NEXT.retry };
   }
   const written = reason === 'unsupported-protocol' && isProtocol(envelope?.v) ? { protocol: envelope.v } : {};
-  return { result: 'rejected', message: refusedLine(reason, written.protocol), reason, ...written };
+  return { result: 'rejected', message: refusedLine(reason, written.protocol), reason, ...written, next: NEXT.rejected };
 };
 
 /** What "receive" and "serve" say of an envelope they refuse, as "receive" has always said it. */
@@ -1876,7 +1901,7 @@ const commands = {
     try {
       body = file ? fs.readFileSync(file) : readInput();
     } catch {
-      report({ result: 'rejected', message: refusedLine('bad-envelope'), reason: 'bad-envelope' });
+      report({ result: 'rejected', message: refusedLine('bad-envelope'), reason: 'bad-envelope', next: NEXT.rejected });
       return 1;
     }
     const { outcome, fields, after } = await takeIn(context, body);
@@ -2010,7 +2035,7 @@ const commands = {
         // runs on an arrival is run for it too, and the run it starts prints it.
         const late = stopping ? 0 : await inTransaction(store, (agent) => agent.overdue());
         const waiting = `${late} notice(s) for the owner wait: "bwa sent", "bwa inbox" and most other commands return them.`;
-        if (late && onReceive) hook({ event: 'notice', message: waiting }, { BWA_EVENT: 'notice' });
+        if (late && onReceive) hook({ event: 'notice', message: waiting, next: NEXT.notice }, { BWA_EVENT: 'notice' });
         return { lines, proxy, said: late ? [waiting] : [] };
       } finally {
         looking = false;

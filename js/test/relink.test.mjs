@@ -19,7 +19,7 @@ import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { Agent, UsageError, noRules, setUp } from '../src/agent.mjs';
-import { main, noticeLine, relinkText } from '../src/cli.mjs';
+import { NEXT, main, noticeLine, relinkText } from '../src/cli.mjs';
 import { read } from './output.mjs';
 import { serve } from '../src/http.mjs';
 import { b64u, idOf, proofFor, timestamp } from '../src/envelope.mjs';
@@ -528,12 +528,20 @@ test('a request that would stay open longer than an envelope may travel is refus
 // The files of the release as they are now. A release's own check runs these tests on the files of
 // the newest release, which may be older: as for the guides' other wording, the test is left out there.
 test('the platform guides forbid a run started by an envelope to make a link again', { skip: process.env.BWA_RELEASE_SCRATCH === '1' }, () => {
-  for (const file of ['adapters/dots.md', 'adapters/openclaw/transform.mjs']) {
+  const never = /never run accept,\s+approve, refuse, rule, set,\s+init, invite, revoke, relink or update;/;
+  for (const file of ['adapters/dots.md', 'adapters/grok-bot.md', 'adapters/openbot.md', 'adapters/other.md', 'adapters/muse.md', 'adapters/openclaw/transform.mjs']) {
     const text = fs.readFileSync(path.join(repo, file), 'utf8').replace(/\s+/g, ' ');
-    assert.match(text, /never run accept,\s+approve, refuse, rule, set,\s+init, invite, revoke, relink or update;/, file);
-    assert.match(text, /"(OK )?link-request" or "(OK )?relink-request": run\s+"[^"]+ requests"\s+and tell (me|your owner) who is asking and, for a request to make a link again, what would change\./, file);
+    assert.match(text, never, file);
   }
-  for (const file of ['adapters/grok-bot.md', 'adapters/openbot.md']) assert.match(fs.readFileSync(path.join(repo, file), 'utf8'), /"event" is "link-request" or "relink-request"/, file);
+  // The guides' prompts do what the tool's "next" says, and for a request to make a link again it
+  // says to show the owner what would change, and not to approve.
+  for (const file of ['adapters/dots.md', 'adapters/grok-bot.md', 'adapters/openbot.md', 'adapters/other.md']) {
+    assert.match(fs.readFileSync(path.join(repo, file), 'utf8').replace(/\s+/g, ' '), /Do what its "next" says\./, file);
+  }
+  assert.match(NEXT['relink-request'], /^Run "bwa requests" and show your owner the request to make a link again, and what would change\. .*Do not approve/);
+  // The transform of the OpenClaw guide still says it in its own prompt.
+  const transform = fs.readFileSync(path.join(repo, 'adapters/openclaw/transform.mjs'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(transform, /"link-request" or "relink-request": run\s+"[^"]+ requests"\s+and tell your owner who is asking and, for a request to make a link again, what would change\./);
 });
 
 test('a link made again with an ordinary invite, down to a protocol in clear, sends nothing that was written while it was encrypted', async () => {

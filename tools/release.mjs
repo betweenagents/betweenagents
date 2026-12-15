@@ -98,17 +98,47 @@ const PROJECT = 'betweenagents\\/betweenagents';
 const AT_GITHUB = `(?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/`;
 // Where a path in a link ends: at a space, or at what closes the link or the code around it.
 const PATH = '[^\\s)"\'<>*`]*';
-// A link to the tool, to a guide, or to the notes as they were in a release: the ref in it must be
-// the release's tag. The path is caught too, so that a link to a side file is left to SIDE_LINK.
-const LINK = new RegExp(`(${AT_GITHUB})(main|v\\d+\\.\\d+\\.\\d+)(?=\\/(adapters\\/${PATH}|dist\\/bwa\\.mjs|CHANGELOG\\.md))`, 'g');
+// A link to the tool, to a guide, or to the notes as they were in a release, at any ref: a branch,
+// a tag or a commit. The ref must be the release's tag. The path is caught too, so that a link to
+// a side file is left to SIDE_LINK.
+const LINK = new RegExp(`(${AT_GITHUB})([^/\\s]+)(?=\\/(adapters\\/${PATH}|dist\\/bwa\\.mjs|CHANGELOG\\.md))`, 'g');
 // A link to a side file, or to a folder of them: the ref, and the path.
 const SIDE_LINK = new RegExp(`${AT_GITHUB}([^/\\s]+)\\/(adapters\\/[^/\\s]+\\/${PATH})`, 'g');
+// Any address of this repository on GitHub, in any letter case and on any of its hosts: the host,
+// the owner and name as written, and the rest of the address. ADDRESS_HELD says which of them the
+// check knows how to hold to a ref, and so to a commit and a checksum.
+const ADDRESS = new RegExp(`((?:[a-z0-9-]+\\.)*(?:github|githubusercontent)\\.com)\\/(?:repos\\/)?(${PROJECT})(${PATH})`, 'gi');
+// A page of the repository that is not a file: the repository itself, its issues, pull requests,
+// discussions and security pages.
+const NOT_A_FILE = /^(?:[#?]\S*|\/(?:issues|pulls?|discussions|security)(?:[/#?]\S*)?)?$/;
+// The forms of an address of a file that LINK and SIDE_LINK read: one ref of one part, then a path.
+// A ref such as refs/heads/main is not one of them.
+const FILE_FORM = { 'raw.githubusercontent.com': /^\/(?!refs\/)[^/]+\/./, 'github.com': /^\/(?:blob|tree)\/(?!refs\/)[^/]+\/./ };
+
+/**
+ * The addresses of this repository in `text` that the check cannot hold to a commit and a checksum,
+ * one line each: any address of a file of this repository that is neither a link to a page that is
+ * not a file nor in a form that LINK and SIDE_LINK read, such as github.com/…/raw/…, a ref under
+ * refs/, codeload.github.com, an archive, the API, another host or another letter case.
+ */
+export function addressProblems(path, text) {
+  const found = [];
+  for (const [address, host, project, raw] of text.matchAll(ADDRESS)) {
+    const rest = raw.replace(/[.,:;]+$/, '');
+    if (project === 'betweenagents/betweenagents' && host === 'github.com' && NOT_A_FILE.test(rest)) continue;
+    if (project === 'betweenagents/betweenagents' && FILE_FORM[host]?.test(rest) && !address.toLowerCase().startsWith('github.com/repos/')) continue;
+    found.push(`${path} names ${address.replace(/[.,:;]+$/, '')}, an address of this repository in a form the check cannot hold to a commit and a checksum. Name a file as raw.githubusercontent.com/betweenagents/betweenagents/REF/PATH or github.com/betweenagents/betweenagents/blob/REF/PATH, at the release's tag, or at a commit for a side file`);
+  }
+  return found;
+}
+
 // A commit, named in full: what was checked is then what is fetched.
 const COMMIT = /^[0-9a-f]{40}$/;
 // A download step: a curl line, then the line that checks what it downloaded.
 //   curl ... https://raw.githubusercontent.com/betweenagents/betweenagents/v1.2.3/dist/bwa.mjs
 //   echo "<64 hex>  path/to/bwa.mjs.new" | sha256sum -c - ...
-const FETCH = `curl [^\\n]*raw\\.githubusercontent\\.com\\/${PROJECT}\\/([^/\\s]+)\\/(\\S+)`;
+// Any line that downloads with curl or wget from either form of address counts as a download.
+const FETCH = `(?:curl|wget) [^\\n]*${AT_GITHUB}([^/\\s]+)\\/(\\S+)`;
 const DOWNLOAD = new RegExp(`(${FETCH}\\n\\s*echo ")([0-9a-f]{64})`, 'g');
 const FETCHES = new RegExp(FETCH, 'g');
 // The checksum of a side file that is not downloaded by a curl line, such as each file of a
@@ -147,7 +177,7 @@ function isTaggedOnOrigin(release) {
   return remote !== null && remote.length > 0;
 }
 
-/** The SHA-256 of each file of the release, as it is in this folder now. */
+/** The SHA-256 of the one file of a release, the tool, as it is in this folder now, under its path. */
 const current = () => Object.fromEntries(RELEASE_FILES.map((path) => [path, sha256Hex(readFileSync(new URL(path, root)))]));
 
 /** Whether the tool here is another file than the newest release's. */
@@ -196,7 +226,7 @@ function problems({ needTag = false } = {}) {
     found.push(`js/package.json says ${packageRelease}, and the newest release is ${release}. Nobody raises the number by hand: put ${release} back, then run: node tools/bundle.mjs. The release workflow sets the next number`);
   }
 
-  // The files at the tag are the published ones, and so is the list of protocols.
+  // The files that dist/release.json lists are as they were at the tag: the tool, and up to 0.9.1 the guides too. So is the list of protocols.
   const tagged = atTag(release, Object.keys(files));
   if (tagged) {
     const then = git(['show', `refs/tags/v${release}:${PUBLISHED}`]);
@@ -251,6 +281,7 @@ function problems({ needTag = false } = {}) {
         found.push(`${path} downloads ${file}, which is neither the tool nor a file a guide installs beside it, in a folder under adapters/`);
       }
     }
+    found.push(...addressProblems(path, text));
     const unchecked = [...text.matchAll(FETCHES)].length - checked.length;
     if (unchecked) found.push(`${path} has ${unchecked} download(s) with no SHA-256 check on the next line`);
     const side = sideFileProblems(path, text, { needTag });
@@ -278,9 +309,12 @@ const mainline = () => (git(['rev-parse', '--quiet', '--verify', 'refs/remotes/o
 function sideFileProblems(path, text, { needTag }) {
   const found = [];
   let notCompared = 0;
+  // Every SHA-256 the page gives for each file, beside its download and on a line of its own: each
+  // one must be the file's.
   const given = new Map();
-  for (const [, , , file, checksum] of text.matchAll(DOWNLOAD)) if (isSideFile(file)) given.set(file, checksum);
-  for (const [, checksum, file] of text.matchAll(LISTED)) given.set(file, checksum);
+  const give = (file, checksum) => given.set(file, [...(given.get(file) ?? []), checksum]);
+  for (const [, , , file, checksum] of text.matchAll(DOWNLOAD)) if (isSideFile(file)) give(file, checksum);
+  for (const [, checksum, file] of text.matchAll(LISTED)) give(file, checksum);
   const targets = [];
   // Every file found at a commit the page names, and the paths whose commit could not be looked at.
   const fetched = new Set();
@@ -310,7 +344,7 @@ function sideFileProblems(path, text, { needTag }) {
       fetched.add(file);
       const actual = sha256Hex(git(['show', `${ref}:${file}`]));
       if (!given.has(file)) found.push(`${path} fetches ${file} from commit ${ref} and gives no SHA-256 for it. Give ${actual}, on the line after its curl line, or alone on a line as sha256sum prints it`);
-      else if (given.get(file) !== actual) found.push(`${path} gives ${given.get(file)} as the SHA-256 of ${file}, and the file at commit ${ref} has ${actual}`);
+      else for (const checksum of new Set(given.get(file))) if (checksum !== actual) found.push(`${path} gives ${checksum} as the SHA-256 of ${file}, and the file at commit ${ref} has ${actual}`);
     }
   }
   const under = (file, list) => list.some((target) => file === target || file.startsWith(`${target}/`));
