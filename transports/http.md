@@ -60,7 +60,7 @@ It answers any other request `401`, with the reason `bad-credential`. A credenti
 
 A peer is given an address with no token by `invite --address URL` or `accept --address URL` without `--token`, by `set --address URL --link AGENT --no-token`, or by `set --address URL --link AGENT` without a token option when that agent was last given none. `bwa links` names each such link, and `invite`, `accept` and `set --link` say so when they give one while the agent has a token. `bwa set --address URL --link AGENT --token-env V` gives that agent a token instead.
 
-When `set` or `set --link` tells linked agents something else to present, the result names each agent, linked or with a pending link request, whose earlier credential no longer opens the door, and says that until the update reaches it, what it sends is refused and not delivered. A linked agent keeps what it held while its link waits for a protocol both tools speak, so nothing changes at the door for it until it is told, and nothing is said then.
+When `set` or `set --link` tells linked agents something else to present, the result names each agent, linked or with a pending link request, whose earlier credential no longer opens the door, and says that until the update reaches it, what it sends is refused and not delivered. A linked agent whose link waits for a protocol both tools speak keeps what it held for as long as nothing can be written to it; when the update can be written, it counts as any other.
 
 ### `bearer`, or no `auth`
 

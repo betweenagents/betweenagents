@@ -838,7 +838,7 @@ test('the notice names each agent whose earlier credential no longer opens the d
       assert.equal(timesIn(text, MEANWHILE_MIKE), 1);
       assert.doesNotMatch(text, /"Bob"/, 'nothing changed for a request that has run its course');
     } else {
-      // The two are named in the order of their ids.
+      // Active links are named first, then pending requests.
       const plural = (names) => `Until the update reaches ${names}, what each of them presented before no longer opens this agent's door, so what they send meanwhile is refused, and is not delivered.`;
       assert.equal(timesIn(text, plural('"Mike", "Bob"')) + timesIn(text, plural('"Bob", "Mike"')), 1);
     }

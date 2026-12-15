@@ -254,7 +254,7 @@ const unrecordedText = ({ id, shared }) => `this tool never recorded which addre
 const untokenedText = (who, agent) => `${who} an address with no token, while this agent has one, so "bwa serve" also lets in requests that present no token. To give it a token: "bwa set --address URL --link ${agent} --token-env V".`;
 
 /**
- * What the owner is told when what linked agents presented before no longer opens this agent's
+ * What the owner is told when what linked agents, or agents with a pending link request, presented before no longer opens this agent's
  * door, from the moment they were told something else: `labels` are their names. Fixed words.
  */
 const meanwhileText = (labels) => (labels.length === 1

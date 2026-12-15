@@ -3194,8 +3194,8 @@ class Agent {
    * a peer with no recorded token presents it the agent's own way. Returns { told, label, id }: whether the peer
    * was told, 1, or is owed it until the link can carry an envelope, 0, the owner's name for it and its id;
    * `untokened` when it is given no token while this agent has one, and `cut`, the owner's names
-   * for the agents whose earlier credential no longer opens the door, as `shutOut` says. While the update
-   * waits, the peer holds what it held, so nothing changes at the door.
+   * for the agents whose earlier credential no longer opens the door, as `shutOut` says. While nothing
+   * can be written to the peer, it holds what it held, so nothing changes at the door.
    * A link that can carry nothing now and has no record of what its peer was given is refused:
    * nothing would deliver what it is owed.
    */
@@ -3321,7 +3321,7 @@ class Agent {
   }
 
   /**
-   * What this agent gave out for single links, invites and requests, apart from its own token.
+   * What this agent gave out for single links, invites and requests, which may include its own token.
    * `tokens`: for the name of each scheme, the tokens to be presented in it. `none`: whether one of
    * them gave its peer an address with no token, so that peer presents none. A listener needs both
    * to let exactly those peers in. Only what can still be used counts: an active link's, an invite's
@@ -8317,7 +8317,7 @@ const unrecordedText = ({ id, shared }) => `this tool never recorded which addre
 const untokenedText = (who, agent) => `${who} an address with no token, while this agent has one, so "bwa serve" also lets in requests that present no token. To give it a token: "bwa set --address URL --link ${agent} --token-env V".`;
 
 /**
- * What the owner is told when what linked agents presented before no longer opens this agent's
+ * What the owner is told when what linked agents, or agents with a pending link request, presented before no longer opens this agent's
  * door, from the moment they were told something else: `labels` are their names. Fixed words.
  */
 const meanwhileText = (labels) => (labels.length === 1
