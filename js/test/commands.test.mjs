@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { Agent } from '../src/agent.mjs';
 import { APPROVAL, COMMANDS, DECLARED, HELP_SECTIONS, deprecatedForms, deprecatedUses, helpList } from '../src/commands.mjs';
@@ -73,7 +74,7 @@ test('the declarations are whole, and the commands are those cli.mjs handles', (
     for (const [option, { type }] of Object.entries(command.options)) {
       assert.ok(['string', 'boolean'].includes(type), `${command.name} --${option}`);
       // Of the options it takes, help leaves out only these: older forms, and one that is refused.
-      const unsaid = ['init --about', 'set --unstable', 'set --no-unstable', 'outbox --freely', 'receive --json'];
+      const unsaid = ['init --about', 'outbox --freely', 'receive --json'];
       assert.ok(command.help.includes(`--${option}`) || unsaid.includes(`${command.name} --${option}`), `${command.name} --${option} is in its help`);
     }
   }
@@ -246,4 +247,25 @@ test('the release check fails once a deprecated form is 30 days old', () => {
   assert.match(deprecatedTooLong(marked({ instead: 'x' }), today)[0], /which is not a date/);
   assert.match(deprecatedTooLong(marked({ since: '2027-03-11', instead: 'x' }), today)[0], /later than today, 2027-03-10/);
   assert.match(deprecatedTooLong(marked({ since: '2027-03-01', instead: ' ' }), today)[0], /says nothing "instead"/);
+});
+
+test('an option that has another type in a later command stops commands.mjs from loading', async () => {
+  const src = new URL('../src/', import.meta.url);
+  const cases = [
+    // --port is a string in "serve".
+    ['boolean', "port: { type: 'boolean' }", /^The option --port of "mcp" has another type than in an earlier command\.$/],
+    // --tag is a string given many times in "invite".
+    ['single', "tag: { type: 'string' }", /^The option --tag of "mcp" has another type than in an earlier command\.$/],
+  ];
+  for (const [name, option, refused] of cases) {
+    const copy = path.join(root, `types-${name}`);
+    fs.mkdirSync(copy);
+    for (const file of fs.readdirSync(src).filter((file) => file.endsWith('.mjs'))) fs.copyFileSync(new URL(file, src), path.join(copy, file));
+    const declarations = path.join(copy, 'commands.mjs');
+    const text = fs.readFileSync(declarations, 'utf8');
+    const mcp = "options: { agent: STRING },\n    refused: 'mcp takes no arguments.";
+    assert.equal(text.split(mcp).length, 2, 'the declaration of "mcp" is where this test expects it');
+    fs.writeFileSync(declarations, text.replace(mcp, mcp.replace('agent: STRING', `agent: STRING, ${option}`)));
+    await assert.rejects(import(pathToFileURL(declarations).href), (error) => refused.test(error.message), name);
+  }
 });

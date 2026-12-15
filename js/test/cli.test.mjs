@@ -12,6 +12,7 @@ import { codeAndText, read, strings } from './output.mjs';
 import { b64u, idOf, inviteString, proofFor, readInvite, sign, unb64u } from '../src/envelope.mjs';
 import { webhookHeaders } from '../src/auth.mjs';
 import { serve } from '../src/http.mjs';
+import { flush } from '../src/delivery.mjs';
 import { BASELINE_RULES } from '../src/agent.mjs';
 import { Store } from '../src/store.mjs';
 import { LAYOUT } from '../src/layout.mjs';
@@ -2430,6 +2431,49 @@ test('a message not delivered a day after it was sent gives its owner one notice
   assert.deepEqual(log.filter(({ direction }) => direction === 'dropped').map(({ id: dropped, by }) => [dropped, by]), [[id, 'owner']]);
   assert.equal((await ana.run('outbox', '--drop', id, '--approved')).code, 2, 'what is gone cannot be dropped again');
   void door;
+});
+
+test('a flush whose time has run out tries nothing more, and says so of each envelope it leaves', async () => {
+  const { ana, door } = await behindDoor('no-time', () => { throw new Error('not now'); });
+  const id = /Queued as ([\w-]+)/.exec((await ana.run('send', 'Mike', 'Lunch?', '--approved')).text)[1];
+  const hits = door.hits;
+  const before = sentLines(ana.home).length;
+  // A time that has run out already: nothing is tried.
+  const { lines, delivered } = await flush({ store: new Store({ home: ana.home }), env: { BWA_ALLOW_PRIVATE: '1' }, within: -1 });
+  assert.deepEqual(lines, [`message ${id}: not delivered yet, will retry (no time left)`]);
+  assert.equal(delivered.size, 0);
+  assert.equal(door.hits, hits);
+  assert.equal(sentLines(ana.home).length, before);
+  assert.match((await ana.run('outbox')).text, new RegExp(id));
+});
+
+test('a message late for each reason an attempt can give says that reason in its notice', async () => {
+  const HOUR = 3_600_000;
+  // A gateway's 502 is an agent it could not reach; a refusal that keeps the envelope says its own reason.
+  for (const [name, answer, why] of [
+    ['gw', 502, 'The other agent could not be reached.'],
+    ['busy', 503, 'The other side answered, but did not take it then.'],
+    ['spoken', { result: 'rejected', reason: 'unsupported-protocol' }, 'The other side answered that it does not speak the protocol it is written in.'],
+    ['opened', { result: 'rejected', reason: 'cannot-open' }, 'The other side answered that it could not open it. It is sealed again by itself when that agent\'s new key arrives.'],
+  ]) {
+    const { ana } = await behindDoor(`why-${name}`, () => (typeof answer === 'object' ? answer : undefined));
+    if (typeof answer === 'number') {
+      const server = http.createServer((request, response) => {
+        request.resume();
+        response.writeHead(answer).end();
+      });
+      await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+      servers.push(server);
+      const records = new Store({ home: ana.home }).storage;
+      const key = `links/${(await records.list('links'))[0]}/link`;
+      await records.put(key, { ...(await records.get(key)), address: `http://127.0.0.1:${server.address().port}/in` });
+    }
+    const id = /(?:Sent as|Queued as|Not delivered:|Kept as) ([\w-]+)/.exec((await ana.run('send', 'Mike', 'Lunch?', '--approved')).text)[1];
+    const { json: { result: { notices } } } = await runAt(ana, 25 * HOUR, 'sent');
+    const late = notices.filter((line) => line.includes(id));
+    assert.equal(late.length, 1, `${name}: ${notices.join('\n')}`);
+    assert.ok(late[0].includes(`has not been delivered after a day. ${why} It is `), `${name}: ${late[0]}`);
+  }
 });
 
 test('serve tells of a message not delivered after a day, for an agent that runs nothing else', async () => {

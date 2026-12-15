@@ -1,7 +1,7 @@
 // How a delivery token is presented: the one table of schemes. A link's `auth` field names one of
 // them, and absent means the first. Delivering, serving and the checks of a link's fields use this
 // table, and no other code tells one scheme from another by its name. Two texts name the schemes in
-// prose and change with this table: the help on --auth in cli.mjs and the description of `auth`
+// prose and change with this table: the help on --auth in messages.mjs and the description of `auth`
 // for MCP in commands.mjs. See spec/protocol-0.2.md, section 7.3, and transports/http.md.
 
 import crypto from 'node:crypto';
