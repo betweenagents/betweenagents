@@ -2990,7 +2990,7 @@ class Agent {
     const peer = await this.#findLink(reference);
     const { tags = [], ...link } = await this.#db.get(KEY.link(peer));
     const had = tags.find((one) => one.toLowerCase() === tag.toLowerCase());
-    if (!had) throw new UsageError(`${called(link.label)} has no tag "${tag}". Nothing was changed.`);
+    if (!had) throw new UsageError(`${called(link.label)} has no tag ${calledTag(tag)}. Nothing was changed.`);
     const left = tags.filter((one) => one !== had);
     await this.#db.put(KEY.link(peer), { ...link, ...(left.length && { tags: left }) });
     return { ...(await this.#describe(peer, await this.#db.get(KEY.link(peer)))), tag: had };
@@ -9564,7 +9564,7 @@ const commands = {
     const link = await withAgent(context, (agent) => (action === 'add' ? agent.addTag(reference, words.join(' ')) : agent.removeTag(reference, words.join(' '))), { quiet: true });
     if (link.had) out(`${called(link.label)} has the tag ${calledTag(link.tag)} already. Nothing was changed.`);
     else out(action === 'add' ? `Tagged ${called(link.label)} ${calledTag(link.tag)}.` : `Took the tag ${calledTag(link.tag)} off ${called(link.label)}.`);
-    out(link.tags ? `Its tags: ${link.tags.map(called).join(', ')}.` : 'It has no tags now.');
+    out(link.tags ? `Its tags: ${link.tags.map(calledTag).join(', ')}.` : 'It has no tags now.');
   },
 
   async revoke(context) {

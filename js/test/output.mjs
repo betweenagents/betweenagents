@@ -13,7 +13,7 @@ export function strings(value) {
 }
 
 /** Whether a run of `argv` prints a document, not JSON. */
-const isDocument = (argv = []) => argv.length === 0 || argv.some((word) => ['help', 'guide', '--help', '-h'].includes(word));
+const isDocument = (argv = []) => argv.length === 0 || ['help', 'guide'].includes(argv[0]) || argv.some((word) => ['--help', '-h'].includes(word));
 
 /**
  * The lines one run printed, as { objects, result, text, said, raw }. `raw` is the lines as printed. `result` is the last object, which

@@ -1636,7 +1636,7 @@ const commands = {
     const link = await withAgent(context, (agent) => (action === 'add' ? agent.addTag(reference, words.join(' ')) : agent.removeTag(reference, words.join(' '))), { quiet: true });
     if (link.had) out(`${called(link.label)} has the tag ${calledTag(link.tag)} already. Nothing was changed.`);
     else out(action === 'add' ? `Tagged ${called(link.label)} ${calledTag(link.tag)}.` : `Took the tag ${calledTag(link.tag)} off ${called(link.label)}.`);
-    out(link.tags ? `Its tags: ${link.tags.map(called).join(', ')}.` : 'It has no tags now.');
+    out(link.tags ? `Its tags: ${link.tags.map(calledTag).join(', ')}.` : 'It has no tags now.');
   },
 
   async revoke(context) {

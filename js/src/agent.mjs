@@ -1447,7 +1447,7 @@ export class Agent {
     const peer = await this.#findLink(reference);
     const { tags = [], ...link } = await this.#db.get(KEY.link(peer));
     const had = tags.find((one) => one.toLowerCase() === tag.toLowerCase());
-    if (!had) throw new UsageError(`${called(link.label)} has no tag "${tag}". Nothing was changed.`);
+    if (!had) throw new UsageError(`${called(link.label)} has no tag ${calledTag(tag)}. Nothing was changed.`);
     const left = tags.filter((one) => one !== had);
     await this.#db.put(KEY.link(peer), { ...link, ...(left.length && { tags: left }) });
     return { ...(await this.#describe(peer, await this.#db.get(KEY.link(peer)))), tag: had };
