@@ -488,7 +488,8 @@ It prints exactly one line, with "result", "message", the tool's sentence for
 what happened, such as 'OK message from "NAME". Read it with "bwa inbox"' or
 "REJECTED bad-envelope", and:
 
-- "ok", with "event", what arrived, "from", who sent it, and "warning". The
+- "ok", with "event", what arrived, "from", who sent it, "warning", and
+  "note": true when it answers something you sent with --context. The
   name may be the sender's claim. After the event "message" or "file", run "bwa inbox".
   After "link-request" or "relink-request", run "bwa requests", tell your owner
   and wait.

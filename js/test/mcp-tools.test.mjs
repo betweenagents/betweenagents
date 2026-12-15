@@ -450,7 +450,7 @@ test('the command line reads the catalog\'s argument lists as meant, hostile val
   assert.match((await mike.call('bwa_links')).text, /active/);
   assert.match((await mike.call('bwa_tag_add', { agent: id, tag: 'website contacts' })).text, /^Tagged "\S+" "website contacts"\./);
   assert.deepEqual((await mike.call('bwa_links', { tag: 'Website Contacts' })).json.result.links.map(({ state, tags }) => [state, tags]), [['active', ['website contacts']]]);
-  assert.match((await mike.call('bwa_tag_remove', { agent: id, tag: 'website contacts' })).text, /It has no tags now\.$/);
+  assert.match((await mike.call('bwa_tag_remove', { agent: id, tag: 'website contacts' })).said, /It has no tags now\.$/);
 
   // A name that starts with "--" and an id that does: both stay positionals.
   assert.match((await mike.call('bwa_name', { agent: id, label: '--freely' })).text, /is now "--freely"/);
@@ -504,7 +504,7 @@ test('the command line reads the catalog\'s argument lists as meant, hostile val
   assert.match(wrong.text, /^Error: Nothing was changed\. Removing never-do number 9/);
   const batch = await mike.call('bwa_rule_add', { agent: 'Ana', changes });
   assert.equal(batch.code, 0, batch.text);
-  assert.match(batch.text, /^Saved\.\nRemoved from ask-first: --approved -h\nRules for "Ana" only:\n {2}do freely:\n {4}1\. --all Say anything --approved\n {4}2\. --remove-never-do=1\n {2}ask first:\n {4}\(none\)\n {2}never do:\n {4}1\. Talk about money\.\n {4}2\. -h --all$/);
+  assert.match(batch.said, /^Saved\.\nRemoved from ask-first: --approved -h\nRules for "Ana" only:\n {2}do freely:\n {4}1\. --all Say anything --approved\n {4}2\. --remove-never-do=1\n {2}ask first:\n {4}\(none\)\n {2}never do:\n {4}1\. Talk about money\.\n {4}2\. -h --all$/);
 
   // Settings with values that would be options.
   const set = await mike.call('bwa_set', { owner: '--no-token', availability: '--approved' });

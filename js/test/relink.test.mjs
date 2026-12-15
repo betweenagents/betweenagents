@@ -373,7 +373,7 @@ test('on the command line, each owner is shown what would change, and told plain
   assert.deepEqual((await mike.run('links')).json.result.links.map(({ label, state, protocol, encrypted }) => [label, state, protocol, encrypted]), [['Ana', 'active', '3', true]]);
 
   // Making it again where it would change nothing is refused.
-  assert.match((await mike.run('relink', 'Ana')).text, /^Error: The link with "Ana" is on protocol 3 already, the highest both agents list\. Making it again would change nothing\.$/);
+  assert.match((await mike.run('relink', 'Ana')).said, /^Error: The link with "Ana" is on protocol 3 already, the highest both agents list\. Making it again would change nothing\.$/);
 
   assert.match((await mike.run('set', '--protocols', 'stable')).text, /make it again on a stable protocol with "bwa relink AGENT"\./);
   const asked = (await mike.run('relink', 'Ana')).text;

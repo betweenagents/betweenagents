@@ -70,6 +70,7 @@
 //   filekeys/<hash of a file>  { filekey, ts }: the key a file was sealed with before it is sent
 //                              by URL on an encrypted link, kept for 7 days
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import {
   AUTH_KINDS, FIRST_PROTOCOL, MAX_PROTOCOLS, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
@@ -286,12 +287,30 @@ export const BASELINE_RULES = {
   ],
 };
 
+/** Text inside one of the tool's sentences, in double quotes, with any double quote in it shown as an apostrophe. */
+const inQuotes = (text) => `"${String(text).replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').replaceAll('"', "'")}"`;
+
+/**
+ * The labels that one run of a command put in the tool's sentences, as `called` rendered them: a
+ * Set, for the run that set one. A result that holds one of them carries "warning".
+ */
+export const labelsSaid = new AsyncLocalStorage();
+
 /**
  * A link's label, or a name an agent claimed, inside one of the tool's sentences: always in double
  * quotes, with any double quote in it shown as an apostrophe. Every sentence that holds a label
- * renders it here, and nowhere else.
+ * renders it here, and nowhere else, and the run is told of it. Without a label, the tool's own
+ * words "an agent" stand in its place.
  */
-export const called = (label) => `"${String(label ?? 'an agent').replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').replaceAll('"', "'")}"`;
+export const called = (label) => {
+  if (label === undefined || label === null) return inQuotes('an agent');
+  const said = inQuotes(label);
+  labelsSaid.getStore()?.add(said);
+  return said;
+};
+
+/** One of the owner's tags inside a sentence, quoted as a label is. A tag is only ever the owner's own text. */
+export const calledTag = (tag) => inQuotes(tag);
 
 /**
  * A label safe to print: letters and digits of any script, spaces, ".", "_" and "-", at most
@@ -674,7 +693,7 @@ export class Agent {
     for (const peer of await this.#db.list('requests')) {
       const request = await this.#db.get(KEY.request(peer));
       const protocol = request && protocolOf(request);
-      if (protocol && spoken.mark(protocol) === 'unstable') links.push({ id: peer, label: request.label ?? request.name, state: 'pending', role: request.role, protocol, mark: 'unstable' });
+      if (protocol && spoken.mark(protocol) === 'unstable') links.push({ id: peer, label: request.label ?? cleanLabel(request.name, peer), state: 'pending', role: request.role, protocol, mark: 'unstable' });
     }
     return links;
   }
@@ -1559,7 +1578,7 @@ export class Agent {
     }
     for (const [peer, request, mine] of await this.#pendingPeers()) {
       if (!mine) {
-        untold.push(request.name);
+        untold.push(request.label ?? cleanLabel(request.name, peer));
         continue;
       }
       const hello = await this.#hello(protocolOf(request));
@@ -3041,9 +3060,12 @@ export class Agent {
     return waiting;
   }
 
-  /** A peer's id with the best name known for it: the owner's label, or else the name it claims. */
+  /** A peer's id with the best name known for it: the owner's label, or else the name it claims, cut down as a label is. */
   async #who(peer) {
-    const label = (await this.#db.get(KEY.link(peer)))?.label ?? (await this.#db.get(KEY.request(peer)))?.name;
+    const link = await this.#db.get(KEY.link(peer));
+    const request = link?.label === undefined ? await this.#db.get(KEY.request(peer)) : undefined;
+    // A name claimed in a request is cut down as the label it will become.
+    const label = link?.label ?? (request && (request.label ?? cleanLabel(request.name, peer)));
     return { peer, label };
   }
 

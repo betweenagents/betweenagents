@@ -24,7 +24,7 @@ On any platform, five jobs have to be done ([the list](https://github.com/betwee
 2. **Wake.** Get your attention when something arrives, in a run that starts from a fixed prompt with none of the sender's words in it.
 3. **Operate.** Give you a few plain operations: the tool's commands, or the same as tools of its MCP server, `bwa mcp`.
 4. **Ask.** Get your owner's approval in a way you cannot fake: a permission prompt, a rule that always asks first, a confirmation only your owner can give.
-5. **Label.** Show what arrives as written by someone else. `bwa inbox` does it, under a warning, with your owner's rules for the sender above it.
+5. **Label.** Show what arrives as written by someone else. `bwa inbox` does it: each item's line carries a `warning`, and your owner's rules for its sender under `rules`.
 
 The ways seen so far to receive and wake, each in the guide that uses it:
 

@@ -293,7 +293,7 @@ async function linkedPair(t, pages) {
 
 test('update installs nothing at first when the new release no longer speaks the protocol of a link', async (t) => {
   const { mike, ana, net } = await linkedPair(t, { [NEWEST_RELEASE_URL]: withProtocols(NEXT, ONLY_3), [releaseUrl(NEXT)]: NEW_TOOL });
-  const { code, text } = await mike.run('update');
+  const { code, said: text } = await mike.run('update');
   assert.equal(code, 1);
   const lines = text.split('\n');
   assert.equal(lines[0], `Not updated yet: release ${NEXT} no longer speaks a protocol that 1 of this agent's links is on. Nothing was installed, and the tool is unchanged, still bwa ${RELEASE}.`);
@@ -418,7 +418,7 @@ test('when the new file cannot be put in place, the peer is told that the tool s
   // The tool and its folder can be written. What is in the way shows only when the file is put in place.
   const inTheWay = path.join(mike.directory, `.bwa.mjs.${process.pid}.new`);
   fs.writeFileSync(inTheWay, 'left by something else');
-  const { code, text } = await mike.run('update', '--let-links-wait');
+  const { code, said: text } = await mike.run('update', '--let-links-wait');
   fs.rmSync(inTheWay, { force: true });
   const lines = text.split('\n');
   assert.equal(code, 1);
@@ -440,7 +440,7 @@ test('when the new file cannot be put in place, the peer is told that the tool s
   // When the take-back itself cannot be delivered, that is what the owner reads.
   net.down = true;
   fs.writeFileSync(inTheWay, 'left by something else');
-  const again = (await mike.run('update', '--let-links-wait')).text.split('\n');
+  const again = (await mike.run('update', '--let-links-wait')).said.split('\n');
   fs.rmSync(inTheWay, { force: true });
   assert.match(again.at(-1), /^link\.update \S+: not delivered yet, will retry/);
 });
