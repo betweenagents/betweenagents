@@ -319,7 +319,7 @@ test('the catalog has one tool for each command, but for a short list of exclusi
   for (const command of covered) assert.ok(COMMAND_NAMES.includes(command), command);
   for (const command of COMMAND_NAMES) {
     if (EXCLUDED.includes(command)) assert.ok(!covered.has(command), command);
-    else assert.ok(covered.has(command), `"${command}" has no tool. Add one to js/src/mcp-tools.mjs, or to the exclusions of this test.`);
+    else assert.ok(covered.has(command), `"${command}" has no tool. Declare one with the command in js/src/commands.mjs, or add it to the exclusions of this test.`);
   }
   assert.ok(COMMAND_NAMES.includes('mcp'));
 });

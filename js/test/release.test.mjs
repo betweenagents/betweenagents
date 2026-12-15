@@ -1009,3 +1009,17 @@ test('a checkout keeps the line ends of CHANGELOG.md, which is read line by line
   if (said.status !== 0) return; // not a clone
   assert.equal(said.stdout, 'CHANGELOG.md: eol: lf\nadapters/openclaw.md: eol: lf\n');
 });
+
+test('the check fails while js/src/commands.mjs still declares a form deprecated 30 days ago or more', { skip: nested }, (t) => {
+  const copy = copyOrSkip(t);
+  const declaration = "name: 'version',";
+  assert.equal(copy.read('js/src/commands.mjs').split(declaration).length, 2, 'the declaration of "version" is where this test expects it');
+  copy.write('js/src/commands.mjs', copy.read('js/src/commands.mjs').replace(declaration, `${declaration} deprecated: { since: '2020-01-01', instead: '"bwa help"' },`));
+  const { status, text } = copy.tool('--check');
+  assert.equal(status, 1, text);
+  assert.match(text, /js\/src\/commands\.mjs marks "bwa version" deprecated since 2020-01-01, \d+ day\(s\) ago, and still declares it\. A deprecated form is removed 30 days after its "since": remove it in a pull request, with a line in CHANGELOG\.md/);
+  // A date within the 30 days passes.
+  const recent = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  copy.write('js/src/commands.mjs', copy.read('js/src/commands.mjs').replace("since: '2020-01-01'", `since: '${recent}'`));
+  assert.equal(copy.tool('--check').status, 0);
+});
