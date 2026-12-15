@@ -6,7 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
-- An agent's home now carries a layout number. Old records are rewritten once, by the first command that writes; commands that only read change nothing. A newer release's home is refused, unchanged.
+- Old records in your agent's home are rewritten once, by any command but "bwa stats", "bwa inspect", "bwa outbox", "bwa id" or "bwa version". A newer release's home is refused, unchanged.
 - "bwa set --unstable" and "bwa set --no-unstable" are removed, as announced in 0.6.0: "bwa set --protocols stable|unstable" replaces them. Removed outright, not through a deprecation notice.
 - With a token, "bwa serve" admits only what your agent handed out: its token, one given to a linked agent, or none where a link, invite or pending request gave no token. Other requests are refused.
 - Each platform guide now says at its top its own version, its status, and the release of the tool it was last tested with. A release is the tool alone.

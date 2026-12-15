@@ -2812,7 +2812,14 @@ test('a listener whose home a newer release rewrites answers every request that 
   // with a token this listener does not hold.
   const records = new Store({ home: ana.home }).storage;
   await records.put('self', { ...(await records.get('self')), layout: LAYOUT + 1, token: 'newer-token' });
-  const before = treeOf(ana.home);
+  // The listener's timer opens the home every 10 milliseconds, and holds its lock while it looks.
+  // So the tree is taken under a lock of the test's own, which no look holds at that moment, and
+  // without that lock, which is the test's alone.
+  const before = await records.transaction(async () => {
+    const { lock, ...tree } = treeOf(ana.home);
+    assert.equal(lock, 'folder', 'taken under the lock');
+    return tree;
+  });
   // 500, which the sender retries, and never 401, which it drops: with the token it was given,
   // with none, with a wrong one, and for a body that is not an envelope. A request no token opens
   // is checked against what the agent handed out, in a reading that refuses such a home.
@@ -2820,6 +2827,8 @@ test('a listener whose home a newer release rewrites answers every request that 
   assert.equal(await post({}), 500);
   assert.equal(await post({ authorization: 'Bearer wrong' }), 500);
   assert.equal(await post({ authorization: 'Bearer newer-token' }, 'not json'), 500);
-  assert.deepEqual(treeOf(ana.home), before, 'the listener wrote nothing');
+  // Compared once the listener has stopped: no look of its own is midway, and the tree holds
+  // everything it left, its lock included were it left behind.
   await stop();
+  assert.deepEqual(treeOf(ana.home), before, 'the listener wrote nothing');
 });
