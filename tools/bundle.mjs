@@ -25,7 +25,7 @@ const read = (path) => readFileSync(new URL(path, root), 'utf8');
 // In dependency order: each module comes after the ones it imports.
 // The files of the protocols are not named here: js/src/protocols.mjs is the one list of them.
 const PROTOCOL_FILES = [...read('js/src/protocols.mjs').matchAll(/^import .* from '\.\/(protocol-[^']+)\.mjs';$/gm)].map(([, name]) => name);
-const MODULES = ['envelope', 'auth', ...PROTOCOL_FILES, 'protocols', 'storage', 'agent-records', 'agent-rules', 'agent-self', 'agent-notices', 'agent-protocols', 'agent-links', 'agent-linking', 'agent-messages', 'agent', 'layout', 'store', 'http', 'guide', 'update', 'commands', 'mcp-tools', 'mcp', 'cli'];
+const MODULES = ['envelope', 'auth', ...PROTOCOL_FILES, 'protocols', 'storage', 'agent-records', 'agent-rules', 'agent-self', 'agent-notices', 'agent-protocols', 'agent-links', 'agent-linking', 'agent-messages', 'agent-outbox', 'agent', 'layout', 'store', 'http', 'guide', 'update', 'commands', 'mcp-tools', 'mcp', 'cli'];
 const IMPORT = /^import\s+([\s\S]*?)\s+from\s+'([^']+)';\n/gm;
 // A module that passes on names another one exports: in one file they are declared already.
 const REEXPORT = /^export\s+\{[^}]*\}\s+from\s+'\.\/[^']+';\n/gm;
