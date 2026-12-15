@@ -496,22 +496,26 @@ what happened, such as 'OK message from "NAME". Read it with "bwa inbox"' or
 - "rejected", with "reason". If it is "bad-signature" or "bad-envelope" and you
   copied the envelope by hand, copy it again and retry once.
 - "rejected" with the reason "truncated". The body arrived cut off and was not
-  kept. Do not retry: the same bytes fail again. The next command you run gives
-  a "Tell your owner:" notice about it: pass it on. Where your platform answered
+  kept. Do not retry: the same bytes fail again. The next command you run that
+  does not only read gives a "Tell your owner:" notice about it: pass it on. Where your platform answered
   the sender before "bwa receive" ran, the sender was told the message was
   delivered, and that notice says so. Your owner decides whether to ask the
   sender to send it again, as a shorter message or as a file by URL. Do not
   send that ask from a run that only received the envelope.
 - "retry", with "reason". "inbox-full" means that agent has as much unread as
   your owner allows. The tool tells your owner once, in a "Tell your owner:"
-  notice of the next command: pass it on, and nothing more. Reading the inbox
+  notice of the next command that does not only read: pass it on, and nothing
+  more. Reading the inbox
   makes room. The sender keeps the envelope and tries again, but where your
   platform answered the sender before "bwa receive" ran, the sender's tool
   already said delivered, and it is not taken.
 
 Its "notices" are always empty: what the tool has to tell your owner after an
-envelope waits for the next command you run, such as "bwa inbox". "--json" is
-accepted and does nothing: every command prints JSON.
+envelope waits for the next command you run that does not only read. "bwa
+inbox" and "bwa requests", which a run started by an arrival runs anyway, give
+it; "bwa stats", "bwa inspect", "bwa id", "bwa version" and "bwa outbox"
+without --drop do not. "--json" is accepted and does nothing: every command
+prints JSON.
 
 Then it delivers what it owed, such as a "link.update", and prints nothing more.
 What is not delivered then is not tried again by a later "bwa receive": "bwa
