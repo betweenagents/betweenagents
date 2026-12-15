@@ -1155,7 +1155,20 @@ test('receive and serve take envelopes in the same way: the same results, the sa
   }) : []);
   for (const name of ['received.jsonl', 'rejected.jsonl']) assert.deepEqual(records(once.home, name), records(listening.home, name), name);
   const told = async (who) => (await who.run('inbox')).json.result.notices;
-  assert.deepEqual(await told(once), await told(listening), 'the same notices wait for the next command');
+  const [waiting, waitingHere] = [await told(once), await told(listening)];
+  assert.deepEqual(waiting, waitingHere, 'the same notices wait for the next command');
+  assert.ok(waiting.some((line) => line.startsWith('Tell your owner: an envelope arrived cut off')), `the cut-off body is told: ${waiting.join('\n')}`);
+});
+
+test('serve stopped right after a cut-off body is answered still records the owner\'s notice', async () => {
+  const { mike } = await linked('mike-cutstop', 'ana-cutstop');
+  await mike.run('approve', 'Ana');
+  const listener = await servingHere(mike);
+  const { status } = await fetch(listener.address, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"id":"cut-stop","from":"x","text":"hel' });
+  assert.equal(status, 400);
+  assert.equal(await listener.stop(), 0);
+  const notices = (await mike.run('inbox')).json.result.notices;
+  assert.ok(notices.some((line) => line.startsWith('Tell your owner: an envelope arrived cut off')), notices.join('\n'));
 });
 
 test('serve hands its --on-receive command the result of "receive" on standard input, and still sets BWA_EVENT and BWA_PEER', async () => {
@@ -2234,7 +2247,8 @@ test('serve tells of a message not delivered after a day, for an agent that runs
   assert.equal(await stop(), 0);
   for (let tries = 0; tries < 300 && !fs.readFileSync(events, 'utf8').includes('notice'); tries += 1) await pause(10);
   assert.equal(fs.readFileSync(events, 'utf8'), 'notice\n', 'the command run on an arrival is run for it, once');
-  for (let tries = 0; tries < 300 && !fs.existsSync(given); tries += 1) await pause(10);
+  // The file exists as soon as the shell opens it for ">>", before "cat" writes: wait for the whole line.
+  for (let tries = 0; tries < 300 && !(fs.existsSync(given) && fs.readFileSync(given, 'utf8').endsWith('\n')); tries += 1) await pause(10);
   assert.deepEqual(JSON.parse(fs.readFileSync(given, 'utf8')), { event: 'notice', message: '1 notice(s) for the owner wait: "bwa sent", "bwa inbox" and most other commands return them.' });
   // The notice stayed with the agent: the run that the command starts prints it.
   assert.match((await ana.run('sent')).text, /Tell your owner: the message you sent to "Mike" at \S+, \S+, "Lunch on Sunday\?", has not been delivered after a day\./);

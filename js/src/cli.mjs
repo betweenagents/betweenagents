@@ -80,8 +80,8 @@ dropped with "outbox --drop ID --approved". Without an answer it is kept. "serve
 --on-receive command with BWA_EVENT=notice when it has raised such a notice, which "sent",
 "inbox" and most other commands then return. "receive" and "serve" leave notices for the next command.
 "receive" and "serve" take an envelope in the same way, and say the same of it: "receive" prints
-one line, and "serve" logs it under "received". For each envelope it takes, "serve --on-receive
-COMMAND" runs the command with that same line on standard input, and with BWA_EVENT and BWA_PEER
+one line, and "serve" logs the same result under "received". For each envelope it takes, "serve
+--on-receive COMMAND" runs the command with that line on standard input, and with BWA_EVENT and BWA_PEER
 set; for the notice above, with {"event":"notice","message":...} and BWA_EVENT=notice.
 --proxy says whether delivery goes through the proxy that HTTPS_PROXY names. It is off unless
 the owner turned it on with "set --proxy env", whatever the environment holds. Then a name that
@@ -1095,7 +1095,8 @@ async function reportCut({ store }, claims, bytes) {
 
 /**
  * The one way in for an envelope, from the bytes that arrived to the one object that describes
- * them: reading, the cut-off case, the check, the log, and what is done afterwards. "receive" and
+ * them: it parses them, handles the cut-off case, makes the check, writes the log, and does what
+ * follows. Reading the file or standard input stays with the caller. "receive" and
  * "serve" both call it, and differ only in what stands around it: one run, or a listener with a
  * timer. `body` is a Buffer or a string.
  *
@@ -1934,8 +1935,8 @@ const commands = {
       work.add(done);
       return done;
     };
-    // The command gets the event as one line of JSON on standard input, and BWA_EVENT, with
-    // BWA_PEER for an envelope, which commands installed before it had that line read. On its own
+    // The command gets the event as one line of JSON on standard input. It still gets BWA_EVENT,
+    // and BWA_PEER for an envelope, which is what commands set up before that line read. On its own
     // from here on: a listener that is told to stop does not wait for it.
     const hook = (event, variables) => {
       const child = spawn(onReceive, { shell: true, stdio: ['pipe', 'ignore', 'ignore'], env: { ...env, ...variables } });
