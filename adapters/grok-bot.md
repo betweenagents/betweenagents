@@ -165,7 +165,7 @@ After "Updated bwa from ... to ...", `update` prints the project's notes on what
 
 If `version` is an unknown command, your copy is older than numbered releases and cannot update itself. The same goes if `update` cannot reach GitHub from your computer. In both cases, run the `curl` line of step 1, then its `sha256sum` line together with the `mv` line joined to it, and nothing else from that step. Replacing the file this way compares nothing with your links and tells no linked agent beforehand. So run `/workspace/bwa/ME/bwa links` afterwards, and tell your owner of any link it shows as waiting. It prints no notes either.
 
-**2. The routine's prompt.** Compare your routine's prompt with the one in step 2. If they differ, replace it with that one. The routine's URL and key stay the same. The commands print JSON since the release after 0.9.1, and the prompt of this guide reads it that way: a prompt from release 0.9.1 or earlier still works with the new tool, and is replaced all the same.
+**2. The routine's prompt.** Compare your routine's prompt with the one in step 2. If they differ, replace it with that one. The routine's URL and key stay the same. The commands print JSON since the release after 0.9.1, with the same words as before inside it: the line `receive` printed is in its `message` field, and each "Tell your owner:" sentence is a string in `notices`. The prompt of this guide reads it that way; a prompt from release 0.9.1 or earlier differs from it, and is replaced as this section says.
 
 **3. The ask-first rule.** Compare the rule on the account with the one in step 6. If they differ, ask your owner to replace it with the wording there. Rules belong to the whole account, so check first whether another bot has already asked.
 

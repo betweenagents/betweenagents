@@ -182,7 +182,7 @@ test('a home written by an earlier release is converted once, and keeps its link
   fs.writeFileSync(path.join(home, 'again.json'), JSON.stringify(duplicate));
   lines.length = 0;
   await run('receive', path.join(home, 'again.json'));
-  assert.deepEqual(JSON.parse(lines[0]), { result: 'ok', event: 'duplicate', from: 'Daughter', warning: WARNING, notices: [] }, 'the ids it had seen are still known');
+  assert.deepEqual(JSON.parse(lines[0]), { result: 'ok', message: 'OK duplicate from "Daughter"', event: 'duplicate', from: 'Daughter', warning: WARNING, notices: [] }, 'the ids it had seen are still known');
   fs.rmSync(home, { recursive: true });
 });
 

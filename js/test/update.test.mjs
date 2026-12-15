@@ -524,7 +524,7 @@ test('a tool from before `next` reads the notice as an ordinary update and is un
   old('approve', 'Mike');
   const confirm = path.join(directory, 'confirm.json');
   fs.writeFileSync(confirm, old('outbox').stdout.split('\n').find((line) => line.includes('"link.confirm"')));
-  assert.deepEqual((await mike.run('receive', confirm)).json.objects, [{ result: 'ok', event: 'link-active', from: 'Ana', warning: WARNING, notices: [] }]);
+  assert.deepEqual((await mike.run('receive', confirm)).json.objects, [{ result: 'ok', message: 'OK link-active from "Ana"', event: 'link-active', from: 'Ana', warning: WARNING, notices: [] }]);
 
   const { code, text } = await mike.run('update', '--let-links-wait');
   assert.equal(code, 0, text);

@@ -451,7 +451,7 @@ test('a released tool that does not know the request refuses it unharmed, and th
   const asked = (await mike('relink', 'Ana')).said;
   // It goes sealed, on the link's protocol 3, and release 0.5.0 cannot read a type it does not have.
   assert.deepEqual(answers, ['REJECTED cannot-open']);
-  assert.match(asked, /^link\.relink \S+: rejected by the other side \(cannot-open\)$/m);
+  assert.match(asked, /^link\.relink \S+: rejected by the other side\ncannot-open$/m);
   assert.match(asked, /^Tell your owner: "Ana" refused your request to make the link again\. Most likely its tool does not know such a request yet: it has to be updated first\. An ordinary invite does the same: "bwa invite", and the other owner accepts it\. If that tool is up to date, it may have a new encryption key this tool has not heard of yet: ask again in a day\. Until then the link carries on as it is\.$/m);
 
   // Unharmed: the link is as it was on both sides, and carries a message.

@@ -38,11 +38,13 @@ export function read(lines, argv) {
   const result = objects.at(-1) ?? {};
   // An error reads "Error: " and its message, as the tool's errors are told apart in the tests.
   const message = result.message === undefined ? [] : [result.result === 'error' ? `Error: ${result.message}` : result.message];
-  const said = [...(result.deliveries ?? []), ...message, ...(result.kept ?? []), ...(result.notices ?? [])].join('\n');
+  // An entry of "deliveries" is a sentence, or an object with the sentence and the reason the other side gave.
+  const deliveries = (result.deliveries ?? []).flatMap(strings);
+  const said = [...deliveries, ...message, ...(result.kept ?? []), ...(result.notices ?? [])].join('\n');
   // The result's own strings: its deliveries, its message, and then the rest, in the order of its keys.
   const stringsOf = (object) => {
     if (object !== result) return strings({ ...object, result: undefined });
-    const { result: word, deliveries = [], message: words, ...rest } = object;
+    const { result: word, deliveries: entries, message: words, ...rest } = object;
     return [...deliveries, ...message, ...strings(rest)];
   };
   const text = objects.flatMap(stringsOf);
