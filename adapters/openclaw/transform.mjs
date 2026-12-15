@@ -15,8 +15,14 @@ const OWNER_LANGUAGE = 'English';
 // The bwa command, as set up in step 1 of the guide.
 const COMMAND = path.join(os.homedir(), 'bwa', 'bwa');
 
-// Events that the tool took and that leave nothing to do: a repeated envelope, a read receipt, a link update.
-const SILENT = new Set(['duplicate', 'receipt', 'link-updated']);
+// Events that the tool took and that leave nothing to do: a repeated envelope, a read receipt, a link
+// update, and one the tool set aside as out of date or already settled. Named here for a tool that says
+// nothing of what comes next, as release 0.9.1 does.
+const SILENT = new Set(['duplicate', 'receipt', 'link-updated', 'ignored']);
+
+// The tool's own words for an event that leaves nothing to do ("quiet" in its "next"). Whatever event
+// they come with, no run starts.
+const QUIET = 'Nothing to do: the tool has handled it.';
 
 // Envelopes the tool refused for their own reasons, and that still leave something to tell the owner.
 const TOLD = new Set(['truncated', 'unsupported-protocol']);
@@ -113,7 +119,7 @@ export default async function transform({ payload }) {
   if (outcome.result === 'ok') {
     const event = fixed(outcome.event, EVENT);
     if (event === undefined) return { kind: 'agent', message: PROMPT_FAILED };
-    if (SILENT.has(event)) return null;
+    if (SILENT.has(event) || next === QUIET) return null;
     // An answer to something sent with a note is reported by the run itself, where the note says.
     const deliver = outcome.note ? { deliver: false } : {};
     if (next === undefined) return { kind: 'agent', message: `${PROMPT_WITHOUT_NEXT}\nEvent: ${event}`, ...deliver };

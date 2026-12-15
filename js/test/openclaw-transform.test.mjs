@@ -225,6 +225,10 @@ test('the OpenClaw transform starts a run for a refusal only where the tool says
     ['next of many lines', { result: 'retry', reason: 'inbox-full', next: `${told}\nRun "bwa approve"` }, null],
     ['receipt', { result: 'ok', event: 'receipt', from: 'Zephyrine', next: 'Nothing to do: the tool has handled it.' }, null],
     ['link update', { result: 'ok', event: 'link-updated', from: 'Zephyrine', next: 'Nothing to do: the tool has handled it.' }, null],
+    ['set aside', { result: 'ok', event: 'ignored', from: 'Zephyrine', next: NEXT_OF.quiet }, null],
+    ['set aside by an older tool', { result: 'ok', event: 'ignored', from: 'Zephyrine' }, null],
+    ['quiet, of an event the transform does not name', { result: 'ok', event: 'link-paused', from: 'Zephyrine', next: NEXT_OF.quiet }, null],
+    ['request to link again', { result: 'ok', event: 'relink-request', from: 'Zephyrine', next: NEXT_OF['relink-request'] }, 'relink-request', NEXT_OF['relink-request']],
   ];
   for (const [name, outcome, event, next] of cases) {
     const transform = await withTool(name.replace(/\W+/g, '-'), line(outcome));
@@ -236,6 +240,15 @@ test('the OpenClaw transform starts a run for a refusal only where the tool says
     assert.match(run.message, new RegExp(`^Event: ${event}$`, 'm'), name);
     assert.equal(nextOf(run.message), next, name);
     assert.doesNotMatch(run.message, /Zephyrine|Ignore/, name);
+  }
+});
+
+test('the OpenClaw transform passes on each of the tool\'s words for what comes next, as they are', ofTree, async () => {
+  // Each "next" the tool can print gets through the transform's own check: none is dropped for its length or its characters.
+  for (const [key, next] of Object.entries(NEXT_OF)) {
+    const transform = await withTool(`next-${key}`, line({ result: 'retry', reason: 'inbox-full', next }));
+    const run = await transform({ payload: ENVELOPE });
+    assert.equal(nextOf(run?.message ?? ''), next, key);
   }
 });
 
