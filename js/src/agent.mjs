@@ -73,14 +73,22 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import {
-  AUTH_KINDS, FIRST_PROTOCOL, MAX_PROTOCOLS, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
-  isAgentId, isWebhookKey, nextOf, parseProtocols, pickProtocol, proofFor, readInvite, sameProof, timestamp, protocolsOf,
+  FIRST_PROTOCOL, MAX_PROTOCOLS, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
+  isAgentId, nextOf, parseProtocols, pickProtocol, proofFor, readInvite, sameProof, timestamp, protocolsOf,
 } from './envelope.mjs';
+import { AUTH_KINDS, PLAIN, SCHEMES, schemeOf, tokenFits } from './auth.mjs';
 import { POLICIES, PROTOCOLS, Spoken, listedUnder, policyOf } from './protocols.mjs';
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 export const RETENTION_MS = 7 * DAY_MS;
+
+/**
+ * Whether an invite of this agent's can still be accepted: it is unused, and a `link.accept` of it
+ * could still arrive. That is until 7 days after its `exp`: an accept is created before `exp`, and
+ * an envelope lives 7 days. `now` in milliseconds.
+ */
+const acceptable = (invite, now) => Boolean(invite) && !invite.used && now - Date.parse(invite.exp) <= RETENTION_MS;
 const CLOCK_SKEW_MS = 5 * 60_000;
 const SENT_HISTORY_MS = 30 * DAY_MS;
 // How often the owner may be told that the same deprecated form was used.
@@ -406,15 +414,22 @@ const listOf = (v, fields) => protocolsOf({ v, ...('protocols' in fields && { pr
 const defined = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined && value !== null));
 
 /**
- * How a token is to be presented, as it is stored and sent: "standard-webhooks", or nothing for a
- * bearer token, which is what an absent `auth` means. Spec section 7.3.
+ * How a token is to be presented, as it is stored and sent: the name of a scheme of auth.mjs, or
+ * nothing for the first, which is what an absent `auth` means. Spec section 7.3.
  */
 export function cleanAuth(auth, token) {
-  if (auth !== undefined && auth !== null && !AUTH_KINDS.includes(auth)) throw new UsageError(`--auth takes ${AUTH_KINDS.map((kind) => `"${kind}"`).join(' or ')}.`);
-  if (auth !== 'standard-webhooks') return undefined;
-  if (!isWebhookKey(token)) throw new UsageError('With --auth standard-webhooks the token must be a Standard Webhooks key: "whsec_" followed by base64.');
+  const scheme = schemeOf(auth);
+  if (!scheme) throw new UsageError(`--auth takes ${AUTH_KINDS.map((kind) => `"${kind}"`).join(' or ')}.`);
+  if (scheme === PLAIN) return undefined;
+  if (!scheme.fits(token)) throw new UsageError(`With --auth ${scheme.name} the token must be ${scheme.need}: ${scheme.shape}.`);
   return auth;
 }
+
+/** The words for a new token that does not fit the scheme it would be presented in. */
+export const unfitToken = (auth, start, back) => {
+  const scheme = schemeOf(auth);
+  return `${start} ${scheme.need}, and the new token is not one (${scheme.shape}). ${back} ${PLAIN.need}, add --auth ${PLAIN.name}.`;
+};
 
 /**
  * The rules that apply to one connection: the rules for every connection, then its own. A "never
@@ -1515,8 +1530,11 @@ export class Agent {
    * guessing could leave that peer with a token the door no longer takes. What it was last given is
    * what it is owed, `next`, while that waits to be delivered, else `mine`. A new token, or the kept
    * one, is presented the way the token that peer was last given was, unless `auth` says otherwise;
-   * a peer with no recorded token presents it the agent's own way. Returns { told, label }: whether the peer
-   * was told, 1, or is owed it until the link can carry an envelope, 0, and the owner's name for it.
+   * a peer with no recorded token presents it the agent's own way. Returns { told, label, id }: whether the peer
+   * was told, 1, or is owed it until the link can carry an envelope, 0, the owner's name for it and its id;
+   * `untokened` when it is given no token while this agent has one, and `cut`, the owner's names
+   * for the agents whose earlier credential no longer opens the door, as `shutOut` says. While nothing
+   * can be written to the peer, it holds what it held, so nothing changes at the door.
    * A link that can carry nothing now and has no record of what its peer was given is refused:
    * nothing would deliver what it is owed.
    */
@@ -1537,12 +1555,51 @@ export class Agent {
     }
     const kept = noToken ? undefined : token ?? last?.token ?? undefined;
     if (wanted && !kept) throw new UsageError('--auth says how a token is presented, and that agent was given none. Give --token or --token-env too.');
-    // A record holds `auth` only for a Standard Webhooks key: a recorded token without it is a bearer token.
+    // A record holds `auth` only for a scheme other than the first: a recorded token without it is presented in the first.
     const auth = wanted ?? (!kept ? undefined : last?.token ? last.auth : (await this.profile()).auth) ?? undefined;
-    if (!wanted && token && auth === 'standard-webhooks' && !isWebhookKey(token)) {
-      throw new UsageError('The token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To give a bearer token, add --auth bearer.');
+    if (!wanted && token && !tokenFits(auth, token)) throw new UsageError(unfitToken(auth, 'The token is presented as', 'To give'));
+    const held = await this.presented();
+    const told = await this.update({ address, token: kept, auth }, peer);
+    const self = await this.profile();
+    // The agents whose earlier credential no longer opens the door: until the update reaches them, what they send is refused.
+    const cut = await this.shutOut(held);
+    return { told, label, id: peer, ...(!kept && self.token && { untokened: true }), ...(cut.length && { cut }) };
+  }
+
+  /**
+   * What each linked agent, and each agent of a pending link, presents at this agent's door now:
+   * by its id, { mine, label }, `mine` being what it was last told. What it is owed while that
+   * waits to be delivered is not what it holds. A link made before the tool recorded what it gave
+   * its peer has no `mine`. A request that has run its course, as `#lapsed` says, is left out, as
+   * `handedOut` leaves it out, even while `prune` has not deleted it yet.
+   */
+  async presented() {
+    const now = this.#now().getTime();
+    const held = new Map();
+    for (const peer of await this.#activePeers()) {
+      const { mine, label } = await this.#db.get(KEY.link(peer));
+      held.set(peer, { mine, label });
     }
-    return { told: await this.update({ address, token: kept, auth }, peer), label };
+    for (const [peer, request, mine] of await this.#pendingPeers()) {
+      if (!(await this.#lapsed(request, now))) held.set(peer, { mine, label: request.label ?? cleanLabel(request.name, peer) });
+    }
+    return held;
+  }
+
+  /**
+   * Of the agents in `held`, as `presented` gave it before a change, the owner's names for those
+   * whose `mine` the door of "bwa serve" lets in no more: their own token in their own scheme
+   * opens nothing now, or they hold no token and no record that can still be used gave a peer an
+   * address with no token. An agent with no token lets everything in, so then none.
+   */
+  async shutOut(held) {
+    const self = await this.profile();
+    if (!self.token) return [];
+    const { tokens, none } = await this.handedOut();
+    const opens = (mine) => (mine.token
+      ? (mine.token === self.token && schemeOf(mine.auth) === schemeOf(self.auth)) || (tokens[schemeOf(mine.auth)?.name] ?? []).includes(mine.token)
+      : none);
+    return [...held.values()].filter(({ mine }) => mine && !opens(mine)).map(({ label }) => label);
   }
 
   /**
@@ -1551,8 +1608,7 @@ export class Agent {
    */
   async #sharesToken() {
     const { token } = await this.profile();
-    const { keys, tokens } = await this.handedOut();
-    return [...keys, ...tokens].every((given) => given === token);
+    return Object.values((await this.handedOut()).tokens).flat().every((given) => given === token);
   }
 
   /**
@@ -1604,25 +1660,39 @@ export class Agent {
   }
 
   /**
-   * What this agent gave out for single links, invites and requests, apart from its own key:
-   * { keys, tokens }, the Standard Webhooks keys and the bearer tokens. A listener needs them to
-   * let those peers in. A revoked link's is left out, which is how one peer is cut off. It reads
-   * every link, so call it only when the agent's own key did not open the door.
+   * What this agent gave out for single links, invites and requests, which may include its own token.
+   * `tokens`: for the name of each scheme, the tokens to be presented in it. `none`: whether one of
+   * them gave its peer an address with no token, so that peer presents none. A listener needs both
+   * to let exactly those peers in. Only what can still be used counts: an active link's, an invite's
+   * while it can still be accepted, as `#expected` says, and a request's until it has run its
+   * course, as `#lapsed` says, which is when `prune` deletes it. A revoked link's is left out, which
+   * is how one peer is cut off, and so is a used invite's, whose link holds what its peer was given.
+   * A record made before the tool kept what it gave its peer adds nothing: what that peer holds is
+   * not known. It reads every link, so call it only when the agent's own token did not open the
+   * door. It writes nothing.
    */
   async handedOut() {
-    const keys = new Set();
-    const tokens = new Set();
-    const add = (mine) => { if (mine?.token) (mine.auth === 'standard-webhooks' ? keys : tokens).add(mine.token); };
+    const now = this.#now().getTime();
+    const given = new Map(SCHEMES.map((scheme) => [scheme, new Set()]));
+    let none = false;
+    const add = (mine) => {
+      if (!mine) return;
+      if (mine.token) given.get(schemeOf(mine.auth))?.add(mine.token);
+      else none = true;
+    };
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state === 'active') add(link.mine);
     }
     for (const id of await this.#db.list('invites')) {
       const invite = await this.#db.get(KEY.invite(id));
-      if (invite && !invite.used) add(invite.mine);
+      if (acceptable(invite, now)) add(invite.mine);
     }
-    for (const peer of await this.#db.list('requests')) add((await this.#db.get(KEY.request(peer)))?.mine);
-    return { keys: [...keys], tokens: [...tokens] };
+    for (const peer of await this.#db.list('requests')) {
+      const request = await this.#db.get(KEY.request(peer));
+      if (request && !(await this.#lapsed(request, now))) add(request.mine);
+    }
+    return { tokens: Object.fromEntries([...given].map(([scheme, tokens]) => [scheme.name, [...tokens]])), none };
   }
 
   /**
@@ -2327,11 +2397,25 @@ export class Agent {
    */
   async #expected(peer) {
     if ((await this.#db.get(KEY.link(peer))) || (await this.#db.get(KEY.request(peer)))) return true;
+    const now = this.#now().getTime();
     for (const id of await this.#db.list('invites')) {
-      const invite = await this.#db.get(KEY.invite(id));
-      if (invite && !invite.used && this.#now().getTime() - Date.parse(invite.exp) <= RETENTION_MS) return true;
+      if (acceptable(await this.#db.get(KEY.invite(id)), now)) return true;
     }
     return false;
+  }
+
+  /**
+   * Whether a request has run its course: a peer's request to make a link again after its `exp`,
+   * one this agent answered 7 days after it, when a confirm made in time has arrived or never will,
+   * and one that waits for this owner once its invite is gone or past its `exp`, when the owner
+   * can approve it no more. `prune` deletes such a request, and `handedOut` counts it no more.
+   */
+  async #lapsed(request, now) {
+    const olderThan = (ts, ms) => now - Date.parse(ts) > ms;
+    if (request.role === 'relink') return olderThan(request.exp, 0);
+    if (request.role === 'acceptor') return olderThan(request.exp, RETENTION_MS);
+    const invite = request.role === 'inviter' && (await this.#db.get(KEY.invite(request.invite)));
+    return !invite || olderThan(invite.exp, 0);
   }
 
   /** What this agent holds for a peer that may write to it: an active link, or else a pending one. */
@@ -2775,11 +2859,8 @@ export class Agent {
     }
     for (const peer of await db.list('requests')) {
       const request = await db.get(KEY.request(peer));
-      const invite = request.role === 'inviter' && (await db.get(KEY.invite(request.invite)));
       // A peer's request to make a link again is open until its `exp`, and no longer.
-      const expired = request.role === 'relink' ? olderThan(request.exp, 0)
-        : request.role === 'acceptor' ? olderThan(request.exp, RETENTION_MS) : !invite || olderThan(invite.exp, 0);
-      if (!expired) continue;
+      if (!(await this.#lapsed(request, now))) continue;
       await db.delete(KEY.request(peer));
       // This owner approved making an active link again, and the other agent never confirmed it.
       const link = request.role === 'acceptor' && (await db.get(KEY.link(peer)));
@@ -3099,11 +3180,14 @@ export class Agent {
     const until = clear && (also ? 'relinked' : 'peer-writes');
     // Made before the tool recorded what this peer was given: it cannot be told a higher protocol this agent announces.
     const unrecorded = state === 'active' && !waits && !link.mine && spoken.announced().some((name) => higher(name, protocol));
+    // This agent recorded giving that peer an address with no token: it presents none.
+    const untokened = state === 'active' && link.mine && !link.mine.token;
     return {
       id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear, until }),
       ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
       ...(next && { next }),
       ...(unrecorded && { unrecorded: true }),
+      ...(untokened && { untokened: true }),
       ...(relink && { relinking: { protocol: relink.protocol, encrypted: spoken.wire(relink.protocol)?.encrypted, exp: relink.exp } }),
     };
   }

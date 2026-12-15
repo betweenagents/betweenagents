@@ -15,9 +15,10 @@
 
 import crypto from 'node:crypto';
 import {
-  AUTH_KINDS, EnvelopeError, b64u, isAgentId, isTimestamp, isWebhookKey, parseProtocols, protocolsOf, sign, signingInput, timestamp, unb64u,
+  EnvelopeError, b64u, isAgentId, isTimestamp, parseProtocols, protocolsOf, sign, signingInput, timestamp, unb64u,
   verifySignature,
 } from './envelope.mjs';
+import { AUTH_KINDS, tokenFits } from './auth.mjs';
 
 export const PROTOCOL_3 = (() => {
   const PROTOCOL = '3';
@@ -231,7 +232,7 @@ export const PROTOCOL_3 = (() => {
     };
     for (const name of type.required ?? []) need(name);
     for (const name of [...(type.optional ?? []), ...(type.oneOf ?? []), 'pad']) if (name in object) need(name);
-    if (type.optional?.includes('auth') && object.auth === 'standard-webhooks' && !isWebhookKey(object.token)) fail('bad-envelope', 'field "token"');
+    if (type.optional?.includes('auth') && !tokenFits(object.auth, object.token)) fail('bad-envelope', 'field "token"');
     if (type.optional?.includes('protocols') && !type.anyList) protocolsOf({ v, ...('protocols' in object && { protocols: object.protocols }) });
     if (type.anyList && 'protocols' in object && !parseProtocols(object.protocols)) fail('bad-envelope', 'field "protocols"');
     if (type.oneOf && type.oneOf.filter((name) => name in object).length !== 1) fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);

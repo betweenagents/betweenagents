@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { idOf, isAgentId, parseProtocols, pickProtocol, proofFor, readInvite, signingInput, unb64u, protocolsOf } from '../src/envelope.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
-import { webhookSignature } from '../src/http.mjs';
+import { webhookSignature } from '../src/auth.mjs';
 
 const vectors = JSON.parse(fs.readFileSync(new URL(`../../vectors/protocol-${PROTOCOL_0_2.protocol}.json`, import.meta.url), 'utf8'));
 

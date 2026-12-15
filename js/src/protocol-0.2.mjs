@@ -9,8 +9,9 @@
 // same thing. A protocol file imports only what every protocol shares, never another protocol.
 
 import {
-  AUTH_KINDS, EnvelopeError, isAgentId, isTimestamp, isWebhookKey, parseProtocols, sign, signingInput, verifySignature, protocolsOf,
+  EnvelopeError, isAgentId, isTimestamp, parseProtocols, sign, signingInput, verifySignature, protocolsOf,
 } from './envelope.mjs';
+import { AUTH_KINDS, tokenFits } from './auth.mjs';
 
 export const PROTOCOL_0_2 = (() => {
   const PROTOCOL = '0.2';
@@ -105,7 +106,7 @@ export const PROTOCOL_0_2 = (() => {
       if (name in envelope) need(name, FIELD_RULES[name]);
     }
     // Only where these are fields of the type. Elsewhere they are fields this protocol does not know.
-    if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
+    if (type.optional?.includes('auth') && !tokenFits(envelope.auth, envelope.token)) fail('bad-envelope', 'field "token"');
     if (type.optional?.includes('protocols') && !type.anyList) protocolsOf(envelope);
     if (type.anyList && 'protocols' in envelope && !parseProtocols(envelope.protocols)) fail('bad-envelope', 'field "protocols"');
     if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {

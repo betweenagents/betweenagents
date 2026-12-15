@@ -10,7 +10,8 @@ import { after, test } from 'node:test';
 import { NEXT, nextFor, COMMAND_NAMES, loadedFiles, main } from '../src/cli.mjs';
 import { codeAndText, read, strings } from './output.mjs';
 import { b64u, idOf, inviteString, proofFor, readInvite, sign, unb64u } from '../src/envelope.mjs';
-import { serve, webhookHeaders } from '../src/http.mjs';
+import { webhookHeaders } from '../src/auth.mjs';
+import { serve } from '../src/http.mjs';
 import { BASELINE_RULES } from '../src/agent.mjs';
 import { Store } from '../src/store.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
@@ -684,10 +685,201 @@ test('an agent that asks for Standard Webhooks is reached by signed requests, an
   assert.deepEqual([refused.code, /add --auth bearer/.test(refused.text)], [2, true]);
   assert.match((await ana.run('set', '--no-token', '--auth', 'bearer')).text, /does not go with --no-token/);
 
-  // Back to a bearer token: peers are told, and the listener stops asking for signatures.
+  // Back to a bearer token: peers are told, and the listener asks for that token in its place.
   assert.match((await ana.run('set', '--token', 'k1', '--auth', 'bearer')).text, /link\.update \S+: delivered/);
   assert.match((await mike.run('send', 'Ana', 'Still on?', '--approved')).text, /message \S+: delivered/);
+  assert.equal(await post({}), 401);
+  assert.equal(await signedWith(key), 401, 'the old key opens nothing');
+  assert.equal(await post({ authorization: 'Bearer k1' }), 400, 'let in, then refused as an envelope');
+});
+
+test('an agent with a bearer token is reached with it, and its own serve refuses the rest', async () => {
+  const mike = agent('mike-bt');
+  const ana = agent('ana-bt');
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', await mike.listen());
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/', '--token', 'ana-token');
+  const { address } = await serving(ana);
+  await ana.run('set', '--address', address);
+
+  // A peer that holds the token reaches the agent.
+  assert.match((await ana.run('accept', (await mike.run('invite')).text)).text, /link\.accept \S+: delivered/);
+  assert.match((await mike.run('approve', 'Ana')).text, /link\.confirm \S+: delivered/);
+  assert.match((await mike.run('send', 'Ana', 'Lunch on Sunday?', '--approved')).text, /message \S+: delivered/);
+  assert.equal((await ana.run('inbox')).json.objects[0].item.text, 'Lunch on Sunday?');
+
+  // A request without it is answered as one with a wrong signature, under either scheme.
+  const post = (headers) => fetch(address, { method: 'POST', headers, body: '{}' }).then((response) => response.status);
+  assert.equal(await post({}), 401);
+  assert.equal(await post({ authorization: 'Bearer ana-tokeN' }), 401);
+  assert.equal(await post(webhookHeaders('whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', Buffer.from('{}'))), 401);
+  assert.equal(await post({ authorization: 'Bearer ana-token' }), 400, 'let in, then refused as an envelope');
+
+  // A token given to one linked agent opens the door too, and a key given to one as a signature.
+  await ana.run('invite', '--address', address, '--token', 'per-link-token');
+  assert.equal(await post({ authorization: 'Bearer per-link-token' }), 400);
+  const other = 'whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+  await ana.run('invite', '--address', address, '--token', other, '--auth', 'standard-webhooks');
+  assert.equal(await post(webhookHeaders(other, Buffer.from('{}'))), 400);
+  assert.equal(await post({ authorization: `Bearer ${other}` }), 401, 'a key is presented only as a signature');
+
+  // The token is read for each request: a new one counts at once.
+  await ana.run('set', '--token', 'ana-token-2');
+  assert.equal(await post({ authorization: 'Bearer ana-token' }), 401);
+  assert.equal(await post({ authorization: 'Bearer ana-token-2' }), 400);
+});
+
+/** How many times `sentence` stands in `text`. */
+const timesIn = (text, sentence) => text.split(sentence).length - 1;
+
+/** What the owner is told when what "Mike" presented before opens the door no more. */
+const MEANWHILE_MIKE = 'Until the update reaches "Mike", what it presented before no longer opens this agent\'s door, so what it sends meanwhile is refused, and is not delivered.';
+
+test('an agent with a token lets in, at its own serve, a peer it gave an address with no token, and only while that holds', async () => {
+  const mike = agent('mike-ntl');
+  const bob = agent('bob-ntl');
+  const ana = agent('ana-ntl', { MIKE_TOKEN: 'mike-token' });
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', await mike.listen());
+  await bob.run('init', '--name', 'Bob', '--owner', 'Kim', '--address', await bob.listen());
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/', '--token', 'ana-token');
+  const { address } = await serving(ana);
+  await ana.run('set', '--address', address);
+  const post = (headers) => fetch(address, { method: 'POST', headers, body: '{}' }).then((response) => response.status);
+  assert.equal(await post({}), 401, 'nothing was handed out without a token yet');
+
+  // An invite with an address and no token: the owner is told once, and nothing is refused.
+  const invited = await ana.run('invite', '--address', address);
+  const toInvite = 'This invite gives the agent that uses it an address with no token, while this agent has one, so "bwa serve" also lets in requests that present no token. To give it a token: "bwa set --address URL --link AGENT --token-env V".';
+  assert.equal(timesIn(invited.text, toInvite), 1);
+  assert.equal(await post({}), 400, 'let in while the invite can be used, then refused as an envelope');
+  // Only a request that carries no header any scheme reads a token from presents none. One that
+  // carries such a header, well formed or not, opens nothing and is refused.
+  assert.equal(await post({ authorization: 'Basic eDp5' }), 401);
+  assert.equal(await post({ authorization: 'Bearer ' }), 401);
+  assert.equal(await post({ authorization: 'Bearer bad\ttoken' }), 401);
+  assert.equal(await post({ authorization: `Bearer ${'t'.repeat(513)}` }), 401);
+  assert.equal(await post(webhookHeaders('whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', Buffer.from('{}'), { now: Date.now() - 10 * 60_000 })), 401, 'stale');
+  assert.equal(await post({ 'webhook-id': 'msg_1' }), 401);
+  assert.equal(await post({ 'x-other': 'x' }), 400, 'a header no scheme reads changes nothing');
+  assert.match((await mike.run('accept', invited.json.result.invite)).text, /link\.accept \S+: delivered/);
+  assert.match((await ana.run('approve', 'Mike')).text, /link\.confirm \S+: delivered/);
+  assert.match((await mike.run('send', 'Ana', 'Lunch on Sunday?', '--approved')).text, /message \S+: delivered/);
+  assert.equal((await ana.run('inbox')).json.objects[0].item.text, 'Lunch on Sunday?');
+
+  // "links" says so for that link, in the tool's own words.
+  const [listed] = (await ana.run('links')).json.result.links;
+  assert.deepEqual(listed.notes, [`This agent gave that agent an address with no token, while this agent has one, so "bwa serve" also lets in requests that present no token. To give it a token: "bwa set --address URL --link ${listed.id} --token-env V".`]);
+
+  // Given a token of its own, that agent is let in with it, and a request with none is refused again.
+  const given = await ana.run('set', '--address', address, '--link', 'Mike', '--token-env', 'MIKE_TOKEN');
+  assert.match(given.text, /Told "Mike" where to deliver/);
+  assert.equal(timesIn(given.text, MEANWHILE_MIKE), 1, 'Mike held no token, and a request with none is let in no more');
+  assert.equal(await post({}), 401);
+  assert.match((await mike.run('send', 'Ana', 'Still on?', '--approved')).text, /message \S+: delivered/);
+  assert.equal((await ana.run('links')).json.result.links[0].notes, undefined);
+  assert.equal(await post({ authorization: 'Bearer mike-token' }), 400);
+
+  // "set --address" alone gives every linked agent the agent's own token: the one Mike was given opens nothing from then on.
+  const moved = await ana.run('set', '--address', address);
+  assert.match(moved.text, /link\.update \S+: delivered/);
+  assert.equal(timesIn(moved.text, MEANWHILE_MIKE), 1);
+  assert.equal(await post({ authorization: 'Bearer mike-token' }), 401);
+  assert.equal(timesIn((await ana.run('set', '--address', address)).text, 'Until the update reaches'), 0, 'Mike holds the agent\'s own token already');
+
+  // Once its link is revoked, the token it was given opens nothing.
+  await ana.run('revoke', 'Mike');
+  assert.equal(await post({ authorization: 'Bearer mike-token' }), 401);
+
+  // Accepting with an address and no token says the same, and lets in requests with none while it holds.
+  const accepted = await ana.run('accept', '--address', address, (await bob.run('invite')).text);
+  const bobId = (await bob.run('id')).json.result.id;
+  assert.equal(timesIn(accepted.text, `This agent gave the agent that sent the invite an address with no token, while this agent has one, so "bwa serve" also lets in requests that present no token. To give it a token: "bwa set --address URL --link ${bobId} --token-env V".`), 1);
+  assert.equal(await post({}), 400, 'let in while the request is open');
+  assert.match((await bob.run('approve', 'Ana')).text, /link\.confirm \S+: delivered/);
+  assert.match((await bob.run('send', 'Ana', 'Hello', '--approved')).text, /message \S+: delivered/);
+
+  // "set --link" with --no-token says it too, and does not refuse.
+  const kept = await ana.run('set', '--address', address, '--link', 'Bob', '--no-token');
+  assert.equal(kept.code, 0);
+  assert.equal(timesIn(kept.text, `This agent gave "Bob" an address with no token, while this agent has one, so "bwa serve" also lets in requests that present no token. To give it a token: "bwa set --address URL --link ${bobId} --token-env V".`), 1);
+  assert.doesNotMatch(kept.text, /Until the update reaches/);
+
+  // Once that link is revoked, nothing was handed out without a token, and a request with none is refused.
+  await ana.run('revoke', 'Bob');
+  assert.equal(await post({}), 401);
+});
+
+test('changing the token linked agents present says that what they send is refused until the update reaches them', async () => {
+  const { mike, ana } = await linked('mike-tchg', 'ana-tchg');
+  // Ana accepted, and her link waits for Mike's owner: a pending link counts too.
+  assert.equal(timesIn((await ana.run('set', '--token', 't1')).text, MEANWHILE_MIKE), 1, 'Mike held no token, and nothing else lets a request with none in');
+  assert.equal(timesIn((await ana.run('set', '--token', 't1')).text, 'Until the update reaches'), 0, 'the same token changes nothing');
+  assert.equal(timesIn((await ana.run('set', '--no-token')).text, 'Until the update reaches'), 0, 'with no token, every request is let in');
+  // Mike's invite gave no token and can still be accepted, so a request with none is still let in.
+  assert.equal(timesIn((await mike.run('set', '--token', 'm1')).text, 'Until the update reaches'), 0, 'the invite still lets a request with no token in');
+});
+
+test('the notice names each agent whose earlier credential no longer opens the door, and none for which nothing changed', async () => {
+  for (const lapse of [false, true]) {
+    const { ana } = await linked(`mike-cut${lapse ? 'l' : ''}`, `ana-cut${lapse ? 'l' : ''}`);
+    const bob = agent(`bob-cut${lapse ? 'l' : ''}`);
+    await bob.run('init', '--name', 'Bob', '--owner', 'Kim', '--address', await bob.listen());
+    await ana.run('accept', (await bob.run('invite')).text);
+    if (lapse) {
+      // Bob's request has run its course, and housekeeping, not due, has not deleted it yet.
+      const records = new Store({ home: ana.home }).storage;
+      await records.put('self', { ...(await records.get('self')), pruned: new Date().toISOString() });
+      const bobId = (await bob.run('id')).json.result.id;
+      const request = await records.get(`requests/${bobId}`);
+      await records.put(`requests/${bobId}`, { ...request, exp: new Date(Date.now() - 8 * 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z') });
+      assert.ok(await records.get(`requests/${bobId}`), 'the request is still kept');
+    }
+    const { text } = await ana.run('set', '--token', 't1');
+    if (lapse) {
+      assert.equal(timesIn(text, MEANWHILE_MIKE), 1);
+      assert.doesNotMatch(text, /"Bob"/, 'nothing changed for a request that has run its course');
+    } else {
+      // Active links are named first, then pending requests.
+      const plural = (names) => `Until the update reaches ${names}, what each of them presented before no longer opens this agent's door, so what they send meanwhile is refused, and is not delivered.`;
+      assert.equal(timesIn(text, plural('"Mike", "Bob"')) + timesIn(text, plural('"Bob", "Mike"')), 1);
+    }
+  }
+});
+
+test('an invite that gave no token lets a request with none in while it can still be accepted, and no longer', async () => {
+  const ana = agent('ana-exp', { PER_LINK: 'per-link' });
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/', '--token', 'ana-token');
+  const { address } = await serving(ana);
+  const post = (headers) => fetch(address, { method: 'POST', headers, body: '{}' }).then((response) => response.status);
+  await ana.run('invite', '--address', address);
+  await ana.run('invite', '--address', address, '--token-env', 'PER_LINK');
   assert.equal(await post({}), 400);
+  assert.equal(await post({ authorization: 'Bearer per-link' }), 400);
+  const records = new Store({ home: ana.home }).storage;
+  // Housekeeping is not due, so the invites stay where they are and only their time counts.
+  await records.put('self', { ...(await records.get('self')), pruned: new Date().toISOString() });
+  const age = async (days) => {
+    for (const id of await records.list('invites')) {
+      await records.put(`invites/${id}`, { ...(await records.get(`invites/${id}`)), exp: new Date(Date.now() - days * 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z') });
+    }
+  };
+  // Past its expiry, an accept made in time may still be on its way for 7 days.
+  await age(1);
+  assert.equal(await post({}), 400, 'an accept made in time can still arrive');
+  assert.equal(await post({ authorization: 'Bearer per-link' }), 400);
+  await age(8);
+  assert.equal((await records.list('invites')).length, 2, 'the invites are still kept');
+  assert.equal(await post({}), 401, 'no accept of it can arrive any more');
+  assert.equal(await post({ authorization: 'Bearer per-link' }), 401);
+  assert.equal(await post({ authorization: 'Bearer ana-token' }), 400);
+});
+
+test('an agent with no token lets every request in at its own serve, and checks the envelope', async () => {
+  const ana = agent('ana-nt');
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/');
+  const { address } = await serving(ana);
+  const post = (headers) => fetch(address, { method: 'POST', headers, body: '{}' }).then((response) => response.status);
+  assert.equal(await post({}), 400);
+  assert.equal(await post({ authorization: 'Bearer anything' }), 400);
 });
 
 test('receive delivers what the envelope it took in queued, and nothing else', async () => {
@@ -2036,6 +2228,11 @@ test('a link on a protocol the tool does not speak is shown as waiting, and what
   const set = (await mike.run('set', '--availability', 'Weekdays')).text.split('\n');
   assert.deepEqual(set.slice(0, 2), ['Saved.', 'Not told yet: "Ana". The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".']);
   assert.equal(ana.received.filter(({ event }) => event === 'message').length, 0, 'nothing was delivered');
+  // While the link waits, Ana holds what she held, so nothing changes at Mike's door, and no notice says so.
+  assert.doesNotMatch((await mike.run('set', '--token', 'm1')).text, /Until the update reaches/);
+  const waits = await mike.run('set', '--address', 'https://mike.example/bwa', '--link', 'Ana', '--token', 'for-ana');
+  assert.match(waits.text, /Not told yet: "Ana"/);
+  assert.doesNotMatch(waits.text, /Until the update reaches/);
 });
 
 test('an invite that needs a protocol this tool does not speak is refused in the tool\'s own words', async () => {

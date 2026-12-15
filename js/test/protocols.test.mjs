@@ -123,6 +123,9 @@ async function world(releases) {
   return { clock, agents, release, carry, settle, link, linkOf, noticesOf, storages };
 }
 
+/** What updateLink returns for the link with Ana: whether she was told, her label and id, and the flags given. */
+const toldAna = (agents, told, flags = {}) => ({ told, label: 'Ana', id: agents.ana.id, ...flags });
+
 // --- Names and lists ----------------------------------------------------------
 
 test('a protocol list is one to 32 names in ascending order', () => {
@@ -775,7 +778,7 @@ test('one link without a record of what its peer was given is told its address a
   assert.equal((await mike.outbox()).length, 0, 'and nothing was sent');
 
   const self = await mike.profile();
-  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/bwa', token: 'for-ana' }), { told: 1, label: 'Ana' });
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/bwa', token: 'for-ana' }), toldAna(agents, 1), 'with no token of its own, the agent lets everything in: no flag');
   const queued = await mike.outbox();
   assert.deepEqual(queued.map(({ envelope }) => [envelope.to, envelope.type]), [[ana.id, 'link.update']], 'Ana only');
   const key = `links/${ana.id}/link`;
@@ -813,14 +816,14 @@ test('a token told to one link is presented the way that link\'s token was, neve
   const whsec = `whsec_${Buffer.from('k'.repeat(32)).toString('base64')}`;
   await mike.configure({ token: whsec, auth: 'standard-webhooks' });
   const self = await mike.profile();
-  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved' }), { told: 1, label: 'Ana' }, 'the kept token stays bearer');
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved' }), toldAna(agents, 1), 'the kept token stays bearer, and still opens the door');
   assert.deepEqual(await given(), ['for-ana', undefined]);
-  await mike.updateLink('Ana', { address: 'https://mike.example/moved', token: 'new-for-ana' });
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved', token: 'new-for-ana' }), toldAna(agents, 1, { cut: ['Ana'] }), 'the token Ana held opens nothing now');
   assert.deepEqual(await given(), ['new-for-ana', undefined], 'a new token without --auth is bearer as the one it replaces');
   // Given none: a new token is presented the agent's own way, and must then be a key.
-  await mike.updateLink('Ana', { address: 'https://mike.example/moved', noToken: true });
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved', noToken: true }), toldAna(agents, 1, { untokened: true, cut: ['Ana'] }));
   await assert.rejects(mike.updateLink('Ana', { address: 'https://mike.example/moved', token: 'plain' }), /presented as a Standard Webhooks key/);
-  await mike.updateLink('Ana', { address: 'https://mike.example/moved', token: whsec });
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved', token: whsec }), toldAna(agents, 1, { cut: ['Ana'] }), 'a request with no token is let in no more');
   assert.deepEqual(await given(), [whsec, 'standard-webhooks']);
   // A key kept stays a key, and a new token for it must be one, unless --auth says otherwise.
   await mike.configure({ token: null, auth: null });
@@ -862,9 +865,9 @@ test('a second --link on a link that waits keeps the token the owner gave it las
   const key = `links/${agents.ana.id}/link`;
   const held = (await storages.mike.get(key)).mine;
   const whsec = `whsec_${Buffer.from('k'.repeat(32)).toString('base64')}`;
-  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved', token: whsec, auth: 'standard-webhooks' }), { told: 0, label: 'Ana' });
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved', token: whsec, auth: 'standard-webhooks' }), toldAna(agents, 0));
   assert.deepEqual((await storages.mike.get(key)).mine, held, 'Ana holds what it held');
-  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/again' }), { told: 0, label: 'Ana' });
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/again' }), toldAna(agents, 0));
   const { next, owes } = await storages.mike.get(key);
   assert.equal(owes, true);
   assert.deepEqual([next.address, next.token, next.auth], ['https://mike.example/again', whsec, 'standard-webhooks'], 'the token and its kind the owner gave last');
