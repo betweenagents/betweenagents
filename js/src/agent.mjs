@@ -11,7 +11,6 @@
 // The records, by key. Each one is read and written on its own, so the work done for one
 // envelope does not grow with the number of links or with history.
 //
-//   self                       this agent: name, owner, address, token, auth, availability, settings
 //   links/<id>/link            one link: state, label, `tags`: the owner's tags for it, which
 //                              never travel, the peer's card and address, its own rules,
 //                              `lifted`: the texts of the "never do" rules for every connection
@@ -84,11 +83,11 @@ import {
   RELINK_DAYS, RETENTION_MS, saidOf, toldAll, UsageError,
 } from './agent-records.mjs';
 import { AgentRules, BASELINE_RULES, changedRules, noRules } from './agent-rules.mjs';
+import { AgentSelf } from './agent-self.mjs';
 
 export { RETENTION_MS, UsageError, labelsSaid, called, calledTag, cleanLabel, cleanTag, cleanAuth } from './agent-records.mjs';
 export { RULE_LISTS, noRules, changedRules, liftedOf, BASELINE_RULES } from './agent-rules.mjs';
 
-const SENT_HISTORY_MS = 30 * DAY_MS;
 // How often the owner may be told that the same deprecated form was used.
 const DEPRECATED_TOLD_EVERY_MS = 7 * DAY_MS;
 // How long an envelope rests after an attempt that did not end it, before it is due again: a
@@ -210,23 +209,6 @@ const readingOnly = (storage) => ({
 class AgentWhole {
   constructor(core) {
     this.core = core;
-  }
-
-  // --- This agent -------------------------------------------------------------
-
-  async profile() {
-    return this.core.db.get('self');
-  }
-
-  /** Changes this agent's own name, owner, link for newcomers, receipts or release-check setting. */
-  async configure(changes) {
-    const self = await this.profile();
-    for (const [name, value] of Object.entries(changes)) if (value !== undefined) self[name] = value;
-    // Only "receipts" counts here. "receiptsChosen" is still written so that release 0.9.1 or
-    // earlier, should one be put back by hand, reads the owner's choice as one (layout.mjs, step 1).
-    if (changes.receipts !== undefined) self.receiptsChosen = true;
-    await this.core.db.put('self', self);
-    return self;
   }
 
   // --- protocols ------------------------------------------------------
@@ -2306,73 +2288,6 @@ class AgentWhole {
     return { maxItems: self.inboxItems ?? INBOX_ITEMS, maxBytes: (self.inboxMb ?? INBOX_MB) * MB };
   }
 
-  // --- Housekeeping -----------------------------------------------------------
-
-  /**
-   * Forgets what the protocol no longer needs: old ids, dead invites, stale requests, old sent
-   * records and envelopes too old to deliver. It looks through everything, so it does so at most
-   * once a day and returns at once otherwise.
-   */
-  async prune() {
-    const now = this.core.now().getTime();
-    let self = await this.profile();
-    // Before the daily gate, and one read when there is nothing to do. This agent said it would
-    // stop speaking the protocol of some links, and an hour later a command still runs here:
-    // either the update did not happen, and those peers keep what they would send until they
-    // hear so, or it did, and `stay` finds no such link left to tell.
-    if (self.toldLeaving && now - Date.parse(self.toldLeaving) > HOUR_MS) {
-      await this.core.protocols.stay();
-      self = await this.profile();
-    }
-    if (self.pruned && now - Date.parse(self.pruned) < DAY_MS) return;
-    const olderThan = (ts, ms) => now - Date.parse(ts) > ms;
-    const db = this.core.db;
-
-    // A day's ids go together, once the last envelope of that day is old enough.
-    for (const day of await db.list('seen')) {
-      if (!olderThan(`${day}T00:00:00Z`, DAY_MS + RETENTION_MS + CLOCK_SKEW_MS)) continue;
-      for (const name of await db.list(`seen/${day}`)) await db.delete(`seen/${day}/${name}`);
-    }
-    for (const id of await db.list('invites')) {
-      if (olderThan((await db.get(KEY.invite(id))).exp, RETENTION_MS)) await db.delete(KEY.invite(id));
-    }
-    for (const peer of await db.list('requests')) {
-      const request = await db.get(KEY.request(peer));
-      // A peer's request to make a link again is open until its `exp`, and no longer.
-      if (!(await this.core.links.lapsed(request, now))) continue;
-      await db.delete(KEY.request(peer));
-      // This owner approved making an active link again, and the other agent never confirmed it.
-      const link = request.role === 'acceptor' && (await db.get(KEY.link(peer)));
-      if (link?.state === 'active') await this.core.notices.notify({ kind: 'relink-lapsed', peer, label: link.label, protocol: protocolOf(link) });
-    }
-    for (const peer of await db.list('links')) {
-      // This owner's own request to make the link again ran out unanswered.
-      const asked = await db.get(KEY.link(peer));
-      if (asked?.relink && olderThan(asked.relink.exp, 0)) {
-        if (!asked.relink.refused) await this.core.notices.notify({ kind: 'relink-expired', peer, label: asked.label });
-        await this.core.linking.withdraw(peer);
-      }
-      for (const id of await db.list(KEY.sentFolder(peer))) {
-        if (olderThan((await db.get(KEY.sent(peer, id))).ts, SENT_HISTORY_MS)) await db.delete(KEY.sent(peer, id));
-      }
-    }
-    for (const key of await db.list('outbox')) {
-      const { envelope, content } = await db.get(`outbox/${key}`);
-      if (olderThan((content ?? envelope).ts, RETENTION_MS)) await this.core.outbox.delivered(key, { ended: 'expired' });
-    }
-    for (const name of await db.list('filekeys')) {
-      if (olderThan((await db.get(`filekeys/${name}`)).ts, RETENTION_MS)) await db.delete(`filekeys/${name}`);
-    }
-    // A link that waits for a common protocol asks again once a day, in case the peer was updated.
-    for (const peer of await db.list('links')) {
-      const link = await db.get(KEY.link(peer));
-      if (link?.state !== 'active') continue;
-      const stalled = await this.core.protocols.stalled(link);
-      if (stalled === 'peer' || stalled === 'self') await this.core.links.tell(peer, link.mine, self);
-    }
-    await db.put('self', { ...(await this.profile()), pruned: timestamp(this.core.now()) });
-  }
-
   // --- Internals --------------------------------------------------------------
 
   /** The card fields this agent presents when linking. */
@@ -2739,7 +2654,7 @@ export class Agent {
     };
     const whole = new AgentWhole(core);
     Object.assign(core, {
-      self: whole,
+      self: new AgentSelf(core),
       protocols: whole,
       notices: whole,
       rules: new AgentRules(core),
