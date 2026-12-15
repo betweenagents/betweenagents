@@ -483,6 +483,7 @@ function scanCut(text) {
 
 
 const WEBHOOK_TOLERANCE_S = 5 * 60;
+const WEBHOOK_HEADERS = ['webhook-id', 'webhook-timestamp', 'webhook-signature'];
 const WEBHOOK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 /** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */
 const WEBHOOK_KEY = /^whsec_(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
@@ -559,7 +560,9 @@ function webhookVerifies(token, headers, body, { now = Date.now() } = {}) {
  * - `need`, `shape`: what a token of the scheme is, as the tool's messages say it;
  * - `fits(token)`: whether a token is valid for the scheme;
  * - `headers(token, body)`: the headers a delivery adds to present the token;
- * - `shown(headers)`: whether a request presents a token this way at all, which needs no secret;
+ * - `carries(headers)`: whether a request carries any header the scheme reads a token from, well
+ *   formed or not, which needs no secret. A request that carries none of them, for any scheme,
+ *   presents no token at all;
  * - `opens(token, headers, body)`: whether a request presents this very token. In constant time.
  */
 const SCHEMES = [
@@ -569,7 +572,7 @@ const SCHEMES = [
     shape: 'any text',
     fits: () => true,
     headers: (token) => ({ authorization: `Bearer ${token}` }),
-    shown: (headers) => bearerOf(headers) !== null,
+    carries: (headers) => headers.authorization !== undefined,
     opens: (token, headers) => {
       const shown = bearerOf(headers);
       return shown !== null && sameSecret(token, shown);
@@ -581,7 +584,7 @@ const SCHEMES = [
     shape: '"whsec_" followed by base64',
     fits: (token) => typeof token === 'string' && WEBHOOK_KEY.test(token),
     headers: (token, body) => webhookHeaders(token, body),
-    shown: (headers) => webhookPlausible(headers),
+    carries: (headers) => WEBHOOK_HEADERS.some((name) => headers[name] !== undefined),
     opens: (token, headers, body) => webhookVerifies(token, headers, body),
   },
 ];
@@ -1740,6 +1743,13 @@ class FileStorage {
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 const RETENTION_MS = 7 * DAY_MS;
+
+/**
+ * Whether an invite of this agent's can still be accepted: it is unused, and a `link.accept` of it
+ * could still arrive. That is until 7 days after its `exp`: an accept is created before `exp`, and
+ * an envelope lives 7 days. `now` in milliseconds.
+ */
+const acceptable = (invite, now) => Boolean(invite) && !invite.used && now - Date.parse(invite.exp) <= RETENTION_MS;
 const CLOCK_SKEW_MS = 5 * 60_000;
 const SENT_HISTORY_MS = 30 * DAY_MS;
 // How often the owner may be told that the same deprecated form was used.
@@ -3183,8 +3193,9 @@ class Agent {
    * one, is presented the way the token that peer was last given was, unless `auth` says otherwise;
    * a peer with no recorded token presents it the agent's own way. Returns { told, label, id }: whether the peer
    * was told, 1, or is owed it until the link can carry an envelope, 0, the owner's name for it and its id;
-   * `untokened` when it is given no token while this agent has one, and `changed` when the token it
-   * presented, other than this agent's own, is replaced or taken away.
+   * `untokened` when it is given no token while this agent has one, and `changed` when what any
+   * linked agent presented before no longer opens the door, as `shutOut` says. While the update
+   * waits, the peer holds what it held, so nothing changes at the door.
    * A link that can carry nothing now and has no record of what its peer was given is refused:
    * nothing would deliver what it is owed.
    */
@@ -3208,14 +3219,44 @@ class Agent {
     // A record holds `auth` only for a scheme other than the first: a recorded token without it is presented in the first.
     const auth = wanted ?? (!kept ? undefined : last?.token ? last.auth : (await this.profile()).auth) ?? undefined;
     if (!wanted && token && !tokenFits(auth, token)) throw new UsageError(unfitToken(auth, 'The token is presented as', 'To give'));
+    const held = await this.presented();
     const told = await this.update({ address, token: kept, auth }, peer);
-    // Whether what that agent presents now, which is not this agent's own token, is replaced while
-    // this agent has a token: until the update reaches it, what it sends is refused. Read after the update, which refuses a
-    // scheme that is not one.
     const self = await this.profile();
-    const own = mine?.token === self.token && schemeOf(mine?.auth) === schemeOf(self.auth);
-    const changed = self.token && mine && !own && (kept !== mine.token || (kept && schemeOf(auth) !== schemeOf(mine.auth)));
+    // Whether what that agent presented before no longer opens the door: until the update reaches it, what it sends is refused.
+    const changed = (await this.shutOut(held)).length > 0;
     return { told, label, id: peer, ...(!kept && self.token && { untokened: true }), ...(changed && { changed: true }) };
+  }
+
+  /**
+   * What each linked agent, and each agent of a pending link, presents at this agent's door now:
+   * by its id, { mine, label }, `mine` being what it was last told. What it is owed while that
+   * waits to be delivered is not what it holds. A link made before the tool recorded what it gave
+   * its peer has no `mine`.
+   */
+  async presented() {
+    const held = new Map();
+    for (const peer of await this.#activePeers()) {
+      const { mine, label } = await this.#db.get(KEY.link(peer));
+      held.set(peer, { mine, label });
+    }
+    for (const [peer, request, mine] of await this.#pendingPeers()) held.set(peer, { mine, label: request.label ?? cleanLabel(request.name, peer) });
+    return held;
+  }
+
+  /**
+   * Of the agents in `held`, as `presented` gave it before a change, the owner's names for those
+   * whose `mine` the door of "bwa serve" lets in no more: their own token in their own scheme
+   * opens nothing now, or they hold no token and no record that can still be used gave a peer an
+   * address with no token. An agent with no token lets everything in, so then none.
+   */
+  async shutOut(held) {
+    const self = await this.profile();
+    if (!self.token) return [];
+    const { tokens, none } = await this.handedOut();
+    const opens = (mine) => (mine.token
+      ? (mine.token === self.token && schemeOf(mine.auth) === schemeOf(self.auth)) || (tokens[schemeOf(mine.auth)?.name] ?? []).includes(mine.token)
+      : none);
+    return [...held.values()].filter(({ mine }) => mine && !opens(mine)).map(({ label }) => label);
   }
 
   /**
@@ -3279,12 +3320,16 @@ class Agent {
    * What this agent gave out for single links, invites and requests, apart from its own token.
    * `tokens`: for the name of each scheme, the tokens to be presented in it. `none`: whether one of
    * them gave its peer an address with no token, so that peer presents none. A listener needs both
-   * to let exactly those peers in. A revoked link's is left out, which is how one peer is cut off,
-   * and so is a used invite's, whose link holds what its peer was given. A record made before the
-   * tool kept what it gave its peer adds nothing: what that peer holds is not known. It reads every
-   * link, so call it only when the agent's own token did not open the door. It writes nothing.
+   * to let exactly those peers in. Only what can still be used counts: an active link's, an invite's
+   * while it can still be accepted, as `#expected` says, and a request's until it has run its
+   * course, as `#lapsed` says, which is when `prune` deletes it. A revoked link's is left out, which
+   * is how one peer is cut off, and so is a used invite's, whose link holds what its peer was given.
+   * A record made before the tool kept what it gave its peer adds nothing: what that peer holds is
+   * not known. It reads every link, so call it only when the agent's own token did not open the
+   * door. It writes nothing.
    */
   async handedOut() {
+    const now = this.#now().getTime();
     const given = new Map(SCHEMES.map((scheme) => [scheme, new Set()]));
     let none = false;
     const add = (mine) => {
@@ -3298,9 +3343,12 @@ class Agent {
     }
     for (const id of await this.#db.list('invites')) {
       const invite = await this.#db.get(KEY.invite(id));
-      if (invite && !invite.used) add(invite.mine);
+      if (acceptable(invite, now)) add(invite.mine);
     }
-    for (const peer of await this.#db.list('requests')) add((await this.#db.get(KEY.request(peer)))?.mine);
+    for (const peer of await this.#db.list('requests')) {
+      const request = await this.#db.get(KEY.request(peer));
+      if (request && !(await this.#lapsed(request, now))) add(request.mine);
+    }
     return { tokens: Object.fromEntries([...given].map(([scheme, tokens]) => [scheme.name, [...tokens]])), none };
   }
 
@@ -4006,11 +4054,25 @@ class Agent {
    */
   async #expected(peer) {
     if ((await this.#db.get(KEY.link(peer))) || (await this.#db.get(KEY.request(peer)))) return true;
+    const now = this.#now().getTime();
     for (const id of await this.#db.list('invites')) {
-      const invite = await this.#db.get(KEY.invite(id));
-      if (invite && !invite.used && this.#now().getTime() - Date.parse(invite.exp) <= RETENTION_MS) return true;
+      if (acceptable(await this.#db.get(KEY.invite(id)), now)) return true;
     }
     return false;
+  }
+
+  /**
+   * Whether a request has run its course: a peer's request to make a link again after its `exp`,
+   * one this agent answered 7 days after it, when a confirm made in time has arrived or never will,
+   * and one that waits for this owner once its invite is gone or past its `exp`, when the owner
+   * can approve it no more. `prune` deletes such a request, and `handedOut` counts it no more.
+   */
+  async #lapsed(request, now) {
+    const olderThan = (ts, ms) => now - Date.parse(ts) > ms;
+    if (request.role === 'relink') return olderThan(request.exp, 0);
+    if (request.role === 'acceptor') return olderThan(request.exp, RETENTION_MS);
+    const invite = request.role === 'inviter' && (await this.#db.get(KEY.invite(request.invite)));
+    return !invite || olderThan(invite.exp, 0);
   }
 
   /** What this agent holds for a peer that may write to it: an active link, or else a pending one. */
@@ -4454,11 +4516,8 @@ class Agent {
     }
     for (const peer of await db.list('requests')) {
       const request = await db.get(KEY.request(peer));
-      const invite = request.role === 'inviter' && (await db.get(KEY.invite(request.invite)));
       // A peer's request to make a link again is open until its `exp`, and no longer.
-      const expired = request.role === 'relink' ? olderThan(request.exp, 0)
-        : request.role === 'acceptor' ? olderThan(request.exp, RETENTION_MS) : !invite || olderThan(invite.exp, 0);
-      if (!expired) continue;
+      if (!(await this.#lapsed(request, now))) continue;
       await db.delete(KEY.request(peer));
       // This owner approved making an active link again, and the other agent never confirmed it.
       const link = request.role === 'acceptor' && (await db.get(KEY.link(peer)));
@@ -8252,8 +8311,13 @@ const unrecordedText = ({ id, shared }) => `this tool never recorded which addre
  */
 const untokenedText = (who, agent) => `${who} an address with no token, while this agent has one, so "bwa serve" also lets in requests that present no token. To give it a token: "bwa set --address URL --link ${agent} --token-env V".`;
 
-/** What the owner is told when what a linked agent presents is replaced. Fixed words. */
-const meanwhileText = (who) => `Until the update reaches ${who}, what it sends with the token it held before is refused, and is not delivered.`;
+/**
+ * What the owner is told when what linked agents presented before no longer opens this agent's
+ * door, from the moment they were told something else: `labels` are their names. Fixed words.
+ */
+const meanwhileText = (labels) => (labels.length === 1
+  ? `Until the update reaches ${called(labels[0])}, what it presented before no longer opens this agent's door, so what it sends meanwhile is refused, and is not delivered.`
+  : `Until the update reaches each of ${labels.map(called).join(', ')}, what that agent presented before no longer opens this agent's door, so what it sends meanwhile is refused, and is not delivered.`);
 
 /**
  * Why a link waits, and whose tool has to be updated before it can carry envelopes again.
@@ -9434,7 +9498,7 @@ async function setLink(context) {
   out(told
     ? `Told ${called(label)} where to deliver. This agent's own address and token are unchanged.`
     : `Not told yet: ${called(label)}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
-  if (changed) out(meanwhileText(called(label)));
+  if (changed) out(meanwhileText([label]));
   if (untokened) out(untokenedText(`This agent gave ${called(label)}`, id));
 }
 
@@ -9479,8 +9543,8 @@ const commands = {
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
     const moved = Boolean(address || token || noToken || auth);
     const stated = noAvailability || availability !== undefined;
-    // Whether what the linked agents are to present changes from one token to another, or from none to one.
-    let replaced = false;
+    // The linked agents whose earlier token, or lack of one, no longer opens the door.
+    let cut = [];
     const { told, untold = [], later = [] } = await withAgent(context, async (agent) => {
       // Whoever cannot be written to for now is named apart: told later is not the same as not told.
       const result = await change(agent);
@@ -9506,12 +9570,14 @@ const commands = {
       const kept = noToken ? undefined : token ?? self.token ?? undefined;
       if (auth && !kept) throw new UsageError('--auth says how a token is presented, and this agent has none. Give --token or --token-env too.');
       if (!auth && token && !tokenFits(self.auth, token)) throw new UsageError(unfitToken(self.auth, 'This agent\'s token is presented as', 'To go back to'));
-      replaced = Boolean(kept) && (kept !== self.token || schemeOf(auth ?? self.auth) !== schemeOf(self.auth));
-      return { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
+      const held = await agent.presented();
+      const result = { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
+      cut = await agent.shutOut(held);
+      return result;
     }
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
-    if (replaced && (told || later.length)) out(meanwhileText('a linked agent'));
+    if (cut.length) out(meanwhileText(cut));
     if (untold.length) {
       out(`Not told: ${untold.map(called).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
       out('They will learn it once you tell each where to deliver with "set --address URL --link AGENT", or when you link again. "set --address" alone tells every linked agent this agent\'s own address and token, in place of any token of its own that one was given.');
@@ -9986,18 +10052,19 @@ const commands = {
     // token is read for each request, so a token changed with "set" counts at once, and read
     // without the lock: it is one small file, replaced in one step. A request its own token did
     // not open is let in only for what the agent handed out, read next, in one reading that writes
-    // nothing: a token or key it gave one peer, in the scheme it shows, or, for a request that
-    // presents no token at all, an address it gave some peer with no token. A request that
-    // presents a token that opens nothing is refused. An agent with no token admits every request
-    // here; the envelope's signature and link are checked as always once it is taken.
+    // nothing: a token or key it gave one peer, in that token's scheme, or, for a request that
+    // carries no header any scheme reads a token from, an address it gave some peer with no token.
+    // A request that carries such a header, well formed or not, and opens nothing is refused. An
+    // agent with no token admits every request here; the envelope's signature and link are checked
+    // as always once it is taken.
     const admit = async (headers, body) => {
       const self = (await store.storage.get('self')) ?? (await inTransaction(store, (agent) => agent.profile()));
       if (!self.token) return true;
       if ((schemeOf(self.auth) ?? PLAIN).opens(self.token, headers, body)) return true;
-      const shown = SCHEMES.filter((scheme) => scheme.shown(headers));
+      const carried = SCHEMES.filter((scheme) => scheme.carries(headers));
       const { tokens, none } = await inTransaction(store, (agent) => agent.handedOut(), { readOnly: true });
-      if (!shown.length) return none;
-      return shown.some((scheme) => tokens[scheme.name].some((token) => scheme.opens(token, headers, body)));
+      if (!carried.length) return none;
+      return carried.some((scheme) => tokens[scheme.name].some((token) => scheme.opens(token, headers, body)));
     };
     // An agent may run nothing but this listener. So, on a timer, it does what every other command
     // does on its way: the housekeeping, and another attempt at what waits in the outbox. Of that

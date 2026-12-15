@@ -731,6 +731,9 @@ test('an agent with a bearer token is reached with it, and its own serve refuses
 /** How many times `sentence` stands in `text`. */
 const timesIn = (text, sentence) => text.split(sentence).length - 1;
 
+/** What the owner is told when what "Mike" presented before opens the door no more. */
+const MEANWHILE_MIKE = 'Until the update reaches "Mike", what it presented before no longer opens this agent\'s door, so what it sends meanwhile is refused, and is not delivered.';
+
 test('an agent with a token lets in, at its own serve, a peer it gave an address with no token, and only while that holds', async () => {
   const mike = agent('mike-ntl');
   const bob = agent('bob-ntl');
@@ -748,6 +751,15 @@ test('an agent with a token lets in, at its own serve, a peer it gave an address
   const toInvite = 'This invite gives the agent that uses it an address with no token, while this agent has one, so "bwa serve" also lets in requests that present no token. To give it a token: "bwa set --address URL --link AGENT --token-env V".';
   assert.equal(timesIn(invited.text, toInvite), 1);
   assert.equal(await post({}), 400, 'let in while the invite can be used, then refused as an envelope');
+  // Only a request that carries no header any scheme reads a token from presents none. One that
+  // carries such a header, well formed or not, opens nothing and is refused.
+  assert.equal(await post({ authorization: 'Basic eDp5' }), 401);
+  assert.equal(await post({ authorization: 'Bearer ' }), 401);
+  assert.equal(await post({ authorization: 'Bearer bad\ttoken' }), 401);
+  assert.equal(await post({ authorization: `Bearer ${'t'.repeat(513)}` }), 401);
+  assert.equal(await post(webhookHeaders('whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', Buffer.from('{}'), { now: Date.now() - 10 * 60_000 })), 401, 'stale');
+  assert.equal(await post({ 'webhook-id': 'msg_1' }), 401);
+  assert.equal(await post({ 'x-other': 'x' }), 400, 'a header no scheme reads changes nothing');
   assert.match((await mike.run('accept', invited.json.result.invite)).text, /link\.accept \S+: delivered/);
   assert.match((await ana.run('approve', 'Mike')).text, /link\.confirm \S+: delivered/);
   assert.match((await mike.run('send', 'Ana', 'Lunch on Sunday?', '--approved')).text, /message \S+: delivered/);
@@ -760,11 +772,18 @@ test('an agent with a token lets in, at its own serve, a peer it gave an address
   // Given a token of its own, that agent is let in with it, and a request with none is refused again.
   const given = await ana.run('set', '--address', address, '--link', 'Mike', '--token-env', 'MIKE_TOKEN');
   assert.match(given.text, /Told "Mike" where to deliver/);
-  assert.equal(timesIn(given.text, 'Until the update reaches "Mike", what it sends with the token it held before is refused, and is not delivered.'), 1);
+  assert.equal(timesIn(given.text, MEANWHILE_MIKE), 1, 'Mike held no token, and a request with none is let in no more');
   assert.equal(await post({}), 401);
   assert.match((await mike.run('send', 'Ana', 'Still on?', '--approved')).text, /message \S+: delivered/);
   assert.equal((await ana.run('links')).json.result.links[0].notes, undefined);
   assert.equal(await post({ authorization: 'Bearer mike-token' }), 400);
+
+  // "set --address" alone gives every linked agent the agent's own token: the one Mike was given opens nothing from then on.
+  const moved = await ana.run('set', '--address', address);
+  assert.match(moved.text, /link\.update \S+: delivered/);
+  assert.equal(timesIn(moved.text, MEANWHILE_MIKE), 1);
+  assert.equal(await post({ authorization: 'Bearer mike-token' }), 401);
+  assert.equal(timesIn((await ana.run('set', '--address', address)).text, 'Until the update reaches'), 0, 'Mike holds the agent\'s own token already');
 
   // Once its link is revoked, the token it was given opens nothing.
   await ana.run('revoke', 'Mike');
@@ -791,11 +810,40 @@ test('an agent with a token lets in, at its own serve, a peer it gave an address
 
 test('changing the token linked agents present says that what they send is refused until the update reaches them', async () => {
   const { mike, ana } = await linked('mike-tchg', 'ana-tchg');
-  const meanwhile = 'Until the update reaches a linked agent, what it sends with the token it held before is refused, and is not delivered.';
-  assert.equal(timesIn((await ana.run('set', '--token', 't1')).text, meanwhile), 1);
-  assert.equal(timesIn((await ana.run('set', '--token', 't1')).text, meanwhile), 0, 'the same token changes nothing');
-  assert.equal(timesIn((await ana.run('set', '--no-token')).text, meanwhile), 0, 'with no token, every request is let in');
-  assert.equal(timesIn((await mike.run('set', '--token', 'm1')).text, meanwhile), 1, 'a pending link counts too');
+  // Ana accepted, and her link waits for Mike's owner: a pending link counts too.
+  assert.equal(timesIn((await ana.run('set', '--token', 't1')).text, MEANWHILE_MIKE), 1, 'Mike held no token, and nothing else lets a request with none in');
+  assert.equal(timesIn((await ana.run('set', '--token', 't1')).text, 'Until the update reaches'), 0, 'the same token changes nothing');
+  assert.equal(timesIn((await ana.run('set', '--no-token')).text, 'Until the update reaches'), 0, 'with no token, every request is let in');
+  // Mike's invite gave no token and can still be accepted, so a request with none is still let in.
+  assert.equal(timesIn((await mike.run('set', '--token', 'm1')).text, 'Until the update reaches'), 0, 'the invite still lets a request with no token in');
+});
+
+test('an invite that gave no token lets a request with none in while it can still be accepted, and no longer', async () => {
+  const ana = agent('ana-exp', { PER_LINK: 'per-link' });
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/', '--token', 'ana-token');
+  const { address } = await serving(ana);
+  const post = (headers) => fetch(address, { method: 'POST', headers, body: '{}' }).then((response) => response.status);
+  await ana.run('invite', '--address', address);
+  await ana.run('invite', '--address', address, '--token-env', 'PER_LINK');
+  assert.equal(await post({}), 400);
+  assert.equal(await post({ authorization: 'Bearer per-link' }), 400);
+  const records = new Store({ home: ana.home }).storage;
+  // Housekeeping is not due, so the invites stay where they are and only their time counts.
+  await records.put('self', { ...(await records.get('self')), pruned: new Date().toISOString() });
+  const age = async (days) => {
+    for (const id of await records.list('invites')) {
+      await records.put(`invites/${id}`, { ...(await records.get(`invites/${id}`)), exp: new Date(Date.now() - days * 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z') });
+    }
+  };
+  // Past its expiry, an accept made in time may still be on its way for 7 days.
+  await age(1);
+  assert.equal(await post({}), 400, 'an accept made in time can still arrive');
+  assert.equal(await post({ authorization: 'Bearer per-link' }), 400);
+  await age(8);
+  assert.equal((await records.list('invites')).length, 2, 'the invites are still kept');
+  assert.equal(await post({}), 401, 'no accept of it can arrive any more');
+  assert.equal(await post({ authorization: 'Bearer per-link' }), 401);
+  assert.equal(await post({ authorization: 'Bearer ana-token' }), 400);
 });
 
 test('an agent with no token lets every request in at its own serve, and checks the envelope', async () => {
@@ -2112,6 +2160,11 @@ test('a link on a protocol the tool does not speak is shown as waiting, and what
   const set = (await mike.run('set', '--availability', 'Weekdays')).text.split('\n');
   assert.deepEqual(set.slice(0, 2), ['Saved.', 'Not told yet: "Ana". The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".']);
   assert.equal(ana.received.filter(({ event }) => event === 'message').length, 0, 'nothing was delivered');
+  // While the link waits, Ana holds what she held, so nothing changes at Mike's door, and no notice says so.
+  assert.doesNotMatch((await mike.run('set', '--token', 'm1')).text, /Until the update reaches/);
+  const waits = await mike.run('set', '--address', 'https://mike.example/bwa', '--link', 'Ana', '--token', 'for-ana');
+  assert.match(waits.text, /Not told yet: "Ana"/);
+  assert.doesNotMatch(waits.text, /Until the update reaches/);
 });
 
 test('an invite that needs a protocol this tool does not speak is refused in the tool\'s own words', async () => {

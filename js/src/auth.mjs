@@ -7,6 +7,7 @@
 import crypto from 'node:crypto';
 
 const WEBHOOK_TOLERANCE_S = 5 * 60;
+const WEBHOOK_HEADERS = ['webhook-id', 'webhook-timestamp', 'webhook-signature'];
 const WEBHOOK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 /** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */
 const WEBHOOK_KEY = /^whsec_(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
@@ -83,7 +84,9 @@ export function webhookVerifies(token, headers, body, { now = Date.now() } = {})
  * - `need`, `shape`: what a token of the scheme is, as the tool's messages say it;
  * - `fits(token)`: whether a token is valid for the scheme;
  * - `headers(token, body)`: the headers a delivery adds to present the token;
- * - `shown(headers)`: whether a request presents a token this way at all, which needs no secret;
+ * - `carries(headers)`: whether a request carries any header the scheme reads a token from, well
+ *   formed or not, which needs no secret. A request that carries none of them, for any scheme,
+ *   presents no token at all;
  * - `opens(token, headers, body)`: whether a request presents this very token. In constant time.
  */
 export const SCHEMES = [
@@ -93,7 +96,7 @@ export const SCHEMES = [
     shape: 'any text',
     fits: () => true,
     headers: (token) => ({ authorization: `Bearer ${token}` }),
-    shown: (headers) => bearerOf(headers) !== null,
+    carries: (headers) => headers.authorization !== undefined,
     opens: (token, headers) => {
       const shown = bearerOf(headers);
       return shown !== null && sameSecret(token, shown);
@@ -105,7 +108,7 @@ export const SCHEMES = [
     shape: '"whsec_" followed by base64',
     fits: (token) => typeof token === 'string' && WEBHOOK_KEY.test(token),
     headers: (token, body) => webhookHeaders(token, body),
-    shown: (headers) => webhookPlausible(headers),
+    carries: (headers) => WEBHOOK_HEADERS.some((name) => headers[name] !== undefined),
     opens: (token, headers, body) => webhookVerifies(token, headers, body),
   },
 ];

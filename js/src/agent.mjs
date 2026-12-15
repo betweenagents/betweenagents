@@ -82,6 +82,13 @@ import { POLICIES, PROTOCOLS, Spoken, listedUnder, policyOf } from './protocols.
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 export const RETENTION_MS = 7 * DAY_MS;
+
+/**
+ * Whether an invite of this agent's can still be accepted: it is unused, and a `link.accept` of it
+ * could still arrive. That is until 7 days after its `exp`: an accept is created before `exp`, and
+ * an envelope lives 7 days. `now` in milliseconds.
+ */
+const acceptable = (invite, now) => Boolean(invite) && !invite.used && now - Date.parse(invite.exp) <= RETENTION_MS;
 const CLOCK_SKEW_MS = 5 * 60_000;
 const SENT_HISTORY_MS = 30 * DAY_MS;
 // How often the owner may be told that the same deprecated form was used.
@@ -1525,8 +1532,9 @@ export class Agent {
    * one, is presented the way the token that peer was last given was, unless `auth` says otherwise;
    * a peer with no recorded token presents it the agent's own way. Returns { told, label, id }: whether the peer
    * was told, 1, or is owed it until the link can carry an envelope, 0, the owner's name for it and its id;
-   * `untokened` when it is given no token while this agent has one, and `changed` when the token it
-   * presented, other than this agent's own, is replaced or taken away.
+   * `untokened` when it is given no token while this agent has one, and `changed` when what any
+   * linked agent presented before no longer opens the door, as `shutOut` says. While the update
+   * waits, the peer holds what it held, so nothing changes at the door.
    * A link that can carry nothing now and has no record of what its peer was given is refused:
    * nothing would deliver what it is owed.
    */
@@ -1550,14 +1558,44 @@ export class Agent {
     // A record holds `auth` only for a scheme other than the first: a recorded token without it is presented in the first.
     const auth = wanted ?? (!kept ? undefined : last?.token ? last.auth : (await this.profile()).auth) ?? undefined;
     if (!wanted && token && !tokenFits(auth, token)) throw new UsageError(unfitToken(auth, 'The token is presented as', 'To give'));
+    const held = await this.presented();
     const told = await this.update({ address, token: kept, auth }, peer);
-    // Whether what that agent presents now, which is not this agent's own token, is replaced while
-    // this agent has a token: until the update reaches it, what it sends is refused. Read after the update, which refuses a
-    // scheme that is not one.
     const self = await this.profile();
-    const own = mine?.token === self.token && schemeOf(mine?.auth) === schemeOf(self.auth);
-    const changed = self.token && mine && !own && (kept !== mine.token || (kept && schemeOf(auth) !== schemeOf(mine.auth)));
+    // Whether what that agent presented before no longer opens the door: until the update reaches it, what it sends is refused.
+    const changed = (await this.shutOut(held)).length > 0;
     return { told, label, id: peer, ...(!kept && self.token && { untokened: true }), ...(changed && { changed: true }) };
+  }
+
+  /**
+   * What each linked agent, and each agent of a pending link, presents at this agent's door now:
+   * by its id, { mine, label }, `mine` being what it was last told. What it is owed while that
+   * waits to be delivered is not what it holds. A link made before the tool recorded what it gave
+   * its peer has no `mine`.
+   */
+  async presented() {
+    const held = new Map();
+    for (const peer of await this.#activePeers()) {
+      const { mine, label } = await this.#db.get(KEY.link(peer));
+      held.set(peer, { mine, label });
+    }
+    for (const [peer, request, mine] of await this.#pendingPeers()) held.set(peer, { mine, label: request.label ?? cleanLabel(request.name, peer) });
+    return held;
+  }
+
+  /**
+   * Of the agents in `held`, as `presented` gave it before a change, the owner's names for those
+   * whose `mine` the door of "bwa serve" lets in no more: their own token in their own scheme
+   * opens nothing now, or they hold no token and no record that can still be used gave a peer an
+   * address with no token. An agent with no token lets everything in, so then none.
+   */
+  async shutOut(held) {
+    const self = await this.profile();
+    if (!self.token) return [];
+    const { tokens, none } = await this.handedOut();
+    const opens = (mine) => (mine.token
+      ? (mine.token === self.token && schemeOf(mine.auth) === schemeOf(self.auth)) || (tokens[schemeOf(mine.auth)?.name] ?? []).includes(mine.token)
+      : none);
+    return [...held.values()].filter(({ mine }) => mine && !opens(mine)).map(({ label }) => label);
   }
 
   /**
@@ -1621,12 +1659,16 @@ export class Agent {
    * What this agent gave out for single links, invites and requests, apart from its own token.
    * `tokens`: for the name of each scheme, the tokens to be presented in it. `none`: whether one of
    * them gave its peer an address with no token, so that peer presents none. A listener needs both
-   * to let exactly those peers in. A revoked link's is left out, which is how one peer is cut off,
-   * and so is a used invite's, whose link holds what its peer was given. A record made before the
-   * tool kept what it gave its peer adds nothing: what that peer holds is not known. It reads every
-   * link, so call it only when the agent's own token did not open the door. It writes nothing.
+   * to let exactly those peers in. Only what can still be used counts: an active link's, an invite's
+   * while it can still be accepted, as `#expected` says, and a request's until it has run its
+   * course, as `#lapsed` says, which is when `prune` deletes it. A revoked link's is left out, which
+   * is how one peer is cut off, and so is a used invite's, whose link holds what its peer was given.
+   * A record made before the tool kept what it gave its peer adds nothing: what that peer holds is
+   * not known. It reads every link, so call it only when the agent's own token did not open the
+   * door. It writes nothing.
    */
   async handedOut() {
+    const now = this.#now().getTime();
     const given = new Map(SCHEMES.map((scheme) => [scheme, new Set()]));
     let none = false;
     const add = (mine) => {
@@ -1640,9 +1682,12 @@ export class Agent {
     }
     for (const id of await this.#db.list('invites')) {
       const invite = await this.#db.get(KEY.invite(id));
-      if (invite && !invite.used) add(invite.mine);
+      if (acceptable(invite, now)) add(invite.mine);
     }
-    for (const peer of await this.#db.list('requests')) add((await this.#db.get(KEY.request(peer)))?.mine);
+    for (const peer of await this.#db.list('requests')) {
+      const request = await this.#db.get(KEY.request(peer));
+      if (request && !(await this.#lapsed(request, now))) add(request.mine);
+    }
     return { tokens: Object.fromEntries([...given].map(([scheme, tokens]) => [scheme.name, [...tokens]])), none };
   }
 
@@ -2348,11 +2393,25 @@ export class Agent {
    */
   async #expected(peer) {
     if ((await this.#db.get(KEY.link(peer))) || (await this.#db.get(KEY.request(peer)))) return true;
+    const now = this.#now().getTime();
     for (const id of await this.#db.list('invites')) {
-      const invite = await this.#db.get(KEY.invite(id));
-      if (invite && !invite.used && this.#now().getTime() - Date.parse(invite.exp) <= RETENTION_MS) return true;
+      if (acceptable(await this.#db.get(KEY.invite(id)), now)) return true;
     }
     return false;
+  }
+
+  /**
+   * Whether a request has run its course: a peer's request to make a link again after its `exp`,
+   * one this agent answered 7 days after it, when a confirm made in time has arrived or never will,
+   * and one that waits for this owner once its invite is gone or past its `exp`, when the owner
+   * can approve it no more. `prune` deletes such a request, and `handedOut` counts it no more.
+   */
+  async #lapsed(request, now) {
+    const olderThan = (ts, ms) => now - Date.parse(ts) > ms;
+    if (request.role === 'relink') return olderThan(request.exp, 0);
+    if (request.role === 'acceptor') return olderThan(request.exp, RETENTION_MS);
+    const invite = request.role === 'inviter' && (await this.#db.get(KEY.invite(request.invite)));
+    return !invite || olderThan(invite.exp, 0);
   }
 
   /** What this agent holds for a peer that may write to it: an active link, or else a pending one. */
@@ -2796,11 +2855,8 @@ export class Agent {
     }
     for (const peer of await db.list('requests')) {
       const request = await db.get(KEY.request(peer));
-      const invite = request.role === 'inviter' && (await db.get(KEY.invite(request.invite)));
       // A peer's request to make a link again is open until its `exp`, and no longer.
-      const expired = request.role === 'relink' ? olderThan(request.exp, 0)
-        : request.role === 'acceptor' ? olderThan(request.exp, RETENTION_MS) : !invite || olderThan(invite.exp, 0);
-      if (!expired) continue;
+      if (!(await this.#lapsed(request, now))) continue;
       await db.delete(KEY.request(peer));
       // This owner approved making an active link again, and the other agent never confirmed it.
       const link = request.role === 'acceptor' && (await db.get(KEY.link(peer)));
