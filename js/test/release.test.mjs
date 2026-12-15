@@ -266,16 +266,17 @@ test('a side file is fetched from a commit of main that the guide names, with th
   // A link to a guide at a commit is held to the release's tag, as one at a branch is.
   broken(`${original}\nhttps://github.com/betweenagents/betweenagents/blob/${copy.initial}/adapters/openclaw.md\n`, new RegExp(`openclaw\\.md links to \\S*/blob/${copy.initial}, and the newest release is v`));
   // An address of a file in a form the check cannot hold is refused, downloaded or not.
-  broken(original.replace(`raw.githubusercontent.com/betweenagents/betweenagents/${copy.initial}/`, `github.com/betweenagents/betweenagents/raw/${copy.initial}/`), /names github\.com\/betweenagents\/betweenagents\/raw\/[0-9a-f]{40}\/adapters\/openclaw\/transform\.mjs, an address of this repository in a form the check cannot hold/);
-  broken(`${original}\nhttps://codeload.github.com/betweenagents/betweenagents/zip/main\n`, /names codeload\.github\.com\/betweenagents\/betweenagents\/zip\/main, an address/);
-  // A path with a part that is . or .. or empty, or a %, is refused, a page's as a file's.
-  broken(`${original}\nhttps://github.com/betweenagents/betweenagents/issues/../raw/main/dist/bwa.mjs\n`, /names github\.com\/betweenagents\/betweenagents\/issues\/\.\.\/raw\/main\/dist\/bwa\.mjs, an address of this repository in a form the check cannot hold to a commit and a checksum: its path has a part/);
-  broken(`${original}\nhttps://github.com/betweenagents/betweenagents/blob/main/adapters%2Fmuse.md\n`, /names github\.com\/betweenagents\/betweenagents\/blob\/main\/adapters%2Fmuse\.md, an address of this repository in a form the check cannot hold/);
-  // A "\" in the path is a "/" to a browser, and is refused as such a part is.
-  broken(`${original}\nhttps://github.com/betweenagents/betweenagents/issues/x\\..\\..\\raw\\main\\dist\\bwa.mjs\n`, /names github\.com\/betweenagents\/betweenagents\/issues\/x\\\.\.\\.*, an address of this repository in a form the check cannot hold to a commit and a checksum: its path has a part/);
-  // A port or a dot after the host, or a name before it, is not a form the check holds.
-  broken(`${original}\nhttps://github.com:443/betweenagents/betweenagents/raw/main/dist/bwa.mjs\n`, /names github\.com:443\/betweenagents\/betweenagents\/raw\/main\/dist\/bwa\.mjs, an address of this repository in a form the check cannot hold/);
-  broken(`${original}\nhttps://evil.example\\@github.com/betweenagents/betweenagents/blob/main/dist/bwa.mjs\n`, /names github\.com\/betweenagents\/betweenagents\/blob\/main\/dist\/bwa\.mjs, an address of this repository in a form the check cannot hold/);
+  const held = 'an address of a GitHub host in a form the check cannot hold to a commit and a checksum';
+  broken(original.replace(`raw.githubusercontent.com/betweenagents/betweenagents/${copy.initial}/`, `github.com/betweenagents/betweenagents/raw/${copy.initial}/`), new RegExp(`names https://github\\.com/betweenagents/betweenagents/raw/[0-9a-f]{40}/adapters/openclaw/transform\\.mjs, ${held}: it is not a page`));
+  broken(`${original}\nhttps://codeload.github.com/betweenagents/betweenagents/zip/main\n`, new RegExp(`names https://codeload\\.github\\.com/betweenagents/betweenagents/zip/main, ${held}: only https`));
+  // An address whose text is not what a client reads is refused, and the check says what it reads.
+  broken(`${original}\nhttps://github.com/betweenagents/betweenagents/issues/../raw/main/dist/bwa.mjs\n`, new RegExp(`names https://github\\.com/betweenagents/betweenagents/issues/\\.\\./raw/main/dist/bwa\\.mjs, ${held}: a client reads it as https://github\\.com/betweenagents/betweenagents/raw/main/dist/bwa\\.mjs`));
+  broken(`${original}\nhttps://github.com/betweenagents/betweenagents/issues/x\\..\\..\\raw\\main\\dist\\bwa.mjs\n`, new RegExp(`${held}: a client reads it as https://github\\.com/betweenagents/betweenagents/raw/main/dist/bwa\\.mjs`));
+  broken(`${original}\nhttps://github.com:443/betweenagents/betweenagents/raw/main/dist/bwa.mjs\n`, new RegExp(`${held}: a client reads it as https://github\\.com/betweenagents/betweenagents/raw/main/dist/bwa\\.mjs`));
+  broken(`${original}\nhttps://evil.example\\@github.com/betweenagents/betweenagents/blob/main/dist/bwa.mjs\n`, new RegExp(`${held}: a client reads it as https://evil\\.example/@github\\.com/`));
+  broken(`${original}\nhttps://github.com/./betweenagents/betweenagents/raw/main/dist/bwa.mjs\n`, new RegExp(`${held}: a client reads it as https://github\\.com/betweenagents/betweenagents/raw/main/dist/bwa\\.mjs`));
+  // A % in the path is refused, as written.
+  broken(`${original}\nhttps://github.com/betweenagents/betweenagents/blob/main/adapters%2Fmuse.md\n`, new RegExp(`names https://github\\.com/betweenagents/betweenagents/blob/main/adapters%2Fmuse\\.md, ${held}: its path has a %`));
   // One "/" at the end of the repository's page or a folder changes nothing, and passes.
   copy.write(GUIDE, `${original}\nhttps://github.com/betweenagents/betweenagents/\n`);
   assert.equal(copy.tool('--check').status, 0);
@@ -306,6 +307,15 @@ test('a download with wget, or from the blob form of address, is checked as one 
   const blob = said(`${original}\n\`\`\`bash\ncurl -fsSL -o x https://github.com/betweenagents/betweenagents/blob/v${published.release}/dist/bwa.mjs\n\`\`\`\n`);
   assert.equal(blob.status, 1, blob.text);
   assert.match(blob.text, /adapters\/openclaw\.md has 1 download\(s\) with no SHA-256 check on the next line/);
+  // A curl line that goes on after a "\" at its end, or whose command is followed by a tab, is a download too.
+  for (const download of [`curl -fsSL -o x \\\n  https://raw.githubusercontent.com/betweenagents/betweenagents/v${published.release}/dist/bwa.mjs`, `curl\t-fsSL -o x https://raw.githubusercontent.com/betweenagents/betweenagents/v${published.release}/dist/bwa.mjs`]) {
+    const unchecked = said(`${original}\n\`\`\`bash\n${download}\n\`\`\`\n`);
+    assert.equal(unchecked.status, 1, unchecked.text);
+    assert.match(unchecked.text, /adapters\/openclaw\.md has 1 download\(s\) with no SHA-256 check on the next line/);
+  }
+  // Over two lines, with its check on the line after, it passes.
+  const split = said(original.replace(fetch, 'curl -fsSL -o $1 \\\n  $2\n'));
+  assert.equal(split.status, 0, split.text);
   // A host whose name only ends in github.com is not GitHub: its address is not this repository's.
   const elsewhere = said(`${original}\nhttps://notgithub.com/betweenagents/betweenagents/blob/main/CHANGELOG.md\n`);
   assert.equal(elsewhere.status, 0, elsewhere.text);
@@ -362,14 +372,38 @@ test('every address of a file of this repository in a guide is one the check hol
     // A GitHub host inside a longer name is that name, not GitHub.
     'https://x.raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs',
     'https://evilraw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs',
+    // Round 3: a dot segment before the owner, or between the owner and the name.
+    'https://github.com/./betweenagents/betweenagents/raw/main/dist/bwa.mjs',
+    'https://github.com/x/../betweenagents/betweenagents/raw/main/dist/bwa.mjs',
+    'https://github.com/betweenagents/./betweenagents/raw/main/dist/bwa.mjs',
+    'https://raw.githubusercontent.com/betweenagents/x/../betweenagents/main/dist/bwa.mjs',
+    // Any spelling a client reads otherwise: the host's letter case, escapes or width, an empty
+    // port, a "\" right after the scheme, or an escaped dot segment.
+    'https://GitHub.com/betweenagents/betweenagents/blob/main/dist/bwa.mjs',
+    'https://github%2ecom/betweenagents/betweenagents/raw/main/dist/bwa.mjs',
+    'https://\uff47ithub.com/betweenagents/betweenagents/raw/main/dist/bwa.mjs',
+    'https://github.com:/betweenagents/betweenagents/raw/main/dist/bwa.mjs',
+    'https:\\github.com\\betweenagents/betweenagents/raw/main/dist/bwa.mjs',
+    'https://github.com/betweenagents/betweenagents/issues/%2e%2e/raw/main/dist/bwa.mjs',
+    // Not https, or written with no scheme in a form a client reads otherwise.
+    'http://github.com/betweenagents/betweenagents/blob/main/dist/bwa.mjs',
+    'github.com/betweenagents/betweenagents/raw/main/dist/bwa.mjs',
+    'GITHUB.COM/betweenagents/betweenagents/blob/main/dist/bwa.mjs',
+    // An address a parser cannot read at all is refused, not passed over.
+    'https://github.com:99999/betweenagents/betweenagents/blob/main/dist/bwa.mjs',
+    'https://github.com:x/betweenagents/betweenagents/blob/main/dist/bwa.mjs',
+    // Behind another argument, as in --url=…
+    '--url=https://github.com/betweenagents/betweenagents/raw/main/dist/bwa.mjs',
   ];
   for (const address of refused) {
     const [found, ...more] = addressProblems(at, `curl -fsSL -o x ${address}\n`);
     assert.match(found ?? '', /in a form the check cannot hold to a commit and a checksum/, address);
     assert.deepEqual(more, [], address);
   }
-  // A host whose name only ends in github.com is another host, and its addresses not this repository's.
-  for (const address of ['https://notgithub.com/betweenagents/betweenagents/raw/main/dist/bwa.mjs', 'https://notgithubusercontent.com/betweenagents/betweenagents/refs/heads/main/x']) {
+  // A host whose name only ends in github.com is another host, and its addresses not this
+  // repository's; an address of another repository on GitHub, written as it is read, is not held;
+  // and the word GitHub is not an address.
+  for (const address of ['https://notgithub.com/betweenagents/betweenagents/raw/main/dist/bwa.mjs', 'https://notgithubusercontent.com/betweenagents/betweenagents/refs/heads/main/x', 'https://github.com/nightly-labs/openbot', 'GitHub.', 'github.com/betweenagents/betweenagents/issues', 'raw.githubusercontent.com']) {
     assert.deepEqual(addressProblems(at, `See ${address}\n`), [], address);
   }
 });

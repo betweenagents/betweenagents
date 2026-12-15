@@ -95,6 +95,9 @@ const numberIn = (path) => NUMBER_IN[path].exec(read(path))?.[2];
 const PARTS = ['first', 'middle', 'last'];
 
 const PROJECT = 'betweenagents\\/betweenagents';
+// LINK, SIDE_LINK and FETCH read an address of this repository in its one plain spelling, the way
+// a client reads it. addressProblems refuses every other spelling of an address of a GitHub host,
+// so what they read is what a client fetches.
 // A host starts where a word, a host name or a path does not go on: after "//", a space, a quote or
 // a bracket, never inside a longer name such as one that only ends in github.com.
 const HOST_START = '(?<![\\w.-])';
@@ -107,51 +110,101 @@ const PATH = '[^\\s)"\'<>*`]*';
 const LINK = new RegExp(`(${AT_GITHUB})([^/\\s]+)(?=\\/(adapters\\/${PATH}|dist\\/bwa\\.mjs|CHANGELOG\\.md))`, 'g');
 // A link to a side file, or to a folder of them: the ref, and the path.
 const SIDE_LINK = new RegExp(`${AT_GITHUB}([^/\\s]+)\\/(adapters\\/[^/\\s]+\\/${PATH})`, 'g');
-// Any address of this repository on GitHub, in any letter case and on any of its hosts: the host,
-// what follows the host before its path (a dot, a port), the separator before the owner, the owner
-// and name as written, and the rest of the address. A "\" is read as a "/" there, since a browser
-// and fetch() take it as one. NOT_A_FILE and FILE_FORM say which of them the check knows how to hold
-// to a ref, and so to a commit and a checksum.
-const ADDRESS = new RegExp(`${HOST_START}((?:[a-z0-9-]+\\.)*(?:github|githubusercontent)\\.com)(\\.?(?::\\d*)?)([\\/\\\\]+(?:repos[\\/\\\\]+)?)(betweenagents[\\/\\\\]+betweenagents)(${PATH})`, 'gi');
+// Every token of a page that names a GitHub host is read with a URL parser, new URL, which reads a
+// "\", a dot segment, a port, a trailing dot, a letter case and an escape the way browsers, fetch()
+// and download tools do. A token whose text is not exactly what the parser makes of it is refused,
+// whatever host it names, and so is one the parser cannot read: LINK, SIDE_LINK and FETCH, which read
+// the text, then see what a client would fetch. An address of this repository is then held to the
+// forms below, on its parsed form.
+//
+// A token is a run of characters up to a space, a quote, a bracket, a backtick or a "*", without
+// the punctuation that ends a sentence after it. It names a GitHub host when its text, in any letter
+// case and with its escapes read, has github.com or githubusercontent.com in it, or when the parser
+// reads its host as one of GitHub's hosts.
+const TOKEN = /[^\s"'<>`()[\]{}*|]+/g;
+// GitHub's hosts: github.com, githubusercontent.com and any name under them, with or without the
+// dot that ends a name. A name that only ends in github.com, such as notgithub.com, is another host.
+const GITHUB_HOST = /^(?:[a-z0-9-]+\.)*(?:github|githubusercontent)\.com\.?$/;
+const MENTIONS_GITHUB = /(?:github|githubusercontent)\.com/;
+// Where an address starts in a token: at its scheme, as in --url=https://…, or else at the token's
+// start, for an address written without one, which the check reads as https.
+const SCHEME = /[a-z][a-z0-9+.-]*:[/\\]/i;
+const PROJECT_PATH = '/betweenagents/betweenagents';
 // A page of the repository that is not a file: the repository itself, its issues, pull requests,
-// discussions and security pages.
+// discussions and security pages. Read on what follows the owner and the name.
 const NOT_A_FILE = /^(?:\/?(?:[#?]\S*)?|\/(?:issues|pulls?|discussions|security)(?:[/#?]\S*)?)$/;
 // The forms of an address of a file that LINK and SIDE_LINK read: one ref of one part, then a path.
 // A ref such as refs/heads/main is not one of them.
 const FILE_FORM = { 'raw.githubusercontent.com': /^\/(?!refs\/)[^/]+\/./, 'github.com': /^\/(?:blob|tree)\/(?!refs\/)[^/]+\/./ };
-// A path that a browser or a download would not take as written: a "\", which they take as a "/";
-// a part that is . or .. or empty, but for one "/" at the end; or a % that escapes a character. Such
-// a path may lead elsewhere than LINK and SIDE_LINK read.
-const plainPath = (rest) => {
-  const [path] = rest.split(/[?#]/);
-  if (path.includes('\\') || path.includes('%')) return false;
-  return path.replace(/\/$/, '').split('/').slice(1).every((part) => part !== '' && part !== '.' && part !== '..');
+
+/** `text` with its %-escapes read where they make UTF-8, else as written, in lower case. */
+const loosely = (text) => {
+  let read = text;
+  try {
+    read = decodeURIComponent(text);
+  } catch {
+    read = text.replace(/%([0-9a-f]{2})/gi, (escape, hex) => String.fromCharCode(parseInt(hex, 16)));
+  }
+  return read.toLowerCase();
+};
+
+/** What the parser makes of `address`, or null when it cannot read it. */
+const parse = (address) => {
+  try {
+    return new URL(address);
+  } catch {
+    return null;
+  }
 };
 
 /**
- * The addresses of this repository in `text` that the check cannot hold to a commit and a checksum,
- * one line each: any address of a file of this repository that is neither a link to a page that is
- * not a file nor in a form that LINK and SIDE_LINK read, such as github.com/…/raw/…, a ref under
- * refs/, codeload.github.com, an archive, the API, another host or another letter case; any address
- * of this repository with a name before its host, or a dot or a port after it; and any address of
- * this repository, page or file, whose path has a part that is . or .. or empty, or a "\" or a %.
+ * The addresses of GitHub hosts in `text` that the check cannot hold to a commit and a checksum, one
+ * line each: any such address that the URL parser cannot read, or whose text is not exactly what the
+ * parser makes of it; and any address of this repository, page or file, whose parsed form is not
+ * https on github.com or raw.githubusercontent.com, with no name, password or port, the owner and
+ * the name in lower case, a path with no % and no empty part but for one "/" at its end, and a
+ * page that is not a file or a file in a form that LINK and SIDE_LINK read: such as
+ * github.com/…/raw/…, a ref under refs/, codeload.github.com, an archive or the API.
  */
 export function addressProblems(path, text) {
   const found = [];
-  for (const match of text.matchAll(ADDRESS)) {
-    const [address, host, after, separator, project, raw] = match;
-    const rest = raw.replace(/(?<!\/)[.,:;]+$/, '');
-    const named = address.replace(/(?<!\/)[.,:;]+$/, '');
-    if (!plainPath(rest)) {
-      found.push(`${path} names ${named}, an address of this repository in a form the check cannot hold to a commit and a checksum: its path has a part that is . or .. or empty, or a "\\" or a %. Write the path as it is, each part named`);
+  const refuse = (address, why) => found.push(`${path} names ${address}, an address of a GitHub host in a form the check cannot hold to a commit and a checksum: ${why}. Name a file as raw.githubusercontent.com/betweenagents/betweenagents/REF/PATH or github.com/betweenagents/betweenagents/blob/REF/PATH, at the release's tag, or at a commit for a side file, written as it is read`);
+  for (const [token] of text.matchAll(TOKEN)) {
+    // The punctuation that ends a sentence, and at most one dot, are not part of the address.
+    const trimmed = token.replace(/[,:;!?]+$/, '').replace(/\.$/, '');
+    const start = trimmed.search(SCHEME);
+    const address = start === -1 ? trimmed : trimmed.slice(start);
+    if (!address) continue;
+    const written = start === -1 ? `https://${address}` : address;
+    const url = parse(written);
+    const host = url?.hostname.toLowerCase() ?? '';
+    if (!GITHUB_HOST.test(host) && !MENTIONS_GITHUB.test(loosely(address))) continue;
+    if (!url) {
+      refuse(address, 'it cannot be read as an address');
       continue;
     }
-    // Nothing before the host, nor after it: a name before it, as in user@github.com, may be part
-    // of an address of another host, and a dot or a port after it is not a form LINK and SIDE_LINK read.
-    const plain = text[match.index - 1] !== '@' && after === '' && separator === '/' && project === 'betweenagents/betweenagents';
-    if (plain && host === 'github.com' && NOT_A_FILE.test(rest)) continue;
-    if (plain && FILE_FORM[host]?.test(rest)) continue;
-    found.push(`${path} names ${named}, an address of this repository in a form the check cannot hold to a commit and a checksum. Name a file as raw.githubusercontent.com/betweenagents/betweenagents/REF/PATH or github.com/betweenagents/betweenagents/blob/REF/PATH, at the release's tag, or at a commit for a side file`);
+    // A parser adds a "/" to an address that has no path: that one is written as it is read.
+    const read = url.href;
+    if (written !== read && !(url.pathname === '/' && !url.search && !url.hash && `${written}/` === read)) {
+      refuse(address, `a client reads it as ${read}`);
+      continue;
+    }
+    // An address of this repository, read as a client reads it: one whose path names it, as its
+    // owner or its name, in any letter case.
+    if (!GITHUB_HOST.test(host) || !loosely(url.pathname).split('/').includes('betweenagents')) continue;
+    const rest = url.pathname.startsWith(PROJECT_PATH) ? url.pathname.slice(PROJECT_PATH.length) : null;
+    if (!(host in FILE_FORM) || url.protocol !== 'https:' || url.username || url.password || url.port || rest === null || !(rest === '' || rest.startsWith('/'))) {
+      refuse(address, 'only https://github.com/betweenagents/betweenagents and https://raw.githubusercontent.com/betweenagents/betweenagents, as written here, are held');
+      continue;
+    }
+    if (rest.includes('%') || !rest.replace(/\/$/, '').split('/').slice(1).every((part) => part !== '')) {
+      refuse(address, 'its path has a % or an empty part');
+      continue;
+    }
+    const after = `${rest}${url.search}${url.hash}`;
+    if (host === 'github.com' && NOT_A_FILE.test(after)) continue;
+    if (FILE_FORM[host]?.test(rest)) continue;
+    refuse(address, 'it is not a page of the repository, nor a file at one ref of one part');
   }
   return found;
 }
@@ -161,8 +214,9 @@ const COMMIT = /^[0-9a-f]{40}$/;
 // A download step: a curl line, then the line that checks what it downloaded.
 //   curl ... https://raw.githubusercontent.com/betweenagents/betweenagents/v1.2.3/dist/bwa.mjs
 //   echo "<64 hex>  path/to/bwa.mjs.new" | sha256sum -c - ...
-// Any line that downloads with curl or wget from either form of address counts as a download.
-const FETCH = `(?:curl|wget) [^\\n]*${AT_GITHUB}([^/\\s]+)\\/(\\S+)`;
+// Any line that downloads with curl or wget from either form of address counts as a download, the
+// command followed by a space or a tab, and the line going on after a "\\" at its end.
+const FETCH = `(?:curl|wget)[ \\t](?:\\\\\\n|[^\\n])*${AT_GITHUB}([^/\\s]+)\\/(\\S+)`;
 const DOWNLOAD = new RegExp(`(${FETCH}\\n\\s*echo ")([0-9a-f]{64})`, 'g');
 const FETCHES = new RegExp(FETCH, 'g');
 // The checksum of a side file that is not downloaded by a curl line, such as each file of a
