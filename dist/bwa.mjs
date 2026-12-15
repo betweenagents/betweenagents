@@ -6448,7 +6448,9 @@ async function update({ tool, current = RELEASE, fetch = globalThis.fetch, ask, 
 //   refused   (command) => { what, hint }: the words of that refusal, for a family of options
 //             such as the rules, refused as one.
 // A command or an option may carry deprecated: { since: 'YYYY-MM-DD', instead: '...' }. `since` is
-// the date of the pull request that marks it, and stays. The owner is told when it is used, "bwa
+// the UTC date of the pull request that marks it, and stays. `instead` names no address, not even
+// a URL: the guide tells agents that a deprecation line always gives the setup page, and that a
+// line naming another address is not the tool's. The owner is told when it is used, "bwa
 // help" marks it, and "node tools/release.mjs --check" fails once it is 30 days old: it is then
 // removed, as CONTRIBUTING.md says.
 
@@ -8150,7 +8152,8 @@ const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.(notice
  * are not JSON-RPC, which go to standard error. `limits` are its limits on each call, in place of
  * the engine's own.
  * `declarations` is for tests: a map of the commands' declarations, by name, in place of
- * commands.mjs's own, which a command is looked up in.
+ * commands.mjs's own. It is used only to look a command up; help, usage and the catalog of
+ * "bwa mcp" still come from commands.mjs.
  */
 async function main(argv, {
   env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(), clock, protocols,

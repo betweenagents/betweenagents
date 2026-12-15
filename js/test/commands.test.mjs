@@ -167,6 +167,7 @@ test('"bwa" run with a deprecated form runs the command and tells the owner, onc
   assert.equal(first.code, plain.code);
   assert.deepEqual(own(first.lines), plain.text.split('\n'));
   // Told by the same run, after the command's own answer.
+  assert.deepEqual(first.lines, [...own(first.lines), ...told(first.lines)]);
   assert.deepEqual(told(first.lines), ['Tell your owner: this agent was run with "bwa links", which is deprecated since 2027-02-20 and goes in a coming release. Use "bwa peers" instead. Following the "Updating" section of your platform\'s guide fixes it: https://betweenagents.org/setup.md leads to it.']);
 
   // Three days on, with the deprecated option: told of the option, not of the command again.
@@ -183,6 +184,12 @@ test('"bwa" run with a deprecated form runs the command and tells the owner, onc
   now = new Date('2027-03-08T10:00:00Z');
   assert.deepEqual(told((await marked(['links', '--tag', 'friends'])).lines), []);
   assert.deepEqual(told((await marked(['links'])).lines), []);
+
+  // More than a week after both were told (the 2nd and the 5th): both again, after the command's own answer.
+  now = new Date('2027-03-13T10:00:00Z');
+  const later = await marked(['links', '--tag', 'friends']);
+  assert.equal(told(later.lines).length, 2, told(later.lines).join('\n'));
+  assert.deepEqual(later.lines, [...own(later.lines), ...told(later.lines)]);
 });
 
 test('the release check fails once a deprecated form is 30 days old', () => {

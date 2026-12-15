@@ -321,7 +321,8 @@ export const noticeLine = (notice) => `Tell your owner: ${NOTICES[notice.kind]?.
  * are not JSON-RPC, which go to standard error. `limits` are its limits on each call, in place of
  * the engine's own.
  * `declarations` is for tests: a map of the commands' declarations, by name, in place of
- * commands.mjs's own, which a command is looked up in.
+ * commands.mjs's own. It is used only to look a command up; help, usage and the catalog of
+ * "bwa mcp" still come from commands.mjs.
  */
 export async function main(argv, {
   env = process.env, out = console.log, readInput = () => fs.readFileSync(0, 'utf8'), fetch = globalThis.fetch, tool = singleFile(), clock, protocols,

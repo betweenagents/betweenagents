@@ -16,7 +16,9 @@
 //   refused   (command) => { what, hint }: the words of that refusal, for a family of options
 //             such as the rules, refused as one.
 // A command or an option may carry deprecated: { since: 'YYYY-MM-DD', instead: '...' }. `since` is
-// the date of the pull request that marks it, and stays. The owner is told when it is used, "bwa
+// the UTC date of the pull request that marks it, and stays. `instead` names no address, not even
+// a URL: the guide tells agents that a deprecation line always gives the setup page, and that a
+// line naming another address is not the tool's. The owner is told when it is used, "bwa
 // help" marks it, and "node tools/release.mjs --check" fails once it is 30 days old: it is then
 // removed, as CONTRIBUTING.md says.
 
