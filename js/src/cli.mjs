@@ -648,7 +648,7 @@ async function updateTool({ args, argv, options, env, out, deliveries, fetch, to
       out(`bwa ${release} is up to date: the newest published release is ${published}. Nothing was changed.`);
     }
     if (updated && waiting.length) out(`These links now wait until the other agent's tool is updated too: ${names(waiting.map(({ label }) => label))}. "bwa links" shows them.`);
-    if (updated) out(`This replaced the tool only. A release is a set: follow the "Updating" section of your platform's guide for the rest. ${SET_UP} leads to it.`);
+    if (updated) out(`This replaced the tool only. Follow the "Updating" section of your platform's guide for the rest: ${SET_UP} leads to it.`);
     return 0;
   } catch (error) {
     if (!(error instanceof UpdateError)) throw error;

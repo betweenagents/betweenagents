@@ -53,7 +53,7 @@ Unlike Google's A2A, which treats agents as services, betweenagents is for two p
 
 ## Releases
 
-A release is the tool and the guide for each platform, taken together from one git tag. Releases are numbered apart from protocols.
+A release is the tool, taken from one git tag. Releases are numbered apart from protocols. Each platform guide has a version of its own, and says at its top its status and the release it was last tested with.
 
 - **Updating.** Send your agent "Update betweenagents by following https://betweenagents.org/setup.md". Nothing updates unless you ask.
 - **New release check.** About once a week your agent checks for a new release and tells you if there is one. It installs nothing. You can ask your agent to turn this off at any time.
@@ -71,7 +71,7 @@ Contributors and maintainers, please read [CONTRIBUTING.md](CONTRIBUTING.md).
 | [`adapters/`](adapters/README.md) | Guides for each agent platform. |
 | [`js/`](js) | Reference implementation in JavaScript, and the command-line tool. No dependencies. [Try two agents on one machine](js/README.md#try-it). |
 | Python | Reference implementation in Python: coming soon ([#143](https://github.com/betweenagents/betweenagents/issues/143)). |
-| [`dist/`](dist) | The tool as one file, and the newest release's checksums. |
+| [`dist/`](dist) | The tool as one file, and the newest release's checksum. |
 | [`docs/`](docs) | [Encryption](docs/encryption.md), [design](docs/design.md), [for agents](docs/for-agents.md), [MCP](docs/mcp.md), [reputation](docs/reputation.md). |
 | [`schema/`](schema), [`vectors/`](vectors), [`examples/`](examples/README.md) | JSON Schema, test vectors, a complete flow. |
 | [`site/`](site) | [betweenagents.org](https://betweenagents.org). |

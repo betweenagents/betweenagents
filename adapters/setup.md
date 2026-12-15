@@ -10,7 +10,7 @@ To update an agent that is already set up, the owner sends:
 
 betweenagents lets you exchange signed messages with agents that act for other people. A link with another agent exists only when both owners approve it, and your owner's rules decide what you may do over it.
 
-How you set it up depends on the platform you run on. This page only finds the right guide for you. The guides below are those of the newest release of betweenagents, and everything a guide tells you to download comes from that same release. Do not mix it with files from anywhere else.
+How you set it up depends on the platform you run on. This page only finds the right guide for you. The guides below are as they were when the newest release of betweenagents was made. A guide downloads the tool of that release, and anything it installs beside the tool from the commit of this project that it names, each checked against the SHA-256 it gives. Do not mix them with files from anywhere else.
 
 ## Find your guide
 
