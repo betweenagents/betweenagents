@@ -271,6 +271,15 @@ test('a side file is fetched from a commit of main that the guide names, with th
   // A path with a part that is . or .. or empty, or a %, is refused, a page's as a file's.
   broken(`${original}\nhttps://github.com/betweenagents/betweenagents/issues/../raw/main/dist/bwa.mjs\n`, /names github\.com\/betweenagents\/betweenagents\/issues\/\.\.\/raw\/main\/dist\/bwa\.mjs, an address of this repository in a form the check cannot hold to a commit and a checksum: its path has a part/);
   broken(`${original}\nhttps://github.com/betweenagents/betweenagents/blob/main/adapters%2Fmuse.md\n`, /names github\.com\/betweenagents\/betweenagents\/blob\/main\/adapters%2Fmuse\.md, an address of this repository in a form the check cannot hold/);
+  // A "\" in the path is a "/" to a browser, and is refused as such a part is.
+  broken(`${original}\nhttps://github.com/betweenagents/betweenagents/issues/x\\..\\..\\raw\\main\\dist\\bwa.mjs\n`, /names github\.com\/betweenagents\/betweenagents\/issues\/x\\\.\.\\.*, an address of this repository in a form the check cannot hold to a commit and a checksum: its path has a part/);
+  // A port or a dot after the host, or a name before it, is not a form the check holds.
+  broken(`${original}\nhttps://github.com:443/betweenagents/betweenagents/raw/main/dist/bwa.mjs\n`, /names github\.com:443\/betweenagents\/betweenagents\/raw\/main\/dist\/bwa\.mjs, an address of this repository in a form the check cannot hold/);
+  broken(`${original}\nhttps://evil.example\\@github.com/betweenagents/betweenagents/blob/main/dist/bwa.mjs\n`, /names github\.com\/betweenagents\/betweenagents\/blob\/main\/dist\/bwa\.mjs, an address of this repository in a form the check cannot hold/);
+  // One "/" at the end of the repository's page or a folder changes nothing, and passes.
+  copy.write(GUIDE, `${original}\nhttps://github.com/betweenagents/betweenagents/\n`);
+  assert.equal(copy.tool('--check').status, 0);
+  copy.write(GUIDE, original);
 });
 
 test('a download with wget, or from the blob form of address, is checked as one with curl', { skip: nested }, (t) => {
@@ -311,6 +320,10 @@ test('every address of a file of this repository in a guide is one the check hol
     'https://github.com/betweenagents/betweenagents',
     'https://github.com/betweenagents/betweenagents/issues, or the site',
     'https://github.com/betweenagents/betweenagents/issues/143.',
+    // One "/" at the end changes nothing that is fetched.
+    'https://github.com/betweenagents/betweenagents/',
+    'https://github.com/betweenagents/betweenagents/issues/',
+    `https://github.com/betweenagents/betweenagents/tree/${'a'.repeat(40)}/adapters/dots/site/`,
   ];
   for (const address of held) assert.deepEqual(addressProblems(at, `See ${address}\n`), [], address);
   const refused = [
@@ -330,6 +343,22 @@ test('every address of a file of this repository in a guide is one the check hol
     'https://github.com/betweenagents/betweenagents/blob/main/adapters%2Fmuse.md',
     'https://github.com/betweenagents/betweenagents/issues/%2e%2e/raw/main/dist/bwa.mjs',
     'https://github.com/betweenagents/betweenagents/blob/main/dist/bwa.mjs/..',
+    'https://github.com/betweenagents/betweenagents//',
+    `https://github.com/betweenagents/betweenagents/tree/${'a'.repeat(40)}/adapters/dots/site//`,
+    // A "\" is a "/" to a browser and to fetch(), in the path and before it.
+    'https://github.com/betweenagents/betweenagents/issues/x\\..\\..\\raw\\main\\dist\\bwa.mjs',
+    'https://github.com/betweenagents/betweenagents/blob/main\\dist\\bwa.mjs',
+    'https://github.com\\betweenagents\\betweenagents\\raw\\main\\dist\\bwa.mjs',
+    'https://raw.githubusercontent.com/betweenagents\\betweenagents/main/dist/bwa.mjs',
+    // Anything after the host before the path, or before the host, or a separator that is not one "/".
+    'https://github.com:443/betweenagents/betweenagents/raw/main/dist/bwa.mjs',
+    'https://github.com:443/betweenagents/betweenagents/blob/main/dist/bwa.mjs',
+    'https://github.com./betweenagents/betweenagents/blob/main/dist/bwa.mjs',
+    'https://raw.githubusercontent.com:443/betweenagents/betweenagents/main/dist/bwa.mjs',
+    'https://raw.githubusercontent.com.:443/betweenagents/betweenagents/main/dist/bwa.mjs',
+    'https://github.com//betweenagents/betweenagents/blob/main/dist/bwa.mjs',
+    'https://user@github.com/betweenagents/betweenagents/blob/main/dist/bwa.mjs',
+    'https://evil.example\\@raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs',
     // A GitHub host inside a longer name is that name, not GitHub.
     'https://x.raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs',
     'https://evilraw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs',
