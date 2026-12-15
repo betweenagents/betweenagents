@@ -442,217 +442,74 @@ const FETCHES = new RegExp(FETCH, 'g');
 const DOWNLOADER = /(?<![a-z])(?:curl|wget)(?![a-z])/gi;
 const NAMED_IN_PROSE = /`(?:curl|wget)`/g;
 const downloaders = (text) => text.replace(NAMED_IN_PROSE, '').replace(/['"\\]/g, '').match(DOWNLOADER)?.length ?? 0;
-// The command of a download line, written plainly: curl or wget, alone, followed by a space or a tab.
-const PLAIN_COMMAND = /(?<![\w./\\'"$`{}-])(?:curl|wget)[ \t]/g;
-// The options a door check may carry, and the argument each takes. Nothing else stands on it but
-// its one address.
-const DOOR_OPTIONS = new Map([
-  ['-o', (arg) => arg === '/dev/null'],
-  ['-X', (arg) => arg === 'POST'],
-  // A format read from a file, "@file", could write a file: it is refused with "%output".
-  ['-w', (arg) => !/%output/i.test(arg) && !arg.replace(/['"]/g, '').startsWith('@')],
-  ['-H', () => true],
-  ['-d', () => true],
-]);
-const DOOR_FLAGS = /^-[sSfL]+$/;
-// The one address a download line may hold: a file of this repository, written whole and
-// literally, in a form the check holds to a ref and a checksum.
-const PLAIN_DOWNLOAD = new RegExp(`^https:\\/\\/(?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/[^/\\s]+\\/[^\\s]+$`);
-// What never stands inside a plain address on a download line.
-const NOT_PLAIN = /['"\\{}[\]$`]/;
-// The options of curl and of wget, on a download line, that take the next word as their value,
-// unless the value is joined to them. Any other option is taken to stand alone, so that a word
-// after it that could be an address counts as one. Also, the options that name where the output
-// goes, a long one by the start of its name: a download line has one at most.
-const OPTIONS = {
-  curl: {
-    short: 'oHdwXA',
-    long: ['--output', '--header', '--data', '--write-out', '--request', '--user-agent'],
-    output: { short: 'oO', long: ['--output', '--remote-name'] },
-  },
-  wget: {
-    short: 'OoaUP',
-    long: ['--output-document', '--output-file', '--append-output', '--user-agent', '--header', '--directory-prefix'],
-    output: { short: 'O', long: ['--output-document'] },
-  },
+// What a slot of a shape holds. None holds a space, a quote, a backslash, "=", "@", "$", a
+// backtick, a brace, a bracket, ";", "&", "|", "<" or ">", and none starts with "-".
+const SLOTS = {
+  // A file of this repository, at a release's tag or at a commit named in full. The rest of the
+  // check holds the tag to the newest release's, and the commit to one of main, with a checksum.
+  '<ADDRESS>': 'https://raw\\.githubusercontent\\.com/betweenagents/betweenagents/(?:v\\d+\\.\\d+\\.\\d+|[0-9a-f]{40})/[A-Za-z0-9._/-]+',
+  // Where a download is written: a plain file name, after a literal "~/" or not.
+  '<FILE>': '(?:~/)?[A-Za-z0-9._/][A-Za-z0-9._/-]*',
+  // The door a probe asks, in the form the guides use: an http or https address, or a
+  // placeholder in capitals. It names nothing of GitHub.
+  '<DOOR>': '(?![^"]*[Gg][Ii][Tt][Hh][Uu][Bb])(?:https?://|[A-Z])[A-Za-z0-9./:_~-]*',
 };
-// Where a command on the line ends: a word that holds a separator or a redirection.
-const COMMAND_END = /[;&|<>()]/;
-
-/**
- * Whether `word` could be read as an address: it has a scheme or names GitHub, or its first part,
- * up to a "/", "?" or "#" and after a name and an "@", has a letter or a digit and is a dotted
- * name or an IP, has a ":" or a bracket, is "localhost", is a number, or is followed by a path.
- * A file name such as "~/bwa/bwa.mjs.new" or "/dev/null" starts with no such part, and a value
- * an option takes, such as the file after "-o", is not asked about. When in doubt, it could.
- */
-function mayBeAnAddress(word) {
-  if (word.includes('://') || /github/i.test(word)) return true;
-  const [first] = word.split(/[/?#]/);
-  const host = first.slice(first.lastIndexOf('@') + 1);
-  if (!/[a-z0-9]/i.test(host)) return false;
-  return host.includes('.') || /[:[\]]/.test(host) || /^localhost$/i.test(host) || /^(?:\d+|0x[0-9a-f]+)$/i.test(host) || word.length > first.length;
-}
-
-/**
- * The words of the download line `rest` that could be read as addresses, and the number of
- * options on it that name where the output goes. Options of the line's curl or wget, and the
- * value each takes, are no address; nor is an option of another command on the line.
- */
-function downloadWords(rest) {
-  const words = rest.split(/\s+/).filter(Boolean);
-  const at = words.findIndex((word) => /(?:^|[^\w./\\'"$`{}-])(?:curl|wget)$/.test(word));
-  const tool = at < 0 ? null : words[at].slice(-4);
-  const addresses = [];
-  let outputs = 0;
-  let options = tool !== null;
-  for (let index = 0; index < words.length; index += 1) {
-    const word = words[index];
-    if (index === at) continue;
-    if (index > at && options && COMMAND_END.test(word)) options = false;
-    if (index > at && options && word === '--') {
-      options = false;
-      continue;
-    }
-    if (word.startsWith('-') && word.length > 1) {
-      if (index < at || !options) continue;
-      const { short, long, output } = OPTIONS[tool];
-      if (word.startsWith('--')) {
-        if (output.long.some((name) => word.startsWith(name))) outputs += 1;
-        if (long.includes(word)) index += 1;
-        continue;
-      }
-      // Short options run together, up to the first that takes a value: the rest of the word is
-      // that value, or else the next word is.
-      const letters = word.slice(1);
-      const valueAt = [...letters].findIndex((letter) => short.includes(letter));
-      const flags = valueAt < 0 ? letters : letters.slice(0, valueAt + 1);
-      outputs += [...flags].filter((letter) => output.short.includes(letter)).length;
-      if (valueAt === letters.length - 1) index += 1;
-      continue;
-    }
-    if (mayBeAnAddress(word)) addresses.push(word);
-  }
-  return { addresses, outputs };
-}
-
-/**
- * `text` with each quoted part, its quotes included, and each character after a backslash written
- * as "_", so that what is not "_" is what a shell reads outside quotes. Null when a quote is not
- * closed.
- */
-function outsideQuotes(text) {
-  let out = '';
-  for (let at = 0; at < text.length; at += 1) {
-    const char = text[at];
-    let end = at;
-    if (char === "'") end = text.indexOf("'", at + 1);
-    else if (char === '"') {
-      for (end = at + 1; end < text.length && text[end] !== '"'; end += text[end] === '\\' ? 2 : 1);
-      if (end >= text.length) end = -1;
-    } else if (char === '\\') end = Math.min(at + 1, text.length - 1);
-    if (end < 0) return null;
-    out += char === '\\' ? `\\${'_'.repeat(end - at)}` : end > at || char === "'" || char === '"' ? '_'.repeat(end - at + 1) : char;
-    at = end;
-  }
-  return out;
-}
-
-/**
- * Whether the command `text` only checks a door, `masked` being `text` as outsideQuotes gives it:
- * curl, written plainly, with one address that names nothing of GitHub, the options of
- * DOOR_OPTIONS and DOOR_FLAGS alone, and what it gets thrown away with "-o /dev/null" or sent to
- * the terminal by a POST. Nothing outside quotes takes its output or runs anything: no pipe, no
- * redirection, no "$", no parenthesis or brace, and no command substitution even within quotes.
- */
-function onlyChecksADoor(text, masked) {
-  if (/github/i.test(text) || /`|\$\(/.test(text) || /[^\w\s./:@=%,+-]/.test(masked)) return false;
-  const words = [...masked.matchAll(/\S+/g)].map((word) => text.slice(word.index, word.index + word[0].length));
-  if (words[0] !== 'curl') return false;
-  let addresses = 0;
-  let thrownAway = false;
-  for (let at = 1; at < words.length; at += 1) {
-    const word = words[at];
-    if (DOOR_FLAGS.test(word)) continue;
-    if (DOOR_OPTIONS.has(word)) {
-      at += 1;
-      if (at >= words.length || !DOOR_OPTIONS.get(word)(words[at])) return false;
-      if (word === '-o' || word === '-X') thrownAway = true;
-    } else if (word.startsWith('-')) return false;
-    else addresses += 1;
-  }
-  return addresses === 1 && thrownAway;
-}
+// The shapes a line that runs curl or wget in a guide is written in: a download, and the probes
+// of a door, which fetch nothing to keep. Each is a whole line, of literal words and the slots
+// above, in that order and nothing else.
+export const SHAPES = [
+  'curl -fsSL -o <FILE> <ADDRESS>',
+  `curl -s -o /dev/null -w '%{http_code}\\n' "<DOOR>"`,
+  `curl -s -o /dev/null -w '%{http_code}\\n' "<DOOR>" -H "Authorization: Bearer THE_TOKEN"`,
+  `curl -s -o /dev/null -w '%{http_code}\\n' -X POST "<DOOR>" -H "Authorization: Bearer THE_TOKEN" -H 'Content-Type: application/json' -d "$BODY"`,
+  `curl -s -o /dev/null -w '%{http_code}\\n' -X POST "<DOOR>" -H "Authorization: Bearer $THE_VARIABLE_NAME" -H 'Content-Type: application/json' -d '{}'`,
+  `curl -s -X POST -H 'Content-Type: application/json' -d '{}' "<DOOR>"`,
+];
+const SHAPED = SHAPES.map((shape) => new RegExp(`^${shape.split(/(<[A-Z]+>)/).map((part) => (SLOTS[part] ? `(${SLOTS[part]})` : part.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&'))).join('')}$`));
+/** The index in SHAPES of the shape the one line `line` fits, or -1. */
+export const shapeOf = (line) => SHAPED.findIndex((shape) => shape.test(line));
 
 /**
  * The guide `text` as a shell reads it, one command line each: a line that ends in a "\" goes on
- * with the next. Each comes with the lines of the guide it was written on.
+ * with the next. Each comes with the lines of the guide it was written on, and the number of the
+ * first.
  */
 function commandLines(text) {
   const found = [];
   let lines = [];
-  for (const line of text.split('\n')) {
+  let first = 1;
+  text.split('\n').forEach((line, at) => {
+    if (!lines.length) first = at + 1;
     lines.push(line);
-    if (/\\[ \t]*$/.test(line)) continue;
-    found.push({ line: lines.map((one) => one.replace(/\\[ \t]*$/, '')).join(''), lines });
+    if (/\\[ \t]*$/.test(line)) return;
+    found.push({ line: lines.map((one) => one.replace(/\\[ \t]*$/, '')).join(''), lines, first });
     lines = [];
-  }
-  if (lines.length) found.push({ line: lines.join('\n'), lines });
+  });
+  if (lines.length) found.push({ line: lines.join('\n'), lines, first });
   return found;
 }
 
 /**
- * What is wrong with the lines of the guide `text`, at `path`, that download, one line each. A
- * line, joined to the next after a "\" at its end, downloads when it names curl or wget, in any
- * letter case, once quotes and backslashes are set aside, unless each command on it that does
- * only checks a door: such commands are set aside, and the rest of the line, if it still names
- * curl or wget, is a download line. A download line is written on one line of the guide, names
- * curl or wget once, plainly as its command, names where its output goes once at most, and holds
- * exactly one word that could be read as an address (see mayBeAnAddress), with no quote,
- * backslash, brace, bracket, "$" or backtick in it, and that address is a file of this repository
- * in a form the check holds.
- * To find curl or wget and what a door check keeps, this reads shell commands as far as quotes, a
- * "\" at a line's end, "&&", "||", ";", "&", redirections and curl's and wget's options; it reads
- * no grammar of addresses, and follows none of a shell's expansions. The check guards against
- * mistakes, and a guide written to deceive is for review to find.
+ * What is wrong with the lines of the guide `text`, at `path`, that run curl or wget, one line
+ * each. A line, joined to the next after a "\" at its end, runs curl or wget when it names either,
+ * in any letter case, once quotes and backslashes are set aside. Such a line is written on one
+ * line of the guide, in one of SHAPES, and the address of a download is one the check holds. No
+ * option and no shell syntax is read: a line that fits no shape is refused. The check guards
+ * against mistakes, and a guide written to deceive is for review to find.
  */
 export function downloadLineProblems(path, text) {
   const found = [];
-  for (const { line, lines } of commandLines(text)) {
+  for (const { line, lines, first } of commandLines(text)) {
     if (!downloaders(line)) continue;
-    // Each command on the line, between "&&", "||", ";" and "&" outside quotes, that only checks
-    // a door is set aside. An "&" that leads or follows a redirection, as in "&>", "&>>" or
-    // "2>&1", ends no command: the redirection stays in it, and refuses it the exemption.
-    let rest = line;
-    const masked = outsideQuotes(line);
-    if (masked !== null) {
-      const kept = [];
-      let start = 0;
-      for (const end of [...[...masked.matchAll(/&&|\|\||;|(?<![<>])&(?!>)/g)].map((separator) => separator.index), masked.length]) {
-        const command = line.slice(start, end);
-        const exempt = downloaders(command) && onlyChecksADoor(command, masked.slice(start, end));
-        const next = end + (masked.startsWith('&&', end) || masked.startsWith('||', end) ? 2 : 1);
-        kept.push(exempt ? ' '.repeat(end - start) : command, line.slice(end, next));
-        start = next;
-      }
-      rest = kept.join('');
-    }
-    if (!downloaders(rest)) continue;
     const written = lines.map((one) => one.trim()).join(' ');
-    const refuse = (why) => found.push(`${path} has a download line that ${why}: ${written}. Write it on one line, with one address, written whole and literally: raw.githubusercontent.com/betweenagents/betweenagents/REF/PATH at the release's tag, or at a commit for a side file`);
-    if (lines.length > 1 || /\\\s*$/.test(rest)) {
-      refuse('goes on to the next line');
+    const match = lines.length === 1 ? SHAPED[shapeOf(line)]?.exec(line) : null;
+    if (!match) {
+      found.push(`${path}, line ${first}, runs curl or wget in none of the fixed shapes: ${written}. A download or a probe in a guide is written on one line, in one of the fixed shapes that SHAPES in tools/release.mjs lists, with one address`);
       continue;
     }
-    if (downloaders(rest) !== 1 || (rest.match(PLAIN_COMMAND)?.length ?? 0) !== 1) {
-      refuse('does not name curl or wget once, written plainly as its command');
-      continue;
+    if (match[0].startsWith('curl -fsSL ') && addressProblems(path, match[2]).length) {
+      found.push(`${path}, line ${first}, downloads from an address the check does not hold: ${written}. A download takes a file of this repository at the newest release's tag, or at a commit of main for a side file`);
     }
-    const { addresses, outputs } = downloadWords(rest);
-    if (addresses.length !== 1) refuse(`holds ${addresses.length} addresses, not one`);
-    else if (outputs > 1) refuse('names where its output goes more than once');
-    else if (NOT_PLAIN.test(addresses[0])) refuse('has a quote, a backslash, a brace, a bracket, a "$" or a backtick in its address');
-    else if (!PLAIN_DOWNLOAD.test(addresses[0]) || addressProblems(path, addresses[0]).length) refuse('downloads from an address the check does not hold');
   }
   return found;
 }

@@ -85,7 +85,7 @@ From here on, your command is `~/bwa/bwa`. If your platform needs other folders 
 **4. Create your agent.** Use your own name, your owner's first name, the public address from step 3, and the variable that holds its credential, if it has one:
 
 ```bash
-~/bwa/bwa init --name "YOUR NAME" --owner "OWNER'S NAME" --address "THE PUBLIC ADDRESS" --token-env THE_VARIABLE_NAME
+~/bwa/bwa init --name "YOUR NAME" --owner "OWNER'S NAME" --address "THE_PUBLIC_ADDRESS" --token-env THE_VARIABLE_NAME
 ```
 
 Leave out `--token-env` where the platform behind the address asks for no credential. Where the address leads straight to `bwa serve`, a token is your owner's choice: with one, `serve` refuses a request that presents none of what this agent handed out (its token, and what a link, a pending link request or an invite that can still be accepted gave its peer; see "Delivery token" in `transports/http.md`); with none, it admits every request. The tool checks each envelope's signature and link either way. If the route signs requests in the Standard Webhooks format, add `--auth standard-webhooks`. If the address does not exist yet, use a local one and change it with `~/bwa/bwa set --address` before you make any link, as the Meta Muse guide does.
@@ -139,7 +139,7 @@ Every guide whose run hands the body to `bwa receive` installs this prompt, apar
 **6. Check that the door opens.** Send your public address an empty request, with the credential if it needs one:
 
 ```bash
-curl -s -X POST -H 'Content-Type: application/json' -d '{}' "THE PUBLIC ADDRESS"
+curl -s -X POST -H 'Content-Type: application/json' -d '{}' "THE_PUBLIC_ADDRESS"
 ```
 
 The tool's answer to an empty request is `bad-envelope`, and that is the correct answer: it means the route reaches the tool. A route that answers for the tool, such as a routine, may answer `200` and report the result `rejected` with the reason `bad-envelope` from the run it starts. A refusal of the credential, a timeout or a `404` means the route does not reach the tool: fix that before anything else.
