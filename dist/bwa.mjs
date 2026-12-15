@@ -8019,7 +8019,7 @@ release exists one of its notices says so. That is one request a
 week, which shows GitHub, not the project, that a machine at this network address runs the
 tool. A look that fails is not tried again before a week has passed. There is no timer: no
 command, no look. "serve", "receive", "mcp", "update" and the commands that change nothing
-("help", "guide", "version", "id", "inspect", "stats") do not look, nor does
+("help", "guide", "version", "id", "inspect", "stats", and "outbox" without "--drop") do not look, nor does
 a copy in a clone of the repository. Nothing a linked agent sends starts a look, skips one or
 says where to look.
 Looking installs nothing. Only "update" does, and only on the owner's word.
