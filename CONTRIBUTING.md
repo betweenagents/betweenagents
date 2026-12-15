@@ -88,13 +88,15 @@ A guide changes on `main` like any document, without a release. It says at its t
 **Guide version:** 3. **Status:** draft. **Last tested with:** release 1.2.3.
 ```
 
-The version is a whole number, raised by a pull request that changes what the guide tells an agent to do. The status is `tested` or `draft`. The release is one that was made, or the guide says "no release recorded". The pointers name the newest release's tag, so an agent reads a guide as it was when the newest release was made.
+The version is a whole number, raised by a pull request that changes what the guide tells an agent to do. The status is `tested` or `draft`. The release is one that was made, or the guide says "no release recorded"; the check refuses only a release later than the newest. The pointers name the newest release's tag, so an agent reads a guide as it was when the newest release was made.
+
+So a change to a guide, a fix or a new commit and checksum for a side file included, reaches agents only when the next release moves the pointers to its tag, and a release needs a change to the tool: `node tools/release.mjs --release` stops with "Nothing to release" while the tool is as it is at the newest tag. Until then the guide on `main` is ahead of the one agents read.
 
 Every guide takes the tool from the newest release's tag and checks it against that release's SHA-256, which a release writes into it.
 
 What a guide installs beside the tool is a side file: a file in a folder under `adapters/`, such as `adapters/openclaw/transform.mjs` or the files of `adapters/dots/site/`. The guide takes it from a commit of `main` that it names in full, never from a branch or a tag, so that what was checked is what is fetched. It gives the SHA-256 of each side file in the step that fetches it: on the line after the `curl` line that downloads it, or, for a folder that a platform deploys, each file alone on its line as `sha256sum` prints it. A release changes neither the commit nor the checksum. A pull request that changes a side file cannot name its own commit, since a merge makes a new one: the guide keeps the file it names until a later pull request names a commit of `main` that has the new file, with its checksum, and says so in the guide's "Updating" section.
 
-Releases up to 0.9.1 also published a SHA-256 for each guide and side file, under `files` in `dist/release.json`. `bwa update` of every release reads only `release`, `sha256`, `protocols`, `notes` and `after` from that file, so the next release writes `files` with the tool alone, and the check takes either form.
+Releases up to 0.9.1 also published a SHA-256 for each guide and side file, under `files` in `dist/release.json`. No released `bwa update` reads `files` from that file: the oldest read only `release` and `sha256`, and later ones added `protocols`, then `notes` and `after`. So a release now writes `files` with the tool alone, and the check takes either form.
 
 ### Notes
 

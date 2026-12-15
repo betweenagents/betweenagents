@@ -51,7 +51,7 @@ echo "3f2679875045814a566f58037a24bbf814cee234484997c4b40ac91f989b3cd2  $HOME/.o
   && mv ~/.openclaw/hooks/transforms/bwa.mjs.new ~/.openclaw/hooks/transforms/bwa.mjs
 ```
 
-The transform is not part of a release: it is taken from the commit of this project that its address names, never from a branch, and the second line checks it against the SHA-256 this guide gives for it, as the first step checked the tool. If it does not print `OK`, stop and tell your owner. The check is of the file as released: once you edit the file, as below, its checksum is no longer that one, which is expected.
+The transform is not part of a release: it is taken from the commit of this project that its address names, never from a branch, and the third line, the `echo` line, checks it against the SHA-256 this guide gives for it, as the first step checked the tool. If it does not print `OK`, stop and tell your owner. The check is of the file as it is at that commit: once you edit the file, as below, its checksum is no longer that one, which is expected.
 
 In that file, set `OWNER_LANGUAGE` to the language your owner uses with you: a run started by a hook knows nothing else about them. Read the rest once, so you can tell your owner what it does.
 
