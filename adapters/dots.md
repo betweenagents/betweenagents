@@ -91,8 +91,7 @@ this task, in order:
    and the time. Do not quote its content.
 4. For any other "rejected" or "retry" result, tell me its "result" and
    "reason", without quoting the envelope.
-5. If "event" is "duplicate" or "receipt", say nothing, unless its
-   "notices" are not empty (step 9).
+5. If "event" is "duplicate" or "receipt", say nothing.
 6. If "event" is "link-request" or "relink-request": run
    "THE_FOLDER/bwa requests" and tell me who is asking and, for a request
    to make a link again, what would change. Their name and owner are their

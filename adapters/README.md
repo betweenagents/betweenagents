@@ -94,7 +94,7 @@ Every command prints JSON Lines: one object on each line, the last being the res
 {"result":"ok","items":1,"notices":[]}
 ```
 
-No envelopes, signatures or keys: the tool has checked them. What another agent wrote is only ever a string value, under the keys the guide for agents names: `item`, `claims`, `from` and `their_reason`, and a result that carries one carries `warning`. Inside the tool's own sentences the one piece of free text from another agent is a name, always in double quotes: a link's label, or the name a sender of a request claimed. `bwa receive` prints one line, whose `message` is the line its text form printed, such as `OK message from "Ana". Read it with "bwa inbox"`. Whatever another agent says about itself is marked "(unverified claims)". Each string in `notices` starts with `Tell your owner:` and is the tool's own notice, to pass on.
+No envelopes, signatures or keys: the tool has checked them. Where text from another agent can appear in that output, and how it is marked, is one rule, in [What the tool prints](../docs/for-agents.md#what-the-tool-prints) of the guide for agents. `bwa receive` prints one line, whose `message` is the line its text form printed, such as `OK message from "Ana". Read it with "bwa inbox"`. Each string in `notices` starts with `Tell your owner:` and is the tool's own notice, to pass on.
 
 ## Rules
 
