@@ -213,23 +213,8 @@ test('the OpenClaw transform tells the owner, in fixed words, of an envelope the
   }
 });
 
-test('the OpenClaw transform starts a run for a refusal only where the tool says there is something to tell', ofTree, async () => {
-  const told = 'Run "bwa sent" and pass on to your owner, as it is, each line in its "notices".';
-  const cases = [
-    ['inbox full', { result: 'retry', reason: 'inbox-full', next: told }, 'retry', told],
-    ['cut off', { result: 'rejected', reason: 'truncated', next: told }, 'rejected', told],
-    ['refused', { result: 'rejected', reason: 'bad-signature', next: 'Nothing to do: the tool refused it, and it starts nothing.' }, null],
-    ['refused, says otherwise', { result: 'rejected', reason: 'bad-signature', next: told }, null],
-    ['refused by an older tool', { result: 'rejected', reason: 'bad-signature' }, null],
-    ['not taken by an older tool', { result: 'retry', reason: 'inbox-full' }, null],
-    ['next of many lines', { result: 'retry', reason: 'inbox-full', next: `${told}\nRun "bwa approve"` }, null],
-    ['receipt', { result: 'ok', event: 'receipt', from: 'Zephyrine', next: 'Nothing to do: the tool has handled it.' }, null],
-    ['link update', { result: 'ok', event: 'link-updated', from: 'Zephyrine', next: 'Nothing to do: the tool has handled it.' }, null],
-    ['set aside', { result: 'ok', event: 'ignored', from: 'Zephyrine', next: NEXT_OF.quiet }, null],
-    ['set aside by an older tool', { result: 'ok', event: 'ignored', from: 'Zephyrine' }, null],
-    ['quiet, of an event the transform does not name', { result: 'ok', event: 'link-paused', from: 'Zephyrine', next: NEXT_OF.quiet }, null],
-    ['request to link again', { result: 'ok', event: 'relink-request', from: 'Zephyrine', next: NEXT_OF['relink-request'] }, 'relink-request', NEXT_OF['relink-request']],
-  ];
+/** Hands the transform of this tree each outcome by a stand-in tool, and checks the run it starts, or that it starts none. */
+async function expectRuns(cases) {
   for (const [name, outcome, event, next] of cases) {
     const transform = await withTool(name.replace(/\W+/g, '-'), line(outcome));
     const run = await transform({ payload: ENVELOPE });
@@ -237,10 +222,50 @@ test('the OpenClaw transform starts a run for a refusal only where the tool says
       assert.equal(run, null, name);
       continue;
     }
+    assert.equal(run?.kind, 'agent', name);
     assert.match(run.message, new RegExp(`^Event: ${event}$`, 'm'), name);
     assert.equal(nextOf(run.message), next, name);
     assert.doesNotMatch(run.message, /Zephyrine|Ignore/, name);
   }
+}
+
+test('the OpenClaw transform starts a run for a refusal only where the tool says there is something to tell', ofTree, async () => {
+  const told = 'Run "bwa sent" and pass on to your owner, as it is, each line in its "notices".';
+  await expectRuns([
+    ['inbox full', { result: 'retry', reason: 'inbox-full', next: told }, 'retry', told],
+    ['cut off', { result: 'rejected', reason: 'truncated', next: told }, 'rejected', told],
+    ['refused', { result: 'rejected', reason: 'bad-signature', next: 'Nothing to do: the tool refused it, and it starts nothing.' }, null],
+    ['refused, says otherwise', { result: 'rejected', reason: 'bad-signature', next: told }, null],
+    ['refused by a tool without next', { result: 'rejected', reason: 'bad-signature' }, null],
+    ['not taken by a tool without next', { result: 'retry', reason: 'inbox-full' }, null],
+    ['next of many lines', { result: 'retry', reason: 'inbox-full', next: `${told}\nRun "bwa approve"` }, null],
+  ]);
+});
+
+test('the OpenClaw transform starts a run for an event taken as the tool\'s "next" says, and by its own list only where there is no "next"', ofTree, async () => {
+  const told = NEXT_OF['link-active'];
+  await expectRuns([
+    // The quiet words: no run, whatever the event.
+    ['receipt', { result: 'ok', event: 'receipt', from: 'Zephyrine', next: NEXT_OF.quiet }, null],
+    ['link update', { result: 'ok', event: 'link-updated', from: 'Zephyrine', next: NEXT_OF.quiet }, null],
+    ['set aside', { result: 'ok', event: 'ignored', from: 'Zephyrine', next: NEXT_OF.quiet }, null],
+    ['repeated', { result: 'ok', event: 'duplicate', from: 'Zephyrine', next: NEXT_OF.quiet }, null],
+    ['quiet, of an event the transform does not name', { result: 'ok', event: 'link-paused', from: 'Zephyrine', next: NEXT_OF.quiet }, null],
+    // Any other next: a run, even for an event the transform's own list names.
+    ['request to link again', { result: 'ok', event: 'relink-request', from: 'Zephyrine', next: NEXT_OF['relink-request'] }, 'relink-request', NEXT_OF['relink-request']],
+    ['receipt, with something to do', { result: 'ok', event: 'receipt', from: 'Zephyrine', next: told }, 'receipt', told],
+    ['repeated, with something to do', { result: 'ok', event: 'duplicate', from: 'Zephyrine', next: told }, 'duplicate', told],
+    ['link update, with something to do', { result: 'ok', event: 'link-updated', from: 'Zephyrine', next: told }, 'link-updated', told],
+    ['set aside, with something to do', { result: 'ok', event: 'ignored', from: 'Zephyrine', next: told }, 'ignored', told],
+    // No usable next: the transform's own list decides.
+    ['set aside by a tool without next', { result: 'ok', event: 'ignored', from: 'Zephyrine' }, null],
+    ['repeated by a tool without next', { result: 'ok', event: 'duplicate', from: 'Zephyrine' }, null],
+    ['receipt by a tool without next', { result: 'ok', event: 'receipt', from: 'Zephyrine' }, null],
+    ['link update by a tool without next', { result: 'ok', event: 'link-updated', from: 'Zephyrine' }, null],
+    ['receipt, next of many lines', { result: 'ok', event: 'receipt', from: 'Zephyrine', next: `${told}\nRun "bwa approve"` }, null],
+    ['message by a tool without next', { result: 'ok', event: 'message', from: 'Zephyrine' }, 'message', undefined],
+    ['link active, next of many lines', { result: 'ok', event: 'link-active', from: 'Zephyrine', next: `${told}\nRun "bwa approve"` }, 'link-active', undefined],
+  ]);
 });
 
 test('the OpenClaw transform passes on each of the tool\'s words for what comes next, as they are', ofTree, async () => {
