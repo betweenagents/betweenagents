@@ -165,15 +165,43 @@ const NAMED = {
 const REFERENCE = /^&(?:#(\d{1,8})|#[xX]([0-9a-fA-F]{1,7})|([A-Za-z][A-Za-z0-9]{0,31}));/;
 const named = (name) => NAMED[name] ?? /^([A-Za-z])(?:opf|scr|fr)$/.exec(name)?.[1];
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
-// The value of an attribute of an HTML tag, in quotes.
-const ATTRIBUTE = /<[A-Za-z][^>]*?\s[A-Za-z_:][-\w:.]*\s*=\s*("[^"]*"|'[^']*')/g;
+// An HTML tag, up to its ">" or to where it stops, with every quoted value in it. A tag stops at a
+// "<" or a ">" outside quotes, so the search goes on after it and reads each character once.
+const TAG = /<[A-Za-z][^<>"']*(?:(?:"[^"]*"|'[^']*')[^<>"']*)*/g;
+const QUOTED = /"[^"]*"|'[^']*'/g;
+
+/**
+ * The spans of `text` inside a Markdown code span or a fenced block, between a run of backticks
+ * that no "\" comes before and the next run of as many, as [start, end) pairs, in order.
+ */
+function codeSpans(text) {
+  const runs = [...text.matchAll(/`+/g)].map(({ 0: run, index }) => ({ start: index, length: run.length }));
+  // For each run, the next run of the same length.
+  const next = new Array(runs.length).fill(-1);
+  const seen = new Map();
+  for (let at = runs.length - 1; at >= 0; at -= 1) {
+    next[at] = seen.get(runs[at].length) ?? -1;
+    seen.set(runs[at].length, at);
+  }
+  const spans = [];
+  for (let at = 0; at < runs.length;) {
+    const close = text[runs[at].start - 1] === '\\' ? -1 : next[at];
+    if (close === -1) {
+      at += 1;
+      continue;
+    }
+    spans.push([runs[at].start + runs[at].length, runs[close].start]);
+    at = close + 1;
+  }
+  return spans;
+}
 
 /**
  * `text` as its readers read it, with where each character of the reading was written: `from` and
  * `to`, for each, the span of `text` it comes from. A shell joins a line that ends in "\" to the
- * next; Markdown reads a "\" before a punctuation mark as that mark; a browser and Markdown read a
- * character reference, by number or by name; and a browser drops a tab or a line end from an
- * address in an attribute of a tag.
+ * next; outside a code span or a fenced block, Markdown reads a "\" before a punctuation mark as
+ * that mark, and a browser and Markdown read a character reference, by number or by name; and a
+ * browser drops a tab or a line end from every quoted value in a tag.
  */
 function readAsReaders(text) {
   let read = '';
@@ -186,10 +214,17 @@ function readAsReaders(text) {
       to.push(end);
     }
   };
+  const code = codeSpans(text);
+  let span = 0;
   for (let at = 0; at < text.length;) {
     const next = text[at + 1];
+    while (span < code.length && code[span][1] <= at) span += 1;
+    const inCode = span < code.length && code[span][0] <= at;
     if (text[at] === '\\' && (next === '\n' || (next === '\r' && text[at + 2] === '\n'))) {
       at += next === '\n' ? 2 : 3;
+    } else if (inCode) {
+      put(text[at], at, at + 1);
+      at += 1;
     } else if (text[at] === '\\' && next !== undefined && ASCII_PUNCTUATION.test(next)) {
       put(next, at, at + 2);
       at += 2;
@@ -209,9 +244,11 @@ function readAsReaders(text) {
     }
   }
   const dropped = new Set();
-  for (const tag of read.matchAll(ATTRIBUTE)) {
-    const start = tag.index + tag[0].length - tag[1].length;
-    for (let at = start; at < start + tag[1].length; at += 1) if (/[\t\n\r]/.test(read[at])) dropped.add(at);
+  for (const tag of read.matchAll(TAG)) {
+    for (const value of tag[0].matchAll(QUOTED)) {
+      const start = tag.index + value.index;
+      for (let at = start; at < start + value[0].length; at += 1) if (/[\t\n\r]/.test(read[at])) dropped.add(at);
+    }
   }
   if (dropped.size) {
     let joined = '';
@@ -238,6 +275,77 @@ const loosely = (text) => {
   }
   return read.toLowerCase();
 };
+
+// An escape in the text of a word: a "&" before a "#" or a letter, a "\", or a character outside
+// printable ASCII. Some reader may read each such escape as another character, or as none: the
+// check does not need to know which, as a word with one is refused whenever it could name a
+// GitHub host once its escapes are read (see mayNameGitHub).
+const ESCAPE = /&[#A-Za-z]|\\|[^\x20-\x7e]/;
+// How many characters an escape the check does not read may stand for, beside its own letters.
+const WIDE = 4;
+const NUMERIC = /&#(?:[xX]([0-9a-fA-F]+)|(\d+));?/y;
+const BY_NAME = /&([A-Za-z][A-Za-z0-9]*)(;?)/y;
+const BACKSLASHED = /\\(?:\r?\n|([0-9A-Za-z]*))/y;
+const GITHUB_NAMES = ['github.com', 'githubusercontent.com'];
+
+/**
+ * Whether `text`, a word as written, could name github.com or githubusercontent.com once its
+ * escapes are read, whatever a reader reads them as. A character reference by number is its
+ * character; one by name, with its ";", that tools/release.mjs lists, is its character; any other
+ * reference by name, and a "\" with the letters and digits after it, is any text of at most WIDE
+ * characters more than it has letters and digits; a "\" with a line end is nothing; a "\" before
+ * another character is any text of at most two characters; and another character outside
+ * printable ASCII is what its compatibility form is, in lower case, with the invisible ones
+ * dropped, each character still outside printable ASCII being any text of at most two.
+ */
+function mayNameGitHub(text) {
+  // Each item is one character, or a number: any text of at most that many characters.
+  const items = [];
+  const plain = (characters) => {
+    for (const character of characters.normalize('NFKC').toLowerCase().replace(/\p{Default_Ignorable_Code_Point}/gu, '')) {
+      items.push(/[\x20-\x7e]/.test(character) ? character : 2);
+    }
+  };
+  const at = (pattern, from) => {
+    pattern.lastIndex = from;
+    return pattern.exec(text);
+  };
+  for (let from = 0; from < text.length;) {
+    let found;
+    if ((found = at(NUMERIC, from))) {
+      const number = found[1] !== undefined ? parseInt(found[1], 16) : Number(found[2]);
+      if (number >= 0x80 && number <= 0x9f) items.push(WIDE);
+      else plain(number > 0 && number <= 0x10ffff && !(number >= 0xd800 && number <= 0xdfff) ? String.fromCodePoint(number) : '�');
+    } else if ((found = at(BY_NAME, from))) {
+      const character = found[2] ? named(found[1]) : undefined;
+      if (character !== undefined) plain(character);
+      else items.push(WIDE + found[1].length);
+    } else if ((found = at(BACKSLASHED, from))) {
+      if (found[1] !== undefined) items.push(found[1] ? WIDE + found[1].length : 2);
+    } else {
+      found = [text[from]];
+      plain(text[from]);
+    }
+    from += found[0].length;
+  }
+  return GITHUB_NAMES.some((name) => {
+    // The numbers of characters of the name that a reading of the items so far can end with.
+    let ends = new Set([0]);
+    for (const item of items) {
+      const next = new Set([0]);
+      for (const end of ends) {
+        if (end === name.length) return true;
+        if (typeof item === 'string') {
+          if (name[end] === item) next.add(end + 1);
+        } else {
+          for (let more = 0; more <= item && end + more <= name.length; more += 1) next.add(end + more);
+        }
+      }
+      ends = next;
+    }
+    return ends.has(name.length);
+  });
+}
 
 /** What the parser makes of `address`, or null when it cannot read it. */
 const parse = (address) => {
@@ -272,7 +380,13 @@ export function addressProblems(path, text) {
     const written = start === -1 ? `https://${address}` : address;
     const url = parse(written);
     const host = url?.hostname.toLowerCase() ?? '';
-    if (!GITHUB_HOST.test(host) && !MENTIONS_GITHUB.test(loosely(address).normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, ''))) continue;
+    const escaped = ESCAPE.test(asWritten);
+    if (!GITHUB_HOST.test(host) && !MENTIONS_GITHUB.test(loosely(address).normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '')) && !(escaped && mayNameGitHub(asWritten))) continue;
+    if (escaped && asWritten === address) {
+      const client = url?.href;
+      refuse(JSON.stringify(asWritten), `it holds an escape, which a reader may read as a part of the address${client && client !== written ? `, and a client reads it as ${client}` : ''}`);
+      continue;
+    }
     if (asWritten !== address) {
       // Said as a client reads the text itself too, where it reads it otherwise.
       const plainly = start === -1 ? `https://${asWritten}` : asWritten;

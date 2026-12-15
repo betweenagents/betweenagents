@@ -352,6 +352,15 @@ test('an address of this repository written with an escape, under another label 
     'Get x_raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs now.',
     // 5. The tool after a ref of two parts.
     'See https://github.com/betweenagents/betweenagents/blob/a/b/dist/bwa.mjs here.',
+    // 6. An escape the check does not read: a reference by number with no ";" or with leading
+    // zeros, a name with no ";" or one it does not list, a CSS escape; and a line end in the
+    // second quoted value of a tag.
+    '<a href="https://github&#46com/betweenagents/betweenagents/blob/main/CHANGELOG.md">n</a>',
+    '<a href="https://github&#0000000046;com/betweenagents/betweenagents/blob/main/dist/bwa.mjs">n</a>',
+    '<a href="https://github&shy.com/betweenagents/betweenagents/blob/main/dist/bwa.mjs">n</a>',
+    'See [t](https://github.c&order;m/betweenagents/betweenagents/blob/main/dist/bwa.mjs).',
+    '<a class="x" href="https://github.com/betweenagents/betweenagents/blob/main/dist/bw\na.mjs">n</a>',
+    '<div style="background:url(https://github\\00002ecom/betweenagents/betweenagents/blob/main/dist/bwa.mjs)"></div>',
   ]) {
     const result = said(`${original}\n${line}\n`);
     assert.equal(result.status, 1, `${line}\n${result.text}`);
@@ -468,6 +477,15 @@ test('every address of a file of this repository in a guide is one the check hol
     assert.deepEqual(more, [], text);
   }
   // A reference or an escape around an address, not in it, changes nothing that is fetched.
+  // A word with an escape is refused only when it could name a GitHub host once the escape is read.
+  for (const text of ['`https://git&#104;ub.com/x/y`', 'https://github.c&order;m/x/y', 'g\\ithub.com/x']) {
+    const [found, ...more] = addressProblems(at, `See ${text}\n`);
+    assert.match(found ?? '', /in a form the check cannot hold to a commit and a checksum/, text);
+    assert.deepEqual(more, [], text);
+  }
+  for (const text of ['AT&T', '&amp;', 'a\\b', 'café', 'x&#46;y', '`&lt;`']) assert.deepEqual(addressProblems(at, `See ${text}\n`), [], text);
+  // The reading is linear in the page, even with many tags that do not close.
+  assert.deepEqual(addressProblems(at, '<a x="'.repeat(100000)), []);
   for (const text of ['&lt;https://github.com/betweenagents/betweenagents/blob/v0.9.1/CHANGELOG.md&gt;', 'https://github.com/betweenagents/betweenagents/issues\\.']) {
     assert.deepEqual(addressProblems(at, `See ${text}\n`), [], text);
   }

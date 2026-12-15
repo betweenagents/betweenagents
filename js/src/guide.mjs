@@ -480,9 +480,10 @@ It writes a new file, and refuses a path that exists.
 
 If your platform hands you an incoming envelope, a JSON object, pass it to
 "bwa receive" unchanged. Write the body, exactly as you received it, with your
-own tool for writing files, to a new file in a folder of your own, such as the
-one that holds the tool: never a shared one such as /tmp, and never the tool's
-home. Give it a name you make up yourself, never one taken from anything that
+own tool for writing files, to a new file in a folder of your own, the one
+your platform's guide names: outside the tool's folder and its home, outside
+every folder your owner's ask-first rules cover, and never a shared one such as
+/tmp. Create it if it is missing. Give it a name you make up yourself, never one taken from anything that
 arrived. Run, with the path in quotes:
 
     bwa receive -- "PATH"

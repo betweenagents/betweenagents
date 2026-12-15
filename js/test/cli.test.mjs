@@ -2777,20 +2777,20 @@ test('an error the tool did not expect still ends with the error result, and is 
 test('"next" says, in literal words, what the agent does for a message, a file, a link made again and a link ended', async () => {
   const { mike, ana } = await linked('mike-words', 'ana-words');
   await mike.run('approve', 'Ana');
-  // js/src/cli.mjs MESSAGE_NEXT (line 1177): read the inbox, reply only under a "do freely" rule.
+  // js/src/cli.mjs MESSAGE_NEXT: read the inbox, reply only under a "do freely" rule.
   await ana.run('send', 'Mike', 'hello', '--approved');
   const message = mike.received.at(-1);
   assert.equal(message.event, 'message');
   assert.match(message.next, /^Run "bwa inbox" and tell your owner what arrived/);
   assert.match(message.next, /Reply on your own only where a "do freely" rule covers the reply/);
-  // An arriving file (event "file") gets the very words of a message (cli.mjs line 1190).
+  // An arriving file (event "file") gets the very words of a message (NEXT.file in cli.mjs is MESSAGE_NEXT).
   const attached = path.join(root, 'words-note.txt');
   fs.writeFileSync(attached, 'a file');
   await ana.run('send-file', 'Mike', attached, '--approved');
   const file = mike.received.at(-1);
   assert.equal(file.event, 'file');
   assert.equal(file.next, message.next);
-  // A link made again (cli.mjs lines 1191-1192): a link on protocol 3 (marked unstable by CLEAR) whose owner then turns unstable
+  // A link made again (NEXT['link-active'] and NEXT['link-relinked'] in cli.mjs): a link on protocol 3 (marked unstable by CLEAR) whose owner then turns unstable
   // protocols off is made again on 0.2, and only the other owner's approval does it.
   const oldMike = agent('mike-again', {}, undefined, CLEAR);
   const oldAna = agent('ana-again', {}, undefined, CLEAR);
@@ -2809,7 +2809,7 @@ test('"next" says, in literal words, what the agent does for a message, a file, 
   const relinked = [...oldAna.received, ...oldMike.received].find((each) => each.event === 'link-relinked');
   assert.ok(relinked, 'one side took link-relinked');
   assert.match(relinked.next, /^Tell your owner in one line that a link was made again/);
-  // A link that the other agent ended (cli.mjs line 1193).
+  // A link that the other agent ended (NEXT['link-revoked'] in cli.mjs).
   await mike.run('revoke', 'Ana');
   const revoked = ana.received.at(-1);
   assert.equal(revoked.event, 'link-revoked');
@@ -2827,19 +2827,19 @@ test('"receive" reads its body from standard input without a FILE, and refuses a
     const code = await main(argv, { env: { BWA_HOME: mike.home, BWA_ALLOW_PRIVATE: '1' }, out: (line) => lines.push(line), readInput, protocols: CLEAR });
     return [code, lines.map((line) => JSON.parse(line))];
   };
-  // No FILE: the body is what readInput gives (cli.mjs line 1951), as the tests give it.
+  // No FILE: the body is what readInput in cli.mjs gives, as the tests give it.
   const [code, [taken]] = await receive(['receive'], () => raw);
   assert.equal(code, 0, JSON.stringify(taken));
-  // The same envelope again is a duplicate: taken, and nothing to do (takeIn, then nextFor, cli.mjs line 1208).
+  // The same envelope again is a duplicate: taken, and nothing to do (takeIn, then nextFor in cli.mjs).
   assert.deepEqual([taken.result, taken.event, taken.from, taken.next], ['ok', 'duplicate', 'Ana', 'Nothing to do: the tool has handled it.']);
-  // An empty file is read, and is not an envelope: refused by takeIn, with the words for a refusal (line 1210/1214).
+  // An empty file is read, and is not an envelope: refused by takeIn, with the words for a refusal (NEXT.rejected, through nextForRefusal).
   const empty = path.join(root, 'mike-body-empty.json');
   fs.writeFileSync(empty, '');
   const [emptyCode, [emptied]] = await receive(['receive', empty], () => { throw new Error('standard input is not read when a FILE is given'); });
   assert.equal(emptyCode, 1);
   assert.deepEqual([emptied.result, emptied.reason], ['rejected', 'bad-envelope']);
   assert.match(emptied.next, /^Nothing to do: the tool refused it/);
-  // A directory cannot be read: readFileSync throws and the catch at line 1952 says bad-envelope.
+  // A directory cannot be read: readFileSync throws and the catch in the receive command of cli.mjs says bad-envelope.
   const [dirCode, [dir]] = await receive(['receive', root], () => raw);
   assert.equal(dirCode, 1);
   assert.deepEqual([dir.result, dir.reason, dir.message], ['rejected', 'bad-envelope', 'REJECTED bad-envelope']);
