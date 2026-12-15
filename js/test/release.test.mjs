@@ -401,13 +401,14 @@ const UNSHAPED = [
   `curl -s -o /dev/null -w '%{http_code}\\n' "THE ADDRESS"`,
   `curl -s -o /dev/null -w '%{http_code}\\n' "https://<host>/"`,
   `curl -s -o /dev/null -w '%{http_code}\\n' https://a.example/`,
-  // A door in capitals that curl reads as another scheme, or from whose start it guesses one, or
-  // that goes on after a ":"; a door that names GitHub in capitals.
+  // Refused since the <DOOR> slot changed: a door in capitals that curl reads as another scheme,
+  // or from whose start it guesses one, or that goes on after a ":".
   `curl -s -o /dev/null -w '%{http_code}\\n' "FTP://a.example/x"`,
   `curl -s -o /dev/null -w '%{http_code}\\n' "THE_DOOR:rest/x"`,
   `curl -s -o /dev/null -w '%{http_code}\\n' "FTP.a.example/x"`,
+  // Refused before that change too, kept for coverage: a door that names GitHub in capitals; a
+  // file name with a space, a ";" or a leading "-"; wget in capitals.
   `curl -s -o /dev/null -w '%{http_code}\\n' "https://GITHUB.COM/x"`,
-  // A file name with a space, a ";" or a leading "-"; wget in capitals.
   `curl -fsSL -o a b ${tool}`,
   `curl -fsSL -o a;b ${tool}`,
   `curl -fsSL -o -x ${tool}`,
