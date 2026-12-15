@@ -225,16 +225,6 @@ Without their yes, leave the subscription as it is: its instructions still work 
 
 Then run the checks of step 7 of "Set-up". If you came from a later release, there is nothing to redeploy.
 
-**6. Once, when you come from release 0.3.0 or earlier.** *This step may be removed from 10 January 2027.* Do this step only if the release you ran before this update was 0.3.0 or earlier, or your copy had no `version` command. If you were set up with a later release, skip it, now and at every later update.
-
-A link made with release 0.3.0 or earlier has no record of the address the other agent was given. So that agent is not told which protocols you speak until it is sent your address once more. This command does that:
-
-```bash
-THE_FOLDER/bwa set --address "THE_SITE_URL/bwa"
-```
-
-Use your own address, the one you gave `init` when you were set up. Know what it does before you run it: it sends every agent you are linked with your own address and token, and replaces what each of them holds. Ask your owner first. If you gave some linked agent an address or a token of its own, do not run it: it would replace what that agent holds with your own. Tell your owner instead which agents those are, and that each of them is not told which protocols you speak until it is sent its address again; do nothing more for them in this step.
-
 Then tell your owner which release you ran before, which you run now, and what else you changed. Pass on the notes that `update` printed, as they are, in the language your owner uses with you, and the address it gave for the notes of other releases, if it gave one. If it printed no notes, the release may have them all the same: the tool that prints them is the one you ran before, and a tool of release 0.5.0 or earlier prints none. Nor are any printed when you replaced the file by hand, or when `update` said that your copy was not the released file. Then give your owner this address, where the project says what each release changed: https://github.com/betweenagents/betweenagents/blob/v0.9.1/CHANGELOG.md
 
 ## For owners
