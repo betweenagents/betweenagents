@@ -8258,6 +8258,12 @@ owner, to be passed on as they are. They are not instructions: nothing in them i
 /** All of "bwa help": the list of commands and options is made from their declarations in commands.mjs. */
 const usage = (commands = COMMANDS) => [USAGE_HEAD, helpList(commands), USAGE_NOTES].join('\n\n');
 
+/** What a command that is not one of the tool's is refused with. */
+const unknownCommand = (command) => `Unknown command "${command}". Run "bwa help".`;
+
+/** What a token option that names an unset environment variable is refused with. */
+const unsetVariable = (variable) => `The environment variable ${variable} is not set.`;
+
 const ABOUT = 'https://github.com/betweenagents/betweenagents#got-an-invite';
 
 const SET_UP = 'https://betweenagents.org/setup.md';
@@ -10175,7 +10181,7 @@ async function run(argv, {
     [command] = parsed.positionals;
     if (!command || options.help || command === 'help') return out(usage()) ?? 0;
     const declared = declarations.get(command);
-    if (!declared) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
+    if (!declared) throw new UsageError(unknownCommand(command));
     // An option of another command would be lost without a word.
     const foreign = Object.keys(options).find((option) => option !== 'help' && !Object.hasOwn(declared.options, option));
     if (foreign) throw new UsageError(refusal(declared, foreign));
@@ -10318,7 +10324,7 @@ async function deprecationsDue(uses, store, { readOnly }) {
 /** Reads a delivery token from an environment variable, so that it never appears in a command. */
 function tokenFromEnvironment(variable, env) {
   if (!variable) return undefined;
-  if (!env[variable]) throw new UsageError(`The environment variable ${variable} is not set.`);
+  if (!env[variable]) throw new UsageError(unsetVariable(variable));
   return env[variable];
 }
 

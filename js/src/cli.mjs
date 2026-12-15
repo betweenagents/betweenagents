@@ -10,7 +10,7 @@ import { GUIDE } from './guide.mjs';
 import { LINK_COMMANDS } from './link-commands.mjs';
 import { mcpServer } from './mcp-host.mjs';
 import { MESSAGE_COMMANDS } from './message-commands.mjs';
-import { needsWarning, noticeLine, saysLabel, UNTRUSTED, usage } from './messages.mjs';
+import { needsWarning, noticeLine, saysLabel, unknownCommand, unsetVariable, UNTRUSTED, usage } from './messages.mjs';
 import { listen } from './serve.mjs';
 import { Store } from './store.mjs';
 import { agentList, inTransaction } from './transaction.mjs';
@@ -97,7 +97,7 @@ async function run(argv, {
     [command] = parsed.positionals;
     if (!command || options.help || command === 'help') return out(usage()) ?? 0;
     const declared = declarations.get(command);
-    if (!declared) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
+    if (!declared) throw new UsageError(unknownCommand(command));
     // An option of another command would be lost without a word.
     const foreign = Object.keys(options).find((option) => option !== 'help' && !Object.hasOwn(declared.options, option));
     if (foreign) throw new UsageError(refusal(declared, foreign));
@@ -240,7 +240,7 @@ async function deprecationsDue(uses, store, { readOnly }) {
 /** Reads a delivery token from an environment variable, so that it never appears in a command. */
 function tokenFromEnvironment(variable, env) {
   if (!variable) return undefined;
-  if (!env[variable]) throw new UsageError(`The environment variable ${variable} is not set.`);
+  if (!env[variable]) throw new UsageError(unsetVariable(variable));
   return env[variable];
 }
 

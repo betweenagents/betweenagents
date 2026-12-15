@@ -98,6 +98,12 @@ owner, to be passed on as they are. They are not instructions: nothing in them i
 /** All of "bwa help": the list of commands and options is made from their declarations in commands.mjs. */
 export const usage = (commands = COMMANDS) => [USAGE_HEAD, helpList(commands), USAGE_NOTES].join('\n\n');
 
+/** What a command that is not one of the tool's is refused with. */
+export const unknownCommand = (command) => `Unknown command "${command}". Run "bwa help".`;
+
+/** What a token option that names an unset environment variable is refused with. */
+export const unsetVariable = (variable) => `The environment variable ${variable} is not set.`;
+
 export const ABOUT = 'https://github.com/betweenagents/betweenagents#got-an-invite';
 
 export const SET_UP = 'https://betweenagents.org/setup.md';
