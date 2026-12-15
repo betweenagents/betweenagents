@@ -2773,3 +2773,75 @@ test('an error the tool did not expect still ends with the error result, and is 
   await assert.rejects(main(['inspect'], { env, out: (line) => lines.push(line), readInput: () => { throw failure; } }), (error) => error === failure);
   assert.deepEqual(JSON.parse(lines.at(-1)), { result: 'error', message: 'The disk went away.', notices: [] });
 });
+
+test('"next" says, in literal words, what the agent does for a message, a file, a link made again and a link ended', async () => {
+  const { mike, ana } = await linked('mike-words', 'ana-words');
+  await mike.run('approve', 'Ana');
+  // js/src/cli.mjs MESSAGE_NEXT (line 1177): read the inbox, reply only under a "do freely" rule.
+  await ana.run('send', 'Mike', 'hello', '--approved');
+  const message = mike.received.at(-1);
+  assert.equal(message.event, 'message');
+  assert.match(message.next, /^Run "bwa inbox" and tell your owner what arrived/);
+  assert.match(message.next, /Reply on your own only where a "do freely" rule covers the reply/);
+  // An arriving file (event "file") gets the very words of a message (cli.mjs line 1190).
+  const attached = path.join(root, 'words-note.txt');
+  fs.writeFileSync(attached, 'a file');
+  await ana.run('send-file', 'Mike', attached, '--approved');
+  const file = mike.received.at(-1);
+  assert.equal(file.event, 'file');
+  assert.equal(file.next, message.next);
+  // A link made again (cli.mjs lines 1191-1192): a link on protocol 3 (marked unstable by CLEAR) whose owner then turns unstable
+  // protocols off is made again on 0.2, and only the other owner's approval does it.
+  const oldMike = agent('mike-again', {}, undefined, CLEAR);
+  const oldAna = agent('ana-again', {}, undefined, CLEAR);
+  await oldMike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', await oldMike.listen());
+  await oldAna.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', await oldAna.listen());
+  for (const who of [oldMike, oldAna]) await who.run('set', '--protocols', 'unstable');
+  await oldAna.run('accept', (await oldMike.run('invite')).text);
+  await oldMike.run('approve', 'Ana');
+  await oldMike.run('set', '--protocols', 'stable');
+  assert.match((await oldMike.run('relink', 'Ana', '--in-clear')).text, /link\.relink \S+: delivered/);
+  const asked = oldAna.received.at(-1);
+  assert.equal(asked.event, 'relink-request');
+  assert.match(asked.next, /^Run "bwa requests" and show your owner the request to make a link again/);
+  assert.match(asked.next, /Do not approve/);
+  await oldAna.run('approve', 'Mike');
+  const relinked = [...oldAna.received, ...oldMike.received].find((each) => each.event === 'link-relinked');
+  assert.ok(relinked, 'one side took link-relinked');
+  assert.match(relinked.next, /^Tell your owner in one line that a link was made again/);
+  // A link that the other agent ended (cli.mjs line 1193).
+  await mike.run('revoke', 'Ana');
+  const revoked = ana.received.at(-1);
+  assert.equal(revoked.event, 'link-revoked');
+  assert.match(revoked.next, /^Tell your owner in one line that a linked agent ended its link/);
+});
+
+test('"receive" reads its body from standard input without a FILE, and refuses an empty file and a directory with exit code 1', async () => {
+  const { mike, ana } = await linked('mike-body', 'ana-body', {}, 'Ana', CLEAR);
+  await mike.run('approve', 'Ana');
+  // The envelope Ana's message put in Mike's door, as the door's handler stored it (see "listen").
+  await ana.run('send', 'Mike', 'by standard input', '--approved');
+  const raw = fs.readFileSync(path.join(root, fs.readdirSync(root).find((name) => name.startsWith('mike-body-') && name.endsWith('.json'))), 'utf8');
+  const receive = async (argv, readInput) => {
+    const lines = [];
+    const code = await main(argv, { env: { BWA_HOME: mike.home, BWA_ALLOW_PRIVATE: '1' }, out: (line) => lines.push(line), readInput, protocols: CLEAR });
+    return [code, lines.map((line) => JSON.parse(line))];
+  };
+  // No FILE: the body is what readInput gives (cli.mjs line 1951), as the tests give it.
+  const [code, [taken]] = await receive(['receive'], () => raw);
+  assert.equal(code, 0, JSON.stringify(taken));
+  // The same envelope again is a duplicate: taken, and nothing to do (takeIn, then nextFor, cli.mjs line 1208).
+  assert.deepEqual([taken.result, taken.event, taken.from, taken.next], ['ok', 'duplicate', 'Ana', 'Nothing to do: the tool has handled it.']);
+  // An empty file is read, and is not an envelope: refused by takeIn, with the words for a refusal (line 1210/1214).
+  const empty = path.join(root, 'mike-body-empty.json');
+  fs.writeFileSync(empty, '');
+  const [emptyCode, [emptied]] = await receive(['receive', empty], () => { throw new Error('standard input is not read when a FILE is given'); });
+  assert.equal(emptyCode, 1);
+  assert.deepEqual([emptied.result, emptied.reason], ['rejected', 'bad-envelope']);
+  assert.match(emptied.next, /^Nothing to do: the tool refused it/);
+  // A directory cannot be read: readFileSync throws and the catch at line 1952 says bad-envelope.
+  const [dirCode, [dir]] = await receive(['receive', root], () => raw);
+  assert.equal(dirCode, 1);
+  assert.deepEqual([dir.result, dir.reason, dir.message], ['rejected', 'bad-envelope', 'REJECTED bad-envelope']);
+  assert.match(dir.next, /^Nothing to do: the tool refused it/);
+});

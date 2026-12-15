@@ -117,14 +117,20 @@ const SIDE_LINK = new RegExp(`${AT_GITHUB}([^/\\s]+)\\/(adapters\\/[^/\\s]+\\/${
 // the text, then see what a client would fetch. An address of this repository is then held to the
 // forms below, on its parsed form.
 //
+// The page is first read as its readers read it (see readAsReaders): a token is taken from that
+// reading, and its text is the page's own text for it. A token whose reading is not its text, such
+// as one with a character reference, a "\" escape, or a "\" and a line end inside it, is refused
+// when it names a GitHub host.
+//
 // A token is a run of characters up to a space, a quote, a bracket, a backtick or a "*", without
-// the punctuation that ends a sentence after it. It names a GitHub host when its text, in any letter
-// case and with its escapes read, has github.com or githubusercontent.com in it, or when the parser
-// reads its host as one of GitHub's hosts.
+// the punctuation that ends a sentence after it. It names a GitHub host when its reading, in any
+// letter case, with its %-escapes read and in its compatibility form, has github.com or
+// githubusercontent.com in it, or when the parser reads its host as one of GitHub's hosts.
 const TOKEN = /[^\s"'<>`()[\]{}*|]+/g;
-// GitHub's hosts: github.com, githubusercontent.com and any name under them, with or without the
-// dot that ends a name. A name that only ends in github.com, such as notgithub.com, is another host.
-const GITHUB_HOST = /^(?:[a-z0-9-]+\.)*(?:github|githubusercontent)\.com\.?$/;
+// GitHub's hosts: github.com, githubusercontent.com and any name under them, whatever characters
+// its labels have, empty ones too, with or without the dot that ends a name. A name that only ends
+// in github.com, such as notgithub.com, is another host.
+const GITHUB_HOST = /^(?:[^.]*\.)*(?:github|githubusercontent)\.com\.?$/;
 const MENTIONS_GITHUB = /(?:github|githubusercontent)\.com/;
 // Where an address starts in a token: at its scheme, as in --url=https://…, or else at the token's
 // start, for an address written without one, which the check reads as https.
@@ -136,6 +142,91 @@ const NOT_A_FILE = /^(?:\/?(?:[#?]\S*)?|\/(?:issues|pulls?|discussions|security)
 // The forms of an address of a file that LINK and SIDE_LINK read: one ref of one part, then a path.
 // A ref such as refs/heads/main is not one of them.
 const FILE_FORM = { 'raw.githubusercontent.com': /^\/(?!refs\/)[^/]+\/./, 'github.com': /^\/(?:blob|tree)\/(?!refs\/)[^/]+\/./ };
+// Where the ref ends in such an address: after its first part on raw.githubusercontent.com, after
+// blob or tree and the ref's first part on github.com. GitHub reads a ref of several parts when a
+// branch has that name, so a file the check holds (the tool, CHANGELOG.md, anything under
+// adapters/) is named right after a ref of one part, and nowhere further along the path.
+const REF_PARTS = { 'raw.githubusercontent.com': 2, 'github.com': 3 };
+const heldFurtherOn = (parts) => parts.some((part, at) => at > 0 && (part === 'adapters' || part === 'CHANGELOG.md' || (part === 'dist' && parts[at + 1] === 'bwa.mjs')));
+
+// The character references a browser or a Markdown renderer reads, by name, that make a character
+// an address can hold, or one a URL parser reads as such or drops from a host: the ASCII
+// punctuation, the letter-like signs, and the invisible ones.
+const NAMED = {
+  Tab: '\t', NewLine: '\n', excl: '!', quot: '"', QUOT: '"', num: '#', dollar: '$', percnt: '%', amp: '&', AMP: '&',
+  apos: "'", lpar: '(', rpar: ')', ast: '*', midast: '*', plus: '+', comma: ',', period: '.', sol: '/', colon: ':',
+  semi: ';', lt: '<', LT: '<', equals: '=', gt: '>', GT: '>', quest: '?', commat: '@', lsqb: '[', lbrack: '[',
+  bsol: '\\', rsqb: ']', rbrack: ']', Hat: '^', lowbar: '_', UnderBar: '_', grave: '`', DiacriticalGrave: '`',
+  lcub: '{', lbrace: '{', verbar: '|', vert: '|', VerticalLine: '|', rcub: '}', rbrace: '}', nbsp: '\u00a0',
+  NonBreakingSpace: '\u00a0', ell: 'l', planckh: 'h', ii: 'i', ee: 'e', dd: 'd', DD: 'D', shy: '\u00ad',
+  ZeroWidthSpace: '\u200b', zwnj: '\u200c', zwj: '\u200d', lrm: '\u200e', rlm: '\u200f', NoBreak: '\u2060',
+  af: '\u2061', ApplyFunction: '\u2061', it: '\u2062', InvisibleTimes: '\u2062', ic: '\u2063', InvisibleComma: '\u2063',
+};
+const REFERENCE = /^&(?:#(\d{1,8})|#[xX]([0-9a-fA-F]{1,7})|([A-Za-z][A-Za-z0-9]{0,31}));/;
+const named = (name) => NAMED[name] ?? /^([A-Za-z])(?:opf|scr|fr)$/.exec(name)?.[1];
+const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
+// The value of an attribute of an HTML tag, in quotes.
+const ATTRIBUTE = /<[A-Za-z][^>]*?\s[A-Za-z_:][-\w:.]*\s*=\s*("[^"]*"|'[^']*')/g;
+
+/**
+ * `text` as its readers read it, with where each character of the reading was written: `from` and
+ * `to`, for each, the span of `text` it comes from. A shell joins a line that ends in "\" to the
+ * next; Markdown reads a "\" before a punctuation mark as that mark; a browser and Markdown read a
+ * character reference, by number or by name; and a browser drops a tab or a line end from an
+ * address in an attribute of a tag.
+ */
+function readAsReaders(text) {
+  let read = '';
+  let from = [];
+  let to = [];
+  const put = (characters, start, end) => {
+    read += characters;
+    for (let unit = 0; unit < characters.length; unit += 1) {
+      from.push(start);
+      to.push(end);
+    }
+  };
+  for (let at = 0; at < text.length;) {
+    const next = text[at + 1];
+    if (text[at] === '\\' && (next === '\n' || (next === '\r' && text[at + 2] === '\n'))) {
+      at += next === '\n' ? 2 : 3;
+    } else if (text[at] === '\\' && next !== undefined && ASCII_PUNCTUATION.test(next)) {
+      put(next, at, at + 2);
+      at += 2;
+    } else {
+      const reference = text[at] === '&' ? REFERENCE.exec(text.slice(at, at + 40)) : null;
+      const number = reference && (reference[1] !== undefined ? Number(reference[1]) : reference[2] !== undefined ? parseInt(reference[2], 16) : null);
+      const character = !reference ? null
+        : number === null ? named(reference[3]) ?? null
+          : number > 0 && number <= 0x10ffff && !(number >= 0xd800 && number <= 0xdfff) ? String.fromCodePoint(number) : '\ufffd';
+      if (character === null) {
+        put(text[at], at, at + 1);
+        at += 1;
+      } else {
+        put(character, at, at + reference[0].length);
+        at += reference[0].length;
+      }
+    }
+  }
+  const dropped = new Set();
+  for (const tag of read.matchAll(ATTRIBUTE)) {
+    const start = tag.index + tag[0].length - tag[1].length;
+    for (let at = start; at < start + tag[1].length; at += 1) if (/[\t\n\r]/.test(read[at])) dropped.add(at);
+  }
+  if (dropped.size) {
+    let joined = '';
+    const keptFrom = [];
+    const keptTo = [];
+    for (let at = 0; at < read.length; at += 1) {
+      if (dropped.has(at)) continue;
+      joined += read[at];
+      keptFrom.push(from[at]);
+      keptTo.push(to[at]);
+    }
+    [read, from, to] = [joined, keptFrom, keptTo];
+  }
+  return { read, from, to };
+}
 
 /** `text` with its %-escapes read where they make UTF-8, else as written, in lower case. */
 const loosely = (text) => {
@@ -169,16 +260,26 @@ const parse = (address) => {
 export function addressProblems(path, text) {
   const found = [];
   const refuse = (address, why) => found.push(`${path} names ${address}, an address of a GitHub host in a form the check cannot hold to a commit and a checksum: ${why}. Name a file as raw.githubusercontent.com/betweenagents/betweenagents/REF/PATH or github.com/betweenagents/betweenagents/blob/REF/PATH, at the release's tag, or at a commit for a side file, written as it is read`);
-  for (const [token] of text.matchAll(TOKEN)) {
+  const { read: reading, from, to } = readAsReaders(text);
+  for (const { 0: token, index } of reading.matchAll(TOKEN)) {
     // The punctuation that ends a sentence, and at most one dot, are not part of the address.
     const trimmed = token.replace(/[,:;!?]+$/, '').replace(/\.$/, '');
     const start = trimmed.search(SCHEME);
     const address = start === -1 ? trimmed : trimmed.slice(start);
     if (!address) continue;
+    const first = index + (start === -1 ? 0 : start);
+    const asWritten = text.slice(from[first], to[first + address.length - 1]);
     const written = start === -1 ? `https://${address}` : address;
     const url = parse(written);
     const host = url?.hostname.toLowerCase() ?? '';
-    if (!GITHUB_HOST.test(host) && !MENTIONS_GITHUB.test(loosely(address))) continue;
+    if (!GITHUB_HOST.test(host) && !MENTIONS_GITHUB.test(loosely(address).normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, ''))) continue;
+    if (asWritten !== address) {
+      // Said as a client reads the text itself too, where it reads it otherwise.
+      const plainly = start === -1 ? `https://${asWritten}` : asWritten;
+      const client = parse(plainly)?.href;
+      refuse(JSON.stringify(asWritten), client && client !== plainly ? `a client reads it as ${client}, and a reader as ${address}` : `a reader reads it as ${address}`);
+      continue;
+    }
     if (!url) {
       refuse(address, 'it cannot be read as an address');
       continue;
@@ -203,7 +304,7 @@ export function addressProblems(path, text) {
     }
     const after = `${rest}${url.search}${url.hash}`;
     if (host === 'github.com' && NOT_A_FILE.test(after)) continue;
-    if (FILE_FORM[host]?.test(rest)) continue;
+    if (FILE_FORM[host]?.test(rest) && !heldFurtherOn(rest.split('/').slice(REF_PARTS[host]))) continue;
     refuse(address, 'it is not a page of the repository, nor a file at one ref of one part');
   }
   return found;

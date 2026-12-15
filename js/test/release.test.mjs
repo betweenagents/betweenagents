@@ -321,6 +321,44 @@ test('a download with wget, or from the blob form of address, is checked as one 
   assert.equal(elsewhere.status, 0, elsewhere.text);
 });
 
+test('an address of this repository written with an escape, under another label or at a ref of several parts is refused by the check', { skip: nested }, (t) => {
+  const copy = copyOrSkip(t);
+  if (!copy) return;
+  const OTHER = 'adapters/other.md';
+  const original = copy.read(OTHER);
+  const said = (text) => {
+    copy.write(OTHER, text);
+    const result = copy.tool('--check');
+    copy.write(OTHER, original);
+    return result;
+  };
+  const held = /adapters\/other\.md names .*, an address of a GitHub host in a form the check cannot hold to a commit and a checksum/;
+  // The plain spelling is held to the tag.
+  const plain = said(`${original}\nSee [n](https://github.com/betweenagents/betweenagents/blob/main/CHANGELOG.md).\n`);
+  assert.equal(plain.status, 1, plain.text);
+  assert.match(plain.text, /adapters\/other\.md links to .*blob\/main, and the newest release is v/);
+  for (const line of [
+    // 1. A character reference in the host.
+    'See [n](https://github&#46;com/betweenagents/betweenagents/blob/main/CHANGELOG.md).',
+    // 2. A Markdown "\" escape.
+    'See [n](https://github\\.com/betweenagents/betweenagents/blob/main/CHANGELOG.md).',
+    // 3. A line that a shell joins to the next, and an attribute broken by a line end or a tab.
+    '```bash\ncurl -fsSLo bwa.mjs https://raw.git\\\nhubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs\n```',
+    '<a href="https://raw.git\nhubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs">the tool</a>',
+    '<a href="https://raw.git\thubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs">the tool</a>',
+    // 4. A host under GitHub's with a "_" or an empty label.
+    'Get _raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs_ now.',
+    'Get ...raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs now.',
+    'Get x_raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs now.',
+    // 5. The tool after a ref of two parts.
+    'See https://github.com/betweenagents/betweenagents/blob/a/b/dist/bwa.mjs here.',
+  ]) {
+    const result = said(`${original}\n${line}\n`);
+    assert.equal(result.status, 1, `${line}\n${result.text}`);
+    assert.match(result.text, held, line);
+  }
+});
+
 test('every address of a file of this repository in a guide is one the check holds to a commit and a checksum', () => {
   const at = 'adapters/x.md';
   const held = [
@@ -394,11 +432,44 @@ test('every address of a file of this repository in a guide is one the check hol
     'https://github.com:x/betweenagents/betweenagents/blob/main/dist/bwa.mjs',
     // Behind another argument, as in --url=…
     '--url=https://github.com/betweenagents/betweenagents/raw/main/dist/bwa.mjs',
+    // Written with an escape a reader reads: a character reference, a Markdown "\" escape, or a
+    // "\" at the end of a line that a shell joins to the next.
+    'https://github&#46;com/betweenagents/betweenagents/blob/main/CHANGELOG.md',
+    'https://github\\.com/betweenagents/betweenagents/blob/main/CHANGELOG.md',
+    'https://raw.git\\\nhubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs',
+    'https://&gopf;ithub.com/betweenagents/betweenagents/blob/main/CHANGELOG.md',
+    // A host under GitHub's whose labels have other characters, or are empty.
+    '_raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs_',
+    '...raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs',
+    'x_raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs',
+    // A held file further along than right after a ref of one part: GitHub may read a ref a/b.
+    'https://github.com/betweenagents/betweenagents/blob/a/b/dist/bwa.mjs',
+    'https://raw.githubusercontent.com/betweenagents/betweenagents/a/b/CHANGELOG.md',
+    'https://github.com/betweenagents/betweenagents/tree/a/b/adapters/openclaw',
   ];
   for (const address of refused) {
     const [found, ...more] = addressProblems(at, `curl -fsSL -o x ${address}\n`);
     assert.match(found ?? '', /in a form the check cannot hold to a commit and a checksum/, address);
     assert.deepEqual(more, [], address);
+  }
+  // The spellings as a page has them: in a Markdown link, in italics, in a shell block, and in an
+  // attribute of a tag, broken by a line end or a tab, which a browser drops.
+  for (const text of [
+    'See [n](https://github&#46;com/betweenagents/betweenagents/blob/main/CHANGELOG.md).',
+    'See [n](https://github\\.com/betweenagents/betweenagents/blob/main/CHANGELOG.md).',
+    '```bash\ncurl -fsSLo bwa.mjs https://raw.git\\\nhubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs\n```',
+    '<a href="https://raw.git\nhubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs">the tool</a>',
+    '<a href="https://raw.git\thubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs">the tool</a>',
+    'Get _raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs_ now.',
+    'See https://github.com/betweenagents/betweenagents/blob/a/b/dist/bwa.mjs here.',
+  ]) {
+    const [found, ...more] = addressProblems(at, `${text}\n`);
+    assert.match(found ?? '', /in a form the check cannot hold to a commit and a checksum/, text);
+    assert.deepEqual(more, [], text);
+  }
+  // A reference or an escape around an address, not in it, changes nothing that is fetched.
+  for (const text of ['&lt;https://github.com/betweenagents/betweenagents/blob/v0.9.1/CHANGELOG.md&gt;', 'https://github.com/betweenagents/betweenagents/issues\\.']) {
+    assert.deepEqual(addressProblems(at, `See ${text}\n`), [], text);
   }
   // A host whose name only ends in github.com is another host, and its addresses not this
   // repository's; an address of another repository on GitHub, written as it is read, is not held;
