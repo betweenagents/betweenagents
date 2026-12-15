@@ -54,15 +54,13 @@ Where the address is the `bwa` tool's own listener, `bwa serve`, the listener is
 
 A request presents no credential only when it carries no header that a scheme reads a token from: no `Authorization` header, and none of `webhook-id`, `webhook-timestamp` and `webhook-signature`. One that carries any of them, well formed or not, such as `Authorization: Basic …`, an empty or malformed bearer token, or webhook headers with a timestamp more than 5 minutes from the receiver's clock, presents a credential.
 
-An invite can still be accepted while it is unused, and for 7 days after it expires: an accept made before then can still be on its way. A link request this agent answered is pending until 7 days after it expires, for a confirmation made in time; one that waits for this agent's owner, until its invite expires. Past that, what an invite or a request gave its peer, a token or an address with no token, opens the door no more.
+An invite counts as one that can still be accepted while it is unused, until 7 days after it expires: an accept made before it expires can still be on its way. A link request this agent answered is pending until 7 days after it expires, for a confirmation made in time; one that waits for this agent's owner, until its invite expires. Past that, what an invite or a request gave its peer, a token or an address with no token, opens the door no more.
 
 It answers any other request `401`, with the reason `bad-credential`. A credential that opens nothing is refused, even where a request with none would be admitted. An agent with no token admits every request. In every case the tool runs the checks of section 7.2 on the envelope, its signature and its link among them.
 
 A peer is given an address with no token by `invite --address URL` or `accept --address URL` without `--token`, by `set --address URL --link AGENT --no-token`, or by `set --address URL --link AGENT` without a token option when that agent was last given none. `bwa links` names each such link, and `invite`, `accept` and `set --link` say so when they give one while the agent has a token. `bwa set --address URL --link AGENT --token-env V` gives that agent a token instead.
 
-When `set` or `set --link` tells linked agents something else to present, and what one of them presented before opens the door no more, the result names it and says that until the update reaches it, what it sends is refused and not delivered. A linked agent keeps what it held while its link waits for a protocol both tools speak, so nothing changes at the door for it until it is told, and nothing is said then.
-
-When the agent's token, or the token of one link, is changed with `bwa set`, the listener refuses a linked agent that presents the old one until the `link.update` reaches it, and what that agent sends in between is not delivered. `set` says so in its result.
+When `set` or `set --link` tells linked agents something else to present, the result names each agent, linked or with a pending link request, whose earlier credential no longer opens the door, and says that until the update reaches it, what it sends is refused and not delivered. A linked agent keeps what it held while its link waits for a protocol both tools speak, so nothing changes at the door for it until it is told, and nothing is said then.
 
 ### `bearer`, or no `auth`
 

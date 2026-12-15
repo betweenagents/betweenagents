@@ -1532,8 +1532,8 @@ export class Agent {
    * one, is presented the way the token that peer was last given was, unless `auth` says otherwise;
    * a peer with no recorded token presents it the agent's own way. Returns { told, label, id }: whether the peer
    * was told, 1, or is owed it until the link can carry an envelope, 0, the owner's name for it and its id;
-   * `untokened` when it is given no token while this agent has one, and `changed` when what any
-   * linked agent presented before no longer opens the door, as `shutOut` says. While the update
+   * `untokened` when it is given no token while this agent has one, and `cut`, the owner's names
+   * for the agents whose earlier credential no longer opens the door, as `shutOut` says. While the update
    * waits, the peer holds what it held, so nothing changes at the door.
    * A link that can carry nothing now and has no record of what its peer was given is refused:
    * nothing would deliver what it is owed.
@@ -1561,24 +1561,28 @@ export class Agent {
     const held = await this.presented();
     const told = await this.update({ address, token: kept, auth }, peer);
     const self = await this.profile();
-    // Whether what that agent presented before no longer opens the door: until the update reaches it, what it sends is refused.
-    const changed = (await this.shutOut(held)).length > 0;
-    return { told, label, id: peer, ...(!kept && self.token && { untokened: true }), ...(changed && { changed: true }) };
+    // The agents whose earlier credential no longer opens the door: until the update reaches them, what they send is refused.
+    const cut = await this.shutOut(held);
+    return { told, label, id: peer, ...(!kept && self.token && { untokened: true }), ...(cut.length && { cut }) };
   }
 
   /**
    * What each linked agent, and each agent of a pending link, presents at this agent's door now:
    * by its id, { mine, label }, `mine` being what it was last told. What it is owed while that
    * waits to be delivered is not what it holds. A link made before the tool recorded what it gave
-   * its peer has no `mine`.
+   * its peer has no `mine`. A request that has run its course, as `#lapsed` says, is left out, as
+   * `handedOut` leaves it out, even while `prune` has not deleted it yet.
    */
   async presented() {
+    const now = this.#now().getTime();
     const held = new Map();
     for (const peer of await this.#activePeers()) {
       const { mine, label } = await this.#db.get(KEY.link(peer));
       held.set(peer, { mine, label });
     }
-    for (const [peer, request, mine] of await this.#pendingPeers()) held.set(peer, { mine, label: request.label ?? cleanLabel(request.name, peer) });
+    for (const [peer, request, mine] of await this.#pendingPeers()) {
+      if (!(await this.#lapsed(request, now))) held.set(peer, { mine, label: request.label ?? cleanLabel(request.name, peer) });
+    }
     return held;
   }
 

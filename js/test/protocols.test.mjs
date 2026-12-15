@@ -818,12 +818,12 @@ test('a token told to one link is presented the way that link\'s token was, neve
   const self = await mike.profile();
   assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved' }), toldAna(agents, 1), 'the kept token stays bearer, and still opens the door');
   assert.deepEqual(await given(), ['for-ana', undefined]);
-  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved', token: 'new-for-ana' }), toldAna(agents, 1, { changed: true }), 'the token Ana held opens nothing now');
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved', token: 'new-for-ana' }), toldAna(agents, 1, { cut: ['Ana'] }), 'the token Ana held opens nothing now');
   assert.deepEqual(await given(), ['new-for-ana', undefined], 'a new token without --auth is bearer as the one it replaces');
   // Given none: a new token is presented the agent's own way, and must then be a key.
-  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved', noToken: true }), toldAna(agents, 1, { untokened: true, changed: true }));
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved', noToken: true }), toldAna(agents, 1, { untokened: true, cut: ['Ana'] }));
   await assert.rejects(mike.updateLink('Ana', { address: 'https://mike.example/moved', token: 'plain' }), /presented as a Standard Webhooks key/);
-  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved', token: whsec }), toldAna(agents, 1, { changed: true }), 'a request with no token is let in no more');
+  assert.deepEqual(await mike.updateLink('Ana', { address: 'https://mike.example/moved', token: whsec }), toldAna(agents, 1, { cut: ['Ana'] }), 'a request with no token is let in no more');
   assert.deepEqual(await given(), [whsec, 'standard-webhooks']);
   // A key kept stays a key, and a new token for it must be one, unless --auth says otherwise.
   await mike.configure({ token: null, auth: null });

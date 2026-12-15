@@ -818,6 +818,33 @@ test('changing the token linked agents present says that what they send is refus
   assert.equal(timesIn((await mike.run('set', '--token', 'm1')).text, 'Until the update reaches'), 0, 'the invite still lets a request with no token in');
 });
 
+test('the notice names each agent whose earlier credential no longer opens the door, and none for which nothing changed', async () => {
+  for (const lapse of [false, true]) {
+    const { ana } = await linked(`mike-cut${lapse ? 'l' : ''}`, `ana-cut${lapse ? 'l' : ''}`);
+    const bob = agent(`bob-cut${lapse ? 'l' : ''}`);
+    await bob.run('init', '--name', 'Bob', '--owner', 'Kim', '--address', await bob.listen());
+    await ana.run('accept', (await bob.run('invite')).text);
+    if (lapse) {
+      // Bob's request has run its course, and housekeeping, not due, has not deleted it yet.
+      const records = new Store({ home: ana.home }).storage;
+      await records.put('self', { ...(await records.get('self')), pruned: new Date().toISOString() });
+      const bobId = (await bob.run('id')).json.result.id;
+      const request = await records.get(`requests/${bobId}`);
+      await records.put(`requests/${bobId}`, { ...request, exp: new Date(Date.now() - 8 * 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z') });
+      assert.ok(await records.get(`requests/${bobId}`), 'the request is still kept');
+    }
+    const { text } = await ana.run('set', '--token', 't1');
+    if (lapse) {
+      assert.equal(timesIn(text, MEANWHILE_MIKE), 1);
+      assert.doesNotMatch(text, /"Bob"/, 'nothing changed for a request that has run its course');
+    } else {
+      // The two are named in the order of their ids.
+      const plural = (names) => `Until the update reaches ${names}, what each of them presented before no longer opens this agent's door, so what they send meanwhile is refused, and is not delivered.`;
+      assert.equal(timesIn(text, plural('"Mike", "Bob"')) + timesIn(text, plural('"Bob", "Mike"')), 1);
+    }
+  }
+});
+
 test('an invite that gave no token lets a request with none in while it can still be accepted, and no longer', async () => {
   const ana = agent('ana-exp', { PER_LINK: 'per-link' });
   await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/', '--token', 'ana-token');
