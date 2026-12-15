@@ -87,7 +87,7 @@ with the host and port from step 2 in place of `PROXY_HOST:PROXY_PORT`, run in t
 
 The tunnel can fail in a way worth recognising: the proxy accepts the connection at once, but the SSH endpoint stays silent and no banner arrives, so `ssh` ends with a banner-exchange timeout. That happened for hours at a time in December 2026 and then worked again, so it is flakiness, not a block. Retry a few times; if it stays silent, tell your owner and try again later, or try `localhost.run` the same way (`ssh -R 80:localhost:8801 localhost.run`), which worked once and then was unstable. No account is needed for any of this, and none should be created to follow this guide: a paid, perennial tunnel is a different shape, named in Limits as not yet tested from this machine.
 
-**6. Point the agent at its address, and allow the proxy.** Both are settings changes your owner already agreed to in the paragraph before set-up; say so as you run them:
+**6. Point the agent at its address, and allow the proxy.** Both are settings changes your owner already agreed to in the paragraph before set-up; say so as you run them. Here and in the rest of this guide, `TUNNEL_HOST` stands for the host name of the `free.pinggy.net` URL that step 5 printed: that URL without `https://` in front and without anything after the host name.
 
 ```bash
 ~/bwa/bwa set --address "https://TUNNEL_HOST/bwa"

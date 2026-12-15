@@ -451,8 +451,10 @@ const SLOTS = {
   // Where a download is written: a plain file name, after a literal "~/" or not.
   '<FILE>': '(?:~/)?[A-Za-z0-9._/][A-Za-z0-9._/-]*',
   // The door a probe asks, in the form the guides use: an http or https address, or a
-  // placeholder in capitals. It names nothing of GitHub.
-  '<DOOR>': '(?![^"]*[Gg][Ii][Tt][Hh][Uu][Bb])(?:https?://|[A-Z])[A-Za-z0-9./:_~-]*',
+  // placeholder in capitals, digits and "_", alone or followed by a path that starts with "/". A
+  // placeholder has no ":" and no "." before its path, so curl reads no other scheme in it and
+  // guesses none from its start. It names nothing of GitHub.
+  '<DOOR>': '(?![^"]*[Gg][Ii][Tt][Hh][Uu][Bb])(?:https?://[A-Za-z0-9./:_~-]*|[A-Z][A-Z0-9_]*(?:/[A-Za-z0-9./_~-]*)?)',
 };
 // The shapes a line that runs curl or wget in a guide is written in: a download, and the probes
 // of a door, which fetch nothing to keep. Each is a whole line, of literal words and the slots

@@ -145,10 +145,12 @@ curl -s -o /dev/null -w '%{http_code}\n' "THE_SITE_URL/bwa" -H "Authorization: B
 `204` means the subscription is active. Then send the door an envelope addressed to you that carries no valid signature:
 
 ```bash
-ID=$(THE_FOLDER/bwa id | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s.trim().split("\n").pop()).id))') && TS=$(date -u +%Y-%m-%dT%H:%M:%SZ) && SIG=$(printf 'A%.0s' $(seq 86)) \
+BODY= && ID=$(THE_FOLDER/bwa id | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s.trim().split("\n").pop()).id))') && TS=$(date -u +%Y-%m-%dT%H:%M:%SZ) && SIG=$(printf 'A%.0s' $(seq 86)) \
   && BODY="{\"v\":\"0.2\",\"type\":\"message\",\"id\":\"door-check\",\"from\":\"$ID\",\"to\":\"$ID\",\"ts\":\"$TS\",\"text\":\"door check\",\"sig\":\"$SIG\"}"
 curl -s -o /dev/null -w '%{http_code}\n' -X POST "THE_SITE_URL/bwa" -H "Authorization: Bearer THE_TOKEN" -H 'Content-Type: application/json' -d "$BODY"
 ```
+
+The first command empties `BODY` before it builds the envelope. If `bwa id` or `node` fails, it prints an error, `BODY` stays empty, the `curl` line sends an empty body, and the door answers `400`.
 
 `200` means the door works. A new task then starts and reports that a rejected envelope arrived, with the reason `bad-signature`. That is the correct answer to this envelope. If that task says `THE_FOLDER/bwa` does not exist, your folder is not shared between tasks: tell your owner and choose another place in step 1.
 
