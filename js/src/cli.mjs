@@ -80,7 +80,7 @@ dropped with "outbox --drop ID --approved". Without an answer it is kept. "serve
 --on-receive command with BWA_EVENT=notice when it has raised such a notice, which "sent",
 "inbox" and most other commands then return. "receive" and "serve" leave notices for the next command.
 "receive" and "serve" take an envelope in the same way, and say the same of it: "receive" prints
-one line, and "serve" logs the same result under "received". For each envelope it takes, "serve
+one line, and "serve" logs the same result under "received". For each envelope it takes that is not a duplicate, "serve
 --on-receive COMMAND" runs the command with that line on standard input, and with BWA_EVENT and BWA_PEER
 set; for the notice above, with {"event":"notice","message":...} and BWA_EVENT=notice.
 --proxy says whether delivery goes through the proxy that HTTPS_PROXY names. It is off unless
@@ -1095,8 +1095,8 @@ async function reportCut({ store }, claims, bytes) {
 
 /**
  * The one way in for an envelope, from the bytes that arrived to the one object that describes
- * them: it parses them, handles the cut-off case, makes the check, writes the log, and does what
- * follows. Reading the file or standard input stays with the caller. "receive" and
+ * them: it parses them, handles the cut-off case, makes the check, writes the log, and hands back
+ * what follows for its caller to run. Reading the file or standard input stays with the caller. "receive" and
  * "serve" both call it, and differ only in what stands around it: one run, or a listener with a
  * timer. `body` is a Buffer or a string.
  *

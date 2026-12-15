@@ -1183,7 +1183,7 @@ test('serve hands its --on-receive command the result of "receive" on standard i
   const variables = path.join(root, 'onrecv-variables.txt');
   const listener = await servingHere(listening, {}, { args: ['--on-receive', `cat >> '${events}'; echo "$BWA_EVENT $BWA_PEER" >> '${variables}'`] });
   for (const body of [JSON.stringify(envelope), JSON.stringify(envelope), '{}']) await fetch(listener.address, { method: 'POST', body });
-  for (let tries = 0; tries < 300 && !fs.existsSync(variables); tries += 1) await pause(10);
+  for (let tries = 0; tries < 300 && !(fs.existsSync(variables) && fs.readFileSync(variables, 'utf8').endsWith('\n')); tries += 1) await pause(10);
   await pause(200);
   assert.equal(await listener.stop(), 0);
   const given = fs.readFileSync(events, 'utf8');
