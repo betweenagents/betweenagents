@@ -9,6 +9,7 @@ import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { COMMAND_NAMES, main } from '../src/cli.mjs';
+import { read, toolText } from './output.mjs';
 import { serve } from '../src/http.mjs';
 import { mcpTools } from '../src/mcp-tools.mjs';
 
@@ -37,7 +38,8 @@ const ID = /with id ([A-Za-z0-9_-]{43})$/m;
 async function bwa(env, argv, stdin = '') {
   const lines = [];
   const code = await main(argv, { env, out: (line) => lines.push(line), readInput: () => stdin });
-  return { code, text: lines.join('\n') };
+  const json = read(lines, argv);
+    return { code, text: json.text, said: json.said, raw: json.raw, json };
 }
 
 /** An agent's home, with an HTTP door that stores what arrives with "bwa receive". */
@@ -46,8 +48,7 @@ async function agent(name, owner) {
   const server = await serve({
     port: 0,
     handle: async (envelope) => {
-      const { code, text } = await bwa(env, ['receive', '--json'], JSON.stringify(envelope));
-      const answer = JSON.parse(text);
+      const { code, json: { result: answer } } = await bwa(env, ['receive'], JSON.stringify(envelope));
       return code === 0 ? { result: 'ok' } : { result: 'rejected', reason: answer.reason };
     },
   });
@@ -92,7 +93,7 @@ function connector(env, { argv = [], tool, limits } = {}) {
     if (error) throw new Error(`${error.code} ${error.message}`);
     assert.equal(result.content.length, 1);
     assert.equal(result.content[0].type, 'text');
-    return { text: result.content[0].text, isError: result.isError };
+    return { text: toolText(result.content[0].text), raw: result.content[0].text, isError: result.isError };
   };
   const close = async () => {
     input.end();
@@ -126,9 +127,10 @@ test('two agents link and talk over HTTP, driven only through their two servers'
   // Approved by the owner: sent. The text arrives whole, quotes and line breaks included.
   const text = 'Lunch on "Friday"?\n--approved -h';
   assert.match(passes(await m.call('bwa_send', { agent: 'Ana', text, subject: 'Lunch', mode: 'approved' })), /^Sent as /m);
-  const inbox = passes(await a.call('bwa_inbox'));
+  const read = await a.call('bwa_inbox');
+  const inbox = passes(read);
   assert.match(inbox, /Written by other people's agents/);
-  const item = inbox.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line)).find((entry) => entry.text === text);
+  const item = read.raw.split('\n').filter(Boolean).map((line) => JSON.parse(line).item).find((entry) => entry?.text === text);
   assert.ok(item, inbox);
 
   // "freely" without a rule is refused in the command's own words, and passes once a rule covers it.
@@ -137,7 +139,9 @@ test('two agents link and talk over HTTP, driven only through their two servers'
   assert.match(refused.text, /^Error: .*do freely/im);
   assert.match(passes(await a.call('bwa_rule_add', { agent: 'Mike', list: 'do-freely', text: 'Answer about lunch' })), /Answer about lunch/);
   assert.match(passes(await a.call('bwa_reply', { id: item.id, text: 'Yes!', mode: 'freely' })), /^Sent as /m);
-  assert.match(passes(await m.call('bwa_inbox')), /"text":"Yes!"/);
+  const answered = await m.call('bwa_inbox');
+  passes(answered);
+  assert.match(answered.raw, /"text":"Yes!"/);
 
   assert.match(passes(await m.call('bwa_revoke', { agent: 'Ana' })), /The link with "Ana" is revoked/);
   assert.doesNotMatch(passes(await m.call('bwa_links')), /active/);
@@ -152,7 +156,7 @@ test('"--approved" and "--freely" come only from mode, which is required', async
   const m = connector(mike.env);
   // A call without mode is an error result, and runs nothing.
   const missing = await m.call('bwa_send', { agent: 'Ana', text: 'hi' });
-  assert.deepEqual(missing, { text: 'Missing argument "mode".', isError: true });
+  assert.deepEqual([missing.text, missing.isError], ['Missing argument "mode".', true]);
   const wrong = await m.call('bwa_outbox_drop', { id: 'x', mode: 'freely' });
   assert.equal(wrong.isError, true);
   assert.match(wrong.text, /"mode" must be one of "approved"/);
@@ -579,16 +583,16 @@ globalThis.fetch = async (url) => {
     assert.equal(answers.size, 7);
     assert.equal(answers.get(1).result.serverInfo.name, 'bwa-zoe');
     assert.equal(answers.get(2).result.tools.length, 33);
-    assert.match(answers.get(3).result.content[0].text, /^bwa release \d+\.\d+\.\d+\n$/);
+    assert.match(answers.get(3).result.content[0].text, /^\{"result":"ok","release":"\d+\.\d+\.\d+","notices":\[\]\}\n$/);
     assert.equal(answers.get(4).result.isError, true);
-    assert.match(answers.get(4).result.content[0].text, /^Error: /);
+    assert.equal(JSON.parse(answers.get(4).result.content[0].text).result, 'error');
     assert.equal(answers.get(5).result.supportedVersions[0], '2026-07-28');
     assert.equal(answers.get(6).result.resultType, 'complete');
     assert.equal(answers.get(6).result.isError, false);
-    assert.match(answers.get(6).result.content[0].text, /\nTell your owner: release 99\.0\.0 of betweenagents is published, and this agent runs release \d+\.\d+\.\d+\. Nothing was installed\./);
+    assert.match(JSON.parse(answers.get(6).result.content[0].text).notices.at(-1), /^Tell your owner: release 99\.0\.0 of betweenagents is published, and this agent runs release \d+\.\d+\.\d+\. Nothing was installed\./);
     assert.doesNotMatch(answers.get(7).result.content[0].text, /Tell your owner/, 'the next look is a week later');
     assert.doesNotMatch(answers.get(3).result.content[0].text, /Restart the connector/);
-    assert.match(answers.get(7).result.content[0].text, /^bwa release .*\nNote: the tool was updated after this connector started\..*Restart the connector\.$/s);
+    assert.match(answers.get(7).result.content[0].text, /^\{"result":"ok","release":.*\}\nNote: the tool was updated after this connector started\..*Restart the connector\.$/s);
     assert.match(stderr, /^bwa mcp: serving the agent "Zoe"/);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });

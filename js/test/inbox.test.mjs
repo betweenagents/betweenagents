@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { after, test } from 'node:test';
 import { main } from '../src/cli.mjs';
+import { read } from './output.mjs';
 import { serve } from '../src/http.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-inbox-'));
@@ -26,7 +27,8 @@ function agent(name) {
   const run = async (...argv) => {
     const lines = [];
     const code = await main(argv, { env, out: (line) => lines.push(line), readInput: () => '' });
-    return { code, text: lines.join('\n') };
+    const json = read(lines, argv);
+    return { code, text: json.text, said: json.said, raw: json.raw, json };
   };
   const listen = async () => {
     const server = await serve({
@@ -34,9 +36,9 @@ function agent(name) {
       handle: async (envelope) => {
         const file = path.join(root, `${name}-${envelope.id}.json`);
         fs.writeFileSync(file, JSON.stringify(envelope));
-        const { code, text } = await run('receive', file);
+        const { code, json: { result } } = await run('receive', file);
         if (code === 0) return { result: 'ok' };
-        return text.startsWith('NOT TAKEN YET') ? { result: 'retry', reason: 'inbox-full' } : { result: 'rejected', reason: text.replace('REJECTED ', '') };
+        return result.result === 'retry' ? { result: 'retry', reason: 'inbox-full' } : { result: 'rejected', reason: result.reason };
       },
     });
     servers.push(server);
@@ -72,8 +74,8 @@ async function arrive({ mike, ana }) {
   return { inline, remote };
 }
 
-/** The JSON lines of one inbox, which are the messages and files. */
-const arrived = (text) => text.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
+/** The items of one inbox: every line is JSON, and each line before the result is one message or file. */
+const arrived = (text) => text.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter(({ item }) => item).map(({ item }) => item);
 
 /** "bwa inbox" in a process of its own. Resolves to what it printed. */
 function runInbox(home) {
@@ -169,7 +171,7 @@ test('two overlapping inbox runs: the one that took the inbox shows each message
   checkShown(shown, sent);
   assert.equal(fs.existsSync(path.join(pair.mike.home, 'reading')), false);
   assert.match((await pair.ana.run('sent')).text, /No sent message waits for a receipt/);
-  assert.match((await pair.mike.run('inbox')).text, /^Nothing new\./);
+  assert.equal((await pair.mike.run('inbox')).said, 'Nothing new.');
 });
 
 test('a run that stops before it shows the inbox leaves each message, and what opens its files, for the next run', async () => {
@@ -229,12 +231,12 @@ test('an inbox run ended while it prints, as "bwa mcp" ends one past its output 
     const whole = out.slice(0, out.lastIndexOf('\n') + 1);
     seen.push(...arrived(whole).map(({ text }) => Number(text.split(' ')[0])));
     if (signal) stopped += 1;
-    if (/^Nothing new\./.test(out)) break;
+    if (out.includes('"message":"Nothing new."')) break;
   }
   assert.ok(stopped >= 2, 'the runs were ended while they printed');
   assert.deepEqual([...new Set(seen)].sort((a, b) => a - b), [...Array(count).keys()], 'each message was shown');
   assert.ok(seen.length <= count + stopped, 'a stopped run shows again at most the line it was printing');
   assert.equal(fs.existsSync(path.join(pair.mike.home, 'reading')), false);
-  assert.match((await pair.mike.run('inbox')).text, /^Nothing new\./);
+  assert.equal((await pair.mike.run('inbox')).said, 'Nothing new.');
   assert.match((await pair.ana.run('sent')).text, /No sent message waits for a receipt/);
 });

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { main } from '../src/cli.mjs';
+import { read } from './output.mjs';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bwa-released-'));
@@ -31,7 +32,8 @@ function agent(tag) {
     run = async (...argv) => {
       const lines = [];
       const code = await main(argv, { env, out: (line) => void lines.push(line), fetch });
-      return { code, text: lines.join('\n') };
+      const json = read(lines, argv);
+      return { code, text: json.text, said: json.said, raw: json.raw, json };
     };
   };
   if (tag) {
@@ -50,13 +52,15 @@ function agent(tag) {
   /** Hands what waits in this agent's outbox, and was not handed over before, to `other`. Returns the answers. */
   const carry = async (other) => {
     const answers = [];
-    for (const line of (await run('outbox')).text.split('\n').filter((text) => text.startsWith('{'))) {
-      const envelope = JSON.parse(line);
+    const shown = await run('outbox');
+    // A released tool printed one envelope on each line; the tool of these sources returns them in its result.
+    const envelopes = shown.json ? shown.json.result.envelopes : shown.text.split('\n').filter((text) => text.startsWith('{')).map((line) => JSON.parse(line));
+    for (const envelope of envelopes) {
       if (carried.has(envelope.sig)) continue;
       carried.add(envelope.sig);
       const file = path.join(directory, `envelope-${files += 1}.json`);
-      fs.writeFileSync(file, line);
-      answers.push([envelope.v, (await other.run('receive', file)).text.split('\n')[0]]);
+      fs.writeFileSync(file, JSON.stringify(envelope));
+      answers.push([envelope.v, said(await other.run('receive', file))]);
     }
     return answers;
   };
@@ -64,6 +68,16 @@ function agent(tag) {
   // message it only queued, and the tool of these sources says "Queued as".
   const queued = () => (current ? /^Queued as [\w-]+; not delivered yet, tried again for up to 7 days\.$/m : /^Sent as /m);
   return { run: (...argv) => run(...argv), carry, update: sources, queued };
+}
+
+/**
+ * What "receive" answered, as a released tool said it on its first line: "OK message from "Mike"",
+ * "REJECTED reason". The tool of these sources says the same in its one JSON line.
+ */
+function said({ json, text }) {
+  if (!json) return text.split('\n')[0];
+  const { result, event, from, reason } = json.result;
+  return result === 'ok' ? `OK ${event} from "${from}"` : `${result === 'retry' ? 'NOT TAKEN YET' : 'REJECTED'} ${reason}`;
 }
 
 /** Both agents carry what they have queued to each other until nothing new is left. */
@@ -87,7 +101,11 @@ async function link(mike, ana) {
 }
 
 async function protocols(mike, ana) {
-  const of = async (one, name) => (await one.run('links')).text.match(new RegExp(`^${name} {2}active {2}\\S{43} {2}protocol (\\S+),`, 'm'))?.[1];
+  const of = async (one, name) => {
+    const shown = await one.run('links');
+    if (shown.json) return shown.json.result.links.find(({ label, state }) => label === name && state === 'active')?.protocol;
+    return shown.text.match(new RegExp(`^${name} {2}active {2}\\S{43} {2}protocol (\\S+),`, 'm'))?.[1];
+  };
   return [await of(mike, 'Ana'), await of(ana, 'Mike')];
 }
 
@@ -169,7 +187,7 @@ for (const first of [['protocols'], ['set', '--protocols', 'unstable']]) {
     // Mike's tool is replaced. It marks protocol 3 stable and lists it under any policy, and its first command moves the link.
     mike.update();
     assert.equal((await mike.run(...first)).code, 0);
-    assert.match((await mike.run('protocols')).text, /^3 {2}stable {2}encrypted {2}announced$/m);
+    assert.deepEqual((await mike.run('protocols')).json.result.protocols.find(({ protocol }) => protocol === '3'), { protocol: '3', mark: 'stable', encrypted: true, announced: true });
     await settle(mike, ana);
     assert.deepEqual(await protocols(mike, ana), ['3', '3']);
     await exchange(mike, ana, '3');

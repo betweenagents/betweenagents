@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { main } from '../src/cli.mjs';
+import { read } from './output.mjs';
 import { serve } from '../src/http.mjs';
 import { mcpTools } from '../src/mcp-tools.mjs';
 
@@ -399,7 +400,8 @@ function agent(name) {
   const runArgv = async (argv, stdin = '') => {
     const lines = [];
     const code = await main(argv, { env, out: (line) => lines.push(line), readInput: () => stdin });
-    return { code, text: lines.join('\n') };
+    const json = read(lines, argv);
+    return { code, text: json.text, said: json.said, raw: json.raw, json };
   };
   const call = (tool, args = {}) => {
     const { argv, stdin } = own.find((entry) => entry.name === tool).toCommand(args);
@@ -410,8 +412,8 @@ function agent(name) {
       port: 0,
       // Each envelope that arrives is handed to bwa_receive as the object it is.
       handle: async (envelope) => {
-        const { code, text } = await call('bwa_receive', { envelope });
-        return code === 0 ? { result: 'ok' } : { result: 'rejected', reason: text.replace('REJECTED ', '') };
+        const { code, json: { result } } = await call('bwa_receive', { envelope });
+        return code === 0 ? { result: 'ok' } : { result: 'rejected', reason: result.reason };
       },
     });
     servers.push(server);
@@ -426,7 +428,7 @@ test('the command line reads the catalog\'s argument lists as meant, hostile val
   assert.equal((await mike.runArgv(['init', '--name', 'Mike', '--owner', 'Alex', '--address', await mike.listen()])).code, 0);
   assert.equal((await ana.runArgv(['init', '--name', 'Ana', '--owner', 'Sam', '--address', await ana.listen()])).code, 0);
 
-  assert.match((await mike.call('bwa_version')).text, /^bwa release \d+\.\d+\.\d+$/);
+  assert.match((await mike.call('bwa_version')).json.result.release, /^\d+\.\d+\.\d+$/);
   assert.match((await mike.call('bwa_guide')).text, /betweenagents/);
   assert.match((await mike.call('bwa_id')).text, /^[A-Za-z0-9_-]{43}$/);
   assert.doesNotMatch((await mike.call('bwa_id', { short: true })).text, /^[A-Za-z0-9_-]{43}$/);
@@ -438,16 +440,16 @@ test('the command line reads the catalog\'s argument lists as meant, hostile val
   assert.equal(invited.code, 0, invited.text);
   const inspected = await ana.call('bwa_inspect', { invite: invited.text });
   assert.equal(inspected.code, 0, inspected.text);
-  assert.match(inspected.text, /Invite from an agent that/);
+  assert.match(inspected.json.result.claims, /^calls itself "Mike", owner "Alex", purpose "--approved -h 'lunch'; --all"/);
   assert.equal((await ana.call('bwa_accept', { invite: invited.text })).code, 0);
   const waiting = await mike.call('bwa_requests');
-  const id = /^([A-Za-z0-9_-]{43}) /m.exec(waiting.text)[1];
+  const [{ id }] = waiting.json.result.requests;
   const approved = await mike.call('bwa_approve', { agent: id, rules: [{ list: 'ask-first', text: '--approved -h' }, { list: 'never-do', text: 'Talk about money.' }] });
   assert.equal(approved.code, 0, approved.text);
   assert.match(approved.text, /Rules for \S+ only:\n {2}do freely:\n {4}\(none\)\n {2}ask first:\n {4}1\. --approved -h\n {2}never do:\n {4}1\. Talk about money\./);
   assert.match((await mike.call('bwa_links')).text, /active/);
   assert.match((await mike.call('bwa_tag_add', { agent: id, tag: 'website contacts' })).text, /^Tagged "\S+" "website contacts"\./);
-  assert.match((await mike.call('bwa_links', { tag: 'Website Contacts' })).text, /active[^]*Tags: "website contacts"\./);
+  assert.deepEqual((await mike.call('bwa_links', { tag: 'Website Contacts' })).json.result.links.map(({ state, tags }) => [state, tags]), [['active', ['website contacts']]]);
   assert.match((await mike.call('bwa_tag_remove', { agent: id, tag: 'website contacts' })).text, /It has no tags now\.$/);
 
   // A name that starts with "--" and an id that does: both stay positionals.
@@ -471,7 +473,7 @@ test('the command line reads the catalog\'s argument lists as meant, hostile val
 
   // It arrived as written: the text and the subject whole, and not urgent.
   const inbox = await ana.call('bwa_inbox');
-  const item = inbox.text.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line)).find((entry) => entry.text === text);
+  const item = inbox.json.objects.map((line) => line.item).find((entry) => entry?.text === text);
   assert.ok(item, inbox.text);
   assert.equal(item.subject, '--urgent');
   assert.ok(!item.urgent);
@@ -479,7 +481,7 @@ test('the command line reads the catalog\'s argument lists as meant, hostile val
   // A reply, approved, to that message's id.
   const replied = await ana.call('bwa_reply', { id: item.id, text: '-h', mode: 'approved' });
   assert.equal(replied.code, 0, replied.text);
-  assert.ok((await mike.call('bwa_inbox')).text.includes('"text":"-h"'));
+  assert.ok((await mike.call('bwa_inbox')).raw.includes('"text":"-h"'));
 
   // Rules for every connection, added and removed by number.
   const all = await mike.call('bwa_rule_add', { all_connections: true, list: 'ask-first', text: '-h' });
@@ -525,13 +527,15 @@ test('bwa_receive takes the envelope as a string too, byte for byte as it arrive
   await bob.runArgv(['init', '--name', 'Bob', '--address', 'http://127.0.0.1:9/in']);
   const garbage = await bob.call('bwa_receive', { envelope: '{"not":"an envelope"}' });
   assert.equal(garbage.code, 1);
-  assert.equal(garbage.text, 'REJECTED bad-envelope');
+  assert.deepEqual(garbage.json.objects, [{ result: 'rejected', reason: 'bad-envelope', notices: [] }]);
   const cut = await bob.call('bwa_receive', { envelope: '{"not": "an envelope"' });
   assert.equal(cut.code, 1);
-  assert.match(cut.text, /^REJECTED truncated\nTell your owner: an envelope arrived cut off/);
+  assert.deepEqual(cut.json.objects, [{ result: 'rejected', reason: 'truncated', notices: [] }]);
+  // The owner is told by the next call.
+  assert.match((await bob.call('bwa_links')).json.result.notices[0], /^Tell your owner: an envelope arrived cut off/);
   const stranger = await bob.call('bwa_receive', { envelope: { v: '0.2', type: 'message', id: 'x', from: 'y', to: 'z', ts: '2026-01-01T00:00:00Z', sig: 's' } });
   assert.equal(stranger.code, 1);
-  assert.match(stranger.text, /^REJECTED /);
+  assert.equal(stranger.json.result.result, 'rejected');
 });
 
 test('token_env names only a token variable of the tool, never another secret of the host', () => {
