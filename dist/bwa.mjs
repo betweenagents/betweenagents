@@ -3602,24 +3602,15 @@ class AgentLinking {
   }
 }
 
-// --- agent -----------------------------------------------------------------
+// --- agent-messages --------------------------------------------------------
 
-// The protocol engine: linking, receiving and sending. See spec/protocol-0.2.md, sections 5 to 8, and
-// spec/protocols.md for how two agents settle on a protocol.
+// The part `messages` of the engine: sending messages and files, and the inbox: what arrived, its
+// limits, reading it and the receipts.
 //
-// Nothing here knows what an envelope looks like. Each protocol has a file of its own
-// (protocol-0.2.mjs), listed in protocols.mjs, and the engine picks the file by the protocol of the link.
-//
-// An Agent owns a key and works on records through a small asynchronous storage interface
-// (see storage.mjs). It performs no I/O of its own. Envelopes it wants delivered are written
-// under "outbox/", and the caller delivers them once the records are saved.
-//
-// The records, by key. Each one is read and written on its own, so the work done for one
-// envelope does not grow with the number of links or with history.
+// Its records:
 //
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days.
 //                              `dropped`: when the owner had it taken out of the outbox
-//   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
 //   inbox/<arrival>            a message or file the agent has not read yet
 //   reading/<take>/<arrival>   taken by one run of the inbox, and not shown yet. `meta` is
 //                              { pid, at }: the process, and when it made the take or last forgot
@@ -3629,30 +3620,12 @@ class AgentLinking {
 //                              an arrival need not read the inbox to know. `told`: the owner was told
 //                              that the peer reached the limit. Gone once the inbox has been read.
 //                              An item under reading/ is not counted
-//   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
-//                              will say, waiting for a protocol both agents speak. `tries` and
-//                              `tried`: how many attempts did not end it since it was last
-//                              written, and when the last was.
-//                              `after`: how long the other side then asked to be left alone.
-//                              `why`: what the last attempt ended in, when it was kept: "unreachable",
-//                              "unsupported-protocol" or "cannot-open". `sealed`: what was kept of
-//                              the peer when it was written, see `keptOf`. `late`: the owner was
-//                              told that it was not delivered a day after it was sent.
-//                              `encrypted`: written for a protocol that encrypts, or kept to write
-//                              on a link that may be on one, so it is never written or delivered in
-//                              clear
 //   filekeys/<hash of a file>  { filekey, ts }: the key a file was sealed with before it is sent
 //                              by URL on an encrypted link, kept for 7 days
+//
+// It reaches the other parts, and what they all share, through `core`: see agent.mjs.
 
 
-
-// How long an envelope rests after an attempt that did not end it, before it is due again: a
-// minute after the first, twice as long after each further one, and never more than an hour.
-const RETRY_FIRST_MS = 60_000;
-const RETRY_MOST_MS = HOUR_MS;
-// How long an envelope that was never tried is left to the command that queued it, which is
-// delivering it now. Longer than one delivery may take.
-const FRESH_MS = 20_000;
 // How long one run may keep what it took from the inbox before another run may show it, counted
 // from the take and again from each item it forgets. While it is kept, the run prints each item,
 // saves the file an item carries inline, and forgets the item in a transaction of its own: a
@@ -3661,9 +3634,6 @@ const FRESH_MS = 20_000;
 // pid, as where each command runs in a new container with the same small pid: then the take waits
 // out the minute.
 const READING_MS = 60_000;
-// What an owner sends, as opposed to what the tool sends on its own: only these are the owner's to drop.
-const OWNED = ['message', 'file'];
-const MAX_REQUESTS_PER_INVITE = 3;
 // How much of the inbox one peer may fill before the owner has read it: unread messages and files,
 // and their size as stored. Past either, a new one is answered `retry`, and stays with its sender where the sender receives that answer.
 // The owner can change both with "bwa set --inbox-items N --inbox-mb N".
@@ -3671,153 +3641,10 @@ const INBOX_ITEMS = 1000;
 const INBOX_MB = 20;
 const MB = 1_048_576;
 
-/**
- * Whether process `pid` is still running. A process this one may not signal is still running.
- * `pid` is one this tool wrote, for a take of the inbox: nothing an envelope says is asked.
- */
-function processLive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-}
-
-const reject = (reason) => {
-  throw new EnvelopeError(reason);
-};
-
-// --- Rules of engagement ------------------------------------------------------
-
-/**
- * Whether an envelope of a peer, created at `ts`, is as new as what a link or a request rests
- * on: not earlier than the envelope that established it, `began`, nor than the last
- * `link.update` applied from that peer. Timestamps count whole seconds, so the same second counts. Only such an envelope moves a link up or ends it. One
- * from before, held back on its way, says nothing about the link as it is now.
- */
-const current = (record, ts) => ts >= (record.began ?? '') && ts >= (record.updated ?? '');
-
-/**
- * Whether a `link.update` created at `ts` is newer than everything a link or a request holds of
- * the peer: later than `updated`, the `ts` of the newest envelope whose fields it holds, the last
- * update applied or the envelope it rests on. An older one would put back a key or an address
- * that a newer envelope replaced.
- */
-const fresher = (record, ts) => ts > (record.updated ?? '');
-
-/** One short text for what is kept of a peer, such as its encryption key. */
-const keptOf = (record) => hashOf(JSON.stringify(Object.entries(record.kept ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))));
-
-/** The protocols a peer said it speaks, in a handshake envelope of protocol `v` with these fields. */
-const listOf = (v, fields) => protocolsOf({ v, ...('protocols' in fields && { protocols: fields.protocols }) });
-
-// --- Records --------------------------------------------------------------------
-
-/** Writes the records of a new agent. "self" comes last: its presence means the agent exists. */
-async function setUp(storage, self, rules = BASELINE_RULES) {
-  await storage.put('rules', rules);
-  await storage.put('self', self);
-}
-
-/** `storage` for an agent that only reads: a write throws, and nothing is written. */
-const readingOnly = (storage) => ({
-  get: (key) => storage.get(key),
-  list: (folder) => storage.list(folder),
-  put: async (key) => { throw new Error(`Not written: ${key}. This command only reads.`); },
-  delete: async (key) => { throw new Error(`Not deleted: ${key}. This command only reads.`); },
-});
-
-/** The parts of the engine, all in one class until each is moved to a file of its own. */
-class AgentWhole {
+class AgentMessages {
+  /** `core` is what the parts share: see agent.mjs. */
   constructor(core) {
     this.core = core;
-  }
-
-  /**
-   * A delivery to a peer was refused with the answer that the other side does not speak the
-   * protocol the envelope is written in. The caller keeps the envelope. The owner is told once
-   * for each link and protocol. Nothing else is done on that answer: it is unsigned. `key` and
-   * `address` say which envelope was refused, and where: an answer from an address the peer has
-   * left since, after a `link.update` moved that envelope, says nothing about the link.
-   */
-  async refused(peer, protocol, { key: which, address } = {}) {
-    if (which !== undefined && address !== undefined) {
-      const item = await this.core.db.get(`outbox/${which}`);
-      if (item?.address !== undefined && item.address !== address) return;
-    }
-    const link = await this.core.db.get(KEY.link(peer));
-    const key = link?.state === 'active' ? KEY.link(peer) : KEY.request(peer);
-    const held = link?.state === 'active' ? link : await this.core.db.get(key);
-    if (!held || held.refused === protocol) return;
-    await this.core.notices.notify({ kind: 'refused', peer, label: held.label ?? cleanLabel(held.name, peer), protocol });
-    await this.core.db.put(key, { ...held, refused: protocol });
-  }
-
-  /**
-   * A delivery was refused with the answer that the other side could not open the envelope. It
-   * may hold a new key that this agent was not told yet, and tells it on such an envelope. So an
-   * envelope that can be written again is kept, and `requeue` seals it again, with the same id,
-   * when a `link.update` brings another key. The owner is told once for each link. The answer is
-   * unsigned, and nothing else is done on it. Returns false for an envelope that is not kept.
-   *
-   * The mark is what the envelope was sealed to, not what the link holds now: the `link.update`
-   * with the new key may have arrived while the delivery was under way. When the link holds
-   * another key already, the envelope is sealed again at once, and the owner is told nothing.
-   * `sig` is the signature of the envelope that was refused, and `address` where: one written
-   * again meanwhile, or sent elsewhere after a `link.update`, is another case, and kept as it is.
-   */
-  async unopened(key, { sig, address } = {}) {
-    const item = await this.core.db.get(`outbox/${key}`);
-    const link = item?.peer && (await this.core.db.get(KEY.link(item.peer)));
-    if (!item?.content || link?.state !== 'active') return false;
-    if ((sig !== undefined && item.envelope?.sig !== sig) || (address !== undefined && item.address !== address)) return true;
-    // An envelope queued before the outbox recorded what it was sealed to is taken to be sealed to what the link holds.
-    const sealed = item.sealed ?? keptOf(link);
-    await this.core.db.put(`outbox/${key}`, { ...item, unopened: sealed });
-    if (sealed !== keptOf(link)) {
-      await this.requeue(item.peer, link);
-    } else if (!link.unopened) {
-      await this.core.notices.notify({ kind: 'unopened', peer: item.peer, label: link.label });
-      await this.core.db.put(KEY.link(item.peer), { ...link, unopened: true });
-    }
-    return true;
-  }
-
-  /**
-   * Brings what waits in the outbox for one peer in line with its link: an envelope that was
-   * held, or written in an older protocol than the link is on now, is written in the link's
-   * protocol, with the same id and time. While the link is stalled, everything stays as it is.
-   */
-  async requeue(peer, link) {
-    if (link.state !== 'active' || (await this.core.protocols.stalled(link))) return;
-    const protocol = protocolOf(link);
-    const wire = (await this.core.protocols.spoken()).wire(protocol);
-    for (const key of await this.core.db.list('outbox')) {
-      const item = await this.core.db.get(`outbox/${key}`);
-      // Also what the peer answered it could not open, once another key of that peer is held.
-      const resealed = item?.unopened !== undefined && item.unopened !== keptOf(link);
-      if (item?.peer !== peer || !item.content || (item.envelope?.v === protocol && !resealed)) continue;
-      // Written anew after an attempt, it is due at once: what kept it from being taken may be over.
-      const { held: _held, unopened: _unopened, tries, tried: _tried, after: _after, why: _why, ...kept } = item;
-      if (await this.withhold(peer, link, key, item, wire)) continue;
-      try {
-        const envelope = wire.write(item.content, await this.core.protocols.context(wire, { peer: link.kept }));
-        const { address, token, auth } = item.envelope ? item : link;
-        // Once written for a protocol that encrypts, it stays marked so: see `outbox`.
-        await this.core.db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth, sealed: keptOf(link), encrypted: wire.encrypted || kept.encrypted || undefined, ...(tries !== undefined && { tries: 0 }) }));
-        if (!item.envelope) this.core.queued.add(key);
-      } catch (error) {
-        if (!(error instanceof EnvelopeError)) throw error;
-        // What it says does not fit an envelope of the new protocol, so it can never be delivered:
-        // an encrypted envelope holds less than one in clear. No receipt for it can come either.
-        await this.core.db.delete(`outbox/${key}`);
-        this.end(item, 'not-rewritable');
-        await this.core.db.delete(KEY.sent(peer, item.content.id));
-        await this.core.notices.notify({ kind: 'dropped', peer, label: link.label, type: item.content.type, id: item.content.id, protocol });
-      }
-    }
   }
 
   // --- Messages ---------------------------------------------------------------
@@ -4014,6 +3841,243 @@ class AgentWhole {
       }
     }
     return waiting.sort((a, b) => a.ts.localeCompare(b.ts));
+  }
+
+  /**
+   * Adds an item to the inbox under a key that sorts by arrival, and returns true. When the peer
+   * already has as many unread items as the owner allows, or as many bytes, it adds nothing and
+   * returns false. The owner is told the first time, and not again until the inbox has been read.
+   * One item is always taken when the peer has none waiting, whatever its size.
+   */
+  async arrived(item) {
+    const record = defined(item);
+    const size = Buffer.byteLength(JSON.stringify(record));
+    const { items, bytes, told } = await this.inboxed(item.peer);
+    const { maxItems, maxBytes } = await this.inboxLimits();
+    if (items && (items >= maxItems || bytes + size > maxBytes)) {
+      if (!told) {
+        const link = await this.core.db.get(KEY.link(item.peer));
+        await this.core.notices.notify({ kind: 'inbox-full', peer: item.peer, label: link?.label ?? item.peer, items, bytes });
+      }
+      await this.core.db.put(`inboxed/${item.peer}`, { items, bytes, told: true });
+      return false;
+    }
+    await this.core.db.put(`inbox/${pad(this.core.now().getTime())}-${b64u(this.core.random(6))}`, record);
+    await this.core.db.put(`inboxed/${item.peer}`, defined({ items: items + 1, bytes: bytes + size, told }));
+    return true;
+  }
+
+  /**
+   * How many unread items, and bytes of them, a peer has in the inbox, as its own record keeps
+   * them. No record is none: the inbox holds nothing of that peer's.
+   */
+  async inboxed(peer) {
+    return (await this.core.db.get(`inboxed/${peer}`)) ?? { items: 0, bytes: 0 };
+  }
+
+  /** The owner's limits on what one peer may leave unread: { maxItems, maxBytes }. */
+  async inboxLimits() {
+    const self = await this.core.self.profile();
+    return { maxItems: self.inboxItems ?? INBOX_ITEMS, maxBytes: (self.inboxMb ?? INBOX_MB) * MB };
+  }
+
+  async track(peer, { id, ts, held }, basis, kept = {}) {
+    const record = Object.fromEntries(Object.entries({ ts, confirmed: null, basis, ...kept }).filter(([, value]) => value !== undefined));
+    await this.core.db.put(KEY.sent(peer, id), record);
+    if (!held) return { id };
+    const { label, protocol, needs, next } = await this.core.links.describe(peer, await this.core.db.get(KEY.link(peer)));
+    return { id, held, label, protocol, needs, ...(next && { next }) };
+  }
+}
+
+// --- agent -----------------------------------------------------------------
+
+// The protocol engine: linking, receiving and sending. See spec/protocol-0.2.md, sections 5 to 8, and
+// spec/protocols.md for how two agents settle on a protocol.
+//
+// Nothing here knows what an envelope looks like. Each protocol has a file of its own
+// (protocol-0.2.mjs), listed in protocols.mjs, and the engine picks the file by the protocol of the link.
+//
+// An Agent owns a key and works on records through a small asynchronous storage interface
+// (see storage.mjs). It performs no I/O of its own. Envelopes it wants delivered are written
+// under "outbox/", and the caller delivers them once the records are saved.
+//
+// The records, by key. Each one is read and written on its own, so the work done for one
+// envelope does not grow with the number of links or with history.
+//
+//   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
+//   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
+//                              will say, waiting for a protocol both agents speak. `tries` and
+//                              `tried`: how many attempts did not end it since it was last
+//                              written, and when the last was.
+//                              `after`: how long the other side then asked to be left alone.
+//                              `why`: what the last attempt ended in, when it was kept: "unreachable",
+//                              "unsupported-protocol" or "cannot-open". `sealed`: what was kept of
+//                              the peer when it was written, see `keptOf`. `late`: the owner was
+//                              told that it was not delivered a day after it was sent.
+//                              `encrypted`: written for a protocol that encrypts, or kept to write
+//                              on a link that may be on one, so it is never written or delivered in
+//                              clear
+
+
+
+// How long an envelope rests after an attempt that did not end it, before it is due again: a
+// minute after the first, twice as long after each further one, and never more than an hour.
+const RETRY_FIRST_MS = 60_000;
+const RETRY_MOST_MS = HOUR_MS;
+// How long an envelope that was never tried is left to the command that queued it, which is
+// delivering it now. Longer than one delivery may take.
+const FRESH_MS = 20_000;
+// What an owner sends, as opposed to what the tool sends on its own: only these are the owner's to drop.
+const OWNED = ['message', 'file'];
+const MAX_REQUESTS_PER_INVITE = 3;
+/**
+ * Whether process `pid` is still running. A process this one may not signal is still running.
+ * `pid` is one this tool wrote, for a take of the inbox: nothing an envelope says is asked.
+ */
+function processLive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+const reject = (reason) => {
+  throw new EnvelopeError(reason);
+};
+
+// --- Rules of engagement ------------------------------------------------------
+
+/**
+ * Whether an envelope of a peer, created at `ts`, is as new as what a link or a request rests
+ * on: not earlier than the envelope that established it, `began`, nor than the last
+ * `link.update` applied from that peer. Timestamps count whole seconds, so the same second counts. Only such an envelope moves a link up or ends it. One
+ * from before, held back on its way, says nothing about the link as it is now.
+ */
+const current = (record, ts) => ts >= (record.began ?? '') && ts >= (record.updated ?? '');
+
+/**
+ * Whether a `link.update` created at `ts` is newer than everything a link or a request holds of
+ * the peer: later than `updated`, the `ts` of the newest envelope whose fields it holds, the last
+ * update applied or the envelope it rests on. An older one would put back a key or an address
+ * that a newer envelope replaced.
+ */
+const fresher = (record, ts) => ts > (record.updated ?? '');
+
+/** One short text for what is kept of a peer, such as its encryption key. */
+const keptOf = (record) => hashOf(JSON.stringify(Object.entries(record.kept ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))));
+
+/** The protocols a peer said it speaks, in a handshake envelope of protocol `v` with these fields. */
+const listOf = (v, fields) => protocolsOf({ v, ...('protocols' in fields && { protocols: fields.protocols }) });
+
+// --- Records --------------------------------------------------------------------
+
+/** Writes the records of a new agent. "self" comes last: its presence means the agent exists. */
+async function setUp(storage, self, rules = BASELINE_RULES) {
+  await storage.put('rules', rules);
+  await storage.put('self', self);
+}
+
+/** `storage` for an agent that only reads: a write throws, and nothing is written. */
+const readingOnly = (storage) => ({
+  get: (key) => storage.get(key),
+  list: (folder) => storage.list(folder),
+  put: async (key) => { throw new Error(`Not written: ${key}. This command only reads.`); },
+  delete: async (key) => { throw new Error(`Not deleted: ${key}. This command only reads.`); },
+});
+
+/** The parts of the engine, all in one class until each is moved to a file of its own. */
+class AgentWhole {
+  constructor(core) {
+    this.core = core;
+  }
+
+  /**
+   * A delivery to a peer was refused with the answer that the other side does not speak the
+   * protocol the envelope is written in. The caller keeps the envelope. The owner is told once
+   * for each link and protocol. Nothing else is done on that answer: it is unsigned. `key` and
+   * `address` say which envelope was refused, and where: an answer from an address the peer has
+   * left since, after a `link.update` moved that envelope, says nothing about the link.
+   */
+  async refused(peer, protocol, { key: which, address } = {}) {
+    if (which !== undefined && address !== undefined) {
+      const item = await this.core.db.get(`outbox/${which}`);
+      if (item?.address !== undefined && item.address !== address) return;
+    }
+    const link = await this.core.db.get(KEY.link(peer));
+    const key = link?.state === 'active' ? KEY.link(peer) : KEY.request(peer);
+    const held = link?.state === 'active' ? link : await this.core.db.get(key);
+    if (!held || held.refused === protocol) return;
+    await this.core.notices.notify({ kind: 'refused', peer, label: held.label ?? cleanLabel(held.name, peer), protocol });
+    await this.core.db.put(key, { ...held, refused: protocol });
+  }
+
+  /**
+   * A delivery was refused with the answer that the other side could not open the envelope. It
+   * may hold a new key that this agent was not told yet, and tells it on such an envelope. So an
+   * envelope that can be written again is kept, and `requeue` seals it again, with the same id,
+   * when a `link.update` brings another key. The owner is told once for each link. The answer is
+   * unsigned, and nothing else is done on it. Returns false for an envelope that is not kept.
+   *
+   * The mark is what the envelope was sealed to, not what the link holds now: the `link.update`
+   * with the new key may have arrived while the delivery was under way. When the link holds
+   * another key already, the envelope is sealed again at once, and the owner is told nothing.
+   * `sig` is the signature of the envelope that was refused, and `address` where: one written
+   * again meanwhile, or sent elsewhere after a `link.update`, is another case, and kept as it is.
+   */
+  async unopened(key, { sig, address } = {}) {
+    const item = await this.core.db.get(`outbox/${key}`);
+    const link = item?.peer && (await this.core.db.get(KEY.link(item.peer)));
+    if (!item?.content || link?.state !== 'active') return false;
+    if ((sig !== undefined && item.envelope?.sig !== sig) || (address !== undefined && item.address !== address)) return true;
+    // An envelope queued before the outbox recorded what it was sealed to is taken to be sealed to what the link holds.
+    const sealed = item.sealed ?? keptOf(link);
+    await this.core.db.put(`outbox/${key}`, { ...item, unopened: sealed });
+    if (sealed !== keptOf(link)) {
+      await this.requeue(item.peer, link);
+    } else if (!link.unopened) {
+      await this.core.notices.notify({ kind: 'unopened', peer: item.peer, label: link.label });
+      await this.core.db.put(KEY.link(item.peer), { ...link, unopened: true });
+    }
+    return true;
+  }
+
+  /**
+   * Brings what waits in the outbox for one peer in line with its link: an envelope that was
+   * held, or written in an older protocol than the link is on now, is written in the link's
+   * protocol, with the same id and time. While the link is stalled, everything stays as it is.
+   */
+  async requeue(peer, link) {
+    if (link.state !== 'active' || (await this.core.protocols.stalled(link))) return;
+    const protocol = protocolOf(link);
+    const wire = (await this.core.protocols.spoken()).wire(protocol);
+    for (const key of await this.core.db.list('outbox')) {
+      const item = await this.core.db.get(`outbox/${key}`);
+      // Also what the peer answered it could not open, once another key of that peer is held.
+      const resealed = item?.unopened !== undefined && item.unopened !== keptOf(link);
+      if (item?.peer !== peer || !item.content || (item.envelope?.v === protocol && !resealed)) continue;
+      // Written anew after an attempt, it is due at once: what kept it from being taken may be over.
+      const { held: _held, unopened: _unopened, tries, tried: _tried, after: _after, why: _why, ...kept } = item;
+      if (await this.withhold(peer, link, key, item, wire)) continue;
+      try {
+        const envelope = wire.write(item.content, await this.core.protocols.context(wire, { peer: link.kept }));
+        const { address, token, auth } = item.envelope ? item : link;
+        // Once written for a protocol that encrypts, it stays marked so: see `outbox`.
+        await this.core.db.put(`outbox/${key}`, defined({ ...kept, envelope, address, token, auth, sealed: keptOf(link), encrypted: wire.encrypted || kept.encrypted || undefined, ...(tries !== undefined && { tries: 0 }) }));
+        if (!item.envelope) this.core.queued.add(key);
+      } catch (error) {
+        if (!(error instanceof EnvelopeError)) throw error;
+        // What it says does not fit an envelope of the new protocol, so it can never be delivered:
+        // an encrypted envelope holds less than one in clear. No receipt for it can come either.
+        await this.core.db.delete(`outbox/${key}`);
+        this.end(item, 'not-rewritable');
+        await this.core.db.delete(KEY.sent(peer, item.content.id));
+        await this.core.notices.notify({ kind: 'dropped', peer, label: link.label, type: item.content.type, id: item.content.id, protocol });
+      }
+    }
   }
 
   // --- Delivery ---------------------------------------------------------------
@@ -4670,44 +4734,6 @@ class AgentWhole {
     },
   };
 
-  /**
-   * Adds an item to the inbox under a key that sorts by arrival, and returns true. When the peer
-   * already has as many unread items as the owner allows, or as many bytes, it adds nothing and
-   * returns false. The owner is told the first time, and not again until the inbox has been read.
-   * One item is always taken when the peer has none waiting, whatever its size.
-   */
-  async arrived(item) {
-    const record = defined(item);
-    const size = Buffer.byteLength(JSON.stringify(record));
-    const { items, bytes, told } = await this.inboxed(item.peer);
-    const { maxItems, maxBytes } = await this.inboxLimits();
-    if (items && (items >= maxItems || bytes + size > maxBytes)) {
-      if (!told) {
-        const link = await this.core.db.get(KEY.link(item.peer));
-        await this.core.notices.notify({ kind: 'inbox-full', peer: item.peer, label: link?.label ?? item.peer, items, bytes });
-      }
-      await this.core.db.put(`inboxed/${item.peer}`, { items, bytes, told: true });
-      return false;
-    }
-    await this.core.db.put(`inbox/${pad(this.core.now().getTime())}-${b64u(this.core.random(6))}`, record);
-    await this.core.db.put(`inboxed/${item.peer}`, defined({ items: items + 1, bytes: bytes + size, told }));
-    return true;
-  }
-
-  /**
-   * How many unread items, and bytes of them, a peer has in the inbox, as its own record keeps
-   * them. No record is none: the inbox holds nothing of that peer's.
-   */
-  async inboxed(peer) {
-    return (await this.core.db.get(`inboxed/${peer}`)) ?? { items: 0, bytes: 0 };
-  }
-
-  /** The owner's limits on what one peer may leave unread: { maxItems, maxBytes }. */
-  async inboxLimits() {
-    const self = await this.core.self.profile();
-    return { maxItems: self.inboxItems ?? INBOX_ITEMS, maxBytes: (self.inboxMb ?? INBOX_MB) * MB };
-  }
-
   // --- Internals --------------------------------------------------------------
 
   /**
@@ -4780,14 +4806,6 @@ class AgentWhole {
     await this.core.db.put(key, defined({ envelope, address, token, auth, basis, peer, type, ...(!fixed && { content, sealed: keptOf(record), encrypted: wire.encrypted || undefined }), ...(probe && { probe }) }));
     this.core.queued.add(key.slice('outbox/'.length));
     return { id: content.id, ts: content.ts, envelope };
-  }
-
-  async track(peer, { id, ts, held }, basis, kept = {}) {
-    const record = Object.fromEntries(Object.entries({ ts, confirmed: null, basis, ...kept }).filter(([, value]) => value !== undefined));
-    await this.core.db.put(KEY.sent(peer, id), record);
-    if (!held) return { id };
-    const { label, protocol, needs, next } = await this.core.links.describe(peer, await this.core.db.get(KEY.link(peer)));
-    return { id, held, label, protocol, needs, ...(next && { next }) };
   }
 
   /**
@@ -4924,7 +4942,7 @@ class Agent {
       rules: new AgentRules(core),
       linking: new AgentLinking(core),
       links: new AgentLinks(core),
-      messages: whole,
+      messages: new AgentMessages(core),
       outbox: whole,
       receive: whole,
     });
