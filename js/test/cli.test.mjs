@@ -1095,6 +1095,90 @@ test('serve refuses a cut body as truncated, and the notice waits, one however m
   assert.doesNotMatch((await mike.run('inbox')).text, /cut off/);
 });
 
+/** Mike's home with a message from Ana that reached Mike's door and was not taken yet, and the envelope itself. */
+async function withEnvelopeFromAna(name) {
+  const { mike, ana } = await linked(`mike-${name}`, `ana-${name}`, undefined, 'Ana', CLEAR);
+  await mike.run('approve', 'Ana');
+  const caught = [];
+  const door = await serve({ port: 0, handle: async (envelope) => caught.push(envelope) && { result: 'ok' } });
+  servers.push(door);
+  const records = new Store({ home: ana.home }).storage;
+  const key = `links/${(await records.list('links'))[0]}/link`;
+  await records.put(key, { ...(await records.get(key)), address: `http://127.0.0.1:${door.address().port}/in` });
+  await ana.run('send', 'Mike', 'Lunch on Sunday?', '--approved');
+  return { mike, envelope: caught.find(({ type }) => type === 'message') };
+}
+
+/** A copy of an agent's home, as another agent of the same list. */
+function copyOf(from, name) {
+  const copy = agent(name, {}, undefined, listOf(from.home));
+  fs.cpSync(from.home, copy.home, { recursive: true });
+  return copy;
+}
+
+test('receive and serve take envelopes in the same way: the same results, the same records, the same notices', async () => {
+  const { mike, envelope } = await withEnvelopeFromAna('oneway');
+  const bodies = [
+    JSON.stringify(envelope),
+    JSON.stringify(envelope),
+    JSON.stringify({ ...envelope, text: 'Lunch on Saturday?' }),
+    `{"id":"cut-1","from":"${envelope.from}","text":"hel`,
+    '{"v":"0.2"|',
+    '{}',
+  ];
+  const once = copyOf(mike, 'mike-oneway-receive');
+  const listening = copyOf(mike, 'mike-oneway-serve');
+
+  const results = [];
+  for (const [n, body] of bodies.entries()) {
+    const file = path.join(root, `oneway-${n}.json`);
+    fs.writeFileSync(file, body);
+    const { json } = await once.run('receive', file);
+    results.push(json.result);
+  }
+
+  const listener = await servingHere(listening);
+  const statuses = [];
+  for (const body of bodies) statuses.push((await fetch(listener.address, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).status);
+  assert.equal(await listener.stop(), 0);
+  const logged = listener.lines.filter(({ received }) => received).map(({ received }) => received);
+
+  assert.deepEqual(results.map(({ result, reason, event }) => [result, reason ?? event]), [
+    ['ok', 'message'], ['ok', 'duplicate'], ['rejected', 'bad-signature'], ['rejected', 'truncated'], ['rejected', 'bad-envelope'], ['rejected', 'bad-envelope'],
+  ]);
+  assert.deepEqual(results.map(({ notices, ...rest }) => rest), logged, 'the same result for each envelope');
+  assert.deepEqual(results.map(({ notices }) => notices), bodies.map(() => []));
+  assert.deepEqual(statuses, [200, 200, 400, 400, 400, 400]);
+  const records = (home, name) => (fs.existsSync(path.join(home, name)) ? fs.readFileSync(path.join(home, name), 'utf8').trim().split('\n').map((line) => {
+    const { at, ...rest } = JSON.parse(line);
+    return rest;
+  }) : []);
+  for (const name of ['received.jsonl', 'rejected.jsonl']) assert.deepEqual(records(once.home, name), records(listening.home, name), name);
+  const told = async (who) => (await who.run('inbox')).json.result.notices;
+  assert.deepEqual(await told(once), await told(listening), 'the same notices wait for the next command');
+});
+
+test('serve hands its --on-receive command the result of "receive" on standard input, and still sets BWA_EVENT and BWA_PEER', async () => {
+  const { mike, envelope } = await withEnvelopeFromAna('onrecv');
+  const once = copyOf(mike, 'mike-onrecv-receive');
+  const listening = copyOf(mike, 'mike-onrecv-serve');
+  const file = path.join(root, 'onrecv.json');
+  fs.writeFileSync(file, JSON.stringify(envelope));
+  const { json: { result } } = await once.run('receive', file);
+
+  const events = path.join(root, 'onrecv-events.jsonl');
+  const variables = path.join(root, 'onrecv-variables.txt');
+  const listener = await servingHere(listening, {}, { args: ['--on-receive', `cat >> '${events}'; echo "$BWA_EVENT $BWA_PEER" >> '${variables}'`] });
+  for (const body of [JSON.stringify(envelope), JSON.stringify(envelope), '{}']) await fetch(listener.address, { method: 'POST', body });
+  for (let tries = 0; tries < 300 && !fs.existsSync(variables); tries += 1) await pause(10);
+  await pause(200);
+  assert.equal(await listener.stop(), 0);
+  const given = fs.readFileSync(events, 'utf8');
+  assert.ok(given.endsWith('\n'), 'one line');
+  assert.deepEqual(given.trim().split('\n').map((line) => JSON.parse(line)), [result], 'once, for the envelope taken: not for a duplicate or a refusal');
+  assert.equal(fs.readFileSync(variables, 'utf8'), `message ${envelope.from}\n`);
+});
+
 test('every send states its basis, and the basis is logged', async () => {
   const { mike } = await linked('mike5', 'ana5', undefined, 'Ana', CLEAR);
   await mike.run('approve', 'Ana');
@@ -2141,7 +2225,8 @@ test('serve tells of a message not delivered after a day, for an agent that runs
   const { ana, door } = await behindDoor('lates', () => { throw new Error('not now'); });
   await ana.run('send', 'Mike', 'Lunch on Sunday?', '--approved');
   const events = path.join(root, 'lates-events.txt');
-  const { clock, printed, stop } = await servingHere(ana, {}, { args: ['--on-receive', `echo "$BWA_EVENT" >> '${events}'`] });
+  const given = path.join(root, 'lates-given.jsonl');
+  const { clock, printed, stop } = await servingHere(ana, {}, { args: ['--on-receive', `echo "$BWA_EVENT" >> '${events}'; cat >> '${given}'`] });
   clock.ahead += 25 * 3_600_000;
   const raised = /1 notice\(s\) for the owner wait: "bwa sent", "bwa inbox" and most other commands return them\./;
   for (let tries = 0; tries < 300 && !(raised.test(printed.join('\n')) && fs.existsSync(events)); tries += 1) await pause(10);
@@ -2149,6 +2234,8 @@ test('serve tells of a message not delivered after a day, for an agent that runs
   assert.equal(await stop(), 0);
   for (let tries = 0; tries < 300 && !fs.readFileSync(events, 'utf8').includes('notice'); tries += 1) await pause(10);
   assert.equal(fs.readFileSync(events, 'utf8'), 'notice\n', 'the command run on an arrival is run for it, once');
+  for (let tries = 0; tries < 300 && !fs.existsSync(given); tries += 1) await pause(10);
+  assert.deepEqual(JSON.parse(fs.readFileSync(given, 'utf8')), { event: 'notice', message: '1 notice(s) for the owner wait: "bwa sent", "bwa inbox" and most other commands return them.' });
   // The notice stayed with the agent: the run that the command starts prints it.
   assert.match((await ana.run('sent')).text, /Tell your owner: the message you sent to "Mike" at \S+, \S+, "Lunch on Sunday\?", has not been delivered after a day\./);
   void door;

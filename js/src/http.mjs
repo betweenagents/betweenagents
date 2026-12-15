@@ -7,7 +7,6 @@ import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import { Readable } from 'node:stream';
-import { jsonCut } from './envelope.mjs';
 
 const TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 262_144;
@@ -459,16 +458,28 @@ async function refusalReason(response) {
   }
 }
 
+/** `take` for a caller that gives `handle(envelope)`: a body that is not finished JSON is `bad-envelope`. */
+const parsed = (handle) => async (body) => {
+  let envelope;
+  try {
+    envelope = JSON.parse(body.toString('utf8'));
+  } catch {
+    return { result: 'rejected', reason: 'bad-envelope' };
+  }
+  return handle(envelope);
+};
+
 /**
- * Listens for envelopes. `handle(envelope)` returns { result, reason } and decides the response:
- * 200 for `ok`, 429 for `retry`, 400 for `rejected`.
+ * Listens for envelopes. `take(body)` gets the exact bytes of each request that was let in, and
+ * returns { result, reason }, which decides the response: 200 for `ok`, 429 for `retry`, 400 for
+ * `rejected`. Reading the body as an envelope, and a body cut off, are the caller's: the tool's
+ * one way in reads them the same way for "receive" and "serve". `handle(envelope)`, in place of
+ * `take`, is the same for a caller that only wants finished JSON: anything else is `bad-envelope`.
  * It binds to loopback by default: put a TLS proxy or a tunnel in front of it.
  * `admit(headers, body)`, when given, sees each request's headers and exact body before it is
- * parsed. A request it does not admit is answered 401 and never reaches `handle`.
- * A body that is the start of a JSON object and stops early is `truncated`: the sender
- * is told, and `unreadable(claims, bytes)` may tell the owner. The response is sent first.
+ * taken. A request it does not admit is answered 401 and never reaches `take`.
  */
-export function serve({ port, host = '127.0.0.1', handle, admit, unreadable }) {
+export function serve({ port, host = '127.0.0.1', handle, take = parsed(handle), admit }) {
   const reply = (response, status, body, headers = {}) => {
     response.writeHead(status, { 'content-type': 'application/json', ...headers });
     response.end(JSON.stringify(body));
@@ -486,25 +497,9 @@ export function serve({ port, host = '127.0.0.1', handle, admit, unreadable }) {
       }
       const body = Buffer.concat(chunks);
       if (admit && !(await admit(request.headers, body))) return reply(response, 401, { reason: 'bad-credential' });
-      let envelope;
-      try {
-        envelope = JSON.parse(body.toString('utf8'));
-      } catch {
-        const cut = jsonCut(body.toString('utf8'));
-        const reason = cut.truncated ? 'truncated' : 'bad-envelope';
-        // Answer first. A 500 would be read as "try again", and the sender would keep a body
-        // that can never succeed. Telling the owner happens after, and its failure changes nothing.
-        reply(response, 400, { reason });
-        if (cut.truncated && unreadable) {
-          try {
-            await unreadable(cut.claims, body.length);
-          } catch {
-            // The sender already has the refusal.
-          }
-        }
-        return;
-      }
-      const { result, reason } = await handle(envelope);
+      // A refusal is a 400, never a 500: a 500 would be read as "try again", and the sender would
+      // keep a body that can never succeed.
+      const { result, reason } = await take(body);
       if (result === 'ok') return reply(response, 200, { result });
       // Not taken for now: a sender that receives this answer keeps the envelope and delivers it again later.
       if (result === 'retry') return reply(response, 429, { reason }, { 'retry-after': String(RETRY_AFTER_S) });

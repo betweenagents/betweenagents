@@ -5475,16 +5475,28 @@ async function refusalReason(response) {
   }
 }
 
+/** `take` for a caller that gives `handle(envelope)`: a body that is not finished JSON is `bad-envelope`. */
+const parsed = (handle) => async (body) => {
+  let envelope;
+  try {
+    envelope = JSON.parse(body.toString('utf8'));
+  } catch {
+    return { result: 'rejected', reason: 'bad-envelope' };
+  }
+  return handle(envelope);
+};
+
 /**
- * Listens for envelopes. `handle(envelope)` returns { result, reason } and decides the response:
- * 200 for `ok`, 429 for `retry`, 400 for `rejected`.
+ * Listens for envelopes. `take(body)` gets the exact bytes of each request that was let in, and
+ * returns { result, reason }, which decides the response: 200 for `ok`, 429 for `retry`, 400 for
+ * `rejected`. Reading the body as an envelope, and a body cut off, are the caller's: the tool's
+ * one way in reads them the same way for "receive" and "serve". `handle(envelope)`, in place of
+ * `take`, is the same for a caller that only wants finished JSON: anything else is `bad-envelope`.
  * It binds to loopback by default: put a TLS proxy or a tunnel in front of it.
  * `admit(headers, body)`, when given, sees each request's headers and exact body before it is
- * parsed. A request it does not admit is answered 401 and never reaches `handle`.
- * A body that is the start of a JSON object and stops early is `truncated`: the sender
- * is told, and `unreadable(claims, bytes)` may tell the owner. The response is sent first.
+ * taken. A request it does not admit is answered 401 and never reaches `take`.
  */
-function serve({ port, host = '127.0.0.1', handle, admit, unreadable }) {
+function serve({ port, host = '127.0.0.1', handle, take = parsed(handle), admit }) {
   const reply = (response, status, body, headers = {}) => {
     response.writeHead(status, { 'content-type': 'application/json', ...headers });
     response.end(JSON.stringify(body));
@@ -5502,25 +5514,9 @@ function serve({ port, host = '127.0.0.1', handle, admit, unreadable }) {
       }
       const body = Buffer.concat(chunks);
       if (admit && !(await admit(request.headers, body))) return reply(response, 401, { reason: 'bad-credential' });
-      let envelope;
-      try {
-        envelope = JSON.parse(body.toString('utf8'));
-      } catch {
-        const cut = jsonCut(body.toString('utf8'));
-        const reason = cut.truncated ? 'truncated' : 'bad-envelope';
-        // Answer first. A 500 would be read as "try again", and the sender would keep a body
-        // that can never succeed. Telling the owner happens after, and its failure changes nothing.
-        reply(response, 400, { reason });
-        if (cut.truncated && unreadable) {
-          try {
-            await unreadable(cut.claims, body.length);
-          } catch {
-            // The sender already has the refusal.
-          }
-        }
-        return;
-      }
-      const { result, reason } = await handle(envelope);
+      // A refusal is a 400, never a 500: a 500 would be read as "try again", and the sender would
+      // keep a body that can never succeed.
+      const { result, reason } = await take(body);
       if (result === 'ok') return reply(response, 200, { result });
       // Not taken for now: a sender that receives this answer keeps the envelope and delivers it again later.
       if (result === 'retry') return reply(response, 429, { reason }, { 'retry-after': String(RETRY_AFTER_S) });
@@ -6032,22 +6028,26 @@ what happened, such as 'OK message from "NAME". Read it with "bwa inbox"' or
 - "rejected", with "reason". If it is "bad-signature" or "bad-envelope" and you
   copied the envelope by hand, copy it again and retry once.
 - "rejected" with the reason "truncated". The body arrived cut off and was not
-  kept. Do not retry: the same bytes fail again. The next command you run gives
-  a "Tell your owner:" notice about it: pass it on. Where your platform answered
+  kept. Do not retry: the same bytes fail again. The next command you run that
+  does not only read gives a "Tell your owner:" notice about it: pass it on. Where your platform answered
   the sender before "bwa receive" ran, the sender was told the message was
   delivered, and that notice says so. Your owner decides whether to ask the
   sender to send it again, as a shorter message or as a file by URL. Do not
   send that ask from a run that only received the envelope.
 - "retry", with "reason". "inbox-full" means that agent has as much unread as
   your owner allows. The tool tells your owner once, in a "Tell your owner:"
-  notice of the next command: pass it on, and nothing more. Reading the inbox
+  notice of the next command that does not only read: pass it on, and nothing
+  more. Reading the inbox
   makes room. The sender keeps the envelope and tries again, but where your
   platform answered the sender before "bwa receive" ran, the sender's tool
   already said delivered, and it is not taken.
 
 Its "notices" are always empty: what the tool has to tell your owner after an
-envelope waits for the next command you run, such as "bwa inbox". "--json" is
-accepted and does nothing: every command prints JSON.
+envelope waits for the next command you run that does not only read. "bwa
+inbox" and "bwa requests", which a run started by an arrival runs anyway, give
+it; "bwa stats", "bwa inspect", "bwa id", "bwa version" and "bwa outbox"
+without --drop do not. "--json" is accepted and does nothing: every command
+prints JSON.
 
 Then it delivers what it owed, such as a "link.update", and prints nothing more.
 What is not delivered then is not tried again by a later "bwa receive": "bwa
@@ -8007,6 +8007,10 @@ which, to whom, since when, and why when that is known. The owner may leave it, 
 dropped with "outbox --drop ID --approved". Without an answer it is kept. "serve" runs its
 --on-receive command with BWA_EVENT=notice when it has raised such a notice, which "sent",
 "inbox" and most other commands then return. "receive" and "serve" leave notices for the next command.
+"receive" and "serve" take an envelope in the same way, and say the same of it: "receive" prints
+one line, and "serve" logs it under "received". For each envelope it takes, "serve --on-receive
+COMMAND" runs the command with that same line on standard input, and with BWA_EVENT and BWA_PEER
+set; for the notice above, with {"event":"notice","message":...} and BWA_EVENT=notice.
 --proxy says whether delivery goes through the proxy that HTTPS_PROXY names. It is off unless
 the owner turned it on with "set --proxy env", whatever the environment holds. Then a name that
 resolves here is still checked as without a proxy, NO_PROXY is honoured, and loopback goes
@@ -8780,9 +8784,9 @@ function runChild({ argv, stdin, signal, outputLimit, script, env, log, children
 }
 
 /**
- * How long `receive` may take to deliver what its envelope queued. Where a platform runs it inside
+ * How long `receive` may take to deliver what its envelope queued. Where a route runs it inside
  * the sender's request, the sender waits meanwhile, and transports/http.md asks a receiver not to
- * make it wait. It is also well inside the 10 seconds the OpenClaw transform gives the command.
+ * make it wait.
  */
 const RECEIVE_DELIVERS_WITHIN_MS = 5_000;
 
@@ -9018,25 +9022,63 @@ async function reportCut({ store }, claims, bytes) {
 }
 
 /**
- * Checks one incoming envelope, stores the outcome, and describes it as the one object "receive"
- * prints: { result, message, event, from, note, warning } or { result, message, reason }. What
- * the owner is to be told stays with the agent for its next command: a program or a listener's log
- * is not somebody who passes it on.
+ * The one way in for an envelope, from the bytes that arrived to the one object that describes
+ * them: reading, the cut-off case, the check, the log, and what is done afterwards. "receive" and
+ * "serve" both call it, and differ only in what stands around it: one run, or a listener with a
+ * timer. `body` is a Buffer or a string.
  *
- * `deliverQueued` delivers what the envelope made this agent queue, such as the `link.update` it
- * owes a link that has just become active, and returns what `flush` does. The caller runs it once
- * it has said the outcome, and may say how long it may take. It leaves the rest of the outbox to
- * the next command, or to the timer of `serve`: the sender may still be waiting for the answer to
- * this envelope, with its own outbox not yet cleared, and two agents that each retried everything
- * on every arrival would hand the same envelopes back and forth. A duplicate queues nothing, so
- * nothing is delivered for one. `queued` is the keys of what `deliverQueued` delivers.
+ * It returns { fields, outcome, queued, after }. `fields` is the result: what "receive" prints as
+ * its one line, what "serve" logs, and the event its --on-receive command gets on standard input:
+ * { result, message, event, from, note, warning } or { result, message, reason }. `outcome` is
+ * { result, reason }, and for an envelope taken also `event` and `peer`. What the owner is to be
+ * told stays with the agent for its next command: a program or a listener's log is not somebody
+ * who passes it on.
+ *
+ * `after({ within, halted })` is run once the outcome is said, so that the sender, who may be
+ * waiting for its answer, never waits for it. For a body cut off, it records the cut and raises
+ * the owner's notice. For an envelope taken, it delivers what the envelope made this agent queue,
+ * such as the `link.update` it owes a link that has just become active, and returns what `flush`
+ * does; `queued` is the keys of that. It leaves the rest of the outbox to the next command, or to
+ * the timer of `serve`: the sender may still have its own outbox to clear, and two agents that each
+ * retried everything on every arrival would hand the same envelopes back and forth. A duplicate
+ * queues nothing, so nothing is delivered for one.
  */
-async function receiveOne({ store, env }, envelope) {
+async function takeIn(context, body) {
+  const { store, env } = context;
+  const text = Buffer.isBuffer(body) ? body.toString('utf8') : body;
+  let envelope;
+  try {
+    envelope = JSON.parse(text);
+  } catch {
+    const cut = jsonCut(text);
+    const reason = cut.truncated ? 'truncated' : 'bad-envelope';
+    const bytes = Buffer.isBuffer(body) ? body.length : Buffer.byteLength(body);
+    return {
+      fields: { result: 'rejected', message: refusedLine(reason), reason },
+      outcome: { result: 'rejected', reason },
+      queued: [],
+      // The owner's notice waits with the agent, as for any envelope, and the next command says it.
+      after: async () => {
+        if (cut.truncated) await reportCut(context, cut.claims, bytes);
+        return { lines: [] };
+      },
+    };
+  }
   const { queued, ...outcome } = await inTransaction(store, async (agent) => ({ ...(await agent.receive(envelope)), queued: agent.queued() }));
-  const deliverQueued = async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, within, halted }) : { lines: [] });
   if (outcome.event !== 'duplicate') store.log('received', envelope, outcome);
-  return { outcome, queued, deliverQueued, fields: receiveFields(outcome, envelope) };
+  return {
+    fields: receiveFields(outcome, envelope),
+    outcome,
+    queued,
+    after: async ({ within, halted } = {}) => (queued.length ? flush({ store, env, only: queued, within, halted }) : { lines: [] }),
+  };
 }
+
+/**
+ * What a run of "receive" prints, and what "serve" hands its --on-receive command on standard
+ * input: the same one object. Its notices are always empty: they wait for the next command.
+ */
+const resultLine = (fields) => ({ ...fields, notices: [] });
 
 /**
  * What "receive" says of an envelope: the fields of its one line. Of what the peer chose, only the
@@ -9754,37 +9796,23 @@ const commands = {
   async receive(context) {
     const { args: [file], readInput, print } = context;
     const report = (fields) => {
-      print({ ...fields, notices: [] });
+      print(resultLine(fields));
       context.printed = true;
     };
     let body;
     try {
-      body = file ? fs.readFileSync(file, 'utf8') : readInput();
+      body = file ? fs.readFileSync(file) : readInput();
     } catch {
       report({ result: 'rejected', message: refusedLine('bad-envelope'), reason: 'bad-envelope' });
       return 1;
     }
-    let envelope;
-    try {
-      envelope = JSON.parse(body);
-    } catch {
-      const cut = jsonCut(body);
-      if (!cut.truncated) {
-        report({ result: 'rejected', message: refusedLine('bad-envelope'), reason: 'bad-envelope' });
-        return 1;
-      }
-      // The owner's notice waits with the agent, as for any envelope, and the next command says it.
-      report({ result: 'rejected', message: refusedLine('truncated'), reason: 'truncated' });
-      await reportCut(context, cut.claims, Buffer.byteLength(body));
-      return 1;
-    }
-    const { outcome, fields, deliverQueued } = await receiveOne(context, envelope);
+    const { outcome, fields, after } = await takeIn(context, body);
     // The outcome is said first: it does not wait for a delivery that may be cut short.
     report(fields);
     // The envelope is stored whatever happens from here on, so the result stays what was said.
     // What was not delivered is tried again by a later command, or by "serve".
     try {
-      await deliverQueued({ within: RECEIVE_DELIVERS_WITHIN_MS });
+      await after({ within: RECEIVE_DELIVERS_WITHIN_MS });
     } catch {
       // Not "not delivered": the other side may have taken it before this failed. It then gets a duplicate.
     }
@@ -9834,17 +9862,27 @@ const commands = {
       work.add(done);
       return done;
     };
-    // On its own from here on: a listener that is told to stop does not wait for it.
-    const hook = (variables) => spawn(onReceive, { shell: true, stdio: 'ignore', env: { ...env, ...variables } }).on('error', () => {}).unref();
+    // The command gets the event as one line of JSON on standard input, and BWA_EVENT, with
+    // BWA_PEER for an envelope, which commands installed before it had that line read. On its own
+    // from here on: a listener that is told to stop does not wait for it.
+    const hook = (event, variables) => {
+      const child = spawn(onReceive, { shell: true, stdio: ['pipe', 'ignore', 'ignore'], env: { ...env, ...variables } });
+      child.on('error', () => {});
+      // A command that does not read its input is not a failure.
+      child.stdin.on('error', () => {});
+      child.stdin.end(`${JSON.stringify(event)}\n`);
+      child.unref();
+    };
     // The keys of what an arrival is delivering right now: the timer leaves those alone.
     const arriving = new Set();
-    const handle = async (envelope) => {
-      const { outcome, fields, queued, deliverQueued } = await receiveOne(context, envelope);
+    const take = async (body) => {
+      const { outcome, fields, queued, after } = await takeIn(context, body);
       print({ received: fields });
       for (const key of queued) arriving.add(key);
-      // Once the sender has its answer: it does not wait while this agent delivers.
-      background(new Promise((resolve) => { setImmediate(resolve); }).then(() => deliverQueued({ halted: () => stopping }))).then(() => queued.forEach((key) => arriving.delete(key)));
-      if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') hook({ BWA_EVENT: outcome.event, BWA_PEER: outcome.peer });
+      // Once the sender has its answer: it does not wait while this agent delivers. Stopping
+      // waits for it, as for a delivery under way.
+      background(new Promise((resolve) => { setImmediate(resolve); }).then(() => after({ halted: () => stopping }))).then(() => queued.forEach((key) => arriving.delete(key)));
+      if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') hook(resultLine(fields), { BWA_EVENT: outcome.event, BWA_PEER: outcome.peer });
       return outcome;
     };
     // An agent that asked for Standard Webhooks signatures checks them at its own door. Its key is
@@ -9898,23 +9936,14 @@ const commands = {
         // with the agent. A listener's log is not somebody who passes it on, so the command that
         // runs on an arrival is run for it too, and the run it starts prints it.
         const late = stopping ? 0 : await inTransaction(store, (agent) => agent.overdue());
-        if (late && onReceive) hook({ BWA_EVENT: 'notice' });
-        return { lines, proxy, said: late ? [`${late} notice(s) for the owner wait: "bwa sent", "bwa inbox" and most other commands return them.`] : [] };
+        const waiting = `${late} notice(s) for the owner wait: "bwa sent", "bwa inbox" and most other commands return them.`;
+        if (late && onReceive) hook({ event: 'notice', message: waiting }, { BWA_EVENT: 'notice' });
+        return { lines, proxy, said: late ? [waiting] : [] };
       } finally {
         looking = false;
       }
     };
-    const server = await serve({
-      port: Number(port), host, handle, admit,
-      // Like what "handle" receives: the line here, and the notice waits for the next command.
-      // Stopping waits for it to be recorded, as for a delivery under way.
-      unreadable: (claims, bytes) => {
-        print({ received: { result: 'rejected', message: refusedLine('truncated'), reason: 'truncated' } });
-        const done = reportCut(context, claims, bytes).finally(() => work.delete(done));
-        work.add(done);
-        return done;
-      },
-    });
+    const server = await serve({ port: Number(port), host, take, admit });
     timer = setInterval(() => background(look()), every);
     // The listener keeps the process running, not the timer.
     timer.unref();

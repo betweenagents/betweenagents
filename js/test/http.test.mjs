@@ -353,35 +353,39 @@ test('a listener can tell, without any key, which requests cannot be let in', ()
   assert.deepEqual([sameSecret('k1', 'k1'), sameSecret('k1', 'k2'), sameSecret('k1', 'k1é')], [true, false, false]);
 });
 
-test('a listener tells a cut-off body from one that is merely not an envelope, and the sender is told', async () => {
-  const seen = [];
-  const handled = [];
+test('a listener hands its taker the exact bytes, and answers what the taker decided; a sender is told "truncated"', async () => {
+  const taken = [];
   const server = await serve({
     port: 0,
-    handle: async (envelope) => {
-      handled.push(envelope);
-      return { result: 'ok' };
+    take: async (body) => {
+      taken.push(body);
+      return body.toString('utf8').endsWith('}') ? { result: 'ok' } : { result: 'rejected', reason: 'truncated' };
     },
-    unreadable: (claims, bytes) => seen.push({ claims, bytes }),
   });
   try {
     const address = `http://127.0.0.1:${server.address().port}/in`;
     const post = (body) => fetch(address, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
-    const body = '{"id":"m1","text":"hello';
+    const body = '{"id":"m1","text":"héllo';
     const cut = await post(body);
     assert.equal(cut.status, 400);
     assert.deepEqual(await cut.json(), { reason: 'truncated' });
-    assert.equal(handled.length, 0);
-    assert.deepEqual(seen, [{ claims: { id: 'm1' }, bytes: Buffer.byteLength(body) }]);
-    const finished = await post('{"v":"0.2"}');
-    assert.equal(finished.status, 200, 'finished JSON is handed to the listener');
-    assert.equal(handled.length, 1);
-    const broken = await post('{"v":"0.2"|');
-    assert.equal(broken.status, 400);
-    assert.deepEqual(await broken.json(), { reason: 'bad-envelope' });
-    assert.equal(seen.length, 1, 'a broken body is not reported as cut off');
+    assert.ok(Buffer.isBuffer(taken[0]) && taken[0].equals(Buffer.from(body)), 'the bytes as they arrived');
+    assert.equal((await post('{"v":"0.2"}')).status, 200);
   } finally {
     server.close();
+  }
+  // A caller that gives handle(envelope) gets finished JSON only.
+  const handled = [];
+  const plain = await serve({ port: 0, handle: async (envelope) => handled.push(envelope) && { result: 'ok' } });
+  try {
+    const address = `http://127.0.0.1:${plain.address().port}/in`;
+    const broken = await fetch(address, { method: 'POST', body: '{"v":"0.2"|' });
+    assert.equal(broken.status, 400);
+    assert.deepEqual(await broken.json(), { reason: 'bad-envelope' });
+    assert.equal((await fetch(address, { method: 'POST', body: '{"v":"0.2"}' })).status, 200);
+    assert.deepEqual(handled, [{ v: '0.2' }]);
+  } finally {
+    plain.close();
   }
   assert.deepEqual(
     await deliver({ envelope: { id: 'm1' }, address: 'https://peer.example/in' }, {

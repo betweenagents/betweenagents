@@ -97,7 +97,7 @@ The tool keeps the owner's rules and shows them above each sender's messages, be
 | `src/mcp.mjs` | An MCP server over stdio that knows nothing of betweenagents: the handshake and the revisions of MCP, the list of tools, the check of arguments, one call at a time and its limits. |
 | `src/commands.mjs` | Every command declared once: its positionals, its options with their types, whether it needs the owner's approval or only reads, its lines of help, its tools for `bwa mcp`, and what of it is deprecated. The parser, the list of commands in `bwa help`, the catalog of `bwa mcp` and the list of what needs approval are made from it. |
 | `src/mcp-tools.mjs` | The catalog of `bwa mcp`, made from the tools each command declares, and how a call of a tool becomes a command line that no value can turn into an option. |
-| `src/cli.mjs` | The command-line adapter, and `bwa mcp`, which serves the catalog with the engine and runs each call as a command. |
+| `src/cli.mjs` | The command-line adapter, and `bwa mcp`, which serves the catalog with the engine and runs each call as a command. One function takes an envelope in, from the bytes that arrived to the result, for both `bwa receive` and `bwa serve`. |
 
 Each command is declared once, in `src/commands.mjs`, so the parser, the help, the MCP catalog and the approval list cannot disagree. A command takes only its own options: one meant for another command is refused, and nothing runs, rather than ignored. A form that is to go is marked deprecated there, with the date it was marked and what replaces it; the owner is told when it is used, at most once a week for each, and the release check fails 30 days later, until a pull request removes it. Nobody has to remember.
 
