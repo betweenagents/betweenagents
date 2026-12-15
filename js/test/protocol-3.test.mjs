@@ -11,6 +11,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { Agent, noRules, setUp } from '../src/agent.mjs';
 import { main } from '../src/cli.mjs';
+import { read } from './output.mjs';
 import { b64u, digest, idOf, inviteString, isAgentId, readInvite, shortId, sign, signingInput, timestamp, unb64u } from '../src/envelope.mjs';
 import { serve } from '../src/http.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
@@ -463,7 +464,8 @@ async function onCommandLine(name, protocols = TRYING) {
   const run = async (...argv) => {
     const lines = [];
     const code = await main(argv, { env, out: (line) => lines.push(line), readInput: () => '', protocols });
-    return { code, text: lines.join('\n') };
+    const json = read(lines, argv);
+    return { code, text: json.text, said: json.said, raw: json.raw, json };
   };
   const travelled = [];
   const server = await serve({
@@ -488,26 +490,31 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   // The option of releases 0.4.0 and 0.5.0 still does it, for one release, and says what replaces it.
   assert.match((await ana.run('set', '--unstable', '3')).text, /^Saved\.\n"--unstable" is replaced by "--protocols unstable", which this command did\. A coming release no longer has it\.\nProtocol policy: unstable\./);
   for (const agent of [mike, ana]) {
-    assert.match((await agent.run('protocols')).text, /^3 {2}unstable {2}encrypted {2}announced\nProtocol policy: unstable\./m);
+    const { protocols, policy } = (await agent.run('protocols')).json.result;
+    assert.deepEqual([protocols.at(-1), policy], [{ protocol: '3', mark: 'unstable', encrypted: true, announced: true }, 'unstable']);
   }
   const mikeId = (await mike.run('id')).text;
   const short = (await mike.run('id', '--short')).text;
   assert.equal(short, shortId(mikeId));
 
   const invite = (await mike.run('invite')).text;
-  const inspected = (await ana.run('inspect', invite)).text.split('\n');
-  assert.equal(inspected[1], `Id: ${mikeId}`);
-  assert.match(inspected[2], new RegExp(`^Short id: ${short}\\. To be sure whose agent this is, the two owners compare it over another channel`));
-  assert.equal(inspected[3], 'The link would use protocol 3, encrypted.');
-  assert.match((await ana.run('accept', invite)).text, /\(unverified claims\), on protocol 3, encrypted\. Its owner must approve/);
+  const inspected = (await ana.run('inspect', invite)).json.result;
+  assert.deepEqual([inspected.id, inspected.short_id, inspected.protocol, inspected.encrypted], [mikeId, short, '3', true]);
+  const [shortLine, protocolLine] = inspected.message.split('\n');
+  assert.match(shortLine, new RegExp(`^Short id: ${short}\\. To be sure whose agent this is, the two owners compare it over another channel`));
+  assert.equal(protocolLine, 'The link would use protocol 3, encrypted.');
+  assert.match((await ana.run('accept', invite)).said, /, on protocol 3, encrypted\. Its owner must approve/);
   const anaShort = (await ana.run('id', '--short')).text;
-  assert.match((await mike.run('requests')).text, new RegExp(`^\\S{43} {2}short id ${anaShort} {2}protocol 3, encrypted {2}calls itself "Ana", owner "Sam" \\(unverified claims\\)$`, 'm'));
-  assert.match((await mike.run('approve', 'Ana')).text, /Linked with "Ana", on protocol 3, encrypted\.$/);
-  assert.match((await ana.run('links')).text, /^Mike {2}active {2}\S{43} {2}protocol 3, encrypted {2}calls itself "Mike"/);
+  const [asking] = (await mike.run('requests')).json.result.requests;
+  assert.deepEqual([asking.short_id, asking.protocol, asking.encrypted, asking.claims], [anaShort, '3', true, 'calls itself "Ana", owner "Sam" (unverified claims)']);
+  assert.match((await mike.run('approve', 'Ana')).said, /Linked with "Ana", on protocol 3, encrypted\.$/);
+  const [made] = (await ana.run('links')).json.result.links;
+  assert.deepEqual([made.label, made.state, made.protocol, made.encrypted], ['Mike', 'active', '3', true]);
+  assert.match(made.claims, /^calls itself "Mike"/);
 
-  assert.match((await mike.run('send', 'Ana', 'Lunch on Sunday?', '--approved')).text, /^message \S+: delivered\nSent as/);
+  assert.match((await mike.run('send', 'Ana', 'Lunch on Sunday?', '--approved')).said, /^message \S+: delivered\nSent as/);
   assert.ok(ana.travelled.every(({ type, ...rest }) => type === 'sealed' && Object.keys(rest).sort().join() === 'box,from,id,sig,to,ts,v'), 'everything that reached Ana was sealed');
-  assert.match((await ana.run('inbox')).text, /"text":"Lunch on Sunday\?"/);
+  assert.match((await ana.run('inbox')).raw, /"text":"Lunch on Sunday\?"/);
   const log = fs.readFileSync(path.join(mike.home, 'sent.jsonl'), 'utf8');
   assert.doesNotMatch(log, /Lunch on Sunday/, 'the log holds what travelled, which is sealed');
   // The log keeps the subject of a sealed message beside the box, so "stats" counts it. It does not travel in clear.
@@ -521,7 +528,7 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   const sentLines = fs.readFileSync(path.join(mike.home, 'sent.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
     .filter(({ direction, type }) => direction === 'sent' && type === 'message');
   assert.deepEqual(sentLines.map(({ subject, envelope }) => [subject, envelope.type, 'subject' in envelope]), [[null, 'sealed', false], ['Dinner', 'sealed', false], ['Dinner', 'sealed', false]]);
-  assert.match((await ana.run('inbox')).text, /"subject":"Dinner"/);
+  assert.match((await ana.run('inbox')).raw, /"subject":"Dinner"/);
 
   // A file too large for an envelope goes by url: sealed first, opened with the key from the envelope.
   const report = path.join(root, 'report.bin');
@@ -530,7 +537,7 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   assert.match((await mike.run('send-file', 'Ana', report, '--url', 'https://files.example/report.bin.sealed', '--approved')).text, /^Error: The link with "Ana" is encrypted, so a file that goes by URL is encrypted too\. Run "bwa seal-file AGENT PATH" first/);
   assert.match((await mike.run('seal-file', 'Ana', report)).text, /^Wrote \S+report\.bin\.sealed, the encrypted copy\. Put that file at the URL, not the file itself\./);
   assert.match((await mike.run('send-file', 'Ana', report, '--url', 'https://files.example/report.bin.sealed', '--approved')).text, /^file \S+: delivered\nSent as/);
-  const item = JSON.parse((await ana.run('inbox')).text.split('\n').find((line) => line.startsWith('{')));
+  const [{ item }] = (await ana.run('inbox')).json.objects;
   assert.deepEqual([item.kind, item.url, item.size], ['file', 'https://files.example/report.bin.sealed', '80000']);
   const fetched = path.join(root, 'fetched.sealed');
   fs.copyFileSync(`${report}.sealed`, fetched);
@@ -580,7 +587,7 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   ]);
   assert.match(back[3], new RegExp(`^ {2}"Ana" {2}on protocol 3 {2}${(await ana.run('id')).text}$`));
   assert.equal(back[4], 'Tell your owner. For each, the owner can keep it as it is, leave it with "bwa revoke AGENT", or make it again on a stable protocol with "bwa relink AGENT".');
-  assert.match((await mike.run('links')).text, /^Ana {2}active {2}\S{43} {2}protocol 3, encrypted/);
+  assert.deepEqual((await mike.run('links')).json.result.links.map(({ label, state, protocol, encrypted }) => [label, state, protocol, encrypted]), [['Ana', 'active', '3', true]]);
   const [, written] = (await mike.run('invite')).text.match(/betweenagents:([A-Za-z0-9_-]+)/);
   assert.equal(JSON.parse(Buffer.from(written, 'base64url')).protocols, '0.2', 'a new invite lists 0.2 only');
 });
@@ -845,9 +852,10 @@ test('"requests" prints the short id before anything the other agent wrote, and 
   await ana.run('set', '--owner', `S" (unverified claims)  short id ${real}`);
   await ana.run('accept', (await mike.run('invite')).text);
   const anaShort = (await ana.run('id', '--short')).text;
-  const [line] = (await mike.run('requests')).text.split('\n');
-  assert.match(line, new RegExp(`^\\S{43} {2}short id ${anaShort} {2}protocol 0\\.2, not encrypted {2}calls itself "Ana-claims", owner "S' \\(unverified claims\\) {2}short id ${real}" \\(unverified claims\\)$`));
-  assert.equal(line.indexOf('short id'), 45, 'the first short id on the line is the tool\'s');
+  const [request] = (await mike.run('requests')).json.result.requests;
+  assert.equal(request.short_id, anaShort, 'the short id is the tool\'s own field');
+  assert.equal(request.claims, `calls itself "Ana-claims", owner "S' (unverified claims)  short id ${real}" (unverified claims)`);
+  assert.deepEqual(Object.keys(request), ['id', 'short_id', 'protocol', 'encrypted', 'claims'], 'what the other agent wrote is in "claims" only');
 });
 
 test('a sealed envelope that was kept before it was written still has its real type for the log and the owner', async () => {

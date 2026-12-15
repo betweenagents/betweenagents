@@ -10,6 +10,7 @@ import { after, test } from 'node:test';
 import { Agent } from '../src/agent.mjs';
 import { APPROVAL, COMMANDS, DECLARED, HELP_SECTIONS, deprecatedForms, deprecatedUses, helpList } from '../src/commands.mjs';
 import { COMMAND_NAMES, main, noticeLine, usage } from '../src/cli.mjs';
+import { read } from './output.mjs';
 import { Store } from '../src/store.mjs';
 import { deprecatedTooLong } from '../../tools/release.mjs';
 
@@ -22,7 +23,8 @@ async function run(argv, env, clock) {
   const lines = [];
   const logs = [];
   const code = await main(argv, { env, clock, out: (line) => lines.push(line), log: (line) => logs.push(line), readInput: () => '' });
-  return { code, text: lines.join('\n'), logs: logs.join('\n') };
+  const json = read(lines, argv);
+    return { code, text: json.text, said: json.said, raw: json.raw, json, logs: logs.join('\n') };
 }
 
 test('every command refuses each option of another command, as a usage error that changes nothing', async () => {
@@ -34,10 +36,11 @@ test('every command refuses each option of another command, as a usage error tha
     for (const [option, { type }] of every) {
       if (Object.hasOwn(command.options, option)) continue;
       const argv = [command.name, type === 'boolean' ? `--${option}` : `--${option}=x`];
-      const { code, text, logs } = await run(argv, env);
+      const { code, json, logs } = await run(argv, env);
       assert.equal(code, 2, argv.join(' '));
-      // "bwa mcp" keeps its standard output for JSON-RPC.
-      const said = command.name === 'mcp' ? logs : text;
+      // "bwa mcp" keeps its standard output for JSON-RPC. Every other command says it as an error.
+      if (command.name !== 'mcp') assert.equal(json.result.result, 'error', argv.join(' '));
+      const said = command.name === 'mcp' ? logs : `Error: ${json.result.message}`;
       assert.match(said, command.refused ? /^Error: \w+ takes no arguments\. Its one option is / : new RegExp(`^Error: "${command.name}" takes no [^\\n]+\\. Nothing was changed\\. `), argv.join(' '));
       tried += 1;
     }
@@ -48,10 +51,11 @@ test('every command refuses each option of another command, as a usage error tha
 
 test('options given to the wrong command, which used to run without a word, are refused', async () => {
   const env = { BWA_HOME: path.join(root, 'none') };
-  assert.deepEqual(await run(['links', '--port', '99', '--urgent', '--media', 'x'], env), { code: 2, text: 'Error: "links" takes no --port. Nothing was changed. "bwa help" lists the options of each command.', logs: '' });
+  const refused = await run(['links', '--port', '99', '--urgent', '--media', 'x'], env);
+  assert.deepEqual([refused.code, refused.json.objects, refused.logs], [2, [{ result: 'error', message: '"links" takes no --port. Nothing was changed. "bwa help" lists the options of each command.', notices: [] }], '']);
   // Before the command too, and with a hint where the option belongs.
-  assert.equal((await run(['--link', 'Ana', 'invite'], env)).text, 'Error: "invite" takes no --link. Nothing was changed. Tell one linked agent where to deliver with "bwa set --address URL --link AGENT".');
-  assert.equal((await run(['send', 'Ana', 'hi', '--approved', '--remove-never-do', '1'], env)).text, 'Error: "send" takes no rules. Nothing was changed. Record rules with "bwa rule".');
+  assert.equal((await run(['--link', 'Ana', 'invite'], env)).said, 'Error: "invite" takes no --link. Nothing was changed. Tell one linked agent where to deliver with "bwa set --address URL --link AGENT".');
+  assert.equal((await run(['send', 'Ana', 'hi', '--approved', '--remove-never-do', '1'], env)).said, 'Error: "send" takes no rules. Nothing was changed. Record rules with "bwa rule".');
   // An option no command takes is refused as before.
   assert.match((await run(['links', '--nonsense'], env)).text, /Unknown option '--nonsense'/);
   // --help is every command's.
@@ -69,7 +73,7 @@ test('the declarations are whole, and the commands are those cli.mjs handles', (
     for (const [option, { type }] of Object.entries(command.options)) {
       assert.ok(['string', 'boolean'].includes(type), `${command.name} --${option}`);
       // Of the options it takes, help leaves out only these: older forms, and one that is refused.
-      const unsaid = ['init --about', 'set --unstable', 'set --no-unstable', 'outbox --freely'];
+      const unsaid = ['init --about', 'set --unstable', 'set --no-unstable', 'outbox --freely', 'receive --json'];
       assert.ok(command.help.includes(`--${option}`) || unsaid.includes(`${command.name} --${option}`), `${command.name} --${option} is in its help`);
     }
   }
@@ -108,8 +112,8 @@ test('a deprecated form is marked in "bwa help", and is told of only when it is 
   assert.deepEqual(deprecatedUses(OLD, { quick: true }).map(({ form }) => form), ['"bwa oldie"']);
   assert.deepEqual(deprecatedUses(OLD, { fast: true }).map(({ form }) => form), ['"bwa oldie"', '"bwa oldie --fast"']);
   assert.deepEqual(deprecatedUses(DECLARED.get('set'), { unstable: '3' }), []);
-  // The help of this release marks nothing.
-  assert.ok(!usage().includes('is deprecated since'));
+  // The help of this release marks one form: "receive --json", which does nothing since every command prints JSON.
+  assert.deepEqual(usage().match(/^ {34}.* is deprecated since .*$/gm), ['                                  "bwa receive --json" is deprecated since 2026-12-15: use "bwa receive"']);
 });
 
 test('the owner is told of a deprecated form once a week at most, in the tool\'s own words', async () => {
@@ -119,7 +123,7 @@ test('the owner is told of a deprecated form once a week at most, in the tool\'s
   assert.equal((await run(['init', '--name', 'Kay', '--address', 'http://127.0.0.1:9/in'], env, clock)).code, 0);
   const store = new Store({ env, clock });
   const used = (fast) => store.transaction((records) => new Agent({ storage: records, ...store.clock }).deprecated(deprecatedUses(OLD, fast ? { fast } : {})));
-  const told = async () => (await run(['links'], env, clock)).text.split('\n').filter((line) => line.startsWith('Tell your owner:'));
+  const told = async () => (await run(['links'], env, clock)).json.result.notices;
 
   await used(true);
   await used(true);
@@ -157,39 +161,74 @@ test('"bwa" run with a deprecated form runs the command and tells the owner, onc
   const marked = async (argv) => {
     const lines = [];
     const code = await main(argv, { env, clock, declarations, out: (line) => lines.push(line), readInput: () => '' });
-    return { code, lines };
+    return { code, ...read(lines, argv).result };
   };
-  const told = (lines) => lines.filter((line) => line.startsWith('Tell your owner:'));
-  const own = (lines) => lines.filter((line) => !line.startsWith('Tell your owner:'));
+  const own = ({ notices, ...rest }) => rest;
 
   const plain = await run(['links'], env, clock);
   const first = await marked(['links']);
   assert.equal(first.code, plain.code);
-  assert.deepEqual(own(first.lines), plain.text.split('\n'));
-  // Told by the same run, after the command's own answer.
-  assert.deepEqual(first.lines, [...own(first.lines), ...told(first.lines)]);
-  assert.deepEqual(told(first.lines), ['Tell your owner: this agent was run with "bwa links", which is deprecated since 2027-02-20 and goes in a coming release. Use "bwa peers" instead. Following the "Updating" section of your platform\'s guide fixes it: https://betweenagents.org/setup.md leads to it.']);
+  assert.deepEqual(own(first), { code: plain.code, ...own(plain.json.result) });
+  // Told by the same run, in the notices of its result.
+  assert.deepEqual(first.notices, ['Tell your owner: this agent was run with "bwa links", which is deprecated since 2027-02-20 and goes in a coming release. Use "bwa peers" instead. Following the "Updating" section of your platform\'s guide fixes it: https://betweenagents.org/setup.md leads to it.']);
 
   // Three days on, with the deprecated option: told of the option, not of the command again.
   now = new Date('2027-03-05T10:00:00Z');
   const plainTagged = await run(['links', '--tag', 'friends'], env, clock);
   const second = await marked(['links', '--tag', 'friends']);
-  assert.equal(second.code, plainTagged.code);
-  assert.deepEqual(own(second.lines), plainTagged.text.split('\n'));
-  const optionLines = told(second.lines);
-  assert.equal(optionLines.length, 1, optionLines.join('\n'));
-  assert.match(optionLines[0], /^Tell your owner: this agent was run with "bwa links --tag", which is deprecated since 2027-02-25 /);
+  assert.deepEqual(own(second), { code: plainTagged.code, ...own(plainTagged.json.result) });
+  assert.equal(second.notices.length, 1, second.notices.join('\n'));
+  assert.match(second.notices[0], /^Tell your owner: this agent was run with "bwa links --tag", which is deprecated since 2027-02-25 /);
 
   // Six days after the first: neither again.
   now = new Date('2027-03-08T10:00:00Z');
-  assert.deepEqual(told((await marked(['links', '--tag', 'friends'])).lines), []);
-  assert.deepEqual(told((await marked(['links'])).lines), []);
+  assert.deepEqual((await marked(['links', '--tag', 'friends'])).notices, []);
+  assert.deepEqual((await marked(['links'])).notices, []);
 
-  // More than a week after both were told (the 2nd and the 5th): both again, after the command's own answer.
+  // More than a week after both were told (the 2nd and the 5th): both again.
   now = new Date('2027-03-13T10:00:00Z');
-  const later = await marked(['links', '--tag', 'friends']);
-  assert.equal(told(later.lines).length, 2, told(later.lines).join('\n'));
-  assert.deepEqual(later.lines, [...own(later.lines), ...told(later.lines)]);
+  assert.equal((await marked(['links', '--tag', 'friends'])).notices.length, 2);
+
+  // A command that fails says it all the same, in its error, and it counts as told.
+  now = new Date('2027-03-21T10:00:00Z');
+  const failed = await marked(['links', '--tag', 'a', '--tag', 'b']);
+  assert.equal(failed.code, 2);
+  assert.equal(failed.result, 'error');
+  assert.equal(failed.notices.length, 2);
+  assert.deepEqual((await marked(['links', '--tag', 'friends'])).notices, []);
+});
+
+test('a deprecated form of a command that only reads is told each time, and nothing is written', async () => {
+  const env = { BWA_HOME: path.join(root, 'ray'), BWA_ALLOW_PRIVATE: '1' };
+  assert.equal((await run(['init', '--name', 'Ray', '--address', 'http://127.0.0.1:9/in'], env)).code, 0);
+  const id = DECLARED.get('id');
+  const declarations = new Map(DECLARED).set('id', { ...id, deprecated: { since: '2027-02-20', instead: '"bwa whoami"' } });
+  const self = path.join(env.BWA_HOME, 'self.json');
+  const before = fs.readFileSync(self, 'utf8');
+  for (let times = 0; times < 2; times += 1) {
+    const lines = [];
+    assert.equal(await main(['id'], { env, declarations, out: (line) => lines.push(line) }), 0);
+    const { result } = read(lines, ['id']);
+    assert.equal(result.notices.length, 1);
+    assert.match(result.notices[0], /^Tell your owner: this agent was run with "bwa id", which is deprecated since 2027-02-20 /);
+  }
+  assert.equal(fs.readFileSync(self, 'utf8'), before, 'the reading command wrote nothing');
+});
+
+test('"receive --json" does what "receive" does, and its deprecation waits for the next command', async () => {
+  const env = { BWA_HOME: path.join(root, 'sue'), BWA_ALLOW_PRIVATE: '1' };
+  assert.equal((await run(['init', '--name', 'Sue', '--address', 'http://127.0.0.1:9/in'], env)).code, 0);
+  const receive = async (argv) => {
+    const lines = [];
+    const code = await main(argv, { env, out: (line) => lines.push(line), readInput: () => '{"v":"0.2"}' });
+    return { code, lines };
+  };
+  const plain = await receive(['receive']);
+  const old = await receive(['receive', '--json']);
+  assert.deepEqual(old, plain);
+  assert.deepEqual(old.lines.map((line) => JSON.parse(line)), [{ result: 'rejected', message: 'REJECTED bad-envelope', reason: 'bad-envelope', notices: [] }]);
+  const next = await run(['links'], env);
+  assert.deepEqual(next.json.result.notices, ['Tell your owner: this agent was run with "bwa receive --json", which is deprecated since 2026-12-15 and goes in a coming release. Use "bwa receive" instead. Following the "Updating" section of your platform\'s guide fixes it: https://betweenagents.org/setup.md leads to it.']);
 });
 
 test('the release check fails once a deprecated form is 30 days old', () => {

@@ -70,6 +70,7 @@
 //   filekeys/<hash of a file>  { filekey, ts }: the key a file was sealed with before it is sent
 //                              by URL on an encrypted link, kept for 7 days
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import {
   AUTH_KINDS, FIRST_PROTOCOL, MAX_PROTOCOLS, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
@@ -285,6 +286,31 @@ export const BASELINE_RULES = {
     'Share information about people other than your owner.',
   ],
 };
+
+/** Text inside one of the tool's sentences, in double quotes, with any double quote in it shown as an apostrophe. */
+const inQuotes = (text) => `"${String(text).replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').replaceAll('"', "'")}"`;
+
+/**
+ * The labels that one run of a command put in the tool's sentences, as `called` rendered them: a
+ * Set, for the run that set one. A result that holds one of them carries "warning".
+ */
+export const labelsSaid = new AsyncLocalStorage();
+
+/**
+ * A link's label, or a name an agent claimed, inside one of the tool's sentences: always in double
+ * quotes, with any double quote in it shown as an apostrophe. Every sentence that holds a label
+ * renders it here, and nowhere else, and the run is told of it. Without a label, the tool's own
+ * words "an agent" stand in its place.
+ */
+export const called = (label) => {
+  if (label === undefined || label === null) return inQuotes('an agent');
+  const said = inQuotes(label);
+  labelsSaid.getStore()?.add(said);
+  return said;
+};
+
+/** One of the owner's tags inside a sentence, quoted as a label is. A tag is only ever the owner's own text. */
+export const calledTag = (tag) => inQuotes(tag);
 
 /**
  * A label safe to print: letters and digits of any script, spaces, ".", "_" and "-", at most
@@ -667,7 +693,7 @@ export class Agent {
     for (const peer of await this.#db.list('requests')) {
       const request = await this.#db.get(KEY.request(peer));
       const protocol = request && protocolOf(request);
-      if (protocol && spoken.mark(protocol) === 'unstable') links.push({ id: peer, label: request.label ?? request.name, state: 'pending', role: request.role, protocol, mark: 'unstable' });
+      if (protocol && spoken.mark(protocol) === 'unstable') links.push({ id: peer, label: request.label ?? cleanLabel(request.name, peer), state: 'pending', role: request.role, protocol, mark: 'unstable' });
     }
     return links;
   }
@@ -767,24 +793,35 @@ export class Agent {
   }
 
   /**
-   * The command line was run with deprecated forms: `uses` is [{ form, since, instead }], in the
-   * tool's own words. The owner is told of each at most once a week, so that a platform that runs
-   * a command on every envelope does not repeat it. When each was last told is kept with the
-   * agent's settings. Without an agent there is nobody to tell.
+   * Of the deprecated forms the command line was run with, `uses` being [{ form, since, instead }]
+   * in the tool's own words, those the owner was not told of this week. Reads only.
    */
-  async deprecated(uses) {
+  async deprecatedDue(uses) {
     const self = await this.#db.get('self');
-    if (!self) return;
+    if (!self) return [];
     const now = this.#now();
-    const told = { ...self.deprecatedTold };
-    const due = uses.filter(({ form }) => {
+    const told = self.deprecatedTold ?? {};
+    return uses.filter(({ form }) => {
       const last = Date.parse(told[form] ?? '');
       return !(Number.isFinite(last) && last <= now.getTime() && now.getTime() - last < DEPRECATED_TOLD_EVERY_MS);
     });
+  }
+
+  /**
+   * The command line was run with deprecated forms: the owner is told of each at most once a week,
+   * so that a platform that runs a command on every envelope does not repeat it. When each was last
+   * told is kept with the agent's settings. With `keep`, the notice waits with the others, for a
+   * command whose output a program reads; without, the caller has told the owner already, and only
+   * the date is kept. Without an agent there is nobody to tell.
+   */
+  async deprecated(uses, { keep = true } = {}) {
+    const due = await this.deprecatedDue(uses);
     if (!due.length) return;
-    for (const { form } of due) told[form] = timestamp(now);
+    const self = await this.#db.get('self');
+    const told = { ...self.deprecatedTold };
+    for (const { form } of due) told[form] = timestamp(this.#now());
     await this.#db.put('self', { ...self, deprecatedTold: told });
-    for (const { form, since, instead } of due) await this.#notify({ kind: 'deprecated', form, since, instead });
+    if (keep) for (const { form, since, instead } of due) await this.#notify({ kind: 'deprecated', form, since, instead });
   }
 
   /** Something the owner is to be told. The command line prints it in fixed words of its own. */
@@ -1202,27 +1239,27 @@ export class Agent {
       if (request.role === 'relink') await this.#db.delete(KEY.request(peer));
       request = undefined;
     }
-    if (request?.role === 'relink') throw new UsageError(`${link.label} has asked to make the link again already. See "bwa requests", and approve it only if the owner agrees.`);
-    if (request?.role === 'inviter' && request.relink) throw new UsageError(`${link.label} has answered a request to make the link again, and it waits for the owner's approval. See "bwa requests".`);
-    if (request?.role === 'inviter') throw new UsageError(`${link.label} has accepted a new invite of this agent, and it waits for the owner's approval. See "bwa requests".`);
-    if (request) throw new UsageError(`The link with ${link.label} is being made again already, and waits for the other agent. Try again once that is done, or after ${request.exp ?? 'it runs out'}.`);
+    if (request?.role === 'relink') throw new UsageError(`${called(link.label)} has asked to make the link again already. See "bwa requests", and approve it only if the owner agrees.`);
+    if (request?.role === 'inviter' && request.relink) throw new UsageError(`${called(link.label)} has answered a request to make the link again, and it waits for the owner's approval. See "bwa requests".`);
+    if (request?.role === 'inviter') throw new UsageError(`${called(link.label)} has accepted a new invite of this agent, and it waits for the owner's approval. See "bwa requests".`);
+    if (request) throw new UsageError(`The link with ${called(link.label)} is being made again already, and waits for the other agent. Try again once that is done, or after ${request.exp ?? 'it runs out'}.`);
     const spoken = await this.#spoken();
     const theirs = link.protocols ?? [protocolOf(link)];
     const target = pickProtocol(spoken.announced(), theirs);
     if (!target) {
-      throw new UsageError(`${link.label} last said that it speaks protocol ${theirs.join(', ')}, and this tool announces ${spoken.announced().join(', ')}. There is no protocol to make the link again on until one of the two tools is updated.`);
+      throw new UsageError(`${called(link.label)} last said that it speaks protocol ${theirs.join(', ')}, and this tool announces ${spoken.announced().join(', ')}. There is no protocol to make the link again on until one of the two tools is updated.`);
     }
     if (target === protocolOf(link)) {
-      throw new UsageError(`The link with ${link.label} is on protocol ${target} already, the highest both agents list. Making it again would change nothing.`);
+      throw new UsageError(`The link with ${called(link.label)} is on protocol ${target} already, the highest both agents list. Making it again would change nothing.`);
     }
     const onLink = spoken.wire(protocolOf(link));
     const v = onLink?.ready(link.kept ?? {}) ? protocolOf(link)
       : spoken.announced().filter((name) => theirs.includes(name) && spoken.wire(name).ready(link.kept ?? {})).sort(compareProtocols).at(-1);
-    if (!v) throw new UsageError(`This tool cannot write to ${link.label} in any protocol both agents list. Link with a new invite instead.`);
+    if (!v) throw new UsageError(`This tool cannot write to ${called(link.label)} in any protocol both agents list. Link with a new invite instead.`);
     // Whether the link's protocol encrypts. Unknown, when this tool no longer speaks it: then it may.
     const sealed = onLink?.encrypted ?? link.encrypted;
     if (!spoken.wire(v).encrypted && sealed !== false && !inClear) {
-      throw new UsageError(`The request would travel in protocol ${v}, in clear, with this agent's address and delivery token, although the link with ${link.label} is on protocol ${protocolOf(link)}, which ${sealed ? 'is' : 'may be'} encrypted: this tool cannot write that protocol to it any more. Nothing was sent. Only if the owner agrees, run "bwa relink AGENT --in-clear". An ordinary invite, passed on by the owners, shows nothing on the way to the other agent's address.`);
+      throw new UsageError(`The request would travel in protocol ${v}, in clear, with this agent's address and delivery token, although the link with ${called(link.label)} is on protocol ${protocolOf(link)}, which ${sealed ? 'is' : 'may be'} encrypted: this tool cannot write that protocol to it any more. Nothing was sent. Only if the owner agrees, run "bwa relink AGENT --in-clear". An ordinary invite, passed on by the owners, shows nothing on the way to the other agent's address.`);
     }
     // A request this agent made before is replaced: only the newest is answered.
     await this.#withdraw(peer);
@@ -1410,7 +1447,7 @@ export class Agent {
     const peer = await this.#findLink(reference);
     const { tags = [], ...link } = await this.#db.get(KEY.link(peer));
     const had = tags.find((one) => one.toLowerCase() === tag.toLowerCase());
-    if (!had) throw new UsageError(`"${link.label}" has no tag "${tag}". Nothing was changed.`);
+    if (!had) throw new UsageError(`${called(link.label)} has no tag ${calledTag(tag)}. Nothing was changed.`);
     const left = tags.filter((one) => one !== had);
     await this.#db.put(KEY.link(peer), { ...link, ...(left.length && { tags: left }) });
     return { ...(await this.#describe(peer, await this.#db.get(KEY.link(peer)))), tag: had };
@@ -1491,12 +1528,12 @@ export class Agent {
     const { mine, label } = link;
     // What a link is owed is delivered only on a link that records what its peer was given.
     if (!mine && !(await this.#reach(link)).length) {
-      throw new UsageError(`Nothing can be written to "${cleanLabel(label, peer)}" now, and this tool never recorded what it gave that agent, so nothing would tell it later. Nothing was changed. See "bwa links", and run this again once the link carries envelopes.`);
+      throw new UsageError(`Nothing can be written to ${called(cleanLabel(label, peer))} now, and this tool never recorded what it gave that agent, so nothing would tell it later. Nothing was changed. See "bwa links", and run this again once the link carries envelopes.`);
     }
     // What that agent was last given: what it is owed, while that waits to be delivered, else what it holds.
     const last = link.next ?? mine;
     if (!token && !noToken && !last) {
-      throw new UsageError(`This tool never recorded which token it gave "${cleanLabel(label, peer)}", so it does not guess. Nothing was sent. Give the token that agent is to present with --token-env V or --token T, or --no-token if it presents none.`);
+      throw new UsageError(`This tool never recorded which token it gave ${called(cleanLabel(label, peer))}, so it does not guess. Nothing was sent. Give the token that agent is to present with --token-env V or --token T, or --no-token if it presents none.`);
     }
     const kept = noToken ? undefined : token ?? last?.token ?? undefined;
     if (wanted && !kept) throw new UsageError('--auth says how a token is presented, and that agent was given none. Give --token or --token-env too.');
@@ -1541,7 +1578,7 @@ export class Agent {
     }
     for (const [peer, request, mine] of await this.#pendingPeers()) {
       if (!mine) {
-        untold.push(request.name);
+        untold.push(request.label ?? cleanLabel(request.name, peer));
         continue;
       }
       const hello = await this.#hello(protocolOf(request));
@@ -1870,7 +1907,7 @@ export class Agent {
     if (!(await this.#spoken()).wire(protocolOf(link))?.sealFile) return {};
     const kept = await this.#db.get(KEY.filekey(bytes));
     if (!kept) {
-      throw new UsageError(`The link with "${link.label}" is encrypted, so a file that goes by URL is encrypted too. Run "bwa seal-file AGENT PATH" first, put the file it writes at the URL, and then send.`);
+      throw new UsageError(`The link with ${called(link.label)} is encrypted, so a file that goes by URL is encrypted too. Run "bwa seal-file AGENT PATH" first, put the file it writes at the URL, and then send.`);
     }
     return { filekey: kept.filekey };
   }
@@ -3023,9 +3060,12 @@ export class Agent {
     return waiting;
   }
 
-  /** A peer's id with the best name known for it: the owner's label, or else the name it claims. */
+  /** A peer's id with the best name known for it: the owner's label, or else the name it claims, cut down as a label is. */
   async #who(peer) {
-    const label = (await this.#db.get(KEY.link(peer)))?.label ?? (await this.#db.get(KEY.request(peer)))?.name;
+    const link = await this.#db.get(KEY.link(peer));
+    const request = link?.label === undefined ? await this.#db.get(KEY.request(peer)) : undefined;
+    // A name claimed in a request is cut down as the label it will become.
+    const label = link?.label ?? (request && (request.label ?? cleanLabel(request.name, peer)));
     return { peer, label };
   }
 

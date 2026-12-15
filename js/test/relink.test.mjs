@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { Agent, UsageError, noRules, setUp } from '../src/agent.mjs';
 import { main, noticeLine, relinkText } from '../src/cli.mjs';
+import { read } from './output.mjs';
 import { serve } from '../src/http.mjs';
 import { b64u, idOf, proofFor, timestamp } from '../src/envelope.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
@@ -346,7 +347,8 @@ async function onCommandLine(name) {
   const run = async (...argv) => {
     const lines = [];
     const code = await main(argv, { env, out: (line) => lines.push(line), readInput: () => '', protocols: TRYING });
-    return { code, text: lines.join('\n') };
+    const json = read(lines, argv);
+    return { code, text: json.text, said: json.said, raw: json.raw, json };
   };
   const server = await serve({
     port: 0,
@@ -368,21 +370,23 @@ test('on the command line, each owner is shown what would change, and told plain
   for (const agent of [mike, ana]) await agent.run('set', '--protocols', 'unstable');
   await ana.run('accept', (await mike.run('invite')).text);
   await mike.run('approve', 'Ana');
-  assert.match((await mike.run('links')).text, /^Ana {2}active {2}\S{43} {2}protocol 3, encrypted/);
+  assert.deepEqual((await mike.run('links')).json.result.links.map(({ label, state, protocol, encrypted }) => [label, state, protocol, encrypted]), [['Ana', 'active', '3', true]]);
 
   // Making it again where it would change nothing is refused.
-  assert.match((await mike.run('relink', 'Ana')).text, /^Error: The link with Ana is on protocol 3 already, the highest both agents list\. Making it again would change nothing\.$/);
+  assert.match((await mike.run('relink', 'Ana')).said, /^Error: The link with "Ana" is on protocol 3 already, the highest both agents list\. Making it again would change nothing\.$/);
 
   assert.match((await mike.run('set', '--protocols', 'stable')).text, /make it again on a stable protocol with "bwa relink AGENT"\./);
   const asked = (await mike.run('relink', 'Ana')).text;
   assert.match(asked, /^link\.relink \S+: delivered$/m);
   assert.match(asked, /^Asked to make the link with "Ana" again\. Today: protocol 3, encrypted\. It would be: protocol 0\.2, not encrypted\. This takes encryption away: from then on whatever carries the envelopes between the two agents can read them\.$/m);
   assert.match(asked, /^The link carries on as it is until the other agent's owner approves/m);
-  assert.match((await mike.run('links')).text, /\n {2}Asked to make this link again, on protocol 0\.2, not encrypted, until \S+\.$/);
+  assert.match((await mike.run('links')).json.result.links[0].notes.at(-1), /^Asked to make this link again, on protocol 0\.2, not encrypted, until \S+\.$/);
 
-  const requests = (await ana.run('requests')).text;
-  assert.match(requests, /^\S{43} {2}short id [0-9a-f ]{24} {2}asks to make the link with "Mike" again\. Today: protocol 3, encrypted\. It would be: protocol 0\.2, not encrypted\. This takes encryption away: from then on whatever carries the envelopes between the two agents can read them\. {2}calls itself "Mike", owner "Alex" \(unverified claims\)$/m);
-  assert.match((await ana.run('links')).text, /^Mike {2}active {2}\S{43} {2}protocol 3, encrypted/, 'nothing changed before the owner approved');
+  const [request] = (await ana.run('requests')).json.result.requests;
+  assert.equal(request.relink, 'asks to make the link with "Mike" again. Today: protocol 3, encrypted. It would be: protocol 0.2, not encrypted. This takes encryption away: from then on whatever carries the envelopes between the two agents can read them.');
+  assert.equal(request.claims, 'calls itself "Mike", owner "Alex" (unverified claims)');
+  const linkOf = async (agent) => (await agent.run('links')).json.result.links.map(({ label, state, protocol, encrypted }) => [label, state, protocol, encrypted]);
+  assert.deepEqual(await linkOf(ana), [['Mike', 'active', '3', true]], 'nothing changed before the owner approved');
 
   // The link keeps its rules: approve takes none for a request to make it again, and changes nothing.
   const rules = (await ana.run('rules', 'Mike')).text;
@@ -393,12 +397,11 @@ test('on the command line, each owner is shown what would change, and told plain
   const approved = (await ana.run('approve', 'Mike')).text;
   assert.match(approved, /^link\.accept \S+: delivered$/m);
   assert.match(approved, /^Agreed to make the link with "Mike" again, on protocol 0\.2, not encrypted\. It carries on as it is, on protocol 3, encrypted, until the other agent confirms\.$/m);
-  assert.match((await ana.run('links')).text, /^Mike {2}active {2}\S{43} {2}protocol 0\.2, not encrypted/);
-  const links = (await mike.run('links')).text;
-  assert.match(links, /^Ana {2}active {2}\S{43} {2}protocol 0\.2, not encrypted/);
-  assert.doesNotMatch(links, /Asked to make/);
-  assert.match((await mike.run('send', 'Ana', 'Hello again.', '--approved')).text, /^message \S+: delivered\nSent as/);
-  assert.match((await ana.run('inbox')).text, /"text":"Hello again\."/);
+  assert.deepEqual(await linkOf(ana), [['Mike', 'active', '0.2', false]]);
+  assert.deepEqual(await linkOf(mike), [['Ana', 'active', '0.2', false]]);
+  assert.doesNotMatch((await mike.run('links')).text, /Asked to make/);
+  assert.match((await mike.run('send', 'Ana', 'Hello again.', '--approved')).said, /^message \S+: delivered\nSent as/);
+  assert.match((await ana.run('inbox')).raw, /"text":"Hello again\."/);
 });
 
 test('a released tool that does not know the request refuses it unharmed, and the owner who asked is told why that may be', async (t) => {
@@ -425,8 +428,9 @@ test('a released tool that does not know the request refuses it unharmed, and th
   const mike = async (...argv) => {
     const lines = [];
     await main(argv, { env, out: (line) => lines.push(line), readInput: () => '', protocols: TRYING });
-    return lines.join('\n');
+    return read(lines, argv);
   };
+  const linkOf = async () => (await mike('links')).result.links.map(({ label, state, protocol, encrypted }) => [label, state, protocol, encrypted]);
 
   assert.equal(old('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'https://ana.example/in').status, 0);
   assert.equal(old('set', '--unstable', '3').status, 0);
@@ -439,23 +443,23 @@ test('a released tool that does not know the request refuses it unharmed, and th
     fs.writeFileSync(file, line);
     await mike('receive', file);
   }
-  assert.match(await mike('links'), /^Ana {2}active {2}\S{43} {2}protocol 3, encrypted/);
+  assert.deepEqual(await linkOf(), [['Ana', 'active', '3', true]]);
 
   // Mike's owner turns 3 off and asks to make the link again on 0.2. Release 0.5.0 refuses the unknown type.
   await mike('set', '--protocols', 'stable');
   answers.length = 0;
-  const asked = await mike('relink', 'Ana');
+  const asked = (await mike('relink', 'Ana')).said;
   // It goes sealed, on the link's protocol 3, and release 0.5.0 cannot read a type it does not have.
   assert.deepEqual(answers, ['REJECTED cannot-open']);
-  assert.match(asked, /^link\.relink \S+: rejected by the other side \(cannot-open\)$/m);
+  assert.match(asked, /^link\.relink \S+: rejected by the other side\ncannot-open$/m);
   assert.match(asked, /^Tell your owner: "Ana" refused your request to make the link again\. Most likely its tool does not know such a request yet: it has to be updated first\. An ordinary invite does the same: "bwa invite", and the other owner accepts it\. If that tool is up to date, it may have a new encryption key this tool has not heard of yet: ask again in a day\. Until then the link carries on as it is\.$/m);
 
   // Unharmed: the link is as it was on both sides, and carries a message.
   assert.match(old('links').stdout, /^Mike {2}active {2}\S{43} {2}protocol 3, encrypted/);
   answers.length = 0;
-  assert.match(await mike('send', 'Ana', 'Still there?', '--approved'), /^message \S+: delivered\nSent as/);
+  assert.match((await mike('send', 'Ana', 'Still there?', '--approved')).said, /^message \S+: delivered\nSent as/);
   assert.match(answers[0], /^OK message from "Mike"/);
-  assert.match(await mike('links'), /^Ana {2}active {2}\S{43} {2}protocol 3, encrypted/);
+  assert.deepEqual(await linkOf(), [['Ana', 'active', '3', true]]);
 });
 
 test('an accept that arrives after the request ran out makes nothing again, and the receiver does not fail', async () => {
@@ -529,7 +533,7 @@ test('the platform guides forbid a run started by an envelope to make a link aga
     assert.match(text, /never run accept,\s+approve, refuse, rule, set,\s+init, invite, revoke, relink or update;/, file);
     assert.match(text, /"(OK )?link-request" or "(OK )?relink-request": run\s+"[^"]+ requests"\s+and tell (me|your owner) who is asking and, for a request to make a link again, what would change\./, file);
   }
-  for (const file of ['adapters/grok-bot.md', 'adapters/openbot.md']) assert.match(fs.readFileSync(path.join(repo, file), 'utf8'), /"OK link-request" or "OK relink-request"/, file);
+  for (const file of ['adapters/grok-bot.md', 'adapters/openbot.md']) assert.match(fs.readFileSync(path.join(repo, file), 'utf8'), /"event" is "link-request" or "relink-request"/, file);
 });
 
 test('a link made again with an ordinary invite, down to a protocol in clear, sends nothing that was written while it was encrypted', async () => {

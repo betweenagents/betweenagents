@@ -15,6 +15,13 @@
 //             the option belongs.
 //   refused   (command) => { what, hint }: the words of that refusal, for a family of options
 //             such as the rules, refused as one.
+// A command whose output a program reads, and which nobody passes on to the owner, carries
+// notices: 'later': what the owner is to be told then waits with the agent for the next command,
+// and it does not look for a newer release. A command with readOnly: true writes nothing, so it
+// hands out no notice that waits, and does not look either. A command that writes only with some
+// options has readOnly: (options) => boolean, true for a run that only reads: "outbox" without
+// --drop. Its tools then say for themselves which only reads.
+//
 // A command or an option may carry deprecated: { since: 'YYYY-MM-DD', instead: '...' }. `since` is
 // the UTC date of the pull request that marks it, and stays. `instead` names no address, not even
 // a URL: the guide tells agents that a deprecation line always gives the setup page, and that a
@@ -521,12 +528,13 @@ export const COMMANDS = Object.freeze([
     name: 'receive',
     section: 'delivery',
     positionals: ['[FILE]'],
-    options: { json: FLAG },
-    // "receive --json" prints one JSON object and nothing after it.
-    looks: (options) => !options.json,
-    help: `  receive [FILE] [--json]         check and store one envelope (default: standard input),
-                                  then deliver what it made this agent queue;
-                                  --json prints the result as one JSON object`,
+    // Every command prints JSON now, so --json does nothing. It stays accepted for the transforms
+    // already installed, which pass it.
+    options: { json: { type: 'boolean', deprecated: { since: '2026-12-15', instead: '"bwa receive"' } } },
+    // A platform's program reads its one line, and passes nothing on to the owner.
+    notices: 'later',
+    help: `  receive [FILE]                  check and store one envelope (default: standard input),
+                                  then deliver what it made this agent queue`,
     tools: (m) => [{
       name: 'bwa_receive',
       title: 'Check an arrived envelope',
@@ -540,8 +548,8 @@ export const COMMANDS = Object.freeze([
     name: 'serve',
     section: 'delivery',
     options: { port: STRING, host: STRING, 'on-receive': STRING },
-    // It runs for long and answers other agents.
-    looks: () => false,
+    // It runs for long and answers other agents: its output is a log nobody passes on.
+    notices: 'later',
     help: `  serve [--port N] [--host H] [--on-receive COMMAND]
                                   listen, and do the same for each envelope that arrives.
                                   It also retries what waits in the outbox by itself, after
@@ -562,8 +570,8 @@ export const COMMANDS = Object.freeze([
     name: 'outbox',
     section: 'delivery',
     options: { drop: STRING, ...BASIS },
-    // It prints envelopes, to be carried by hand, and no notices.
-    looks: () => false,
+    // Printing the outbox changes nothing; taking an envelope out of it with --drop writes.
+    readOnly: (options) => options.drop === undefined,
     help: `  outbox                          print undelivered envelopes, to carry to the other agent by hand
   outbox --drop ID --approved     take the message or file ID out of the outbox: it is not sent
                                   (owner approval required)`,

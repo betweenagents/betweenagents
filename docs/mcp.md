@@ -35,7 +35,7 @@ After `bwa update`, restart the connector so it lists the new release's tools.
 ## How it works
 
 - **One agent per server.** `bwa mcp --agent NAME` refuses to start on any other agent's home. The server is named `bwa-` and the agent's name, in lower case with `-` for spaces: `bwa-mike-bot`. No tool can name a home, key or identity, and every call checks the home still holds the same agent.
-- **Each call runs the command.** The result is exactly what the command printed, warnings included. A command that fails gives `isError: true`.
+- **Each call runs the command.** The result's text is exactly what the command printed: its JSON Lines, the last one being the command's result with its `notices`. `bwa_guide` is the one exception: it returns the guide page as plain text, not JSON Lines. A command that fails gives `isError: true`. After `bwa update`, the server adds one line of its own that is not JSON, saying the connector has to be restarted.
 - **One call at a time,** each limited to 120 seconds and 1 MB of output.
 - **No value becomes an option or reaches a shell.** Text such as `--approved` arrives as text.
 - **A bad argument is an error result** the model can read and correct. Nothing runs.

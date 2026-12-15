@@ -26,9 +26,9 @@ test('the single file works on its own, away from the repository', () => {
   run('mike', 'init', '--name', 'Mike', '--owner', 'Alex', '--address', 'https://mike.example/in');
   run('ana', 'init', '--name', 'Ana', '--address', 'https://ana.example/in');
   const invite = run('mike', 'invite', '--purpose', 'Family plans');
-  assert.match(run('ana', 'inspect', invite), /calls itself "Mike", owner "Alex", purpose "Family plans"/);
+  assert.match(JSON.parse(run('ana', 'inspect', JSON.parse(invite).invite)).claims, /^calls itself "Mike", owner "Alex", purpose "Family plans"/);
   assert.match(run('ana', 'guide'), /^# betweenagents for agents/);
-  assert.match(run('ana', 'version'), /^bwa release \d+\.\d+\.\d+\n$/);
+  assert.match(run('ana', 'version'), /^\{"result":"ok","release":"\d+\.\d+\.\d+","notices":\[\]\}\n$/);
   // The single file is the MCP server too: its catalog and its engine are in it.
   const answered = execFileSync(process.execPath, [tool, 'mcp', '--agent', 'Ana'], {
     cwd: root,

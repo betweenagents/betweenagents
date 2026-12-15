@@ -313,7 +313,7 @@ test('a release sets the number, the checksums and the pointers, commits and tag
   }
   copy.write('dist/release.json', recorded);
   assert.equal(copy.tool('--check', '--need-tag').status, 0);
-  assert.match(execFileSync(process.execPath, ['dist/bwa.mjs', 'version'], { cwd: copy.directory, env: ENV, encoding: 'utf8' }), new RegExp(`^bwa release ${next}\n$`));
+  assert.equal(JSON.parse(execFileSync(process.execPath, ['dist/bwa.mjs', 'version'], { cwd: copy.directory, env: ENV, encoding: 'utf8' })).release, next);
 
   // Straight after, there is nothing to release. After a change, the middle part can be raised.
   assert.match(copy.tool('--release').text, /Nothing to release/);
