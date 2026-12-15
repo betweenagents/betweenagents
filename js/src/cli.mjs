@@ -15,6 +15,7 @@ import { serveMcp } from './mcp.mjs';
 import { mcpTools } from './mcp-tools.mjs';
 import { Spoken, reasonNow } from './protocols.mjs';
 import { Store } from './store.mjs';
+import { layoutOf, newerLayout } from './layout.mjs';
 import { LOOK_EVERY_MS, RELEASE, UpdateError, newerRelease, notesToShow, singleFile, update } from './update.mjs';
 
 /** What "bwa help" says first. */
@@ -1082,6 +1083,14 @@ const UNREACHED = new Set(['EAI_AGAIN', 'ENOTFOUND', 'EPROTO', 'ECONNRESET', 'EC
 const PROXY_HINT = 'Tell your owner: this computer seems to reach the internet only through a proxy (HTTPS_PROXY is set), and delivery does not use it. The owner can allow it with "bwa set --proxy env".';
 
 /**
+ * Refuses a home a newer release wrote, with the words a transaction refuses it with, and without
+ * the lock: `self` is one small file, replaced in one step. Any other home, or none, passes.
+ */
+async function refuseNewer(store) {
+  if (store.tooNew()) throw new UsageError(newerLayout(store.home, layoutOf(await store.storage.get('self'))));
+}
+
+/**
  * Records a body that was cut off, and raises the owner's notice of it, which waits with the
  * agent's other notices for the next command. The record's size is the bytes that arrived, not
  * the object those fields were copied into. Without a home nothing is written: there is no owner
@@ -1129,8 +1138,9 @@ async function takeIn(context, body) {
     envelope = JSON.parse(text);
   } catch {
     // A home a newer release wrote is refused first, as for an envelope that parses: "receive"
-    // fails with the plain refusal, and "serve" answers that the sender is to try again.
-    if (store.exists()) await store.transaction(() => undefined, { readOnly: true });
+    // fails with the plain refusal, and "serve" answers that the sender is to try again. Without
+    // the lock: nothing is read but that.
+    await refuseNewer(store);
     const cut = jsonCut(text);
     const reason = cut.truncated ? 'truncated' : 'bad-envelope';
     const bytes = Buffer.isBuffer(body) ? body.length : Buffer.byteLength(body);

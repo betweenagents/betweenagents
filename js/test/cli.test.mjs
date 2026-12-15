@@ -2799,3 +2799,27 @@ test('every command refuses a home a newer release wrote, with a plain message, 
   }
   assert.deepEqual(treeOf(mike.home), before, 'nor any other command');
 });
+
+test('a listener whose home a newer release rewrites answers every request that the sender is to try again', async () => {
+  const ana = agent('ana-newer-serve');
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', 'http://127.0.0.1:1/', '--token', 'ana-token');
+  const { address, stop } = await servingHere(ana);
+  const post = (headers, body = '{}') => fetch(address, { method: 'POST', headers, body }).then((response) => response.status);
+  assert.equal(await post({}), 401, 'before: no token opens nothing');
+  assert.equal(await post({ authorization: 'Bearer ana-token' }), 400, 'before: let in, then refused as an envelope');
+
+  // A newer release opens the home while this listener runs, and records it in its own way: here,
+  // with a token this listener does not hold.
+  const records = new Store({ home: ana.home }).storage;
+  await records.put('self', { ...(await records.get('self')), layout: LAYOUT + 1, token: 'newer-token' });
+  const before = treeOf(ana.home);
+  // 500, which the sender retries, and never 401, which it drops: with the token it was given,
+  // with none, with a wrong one, and for a body that is not an envelope. A request no token opens
+  // is checked against what the agent handed out, in a reading that refuses such a home.
+  assert.equal(await post({ authorization: 'Bearer ana-token' }), 500);
+  assert.equal(await post({}), 500);
+  assert.equal(await post({ authorization: 'Bearer wrong' }), 500);
+  assert.equal(await post({ authorization: 'Bearer newer-token' }, 'not json'), 500);
+  assert.deepEqual(treeOf(ana.home), before, 'the listener wrote nothing');
+  await stop();
+});

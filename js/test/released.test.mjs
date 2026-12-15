@@ -299,7 +299,7 @@ test('a home written by a newer layout is refused with a plain message, and noth
   for (const argv of [['links'], ['invite'], ['inbox']]) {
     const refused = await mike.run(...argv);
     assert.equal(refused.code, 2);
-    assert.equal(refused.json.result.message, `The agent in ${mike.home} was written by a newer release of bwa (home layout ${LAYOUT + 1}; this tool knows up to ${LAYOUT}). Nothing was changed. Use that release or a newer one: "bwa update" installs the newest, when the owner asks for it.`);
+    assert.equal(refused.json.result.message, `The agent in ${mike.home} was written by a newer release of bwa (home layout ${LAYOUT + 1}; this tool knows up to ${LAYOUT}). Nothing was changed. Opening it takes a release that knows home layout ${LAYOUT + 1}: "bwa update" installs the newest, when the owner asks for it.`);
   }
   assert.deepEqual(files(), before, 'nothing written');
 });

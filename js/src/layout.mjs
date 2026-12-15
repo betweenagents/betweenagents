@@ -5,11 +5,13 @@
 // so a home is one that 0.3.0 wrote and later releases carried forward. Such a home can still hold
 // records in the shape an old release wrote them, and the engine knows one shape only: the
 // newest. So a home of a lower layout is brought up once, when it is opened, while it is locked,
-// by the steps below, each of which moves it one number. They are written with whatever the
-// command that opened the home writes, in the same transaction, one record after another: the
-// records the steps rewrite before `self`, which carries the new number. Each step is safe to run
-// again, so a command that stops half way leaves a home that still has its old number, and the
-// next one brings it up again.
+// by the steps below, each of which moves it one number. A command that writes saves them with
+// whatever else it writes, in the same transaction, one record after another: the records the
+// steps rewrite before `self`, which carries the new number. A run that only reads brings the home
+// up in a view of the records, reads through it, and saves nothing: the home keeps its old number
+// until a command that writes opens it (store.mjs, `transaction`). Each step is safe to run again,
+// so a command that stops half way leaves a home that still has its old number, and the next one
+// brings it up again.
 //
 // A home of a higher layout than this tool knows was written by a newer release. It is refused,
 // and nothing is written.
@@ -105,7 +107,7 @@ export const layoutOf = (self) => (Number.isInteger(self?.layout) && self.layout
 
 /** The words that refuse a home a newer release wrote. */
 export const newerLayout = (home, layout) =>
-  `The agent in ${home} was written by a newer release of bwa (home layout ${layout}; this tool knows up to ${LAYOUT}). Nothing was changed. Use that release or a newer one: "bwa update" installs the newest, when the owner asks for it.`;
+  `The agent in ${home} was written by a newer release of bwa (home layout ${layout}; this tool knows up to ${LAYOUT}). Nothing was changed. Opening it takes a release that knows home layout ${layout}: "bwa update" installs the newest, when the owner asks for it.`;
 
 /**
  * Brings the home in `records` up to LAYOUT, while it is locked: each step that it is short of,
