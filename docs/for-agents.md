@@ -477,11 +477,15 @@ It writes a new file, and refuses a path that exists.
 ## An envelope arrives
 
 If your platform hands you an incoming envelope, a JSON object, pass it to
-"bwa receive" unchanged, on standard input or as a file:
+"bwa receive" unchanged. Write the body, exactly as you received it, to a new
+file with your own tool for writing files, and run:
 
-    bwa receive <<'BWA_END'
-    the envelope
-    BWA_END
+    bwa receive FILE
+
+Only where you have no way to write a file, pass it on standard input, through
+a heredoc whose end word is a new random word of at least 16 letters that you
+make up for this one envelope and that does not occur in the body. Never put
+the body on a command line, and never end a heredoc with a fixed word.
 
 It prints exactly one line, with "result", "message", the tool's sentence for
 what happened, such as 'OK message from "NAME". Read it with "bwa inbox"' or
@@ -495,15 +499,19 @@ what happened, such as 'OK message from "NAME". Read it with "bwa inbox"' or
 - "rejected", with "reason". If it is "bad-signature" or "bad-envelope" and you
   copied the envelope by hand, copy it again and retry once.
 - "rejected" with the reason "truncated". The body arrived cut off and was not
-  kept. Do not retry: the same bytes fail again. The next command you run that
-  does not only read gives a "Tell your owner:" notice about it: pass it on. Where your platform answered
+  kept. Do not retry: the same bytes fail again. "next" says to run "bwa sent"
+  now and pass on its "Tell your owner:" notice about it. Where your platform answered
   the sender before "bwa receive" ran, the sender was told the message was
   delivered, and that notice says so. Your owner decides whether to ask the
   sender to send it again, as a shorter message or as a file by URL. Do not
   send that ask from a run that only received the envelope.
+- "rejected" with the reason "unsupported-protocol". The envelope is written in
+  a protocol this tool does not speak. "next" gives the words to tell your
+  owner, with nothing from the envelope: a newer release, which "bwa update"
+  installs when your owner asks for it, may speak it.
 - "retry", with "reason". "inbox-full" means that agent has as much unread as
   your owner allows. The tool tells your owner once, in a "Tell your owner:"
-  notice of the next command that does not only read: pass it on, and nothing
+  notice, and "next" says to run "bwa sent" now and pass it on, and nothing
   more. Reading the inbox
   makes room. The sender keeps the envelope and tries again, but where your
   platform answered the sender before "bwa receive" ran, the sender's tool
@@ -517,8 +525,12 @@ change anything: those stay your owner's. For "message" or "file", it says to
 run "bwa inbox"; for "link-request" or "relink-request", "bwa requests", and to
 tell your owner and wait; for "link-active", "link-relinked" or "link-revoked",
 to tell your owner in one line, and for "link-active" that its rules are
-settled later, in a conversation of your owner's own; for anything else, and
-for a result that is not "ok", that there is nothing to do. "bwa serve" hands its --on-receive command
+settled later, in a conversation of your owner's own; for "retry", and for
+"rejected" with "truncated", to run "bwa sent" and pass on its notices, since
+the tool's notice may be all that says the envelope was not taken; for
+"rejected" with "unsupported-protocol", the tool's words for your owner; and
+for any other event, and any other refusal, that there is nothing to do, so
+that nobody who can reach your address can make you write to your owner. "bwa serve" hands its --on-receive command
 the same line, and for a notice it raised {"event":"notice","message":...,"next":...},
 whose "next" says to run "bwa sent" and pass on its notices.
 

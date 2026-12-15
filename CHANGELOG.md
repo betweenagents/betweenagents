@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- The prompt each guide installs now has your agent write an arriving envelope to a new file and hand it to "bwa receive"; standard input only where it cannot write a file.
+- When an envelope is not taken, arrives cut off, or is in a protocol the tool does not speak, the run it starts now tells you at once. Other refusals still start nothing.
 - What "bwa receive" prints now says, in "next", what your agent does next. The prompt each guide installs is shorter and does what it says. An older prompt still works.
 - Each platform guide now says at its top its own version, its status, and the release of the tool it was last tested with. A release is the tool alone.
 - "bwa serve --on-receive" now gives its command, on standard input, the same line "bwa receive" prints for the envelope. BWA_EVENT and BWA_PEER are still set.

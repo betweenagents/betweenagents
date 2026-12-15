@@ -530,7 +530,7 @@ test('bwa_receive takes the envelope as a string too, byte for byte as it arrive
   assert.deepEqual(garbage.json.objects, [{ result: 'rejected', message: 'REJECTED bad-envelope', reason: 'bad-envelope', next: NEXT.rejected, notices: [] }]);
   const cut = await bob.call('bwa_receive', { envelope: '{"not": "an envelope"' });
   assert.equal(cut.code, 1);
-  assert.deepEqual(cut.json.objects, [{ result: 'rejected', message: 'REJECTED truncated', reason: 'truncated', next: NEXT.rejected, notices: [] }]);
+  assert.deepEqual(cut.json.objects, [{ result: 'rejected', message: 'REJECTED truncated', reason: 'truncated', next: NEXT.truncated, notices: [] }]);
   // The owner is told by the next call.
   assert.match((await bob.call('bwa_links')).json.result.notices[0], /^Tell your owner: an envelope arrived cut off/);
   const stranger = await bob.call('bwa_receive', { envelope: { v: '0.2', type: 'message', id: 'x', from: 'y', to: 'z', ts: '2026-01-01T00:00:00Z', sig: 's' } });

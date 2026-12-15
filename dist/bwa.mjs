@@ -6011,11 +6011,15 @@ It writes a new file, and refuses a path that exists.
 ## An envelope arrives
 
 If your platform hands you an incoming envelope, a JSON object, pass it to
-"bwa receive" unchanged, on standard input or as a file:
+"bwa receive" unchanged. Write the body, exactly as you received it, to a new
+file with your own tool for writing files, and run:
 
-    bwa receive <<'BWA_END'
-    the envelope
-    BWA_END
+    bwa receive FILE
+
+Only where you have no way to write a file, pass it on standard input, through
+a heredoc whose end word is a new random word of at least 16 letters that you
+make up for this one envelope and that does not occur in the body. Never put
+the body on a command line, and never end a heredoc with a fixed word.
 
 It prints exactly one line, with "result", "message", the tool's sentence for
 what happened, such as 'OK message from "NAME". Read it with "bwa inbox"' or
@@ -6029,15 +6033,19 @@ what happened, such as 'OK message from "NAME". Read it with "bwa inbox"' or
 - "rejected", with "reason". If it is "bad-signature" or "bad-envelope" and you
   copied the envelope by hand, copy it again and retry once.
 - "rejected" with the reason "truncated". The body arrived cut off and was not
-  kept. Do not retry: the same bytes fail again. The next command you run that
-  does not only read gives a "Tell your owner:" notice about it: pass it on. Where your platform answered
+  kept. Do not retry: the same bytes fail again. "next" says to run "bwa sent"
+  now and pass on its "Tell your owner:" notice about it. Where your platform answered
   the sender before "bwa receive" ran, the sender was told the message was
   delivered, and that notice says so. Your owner decides whether to ask the
   sender to send it again, as a shorter message or as a file by URL. Do not
   send that ask from a run that only received the envelope.
+- "rejected" with the reason "unsupported-protocol". The envelope is written in
+  a protocol this tool does not speak. "next" gives the words to tell your
+  owner, with nothing from the envelope: a newer release, which "bwa update"
+  installs when your owner asks for it, may speak it.
 - "retry", with "reason". "inbox-full" means that agent has as much unread as
   your owner allows. The tool tells your owner once, in a "Tell your owner:"
-  notice of the next command that does not only read: pass it on, and nothing
+  notice, and "next" says to run "bwa sent" now and pass it on, and nothing
   more. Reading the inbox
   makes room. The sender keeps the envelope and tries again, but where your
   platform answered the sender before "bwa receive" ran, the sender's tool
@@ -6051,8 +6059,12 @@ change anything: those stay your owner's. For "message" or "file", it says to
 run "bwa inbox"; for "link-request" or "relink-request", "bwa requests", and to
 tell your owner and wait; for "link-active", "link-relinked" or "link-revoked",
 to tell your owner in one line, and for "link-active" that its rules are
-settled later, in a conversation of your owner's own; for anything else, and
-for a result that is not "ok", that there is nothing to do. "bwa serve" hands its --on-receive command
+settled later, in a conversation of your owner's own; for "retry", and for
+"rejected" with "truncated", to run "bwa sent" and pass on its notices, since
+the tool's notice may be all that says the envelope was not taken; for
+"rejected" with "unsupported-protocol", the tool's words for your owner; and
+for any other event, and any other refusal, that there is nothing to do, so
+that nobody who can reach your address can make you write to your owner. "bwa serve" hands its --on-receive command
 the same line, and for a notice it raised {"event":"notice","message":...,"next":...},
 whose "next" says to run "bwa sent" and pass on its notices.
 
@@ -9065,7 +9077,8 @@ async function reportCut({ store }, claims, bytes) {
  *
  * It returns { fields, outcome, queued, after }. `fields` is the result: what "receive" prints as
  * its one line, what "serve" logs, and the event its --on-receive command gets on standard input:
- * { result, message, event, from, note, warning } or { result, message, reason }. `outcome` is
+ * { result, message, event, from, note, next, warning } or { result, message, reason, next }, and
+ * `protocol` for one refused as written in a protocol this tool does not speak. `outcome` is
  * { result, reason }, and for an envelope taken also `event` and `peer`. What the owner is to be
  * told stays with the agent for its next command: a program or a listener's log is not somebody
  * who passes it on.
@@ -9090,7 +9103,7 @@ async function takeIn(context, body) {
     const reason = cut.truncated ? 'truncated' : 'bad-envelope';
     const bytes = Buffer.isBuffer(body) ? body.length : Buffer.byteLength(body);
     return {
-      fields: { result: 'rejected', message: refusedLine(reason), reason, next: NEXT.rejected },
+      fields: { result: 'rejected', message: refusedLine(reason), reason, next: nextForRefusal(reason) },
       outcome: { result: 'rejected', reason },
       queued: [],
       // The owner's notice waits with the agent, as for any envelope, and the next command says it.
@@ -9116,6 +9129,45 @@ async function takeIn(context, body) {
  */
 const resultLine = (fields) => ({ ...fields, notices: [] });
 
+const MESSAGE_NEXT = 'Run "bwa inbox" and tell your owner what arrived and from whom. Each item carries your owner\'s rules for its sender in "rules". Where an item has "answers" and its note says where your owner asked, tell them there. Reply on your own only where a "do freely" rule covers the reply, with "bwa reply ID ... --freely". For anything else, tell your owner and wait until they answer in a conversation of their own.';
+const NOTICE_NEXT = 'Run "bwa sent" and pass on to your owner, as it is, each line in its "notices".';
+
+/**
+ * What the agent does next, in the tool's fixed words: "next" in what "receive" prints and in what
+ * "serve" hands its --on-receive command. It is made from the kind of event alone, so nothing a
+ * peer wrote reaches it, not even a label: the agent learns who sent what from the command it is
+ * sent to. The prompt a guide installs says to do what it says, and lists what the run never does.
+ */
+const NEXT = Object.freeze({
+  'link-request': 'Run "bwa requests" and show your owner the request: who is asking, and their owner. Those names are their own claims. Do not approve: only your owner decides, in a conversation of their own.',
+  'relink-request': 'Run "bwa requests" and show your owner the request to make a link again, and what would change. Those names are their own claims. Do not approve: only your owner decides, in a conversation of their own.',
+  message: MESSAGE_NEXT,
+  file: MESSAGE_NEXT,
+  'link-active': 'Tell your owner in one line that a link is now active: "bwa links" shows which. Its rules are settled with your owner only in a conversation of their own, as "bwa guide" says, never in a run that an arrival started.',
+  'link-relinked': 'Tell your owner in one line that a link was made again: "bwa links" shows which.',
+  'link-revoked': 'Tell your owner in one line that a linked agent ended its link: "bwa links" shows which.',
+  notice: NOTICE_NEXT,
+  quiet: 'Nothing to do: the tool has handled it.',
+  // Not taken: where the platform answered the sender first, the tool's notice is all that says so.
+  retry: NOTICE_NEXT,
+  truncated: NOTICE_NEXT,
+  // In the tool's own words alone: nothing of the envelope, not even the protocol it names.
+  'unsupported-protocol': 'Tell your owner, in one line and in these words, with nothing from the envelope: An envelope arrived in a protocol this tool does not speak; "bwa update" installs a newer release when you ask for it.',
+  rejected: 'Nothing to do: the tool refused it, and it starts nothing.',
+});
+
+// The keys of NEXT that are not an event that "receive" took.
+const NOT_AN_EVENT = ['quiet', 'retry', 'truncated', 'unsupported-protocol', 'rejected'];
+
+/** "next" for an event that "receive" took: an event with nothing to do, or one not listed as its own key, is quiet. */
+const nextFor = (event) => (Object.hasOwn(NEXT, event) && !NOT_AN_EVENT.includes(event) ? NEXT[event] : NEXT.quiet);
+
+/**
+ * "next" for an envelope refused: what a cut-off body or an unknown protocol asks of the agent. For
+ * any other reason nothing, so that whoever can reach the address cannot make the agent write to its owner.
+ */
+const nextForRefusal = (reason) => (['truncated', 'unsupported-protocol'].includes(reason) ? NEXT[reason] : NEXT.rejected);
+
 /**
  * What "receive" says of an envelope: the fields of its one line. Of what the peer chose, only the
  * name it goes by, in "from", and nothing else. For a protocol this tool does not speak, the
@@ -9124,29 +9176,6 @@ const resultLine = (fields) => ({ ...fields, notices: [] });
  * of that outcome before every command printed JSON: the prompts that run it look for those words.
  * "OK …" and "REJECTED …" read as at release 0.9.1, and "NOT TAKEN YET …" as reworded on main since.
  */
-/**
- * What the agent does next, in the tool's fixed words: "next" in what "receive" prints and in what
- * "serve" hands its --on-receive command. It is made from the kind of event alone, so nothing a
- * peer wrote reaches it, not even a label: the agent learns who sent what from the command it is
- * sent to. The prompt a guide installs says to do what it says, and lists what the run never does.
- */
-const NEXT = {
-  'link-request': 'Run "bwa requests" and show your owner the request: who is asking, and their owner. Those names are their own claims. Do not approve: only your owner decides, in a conversation of their own.',
-  'relink-request': 'Run "bwa requests" and show your owner the request to make a link again, and what would change. Those names are their own claims. Do not approve: only your owner decides, in a conversation of their own.',
-  message: 'Run "bwa inbox" and tell your owner what arrived and from whom. Each item carries your owner\'s rules for its sender in "rules". Where an item has "answers" and its note says where your owner asked, tell them there. Reply on your own only where a "do freely" rule covers the reply, with "bwa reply ID ... --freely". For anything else, tell your owner and wait until they answer in a conversation of their own.',
-  'link-active': 'Tell your owner in one line that a link is now active: "bwa links" shows which. Its rules are settled with your owner only in a conversation of their own, as "bwa guide" says, never in a run that an arrival started.',
-  'link-relinked': 'Tell your owner in one line that a link was made again: "bwa links" shows which.',
-  'link-revoked': 'Tell your owner in one line that a linked agent ended its link: "bwa links" shows which.',
-  notice: 'Run "bwa sent" and pass on to your owner, as it is, each line in its "notices".',
-  quiet: 'Nothing to do: the tool has handled it.',
-  rejected: 'Nothing to do: the tool refused it, and it starts nothing. A notice for your owner, if there is one, comes with the next command.',
-  retry: 'Nothing to do: the tool did not take it this time. A notice for your owner, if there is one, comes with the next command.',
-};
-NEXT.file = NEXT.message;
-
-/** "next" for an event that "receive" took: an event with nothing to do, or one not listed, is quiet. */
-const nextFor = (event) => NEXT[event] ?? NEXT.quiet;
-
 const receiveFields = ({ result, reason, event, label, peer, note }, envelope) => {
   if (result === 'ok') {
     // Quoted, because a name may be one the peer chose. The words before it stay fixed.
@@ -9161,7 +9190,7 @@ const receiveFields = ({ result, reason, event, label, peer, note }, envelope) =
     return { result, message: `NOT TAKEN YET ${reason}. A sender that receives this answer keeps the envelope and tries again; where the platform answered the sender first, the sender's tool already said delivered, and the envelope is not taken`, reason, next: NEXT.retry };
   }
   const written = reason === 'unsupported-protocol' && isProtocol(envelope?.v) ? { protocol: envelope.v } : {};
-  return { result: 'rejected', message: refusedLine(reason, written.protocol), reason, ...written, next: NEXT.rejected };
+  return { result: 'rejected', message: refusedLine(reason, written.protocol), reason, ...written, next: nextForRefusal(reason) };
 };
 
 /** What "receive" and "serve" say of an envelope they refuse, as "receive" has always said it. */

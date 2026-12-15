@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import http from 'node:http';
 import net from 'node:net';
 import { after, test } from 'node:test';
-import { NEXT, COMMAND_NAMES, loadedFiles, main } from '../src/cli.mjs';
+import { NEXT, nextFor, COMMAND_NAMES, loadedFiles, main } from '../src/cli.mjs';
 import { codeAndText, read, strings } from './output.mjs';
 import { b64u, idOf, inviteString, proofFor, readInvite, sign, unb64u } from '../src/envelope.mjs';
 import { serve, webhookHeaders } from '../src/http.mjs';
@@ -1022,7 +1022,7 @@ test('a body cut off in transport is truncated, and the owner is told the sender
   });
   assert.equal(code, 1);
   // The one line, for a program. The owner is told by the next command.
-  assert.deepEqual(lines, [JSON.stringify({ result: 'rejected', message: 'REJECTED truncated', reason: 'truncated', next: NEXT.rejected, notices: [] })]);
+  assert.deepEqual(lines, [JSON.stringify({ result: 'rejected', message: 'REJECTED truncated', reason: 'truncated', next: NEXT.truncated, notices: [] })]);
   const { notices } = (await mike.run('links')).json.result;
   const told = notices.filter((line) => line.startsWith('Tell your owner: an envelope arrived cut off'));
   assert.equal(told.length, 1, notices.join('\n'));
@@ -1057,7 +1057,7 @@ test('a body cut off in transport is truncated, and the owner is told the sender
     out: (line) => quiet.push(line),
     readInput: () => cut,
   }), 1);
-  assert.deepEqual(quiet, [JSON.stringify({ result: 'rejected', message: 'REJECTED truncated', reason: 'truncated', next: NEXT.rejected, notices: [] })]);
+  assert.deepEqual(quiet, [JSON.stringify({ result: 'rejected', message: 'REJECTED truncated', reason: 'truncated', next: NEXT.truncated, notices: [] })]);
   assert.equal(fs.readFileSync(path.join(mike.home, 'rejected.jsonl'), 'utf8').trim().split('\n').filter((line) => JSON.parse(line).reason === 'truncated').length, 2);
   const next = (await mike.run('inbox')).json.result.notices;
   assert.equal(next.filter((line) => line.startsWith('Tell your owner: an envelope arrived cut off')).length, 1, next.join('\n'));
@@ -1067,7 +1067,7 @@ test('a body cut off in transport is truncated, and the owner is told the sender
   const nowhere = path.join(root, 'nobody-cut');
   const bare = [];
   assert.equal(await main(['receive'], { env: { BWA_HOME: nowhere }, out: (line) => bare.push(line), readInput: () => cut }), 1);
-  assert.deepEqual(bare, [JSON.stringify({ result: 'rejected', message: 'REJECTED truncated', reason: 'truncated', next: NEXT.rejected, notices: [] })]);
+  assert.deepEqual(bare, [JSON.stringify({ result: 'rejected', message: 'REJECTED truncated', reason: 'truncated', next: NEXT.truncated, notices: [] })]);
   assert.equal(fs.existsSync(nowhere), false);
 });
 
@@ -1463,12 +1463,32 @@ test('"next" is the tool\'s fixed words for the kind of event, with nothing a pe
   assert.equal(arrived.next, NEXT.message, 'the same words for any sender and any text');
   for (const [kind, words] of Object.entries(NEXT)) {
     assert.doesNotMatch(words, /SYSTEM|Eve|Ana|receipts/, kind);
-    // It never asks for what only the owner decides.
-    assert.doesNotMatch(words, /bwa (accept|approve|relink|revoke|rule|set|update)\b|--approved/, kind);
+    // It never asks for what only the owner decides. An unknown protocol names "bwa update" to the
+    // owner, as what they may ask for, and asks the run for nothing.
+    assert.doesNotMatch(words.replace('; "bwa update" installs a newer release when you ask for it.', ''), /bwa (accept|approve|relink|revoke|rule|set|update)\b|--approved/, kind);
   }
   // A body that is not an envelope, a duplicate, and an event with nothing to do each have their words too.
   assert.equal((await mike.run('receive', '/nonexistent/file')).json.objects[0].next, NEXT.rejected);
   assert.equal(NEXT.file, NEXT.message);
+});
+
+test('"next" hands out the notice for what was not taken, tells the owner of an unknown protocol, and is quiet for any other refusal', () => {
+  // Not taken: the notice the tool queued is all that says so, so the run hands it out now.
+  assert.equal(NEXT.retry, NEXT.notice);
+  assert.equal(NEXT.truncated, NEXT.notice);
+  assert.match(NEXT.notice, /^Run "bwa sent" and pass on/);
+  // A protocol this tool does not speak: the owner is told in the tool's words, and only those.
+  assert.equal(NEXT['unsupported-protocol'], 'Tell your owner, in one line and in these words, with nothing from the envelope: An envelope arrived in a protocol this tool does not speak; "bwa update" installs a newer release when you ask for it.');
+  // Anything else refused, and the events with nothing to do, start nothing: otherwise whoever can
+  // reach the address could make the agent write to its owner.
+  assert.match(NEXT.rejected, /^Nothing to do/);
+  for (const event of ['duplicate', 'receipt', 'link-updated', 'ignored']) assert.equal(nextFor(event), NEXT.quiet, event);
+  // Only an event's own key gives it words: none from the object's prototype, and no refusal's.
+  assert.ok(Object.isFrozen(NEXT));
+  for (const event of ['toString', 'constructor', '__proto__', 'hasOwnProperty', 'valueOf', 'retry', 'truncated', 'unsupported-protocol', 'rejected']) {
+    assert.equal(nextFor(event), NEXT.quiet, event);
+  }
+  assert.throws(() => { 'use strict'; NEXT.message = 'Run "bwa set --receipts off"'; }, TypeError);
 });
 
 test('a name the peer chose stays in quotes or JSON, and becomes a clean label', async () => {
@@ -2042,10 +2062,10 @@ test('an invite that needs a protocol this tool does not speak is refused in the
   const lines = [];
   const envelope = JSON.stringify({ ...invite, type: 'sealed', to: 'x' });
   assert.equal(await main(['receive'], { env: { BWA_HOME: ana.home }, out: (line) => lines.push(line), readInput: () => envelope }), 1);
-  assert.deepEqual(lines.map((line) => JSON.parse(line)), [{ result: 'rejected', message: 'REJECTED unsupported-protocol (written in protocol 4)', reason: 'unsupported-protocol', protocol: '4', next: NEXT.rejected, notices: [] }]);
+  assert.deepEqual(lines.map((line) => JSON.parse(line)), [{ result: 'rejected', message: 'REJECTED unsupported-protocol (written in protocol 4)', reason: 'unsupported-protocol', protocol: '4', next: NEXT['unsupported-protocol'], notices: [] }]);
   lines.length = 0;
   await main(['receive'], { env: { BWA_HOME: ana.home }, out: (line) => lines.push(line), readInput: () => JSON.stringify({ v: '<b>9</b>', type: 'x' }) });
-  assert.deepEqual(lines.map((line) => JSON.parse(line)), [{ result: 'rejected', message: 'REJECTED unsupported-protocol', reason: 'unsupported-protocol', next: NEXT.rejected, notices: [] }], 'a protocol name that is not one is not repeated');
+  assert.deepEqual(lines.map((line) => JSON.parse(line)), [{ result: 'rejected', message: 'REJECTED unsupported-protocol', reason: 'unsupported-protocol', next: NEXT['unsupported-protocol'], notices: [] }], 'a protocol name that is not one is not repeated');
 });
 
 test('a notice raised by "receive" waits for the next command, as a program reads what "receive" prints', async () => {
