@@ -95,8 +95,11 @@ The tool keeps the owner's rules and shows them above each sender's messages, be
 | `src/http.mjs` | The HTTP binding: deliver and listen. |
 | `src/update.mjs` | The tool's release number, which only a release changes, and `bwa update`. |
 | `src/mcp.mjs` | An MCP server over stdio that knows nothing of betweenagents: the handshake and the revisions of MCP, the list of tools, the check of arguments, one call at a time and its limits. |
-| `src/mcp-tools.mjs` | The catalog of `bwa mcp`: one tool for each command, and how a call of it becomes a command line that no value can turn into an option. |
+| `src/commands.mjs` | Every command declared once: its positionals, its options with their types, whether it needs the owner's approval or only reads, its lines of help, its tools for `bwa mcp`, and what of it is deprecated. The parser, the list of commands in `bwa help`, the catalog of `bwa mcp` and the list of what needs approval are made from it. |
+| `src/mcp-tools.mjs` | The catalog of `bwa mcp`, made from the tools each command declares, and how a call of a tool becomes a command line that no value can turn into an option. |
 | `src/cli.mjs` | The command-line adapter, and `bwa mcp`, which serves the catalog with the engine and runs each call as a command. |
+
+Each command is declared once, in `src/commands.mjs`, so the parser, the help, the MCP catalog and the approval list cannot disagree. A command takes only its own options: one meant for another command is refused, and nothing runs, rather than ignored. A form that is to go is marked deprecated there, with the date it was marked and what replaces it; the owner is told when it is used, at most once a week for each, and the release check fails 30 days later, until a pull request removes it. Nobody has to remember.
 
 The engine does no I/O: it queues what to deliver, and the caller saves before delivering, so every delivery is safe to repeat. Each protocol is one file, so removing one is deleting a file and a line. State is small records under keys, not one big file, so a busy agent never rewrites everything.
 

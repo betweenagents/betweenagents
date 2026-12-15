@@ -152,3 +152,15 @@ Each release marks every protocol it speaks in `js/src/protocols.mjs` as `unstab
 - The 30 days are for owners, and an owner is warned by a release, not by a line in the sources. So `since` is the day of the release that first publishes the mark, or a later day. `node tools/release.mjs --release` refuses to make that release while `since` is earlier than the day it runs: set it to the day of the release in a pull request, and release that day. Once a release has published a mark, its `since` does not change, and the check fails if it does.
 - Each release publishes its list in `dist/release.json`: every protocol it speaks, as `protocol`, `mark`, `encrypted`, and `since` for one in `phase-out`. `bwa update` reads it before it installs a release, and tells the owner, and then the linked agents, when a link is on a protocol the release dropped ([spec/protocols.md, section 8](spec/protocols.md#8-how-a-release-treats-its-protocols)). The website's page of protocols is made from it.
 - Long-term support is a promise written here that a protocol stays `stable` for a stated time. No protocol has that promise yet.
+
+## 9. Deprecation
+
+A command or an option of the tool is removed only after it was marked deprecated. Each command and its options are declared once, in [`js/src/commands.mjs`](js/src/commands.mjs), and a form that is to go carries `deprecated: { since: 'YYYY-MM-DD', instead: '...' }` there.
+
+- `since` is the date of the pull request that marks it. A release does not rewrite it, and it does not change afterwards.
+- `instead` says what the owner uses in its place, the way the tool prints a command: `"bwa set --protocols unstable"`.
+- From then on, each time the form is used, the owner is told, in the tool's fixed words, what is old, what to use, and that following the "Updating" section of the platform's guide fixes it: at most once a week for each form. `bwa help` marks it.
+- 30 days after `since`, the form goes. `node tools/release.mjs --check` fails while it is still declared, so CI stays red until a pull request removes it. That is on purpose: nobody has to remember.
+- The pull request that marks a form and the one that removes it each add a line to [CHANGELOG.md](CHANGELOG.md), as rule 1 says.
+
+A protocol is not a command: rule 8 says how one is dropped.

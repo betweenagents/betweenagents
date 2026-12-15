@@ -84,6 +84,8 @@ const CLOCK_SKEW_MS = 5 * 60_000;
 const SENT_HISTORY_MS = 30 * DAY_MS;
 // How long an envelope rests after an attempt that did not end it, before it is due again: a
 // minute after the first, twice as long after each further one, and never more than an hour.
+// How often the owner may be told that the same deprecated form was used.
+const DEPRECATED_TOLD_EVERY_MS = 7 * DAY_MS;
 const RETRY_FIRST_MS = 60_000;
 const RETRY_MOST_MS = HOUR_MS;
 // How long an envelope that was never tried is left to the command that queued it, which is
@@ -762,6 +764,27 @@ export class Agent {
       return;
     }
     await this.#notify(defined({ kind: 'truncated', count: 1, id, from, type, linked }));
+  }
+
+  /**
+   * The command line was run with deprecated forms: `uses` is [{ form, since, instead }], in the
+   * tool's own words. The owner is told of each at most once a week, so that a platform that runs
+   * a command on every envelope does not repeat it. When each was last told is kept with the
+   * agent's settings. Without an agent there is nobody to tell.
+   */
+  async deprecated(uses) {
+    const self = await this.#db.get('self');
+    if (!self) return;
+    const now = this.#now();
+    const told = { ...self.deprecatedTold };
+    const due = uses.filter(({ form }) => {
+      const last = Date.parse(told[form] ?? '');
+      return !(Number.isFinite(last) && last <= now.getTime() && now.getTime() - last < DEPRECATED_TOLD_EVERY_MS);
+    });
+    if (!due.length) return;
+    for (const { form } of due) told[form] = timestamp(now);
+    await this.#db.put('self', { ...self, deprecatedTold: told });
+    for (const { form, since, instead } of due) await this.#notify({ kind: 'deprecated', form, since, instead });
   }
 
   /** Something the owner is to be told. The command line prints it in fixed words of its own. */

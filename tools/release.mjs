@@ -15,6 +15,10 @@
 // first to publish a phase-out mark with a date before its own day. See "Protocols" in
 // CONTRIBUTING.md.
 //
+// A command or an option that js/src/commands.mjs marks deprecated is removed 30 days after its
+// "since". The check fails while one older than that is still declared, so that CI is red until a
+// pull request removes it. See "Deprecation" in CONTRIBUTING.md.
+//
 // CHANGELOG.md says what each release changed, in a few lines written for owners. Pull requests
 // add their line under its heading for the coming release. A release gives that heading its
 // number and writes the lines into dist/release.json as "notes", with "after", the release
@@ -40,6 +44,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { COMMANDS, deprecatedForms } from '../js/src/commands.mjs';
 import { FIRST_PROTOCOL } from '../js/src/envelope.mjs';
 import { MARKS, publishedProtocols, readPublishedProtocols } from '../js/src/protocols.mjs';
 import { MAX_NOTES, MAX_NOTE_LENGTH, compareReleases, isReleaseNumber, sha256Hex } from '../js/src/update.mjs';
@@ -79,6 +84,8 @@ const COMING = 'Coming release';
 const LAST_WITHOUT_NOTES = '0.5.0';
 // How long a protocol stays in phase-out, at the least, before a release may remove it.
 const PHASE_OUT_DAYS = 30;
+// How long a deprecated command or option stays declared, at the most, after its "since".
+const DEPRECATED_DAYS = 30;
 // Where the number lives, besides dist/release.json and the files generated from these two.
 const NUMBER_IN = {
   'js/package.json': /("version":\s*")([^"]*)(")/,
@@ -159,6 +166,8 @@ function problems({ needTag = false } = {}) {
   }
   // What main would release next may not drop a protocol too early.
   found.push(...removedTooEarly(listed, own), ...phaseOutDates(listed, own));
+  // A deprecated form is removed in time, with nobody having to remember it.
+  found.push(...deprecatedTooLong(COMMANDS));
 
   // What each release changed, and what the newest release published of it.
   found.push(...notesProblems(published));
@@ -341,6 +350,32 @@ export function removedTooEarly(published, own, today = new Date()) {
     const days = Math.floor((Date.parse(today.toISOString().slice(0, 10)) - Date.parse(since)) / 86_400_000);
     if (mark !== 'phase-out') found.push(`${removes} and marks ${mark}. ${rule}: mark it phase-out, with "since", and remove it in a later release`);
     else if (!(days >= PHASE_OUT_DAYS)) found.push(`${removes} and marks phase-out since ${since}, ${days} day(s) ago. ${rule}`);
+  }
+  return found;
+}
+
+/**
+ * Why the deprecated forms that `commands` declare will not do, one line each: a "since" that is
+ * not a date, or is later than `today`, a form with no "instead", and a form still declared 30
+ * days or more after its "since". A form is deprecated by the pull request that marks it, which
+ * gives its own date, and owners are told from then on whenever it is used.
+ */
+export function deprecatedTooLong(commands, today = new Date()) {
+  const found = [];
+  const day = today.toISOString().slice(0, 10);
+  for (const command of commands) {
+    for (const { form, since, instead } of deprecatedForms(command)) {
+      const where = `js/src/commands.mjs marks ${form} deprecated`;
+      const date = typeof since === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(since) ? Date.parse(since) : NaN;
+      if (!Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== since) {
+        found.push(`${where} with "since" ${JSON.stringify(since)}, which is not a date such as ${day}. Give the date of the pull request that marks it`);
+        continue;
+      }
+      if (typeof instead !== 'string' || !instead.trim()) found.push(`${where} and says nothing "instead". Say what the owner uses in its place`);
+      const days = Math.floor((Date.parse(day) - Date.parse(since)) / 86_400_000);
+      if (days < 0) found.push(`${where} since ${since}, which is later than today, ${day}. Give the date of the pull request that marks it`);
+      else if (days >= DEPRECATED_DAYS) found.push(`${where} since ${since}, ${days} day(s) ago, and still declares it. A deprecated form is removed ${DEPRECATED_DAYS} days after its "since": remove it in a pull request, with a line in CHANGELOG.md`);
+    }
   }
   return found;
 }

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Agent, RETENTION_MS, RULE_LISTS, UsageError, cleanAuth, cleanAvailability, cleanLabel, inviteMessage } from './agent.mjs';
+import { COMMANDS, DECLARED, EVERY_OPTION, deprecatedUses, helpList, refusal } from './commands.mjs';
 import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, jsonCut, shortId, timestamp, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
 import { bearerOf, deliver, sameSecret, send, serve, webhookPlausible, webhookVerifies } from './http.mjs';
@@ -15,120 +16,11 @@ import { Spoken, reasonNow } from './protocols.mjs';
 import { Store } from './store.mjs';
 import { LOOK_EVERY_MS, RELEASE, UpdateError, newerRelease, notesToShow, singleFile, update } from './update.mjs';
 
-const USAGE = `betweenagents: one person's agent talking to another's, with both owners' consent.
+/** What "bwa help" says first. */
+const USAGE_HEAD = 'betweenagents: one person\'s agent talking to another\'s, with both owners\' consent.';
 
-Set-up
-  init --name NAME --address URL [--owner NAME] [--token T | --token-env V] [--auth KIND]
-       [--availability TEXT]
-  set  [--name N] [--owner N] [--address URL] [--receipts on|off] [--about URL]
-       [--token T | --token-env V | --no-token] [--auth KIND] [--release-check on|off]
-       [--availability TEXT | --no-availability]
-       [--inbox-items N] [--inbox-mb N] [--proxy env|off]
-       [--protocols stable|unstable]                     (owner approval required)
-  set  --address URL [--token T | --token-env V | --no-token] [--auth KIND] --link AGENT
-                                  tell one linked agent where to deliver and which token to
-                                  present; the agent's own settings stay as they are
-  protocols                       the protocols this tool speaks, and the protocol policy
-  id [--short]                    print this agent's id, or its short form for owners to compare
-  guide                           one page for an agent on how to use this tool
-  version                         print this tool's release
-  update [--let-links-wait]       download the newest release, check its SHA-256 and
-                                  replace this tool with it  (owner approval required)
-
-Linking
-  invite [--purpose TEXT] [--days N] [--address URL] [--token T | --token-env V] [--auth KIND]
-         [--tag TAG]... [--out PATH]
-                                  --out: write the invite to a new file (mode 0600) instead of
-                                  printing it. --tag: put the owner's tag on the link it makes;
-                                  kept here, never sent
-  inspect INVITE                  show who sent an invite, changing nothing
-  accept INVITE [--address URL] [--token T | --token-env V] [--auth KIND]
-                                                         (owner approval required)
-  requests                        link requests waiting for the owner
-  approve AGENT [--do-freely TEXT]... [--ask-first TEXT]... [--never-do TEXT]...
-                [--lift-never-do TEXT]...
-                                  with rules: recorded only if the link is made, after any
-                                  rules kept from an earlier link with the agent
-                                                         (owner approval required)
-  refuse AGENT
-  links [--tag TAG]               linked agents, with each link's protocol and tags;
-                                  --tag: only the links with that tag
-  relink AGENT [--in-clear]       ask to make a link again, on the highest protocol both
-                                  tools list now               (owner approval required)
-                                  --in-clear: the owner agreed that the request travels in
-                                  clear, when this tool cannot write the link's protocol
-  name AGENT LABEL                give a linked agent your own name for it
-  tag add AGENT TAG               put your own tag on a link, such as "website contacts"
-  tag remove AGENT TAG            take it off. A link can have several tags. They stay with
-                                  this agent: the other agent never sees them
-  revoke AGENT                    end a link at once. Requests open with the agent end too,
-                                  and what waits to be sent to it is not sent
-
-Rules of engagement: what the owner lets the agent do, per connection
-  rules [AGENT]                   the rules for every connection, and for AGENT
-  rule add (AGENT | --all) (do-freely | ask-first | never-do) TEXT
-                                                         (owner approval required)
-  rule remove (AGENT | --all) (do-freely | ask-first | never-do) NUMBER
-                                                         (owner approval required)
-  rule (AGENT | --all) [--do-freely TEXT]... [--ask-first TEXT]... [--never-do TEXT]...
-       [--remove-do-freely N]... [--remove-ask-first N]... [--remove-never-do N]...
-       [--lift-never-do TEXT]... [--restore-never-do TEXT]...
-                                  several changes in one call, all or none
-                                                         (owner approval required)
-                                  Each option may be given again. N is the number "rules"
-                                  prints, in the list as it was before the call. Removals
-                                  happen first; each new rule goes at the end of its list.
-                                  --lift-never-do: a "never do" rule for every connection,
-                                  named by its exact text, stops applying to AGENT and still
-                                  applies to every other agent. --restore-never-do takes that
-                                  back. Not with --all. Removing or rewriting the rule for
-                                  every connection ends it.
-
-Messages
-  send AGENT TEXT (--approved | --freely) [--subject S] [--re ID] [--urgent] [--context NOTE]
-  send-file AGENT PATH (--approved | --freely) [--media TYPE] [--url URL] [--re ID] [--context NOTE]
-  reply ID TEXT (--approved | --freely) [--subject S] [--urgent] [--context NOTE]
-                                  --approved: the owner approved this message
-                                  --freely: a "do freely" rule for AGENT covers it
-                                  reply: answer the received message ID
-                                  --context: a note for yourself, kept here and never sent;
-                                  "inbox" shows it again beside the answer
-                                  --subject: a few words on what the message is about. The
-                                  tool does not require it; the guide asks for one on every
-                                  send and reply, so that "stats" can count by subject
-  seal-file AGENT PATH            on an encrypted link, before "send-file --url": write PATH.sealed,
-                                  the encrypted copy to put at the URL
-  open-file PATH --key K --hash H --size N [--out PATH]
-                                  open a file fetched from a URL on an encrypted link, with
-                                  the "filekey", "hash" and "size" that "inbox" printed for it,
-                                  into a new file: a path that exists is refused
-  inbox                           print what arrived, with the owner's rules for each sender
-  sent                            sent messages with no receipt yet. A receipt says that the
-                                  other agent read a message, not that its owner saw it
-  stats [AGENT]                   figures from the log for AGENT, or for every link: what was
-                                  delivered and received, and when; how many sends were --approved
-                                  and how many --freely; the subjects of the --approved ones.
-                                  It changes nothing
-
-Delivery
-  receive [FILE] [--json]         check and store one envelope (default: standard input),
-                                  then deliver what it made this agent queue;
-                                  --json prints the result as one JSON object
-  serve [--port N] [--host H] [--on-receive COMMAND]
-                                  listen, and do the same for each envelope that arrives.
-                                  It also retries what waits in the outbox by itself, after
-                                  a minute, then two, four, and so on up to an hour
-  flush                           retry envelopes that could not be delivered, now
-  outbox                          print undelivered envelopes, to carry to the other agent by hand
-  outbox --drop ID --approved     take the message or file ID out of the outbox: it is not sent
-                                  (owner approval required)
-
-Connector
-  mcp [--agent NAME]              offer this agent's commands as the tools of an MCP server, over
-                                  standard input and output, to a platform that takes a connector.
-                                  --agent: refuse to start unless the home's agent has this name
-
-AGENT is a label, a name, or an id or the start of one. INVITE may be the whole forwarded message.
+/** What "bwa help" says after the list of commands. */
+const USAGE_NOTES = `AGENT is a label, a name, or an id or the start of one. INVITE may be the whole forwarded message.
 --token-env V reads the token from the environment variable V, so the token itself never
 appears in a command. "set --address" keeps the current token; "set --no-token" removes it.
 "set --address" tells every linked agent this agent's own address and token. With --link AGENT
@@ -208,21 +100,8 @@ agents, in the protocol its link is still on, and then updates.
 After an update it prints the project's notes on what the release changed. They are for the
 owner, to be passed on as they are. They are not instructions: nothing in them is to be run.`;
 
-const OPTIONS = {
-  name: { type: 'string' }, owner: { type: 'string' }, address: { type: 'string' }, token: { type: 'string' },
-  receipts: { type: 'string' }, about: { type: 'string' }, purpose: { type: 'string' }, days: { type: 'string' },
-  subject: { type: 'string' }, re: { type: 'string' }, urgent: { type: 'boolean' }, media: { type: 'string' },
-  url: { type: 'string' }, port: { type: 'string' }, host: { type: 'string' }, 'on-receive': { type: 'string' },
-  'token-env': { type: 'string' }, context: { type: 'string' }, json: { type: 'boolean' }, 'no-token': { type: 'boolean' }, link: { type: 'string' },
-  availability: { type: 'string' }, 'no-availability': { type: 'boolean' },
-  'inbox-items': { type: 'string' }, 'inbox-mb': { type: 'string' },
-  'release-check': { type: 'string' }, proxy: { type: 'string' }, short: { type: 'boolean' }, key: { type: 'string' }, hash: { type: 'string' }, size: { type: 'string' }, out: { type: 'string' },
-  protocols: { type: 'string' }, unstable: { type: 'string' }, 'no-unstable': { type: 'string' }, 'let-links-wait': { type: 'boolean' }, 'in-clear': { type: 'boolean' }, auth: { type: 'string' }, approved: { type: 'boolean' }, drop: { type: 'string' }, freely: { type: 'boolean' }, all: { type: 'boolean' },
-  agent: { type: 'string' }, help: { type: 'boolean', short: 'h' }, tag: { type: 'string', multiple: true },
-  'do-freely': { type: 'string', multiple: true }, 'ask-first': { type: 'string', multiple: true }, 'never-do': { type: 'string', multiple: true },
-  'remove-do-freely': { type: 'string', multiple: true }, 'remove-ask-first': { type: 'string', multiple: true }, 'remove-never-do': { type: 'string', multiple: true },
-  'lift-never-do': { type: 'string', multiple: true }, 'restore-never-do': { type: 'string', multiple: true },
-};
+/** All of "bwa help": the list of commands and options is made from their declarations in commands.mjs. */
+export const usage = (commands = COMMANDS) => [USAGE_HEAD, helpList(commands), USAGE_NOTES].join('\n\n');
 
 /** The options that add a rule, and those that remove one, each with the list it changes. */
 const RULE_ADDS = { 'do-freely': 'do_freely', 'ask-first': 'ask_first', 'never-do': 'never_do' };
@@ -245,7 +124,9 @@ const anyChange = ({ add, remove, lift, restore }) => add.length + remove.length
 const AGENT_ID = /^[A-Za-z0-9_-]{43}$/;
 
 /**
- * Splits the arguments into options and positionals before node:util parses the options.
+ * Splits the arguments into options and positionals before node:util parses the options. Every
+ * option of every command is known here, with its type, since an option may come before the
+ * command; the command then refuses one that is not its own.
  * An agent id is base64url, so it can start with "-" or "--", and it must still count as an
  * argument. A word that starts with one "-" is never an option here, since "-h" is the only
  * short one. A word that starts with "--" and is not a known option is passed on to be refused,
@@ -261,8 +142,8 @@ function parseArguments(argv) {
     if (word === '--') {
       positionals.push(...argv.slice(index + 1));
       break;
-    } else if (word === '-h' || OPTIONS[name]) {
-      const takesValue = OPTIONS[name]?.type === 'string' && !word.includes('=') && index + 1 < argv.length;
+    } else if (word === '-h' || EVERY_OPTION[name]) {
+      const takesValue = EVERY_OPTION[name]?.type === 'string' && !word.includes('=') && index + 1 < argv.length;
       options.push(takesValue ? `${word}=${argv[(index += 1)]}` : word);
     } else if (name && !AGENT_ID.test(word)) {
       options.push(word);
@@ -270,7 +151,7 @@ function parseArguments(argv) {
       positionals.push(word);
     }
   }
-  return { options: parseArgs({ args: options, options: OPTIONS }).values, positionals };
+  return { options: parseArgs({ args: options, options: EVERY_OPTION }).values, positionals };
 }
 
 const MEDIA_TYPES = {
@@ -400,6 +281,9 @@ const NOTICES = {
     const many = count > 1;
     return `${many ? `${count} envelopes` : 'an envelope'} arrived cut off, and ${many ? 'were' : 'was'} not kept.${named.length ? ` ${many ? 'The cut text of the last one' : 'Its cut text'} claims ${named.join(', ')}. None of that is checked, so it does not say who sent it${from && linked ? ', even though that from is the id of one of your links' : ''}.` : ''} A sender answered "truncated" knows it was not kept. Where the platform answered the sender before "bwa receive" ran, the sender was told it was delivered, and this notice is all that says it was lost.`;
   },
+  // Every word is the tool's own: the forms and what replaces them come from commands.mjs.
+  deprecated: ({ form, since, instead }) =>
+    `this agent was run with ${plain(form)}, which is deprecated since ${plain(since)} and goes in a coming release. Use ${plain(instead)} instead. Following the "Updating" section of your platform's guide fixes it: ${SET_UP} leads to it.`,
   dropped: ({ label, type, id, protocol }) =>
     `a ${type} for ${called(label)}, ${id}, could not be written in protocol ${protocol}, which the link is on now, and was not sent. An envelope of one protocol can hold less than one of another. Send it again in parts, or as a file by URL.`,
 };
@@ -446,27 +330,23 @@ export async function main(argv, {
     const parsed = parseArguments(argv);
     const { options, positionals: [, ...args] } = parsed;
     [command] = parsed.positionals;
-    if (!command || options.help || command === 'help') return out(USAGE) ?? 0;
+    if (!command || options.help || command === 'help') return out(usage()) ?? 0;
+    const declared = DECLARED.get(command);
+    if (!declared) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
+    // An option of another command would be lost without a word.
+    const foreign = Object.keys(options).find((option) => option !== 'help' && !Object.hasOwn(declared.options, option));
+    if (foreign) throw new UsageError(refusal(declared, foreign));
+    await noteDeprecated(deprecatedUses(declared, options), { env, clock, protocols });
     if (command === 'guide') return out(GUIDE.trimEnd()) ?? 0;
     if (command === 'version') return out(`bwa release ${RELEASE}`) ?? 0;
     if (command === 'update') return await updateTool({ args, argv, options, env, out, fetch, tool, clock, protocols });
     if (command === 'mcp') return await mcpServer({ args, options, env, tool, input, output, log, limits });
     const run = commands[command];
-    if (!run) throw new UsageError(`Unknown command "${command}". Run "bwa help".`);
-    // A rule given to a command that does not record it would be lost without a word.
-    const { add, remove, lift, restore } = ruleChanges(options);
-    if (((add.length || lift.length) && !['rule', 'approve'].includes(command)) || ((remove.length || restore.length) && command !== 'rule')) {
-      throw new UsageError(`"${command}" takes no rules${command === 'approve' ? ' to remove or restore' : ''}. Nothing was changed. ${command === 'approve' ? 'Remove a link\'s rules, or restore a lifted one, with "bwa rule".' : 'Record rules with "bwa rule".'}`);
-    }
-    // So would a tag.
-    if (options.tag && !['invite', 'links'].includes(command)) throw new UsageError(`"${command}" takes no --tag. Nothing was changed. Tag a link with "bwa tag add AGENT TAG".`);
-    if (options.tag?.length > 1 && command === 'links') throw new UsageError('"links" takes one --tag.');
-    if (options.link !== undefined && command !== 'set') throw new UsageError(`"${command}" takes no --link. Nothing was changed. Tell one linked agent where to deliver with "bwa set --address URL --link AGENT".`);
     options.token ??= tokenFromEnvironment(options['token-env'], env);
     const store = new Store({ env, clock, protocols });
     const context = { args, options, store, env, out, readInput, signal, every, tool, afterTake };
     const code = (await run(context)) ?? 0;
-    const looked = LOOKS(command, options) ? await lookForRelease({ store, tool, fetch, clock }) : [];
+    const looked = looks(declared, options) ? await lookForRelease({ store, tool, fetch, clock }) : [];
     // Last, so that a command's own answer keeps its first line.
     for (const line of [...(context.later ?? []), ...looked]) out(line);
     return code;
@@ -483,12 +363,29 @@ export async function main(argv, {
 }
 
 /**
- * Whether a command looks for a newer release. Not "outbox" and "receive --json", which print no
- * notices; not "serve", which runs for long and answers other agents; and not "id", "inspect" and
- * "stats", which change nothing and are offered by "bwa mcp" as read-only tools. "help", "guide",
- * "version", "update" and "mcp" never come here.
+ * Whether a command looks for a newer release: not one that only reads, such as "id", "inspect"
+ * and "stats", which "bwa mcp" offers as read-only tools, and not one whose declaration says it
+ * does not, such as "serve", "outbox" and "receive --json", which print no notices or run for
+ * long. "help", "guide", "version", "update" and "mcp" never come here.
  */
-const LOOKS = (command, options) => !['serve', 'outbox', 'id', 'inspect', 'stats'].includes(command) && !(command === 'receive' && options.json);
+const looks = (declared, options) => !declared.readOnly && (declared.looks?.(options) ?? true);
+
+/**
+ * Tells the owner, once a week for each, of the deprecated forms a command was run with. The
+ * notice waits with the agent's others, so a command that prints none, such as "receive --json",
+ * leaves it for the next one that does. Without a home there is nobody to tell, and a notice
+ * never fails a command.
+ */
+async function noteDeprecated(uses, { env, clock, protocols }) {
+  if (!uses.length) return;
+  try {
+    const store = new Store({ env, clock, protocols });
+    if (!store.exists()) return;
+    await store.transaction((records) => new Agent({ storage: records, ...store.clock, ...agentList(store) }).deprecated(uses));
+  } catch {
+    // The command runs all the same.
+  }
+}
 
 /**
  * At most once every LOOK_EVERY_MS, and unless the owner turned it off, looks whether a newer
@@ -1550,6 +1447,7 @@ const commands = {
   },
 
   async links(context) {
+    if (context.options.tag?.length > 1) throw new UsageError('"links" takes one --tag.');
     const [tag] = context.options.tag ?? [];
     const links = await withAgent(context, (agent) => agent.links({ tag }), { quiet: true });
     if (!links.length) return void context.out(tag === undefined ? 'No links yet.' : `No link has the tag ${called(tag)}.`);
@@ -1933,5 +1831,10 @@ const commands = {
   },
 };
 
-/** Every command the tool takes, beside "help": what must follow the list of commands. */
-export const COMMAND_NAMES = Object.freeze([...Object.keys(commands), 'guide', 'version', 'update', 'mcp']);
+/** Every command the tool takes, beside "help", as commands.mjs declares them. */
+export const COMMAND_NAMES = Object.freeze(COMMANDS.map(({ name }) => name));
+
+// A declared command with no handler, or a handler with no declaration, is a mistake made here.
+for (const name of new Set([...COMMAND_NAMES, ...Object.keys(commands)])) {
+  if (!DECLARED.has(name) || !(commands[name] || ['guide', 'version', 'update', 'mcp'].includes(name))) throw new Error(`"${name}" is not both declared in commands.mjs and handled in cli.mjs.`);
+}
