@@ -533,7 +533,7 @@ test('the platform guides forbid a run started by an envelope to make a link aga
     assert.match(text, /never run accept,\s+approve, refuse, rule, set,\s+init, invite, revoke, relink or update;/, file);
     assert.match(text, /"(OK )?link-request" or "(OK )?relink-request": run\s+"[^"]+ requests"\s+and tell (me|your owner) who is asking and, for a request to make a link again, what would change\./, file);
   }
-  for (const file of ['adapters/grok-bot.md', 'adapters/openbot.md']) assert.match(fs.readFileSync(path.join(repo, file), 'utf8'), /"OK link-request" or "OK relink-request"/, file);
+  for (const file of ['adapters/grok-bot.md', 'adapters/openbot.md']) assert.match(fs.readFileSync(path.join(repo, file), 'utf8'), /"event" is "link-request" or "relink-request"/, file);
 });
 
 test('a link made again with an ordinary invite, down to a protocol in clear, sends nothing that was written while it was encrypted', async () => {
