@@ -9,7 +9,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { Agent } from '../src/agent.mjs';
 import { APPROVAL, COMMANDS, DECLARED, HELP_SECTIONS, deprecatedForms, deprecatedUses, helpList } from '../src/commands.mjs';
-import { COMMAND_NAMES, main, noticeLine, usage } from '../src/cli.mjs';
+import { NEXT, COMMAND_NAMES, main, noticeLine, usage } from '../src/cli.mjs';
 import { read } from './output.mjs';
 import { Store } from '../src/store.mjs';
 import { deprecatedTooLong } from '../../tools/release.mjs';
@@ -226,7 +226,7 @@ test('"receive --json" does what "receive" does, and its deprecation waits for t
   const plain = await receive(['receive']);
   const old = await receive(['receive', '--json']);
   assert.deepEqual(old, plain);
-  assert.deepEqual(old.lines.map((line) => JSON.parse(line)), [{ result: 'rejected', message: 'REJECTED bad-envelope', reason: 'bad-envelope', notices: [] }]);
+  assert.deepEqual(old.lines.map((line) => JSON.parse(line)), [{ result: 'rejected', message: 'REJECTED bad-envelope', reason: 'bad-envelope', next: NEXT.rejected, notices: [] }]);
   const next = await run(['links'], env);
   assert.deepEqual(next.json.result.notices, ['Tell your owner: this agent was run with "bwa receive --json", which is deprecated since 2026-12-15 and goes in a coming release. Use "bwa receive" instead. Following the "Updating" section of your platform\'s guide fixes it: https://betweenagents.org/setup.md leads to it.']);
 });

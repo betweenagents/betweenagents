@@ -95,22 +95,426 @@ const numberIn = (path) => NUMBER_IN[path].exec(read(path))?.[2];
 const PARTS = ['first', 'middle', 'last'];
 
 const PROJECT = 'betweenagents\\/betweenagents';
-const AT_GITHUB = `(?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/`;
+// LINK, SIDE_LINK and FETCH read an address of this repository in its one plain spelling, the way
+// a client reads it. addressProblems refuses every other spelling of an address of a GitHub host,
+// so what they read is what a client fetches.
+// A host starts where a word, a host name or a path does not go on: after "//", a space, a quote or
+// a bracket, never inside a longer name such as one that only ends in github.com.
+const HOST_START = '(?<![\\w.-])';
+const AT_GITHUB = `${HOST_START}(?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/`;
 // Where a path in a link ends: at a space, or at what closes the link or the code around it.
 const PATH = '[^\\s)"\'<>*`]*';
-// A link to the tool, to a guide, or to the notes as they were in a release: the ref in it must be
-// the release's tag. The path is caught too, so that a link to a side file is left to SIDE_LINK.
-const LINK = new RegExp(`(${AT_GITHUB})(main|v\\d+\\.\\d+\\.\\d+)(?=\\/(adapters\\/${PATH}|dist\\/bwa\\.mjs|CHANGELOG\\.md))`, 'g');
+// A link to the tool, to a guide, or to the notes as they were in a release, at any ref: a branch,
+// a tag or a commit. The ref must be the release's tag. The path is caught too, so that a link to
+// a side file is left to SIDE_LINK.
+const LINK = new RegExp(`(${AT_GITHUB})([^/\\s]+)(?=\\/(adapters\\/${PATH}|dist\\/bwa\\.mjs|CHANGELOG\\.md))`, 'g');
 // A link to a side file, or to a folder of them: the ref, and the path.
 const SIDE_LINK = new RegExp(`${AT_GITHUB}([^/\\s]+)\\/(adapters\\/[^/\\s]+\\/${PATH})`, 'g');
+// Every token of a page that names a GitHub host is read with a URL parser, new URL, which reads a
+// "\", a dot segment, a port, a trailing dot, a letter case and an escape the way browsers, fetch()
+// and download tools do. A token whose text is not exactly what the parser makes of it is refused,
+// whatever host it names, and so is one the parser cannot read: LINK, SIDE_LINK and FETCH, which read
+// the text, then see what a client would fetch. An address of this repository is then held to the
+// forms below, on its parsed form.
+//
+// The page is first read as its readers read it (see readAsReaders): a token is taken from that
+// reading, and its text is the page's own text for it. A token whose reading is not its text, such
+// as one with a character reference, a "\" escape, or a "\" and a line end inside it, is refused
+// when it names a GitHub host.
+//
+// A token is a run of characters up to a space, a quote, a bracket, a backtick or a "*", without
+// the punctuation that ends a sentence after it. It names a GitHub host when its reading, in any
+// letter case, with its %-escapes read and in its compatibility form, has github.com or
+// githubusercontent.com in it, or when the parser reads its host as one of GitHub's hosts.
+const TOKEN = /[^\s"'<>`()[\]{}*|]+/g;
+// GitHub's hosts: github.com, githubusercontent.com and any name under them, whatever characters
+// its labels have, empty ones too, with or without the dot that ends a name. A name that only ends
+// in github.com, such as notgithub.com, is another host.
+const GITHUB_HOST = /^(?:[^.]*\.)*(?:github|githubusercontent)\.com\.?$/;
+const MENTIONS_GITHUB = /(?:github|githubusercontent)\.com/;
+// Where an address starts in a token: at its scheme, as in --url=https://…, or else at the token's
+// start, for an address written without one, which the check reads as https.
+const SCHEME = /[a-z][a-z0-9+.-]*:[/\\]/i;
+const PROJECT_PATH = '/betweenagents/betweenagents';
+// A page of the repository that is not a file: the repository itself, its issues, pull requests,
+// discussions and security pages. Read on what follows the owner and the name.
+const NOT_A_FILE = /^(?:\/?(?:[#?]\S*)?|\/(?:issues|pulls?|discussions|security)(?:[/#?]\S*)?)$/;
+// The forms of an address of a file that LINK and SIDE_LINK read: one ref of one part, then a path.
+// A ref such as refs/heads/main is not one of them.
+const FILE_FORM = { 'raw.githubusercontent.com': /^\/(?!refs\/)[^/]+\/./, 'github.com': /^\/(?:blob|tree)\/(?!refs\/)[^/]+\/./ };
+// Where the ref ends in such an address: after its first part on raw.githubusercontent.com, after
+// blob or tree and the ref's first part on github.com. GitHub reads a ref of several parts when a
+// branch has that name, so a file the check holds (the tool, CHANGELOG.md, anything under
+// adapters/) is named right after a ref of one part, and nowhere further along the path.
+const REF_PARTS = { 'raw.githubusercontent.com': 2, 'github.com': 3 };
+const heldFurtherOn = (parts) => parts.some((part, at) => at > 0 && (part === 'adapters' || part === 'CHANGELOG.md' || (part === 'dist' && parts[at + 1] === 'bwa.mjs')));
+
+// The character references a browser or a Markdown renderer reads, by name, that make a character
+// an address can hold, or one a URL parser reads as such or drops from a host: the ASCII
+// punctuation, the letter-like signs, and the invisible ones.
+const NAMED = {
+  Tab: '\t', NewLine: '\n', excl: '!', quot: '"', QUOT: '"', num: '#', dollar: '$', percnt: '%', amp: '&', AMP: '&',
+  apos: "'", lpar: '(', rpar: ')', ast: '*', midast: '*', plus: '+', comma: ',', period: '.', sol: '/', colon: ':',
+  semi: ';', lt: '<', LT: '<', equals: '=', gt: '>', GT: '>', quest: '?', commat: '@', lsqb: '[', lbrack: '[',
+  bsol: '\\', rsqb: ']', rbrack: ']', Hat: '^', lowbar: '_', UnderBar: '_', grave: '`', DiacriticalGrave: '`',
+  lcub: '{', lbrace: '{', verbar: '|', vert: '|', VerticalLine: '|', rcub: '}', rbrace: '}', nbsp: '\u00a0',
+  NonBreakingSpace: '\u00a0', ell: 'l', planckh: 'h', ii: 'i', ee: 'e', dd: 'd', DD: 'D', shy: '\u00ad',
+  ZeroWidthSpace: '\u200b', zwnj: '\u200c', zwj: '\u200d', lrm: '\u200e', rlm: '\u200f', NoBreak: '\u2060',
+  af: '\u2061', ApplyFunction: '\u2061', it: '\u2062', InvisibleTimes: '\u2062', ic: '\u2063', InvisibleComma: '\u2063',
+};
+const REFERENCE = /^&(?:#(\d{1,8})|#[xX]([0-9a-fA-F]{1,7})|([A-Za-z][A-Za-z0-9]{0,31}));/;
+const named = (name) => NAMED[name] ?? /^([A-Za-z])(?:opf|scr|fr)$/.exec(name)?.[1];
+const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
+// An HTML tag, up to its ">" or to where it stops, with every quoted value in it. A tag stops at a
+// "<" or a ">" outside quotes, so the search goes on after it and reads each character once.
+const TAG = /<[A-Za-z][^<>"']*(?:(?:"[^"]*"|'[^']*')[^<>"']*)*/g;
+const QUOTED = /"[^"]*"|'[^']*'/g;
+
+/**
+ * The spans of `text` inside a Markdown code span or a fenced block, between a run of backticks
+ * that no "\" comes before and the next run of as many, as [start, end) pairs, in order.
+ */
+function codeSpans(text) {
+  const runs = [...text.matchAll(/`+/g)].map(({ 0: run, index }) => ({ start: index, length: run.length }));
+  // For each run, the next run of the same length.
+  const next = new Array(runs.length).fill(-1);
+  const seen = new Map();
+  for (let at = runs.length - 1; at >= 0; at -= 1) {
+    next[at] = seen.get(runs[at].length) ?? -1;
+    seen.set(runs[at].length, at);
+  }
+  const spans = [];
+  for (let at = 0; at < runs.length;) {
+    const close = text[runs[at].start - 1] === '\\' ? -1 : next[at];
+    if (close === -1) {
+      at += 1;
+      continue;
+    }
+    spans.push([runs[at].start + runs[at].length, runs[close].start]);
+    at = close + 1;
+  }
+  return spans;
+}
+
+/**
+ * `text` as its readers read it, with where each character of the reading was written: `from` and
+ * `to`, for each, the span of `text` it comes from. A shell joins a line that ends in "\" to the
+ * next; outside a code span or a fenced block, Markdown reads a "\" before a punctuation mark as
+ * that mark, and a browser and Markdown read a character reference, by number or by name; and a
+ * browser drops a tab or a line end from every quoted value in a tag.
+ */
+function readAsReaders(text) {
+  let read = '';
+  let from = [];
+  let to = [];
+  const put = (characters, start, end) => {
+    read += characters;
+    for (let unit = 0; unit < characters.length; unit += 1) {
+      from.push(start);
+      to.push(end);
+    }
+  };
+  const code = codeSpans(text);
+  let span = 0;
+  for (let at = 0; at < text.length;) {
+    const next = text[at + 1];
+    while (span < code.length && code[span][1] <= at) span += 1;
+    const inCode = span < code.length && code[span][0] <= at;
+    if (text[at] === '\\' && (next === '\n' || (next === '\r' && text[at + 2] === '\n'))) {
+      at += next === '\n' ? 2 : 3;
+    } else if (inCode) {
+      put(text[at], at, at + 1);
+      at += 1;
+    } else if (text[at] === '\\' && next !== undefined && ASCII_PUNCTUATION.test(next)) {
+      put(next, at, at + 2);
+      at += 2;
+    } else {
+      const reference = text[at] === '&' ? REFERENCE.exec(text.slice(at, at + 40)) : null;
+      const number = reference && (reference[1] !== undefined ? Number(reference[1]) : reference[2] !== undefined ? parseInt(reference[2], 16) : null);
+      const character = !reference ? null
+        : number === null ? named(reference[3]) ?? null
+          : number > 0 && number <= 0x10ffff && !(number >= 0xd800 && number <= 0xdfff) ? String.fromCodePoint(number) : '\ufffd';
+      if (character === null) {
+        put(text[at], at, at + 1);
+        at += 1;
+      } else {
+        put(character, at, at + reference[0].length);
+        at += reference[0].length;
+      }
+    }
+  }
+  const dropped = new Set();
+  for (const tag of read.matchAll(TAG)) {
+    for (const value of tag[0].matchAll(QUOTED)) {
+      const start = tag.index + value.index;
+      for (let at = start; at < start + value[0].length; at += 1) if (/[\t\n\r]/.test(read[at])) dropped.add(at);
+    }
+  }
+  if (dropped.size) {
+    let joined = '';
+    const keptFrom = [];
+    const keptTo = [];
+    for (let at = 0; at < read.length; at += 1) {
+      if (dropped.has(at)) continue;
+      joined += read[at];
+      keptFrom.push(from[at]);
+      keptTo.push(to[at]);
+    }
+    [read, from, to] = [joined, keptFrom, keptTo];
+  }
+  return { read, from, to };
+}
+
+/** `text` with its %-escapes read where they make UTF-8, else as written, in lower case. */
+const loosely = (text) => {
+  let read = text;
+  try {
+    read = decodeURIComponent(text);
+  } catch {
+    read = text.replace(/%([0-9a-f]{2})/gi, (escape, hex) => String.fromCharCode(parseInt(hex, 16)));
+  }
+  return read.toLowerCase();
+};
+
+// An escape in the text of a word: a "&" before a "#" or a letter, a "\", or a character outside
+// printable ASCII. Some reader may read each such escape as another character, or as none: the
+// check does not need to know which, as a word with one is refused whenever it could name a
+// GitHub host once its escapes are read (see mayNameGitHub).
+const ESCAPE = /&[#A-Za-z]|\\|[^\x20-\x7e]/;
+// How many characters an escape the check does not read may stand for, beside its own letters.
+const WIDE = 4;
+const NUMERIC = /&#(?:[xX]([0-9a-fA-F]+)|(\d+));?/y;
+const BY_NAME = /&([A-Za-z][A-Za-z0-9]*)(;?)/y;
+const BACKSLASHED = /\\(?:\r?\n|([0-9A-Za-z]*))/y;
+const GITHUB_NAMES = ['github.com', 'githubusercontent.com'];
+
+/**
+ * Whether `text`, a word as written, could name github.com or githubusercontent.com once its
+ * escapes are read, whatever a reader reads them as. A character reference by number is its
+ * character; one by name, with its ";", that tools/release.mjs lists, is its character; any other
+ * reference by name, and a "\" with the letters and digits after it, is any text of at most WIDE
+ * characters more than it has letters and digits; a "\" with a line end is nothing; a "\" before
+ * another character is any text of at most two characters; and another character outside
+ * printable ASCII is what its compatibility form is, in lower case, with the invisible ones
+ * dropped, each character still outside printable ASCII being any text of at most two.
+ */
+function mayNameGitHub(text) {
+  // Each item is one character, or a number: any text of at most that many characters.
+  const items = [];
+  const plain = (characters) => {
+    for (const character of characters.normalize('NFKC').toLowerCase().replace(/\p{Default_Ignorable_Code_Point}/gu, '')) {
+      items.push(/[\x20-\x7e]/.test(character) ? character : 2);
+    }
+  };
+  const at = (pattern, from) => {
+    pattern.lastIndex = from;
+    return pattern.exec(text);
+  };
+  for (let from = 0; from < text.length;) {
+    let found;
+    if ((found = at(NUMERIC, from))) {
+      const number = found[1] !== undefined ? parseInt(found[1], 16) : Number(found[2]);
+      if (number >= 0x80 && number <= 0x9f) items.push(WIDE);
+      else plain(number > 0 && number <= 0x10ffff && !(number >= 0xd800 && number <= 0xdfff) ? String.fromCodePoint(number) : '�');
+    } else if ((found = at(BY_NAME, from))) {
+      const character = found[2] ? named(found[1]) : undefined;
+      if (character !== undefined) plain(character);
+      else items.push(WIDE + found[1].length);
+    } else if ((found = at(BACKSLASHED, from))) {
+      if (found[1] !== undefined) items.push(found[1] ? WIDE + found[1].length : 2);
+    } else {
+      found = [text[from]];
+      plain(text[from]);
+    }
+    from += found[0].length;
+  }
+  return GITHUB_NAMES.some((name) => {
+    // The numbers of characters of the name that a reading of the items so far can end with.
+    let ends = new Set([0]);
+    for (const item of items) {
+      const next = new Set([0]);
+      for (const end of ends) {
+        if (end === name.length) return true;
+        if (typeof item === 'string') {
+          if (name[end] === item) next.add(end + 1);
+        } else {
+          for (let more = 0; more <= item && end + more <= name.length; more += 1) next.add(end + more);
+        }
+      }
+      ends = next;
+    }
+    return ends.has(name.length);
+  });
+}
+
+/** What the parser makes of `address`, or null when it cannot read it. */
+const parse = (address) => {
+  try {
+    return new URL(address);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The addresses of GitHub hosts in `text` that the check cannot hold to a commit and a checksum, one
+ * line each: any such address that the URL parser cannot read, or whose text is not exactly what the
+ * parser makes of it; and any address of this repository, page or file, whose parsed form is not
+ * https on github.com or raw.githubusercontent.com, with no name, password or port, the owner and
+ * the name in lower case, a path with no % and no empty part but for one "/" at its end, and a
+ * page that is not a file or a file in a form that LINK and SIDE_LINK read: such as
+ * github.com/…/raw/…, a ref under refs/, codeload.github.com, an archive or the API.
+ */
+export function addressProblems(path, text) {
+  const found = [];
+  const refuse = (address, why) => found.push(`${path} names ${address}, an address of a GitHub host in a form the check cannot hold to a commit and a checksum: ${why}. Name a file as raw.githubusercontent.com/betweenagents/betweenagents/REF/PATH or github.com/betweenagents/betweenagents/blob/REF/PATH, at the release's tag, or at a commit for a side file, written as it is read`);
+  const { read: reading, from, to } = readAsReaders(text);
+  for (const { 0: token, index } of reading.matchAll(TOKEN)) {
+    // The punctuation that ends a sentence, and at most one dot, are not part of the address.
+    const trimmed = token.replace(/[,:;!?]+$/, '').replace(/\.$/, '');
+    const start = trimmed.search(SCHEME);
+    const address = start === -1 ? trimmed : trimmed.slice(start);
+    if (!address) continue;
+    const first = index + (start === -1 ? 0 : start);
+    const asWritten = text.slice(from[first], to[first + address.length - 1]);
+    const written = start === -1 ? `https://${address}` : address;
+    const url = parse(written);
+    const host = url?.hostname.toLowerCase() ?? '';
+    const escaped = ESCAPE.test(asWritten);
+    if (!GITHUB_HOST.test(host) && !MENTIONS_GITHUB.test(loosely(address).normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '')) && !(escaped && mayNameGitHub(asWritten))) continue;
+    if (escaped && asWritten === address) {
+      const client = url?.href;
+      refuse(JSON.stringify(asWritten), `it holds an escape, which a reader may read as a part of the address${client && client !== written ? `, and a client reads it as ${client}` : ''}`);
+      continue;
+    }
+    if (asWritten !== address) {
+      // Said as a client reads the text itself too, where it reads it otherwise.
+      const plainly = start === -1 ? `https://${asWritten}` : asWritten;
+      const client = parse(plainly)?.href;
+      refuse(JSON.stringify(asWritten), client && client !== plainly ? `a client reads it as ${client}, and a reader as ${address}` : `a reader reads it as ${address}`);
+      continue;
+    }
+    if (!url) {
+      refuse(address, 'it cannot be read as an address');
+      continue;
+    }
+    // A parser adds a "/" to an address that has no path: that one is written as it is read.
+    const read = url.href;
+    if (written !== read && !(url.pathname === '/' && !url.search && !url.hash && `${written}/` === read)) {
+      refuse(address, `a client reads it as ${read}`);
+      continue;
+    }
+    // An address of this repository, read as a client reads it: one whose path names it, as its
+    // owner or its name, in any letter case.
+    if (!GITHUB_HOST.test(host) || !loosely(url.pathname).split('/').includes('betweenagents')) continue;
+    const rest = url.pathname.startsWith(PROJECT_PATH) ? url.pathname.slice(PROJECT_PATH.length) : null;
+    if (!(host in FILE_FORM) || url.protocol !== 'https:' || url.username || url.password || url.port || rest === null || !(rest === '' || rest.startsWith('/'))) {
+      refuse(address, 'only https://github.com/betweenagents/betweenagents and https://raw.githubusercontent.com/betweenagents/betweenagents, as written here, are held');
+      continue;
+    }
+    if (rest.includes('%') || !rest.replace(/\/$/, '').split('/').slice(1).every((part) => part !== '')) {
+      refuse(address, 'its path has a % or an empty part');
+      continue;
+    }
+    const after = `${rest}${url.search}${url.hash}`;
+    if (host === 'github.com' && NOT_A_FILE.test(after)) continue;
+    if (FILE_FORM[host]?.test(rest) && !heldFurtherOn(rest.split('/').slice(REF_PARTS[host]))) continue;
+    refuse(address, 'it is not a page of the repository, nor a file at one ref of one part');
+  }
+  return found;
+}
+
 // A commit, named in full: what was checked is then what is fetched.
 const COMMIT = /^[0-9a-f]{40}$/;
 // A download step: a curl line, then the line that checks what it downloaded.
 //   curl ... https://raw.githubusercontent.com/betweenagents/betweenagents/v1.2.3/dist/bwa.mjs
 //   echo "<64 hex>  path/to/bwa.mjs.new" | sha256sum -c - ...
-const FETCH = `curl [^\\n]*raw\\.githubusercontent\\.com\\/${PROJECT}\\/([^/\\s]+)\\/(\\S+)`;
+// Any line that downloads with curl or wget from either form of address counts as a download, the
+// command followed by a space or a tab, and the line going on after a "\\" at its end.
+const FETCH = `(?:curl|wget)[ \\t](?:\\\\\\n|[^\\n])*${AT_GITHUB}([^/\\s]+)\\/(\\S+)`;
 const DOWNLOAD = new RegExp(`(${FETCH}\\n\\s*echo ")([0-9a-f]{64})`, 'g');
 const FETCHES = new RegExp(FETCH, 'g');
+// The name of a command that downloads: "curl" or "wget", in any letter case, with no letter
+// just before or just after it; a digit, a path or a sign may touch it. Quotes and backslashes are
+// taken out of the text before it is looked for, so that "c'url'" or "\\wget" is found too. A
+// shell's expansions are not followed. Only prose that names the command alone, in backticks, as
+// in "the `curl` line of step 1", is not counted.
+const DOWNLOADER = /(?<![a-z])(?:curl|wget)(?![a-z])/gi;
+const NAMED_IN_PROSE = /`(?:curl|wget)`/g;
+const downloaders = (text) => text.replace(NAMED_IN_PROSE, '').replace(/['"\\]/g, '').match(DOWNLOADER)?.length ?? 0;
+// What a slot of a shape holds. None holds a space, a quote, a backslash, "=", "@", "$", a
+// backtick, a brace, a bracket, ";", "&", "|", "<" or ">", and none starts with "-".
+const SLOTS = {
+  // A file of this repository, at a release's tag or at a commit named in full. The rest of the
+  // check holds the tag to the newest release's, and the commit to one of main, with a checksum.
+  '<ADDRESS>': 'https://raw\\.githubusercontent\\.com/betweenagents/betweenagents/(?:v\\d+\\.\\d+\\.\\d+|[0-9a-f]{40})/[A-Za-z0-9._/-]+',
+  // Where a download is written: a plain file name, after a literal "~/" or not.
+  '<FILE>': '(?:~/)?[A-Za-z0-9._/][A-Za-z0-9._/-]*',
+  // The door a probe asks, in the form the guides use: an http or https address, or a
+  // placeholder in capitals, digits and "_", alone or followed by a path that starts with "/". A
+  // placeholder has no ":" and no "." before its path, so curl reads no other scheme in it and
+  // guesses none from its start. It names nothing of GitHub.
+  '<DOOR>': '(?![^"]*[Gg][Ii][Tt][Hh][Uu][Bb])(?:https?://[A-Za-z0-9./:_~-]*|[A-Z][A-Z0-9_]*(?:/[A-Za-z0-9./_~-]*)?)',
+};
+// The shapes a line that runs curl or wget in a guide is written in: a download, and the probes
+// of a door, which fetch nothing to keep. Each is a whole line, of literal words and the slots
+// above, in that order and nothing else.
+export const SHAPES = [
+  'curl -fsSL -o <FILE> <ADDRESS>',
+  `curl -s -o /dev/null -w '%{http_code}\\n' "<DOOR>"`,
+  `curl -s -o /dev/null -w '%{http_code}\\n' "<DOOR>" -H "Authorization: Bearer THE_TOKEN"`,
+  `curl -s -o /dev/null -w '%{http_code}\\n' -X POST "<DOOR>" -H "Authorization: Bearer THE_TOKEN" -H 'Content-Type: application/json' -d "$BODY"`,
+  `curl -s -o /dev/null -w '%{http_code}\\n' -X POST "<DOOR>" -H "Authorization: Bearer $THE_VARIABLE_NAME" -H 'Content-Type: application/json' -d '{}'`,
+  `curl -s -X POST -H 'Content-Type: application/json' -d '{}' "<DOOR>"`,
+];
+const SHAPED = SHAPES.map((shape) => new RegExp(`^${shape.split(/(<[A-Z]+>)/).map((part) => (SLOTS[part] ? `(${SLOTS[part]})` : part.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&'))).join('')}$`));
+/** The index in SHAPES of the shape the one line `line` fits, or -1. */
+export const shapeOf = (line) => SHAPED.findIndex((shape) => shape.test(line));
+
+/**
+ * The guide `text` as a shell reads it, one command line each: a line that ends in a "\" goes on
+ * with the next. Each comes with the lines of the guide it was written on, and the number of the
+ * first.
+ */
+function commandLines(text) {
+  const found = [];
+  let lines = [];
+  let first = 1;
+  text.split('\n').forEach((line, at) => {
+    if (!lines.length) first = at + 1;
+    lines.push(line);
+    if (/\\[ \t]*$/.test(line)) return;
+    found.push({ line: lines.map((one) => one.replace(/\\[ \t]*$/, '')).join(''), lines, first });
+    lines = [];
+  });
+  if (lines.length) found.push({ line: lines.join('\n'), lines, first });
+  return found;
+}
+
+/**
+ * What is wrong with the lines of the guide `text`, at `path`, that run curl or wget, one line
+ * each. A line, joined to the next after a "\" at its end, runs curl or wget when it names either,
+ * in any letter case, once quotes and backslashes are set aside. Such a line is written on one
+ * line of the guide, in one of SHAPES, and the address of a download is one the check holds. No
+ * option and no shell syntax is read: a line that fits no shape is refused. The check guards
+ * against mistakes, and a guide written to deceive is for review to find.
+ */
+export function downloadLineProblems(path, text) {
+  const found = [];
+  for (const { line, lines, first } of commandLines(text)) {
+    if (!downloaders(line)) continue;
+    const written = lines.map((one) => one.trim()).join(' ');
+    const match = lines.length === 1 ? SHAPED[shapeOf(line)]?.exec(line) : null;
+    if (!match) {
+      found.push(`${path}, line ${first}, runs curl or wget in none of the fixed shapes: ${written}. A download or a probe in a guide is written on one line, in one of the fixed shapes that SHAPES in tools/release.mjs lists, with one address`);
+      continue;
+    }
+    if (match[0].startsWith('curl -fsSL ') && addressProblems(path, match[2]).length) {
+      found.push(`${path}, line ${first}, downloads from an address the check does not hold: ${written}. A download takes a file of this repository at the newest release's tag, or at a commit of main for a side file`);
+    }
+  }
+  return found;
+}
 // The checksum of a side file that is not downloaded by a curl line, such as each file of a
 // folder that a platform deploys, as sha256sum prints it, alone on its line:
 //   <64 hex>  adapters/dots/site/worker/index.js
@@ -147,7 +551,7 @@ function isTaggedOnOrigin(release) {
   return remote !== null && remote.length > 0;
 }
 
-/** The SHA-256 of each file of the release, as it is in this folder now. */
+/** The SHA-256 of the one file of a release, the tool, as it is in this folder now, under its path. */
 const current = () => Object.fromEntries(RELEASE_FILES.map((path) => [path, sha256Hex(readFileSync(new URL(path, root)))]));
 
 /** Whether the tool here is another file than the newest release's. */
@@ -196,7 +600,7 @@ function problems({ needTag = false } = {}) {
     found.push(`js/package.json says ${packageRelease}, and the newest release is ${release}. Nobody raises the number by hand: put ${release} back, then run: node tools/bundle.mjs. The release workflow sets the next number`);
   }
 
-  // The files at the tag are the published ones, and so is the list of protocols.
+  // The files that dist/release.json lists are as they were at the tag: the tool, and up to 0.9.1 the guides too. So is the list of protocols.
   const tagged = atTag(release, Object.keys(files));
   if (tagged) {
     const then = git(['show', `refs/tags/v${release}:${PUBLISHED}`]);
@@ -251,6 +655,8 @@ function problems({ needTag = false } = {}) {
         found.push(`${path} downloads ${file}, which is neither the tool nor a file a guide installs beside it, in a folder under adapters/`);
       }
     }
+    found.push(...addressProblems(path, text));
+    if (GUIDES.includes(path)) found.push(...downloadLineProblems(path, text));
     const unchecked = [...text.matchAll(FETCHES)].length - checked.length;
     if (unchecked) found.push(`${path} has ${unchecked} download(s) with no SHA-256 check on the next line`);
     const side = sideFileProblems(path, text, { needTag });
@@ -278,9 +684,12 @@ const mainline = () => (git(['rev-parse', '--quiet', '--verify', 'refs/remotes/o
 function sideFileProblems(path, text, { needTag }) {
   const found = [];
   let notCompared = 0;
+  // Every SHA-256 the page gives for each file, beside its download and on a line of its own: each
+  // one must be the file's.
   const given = new Map();
-  for (const [, , , file, checksum] of text.matchAll(DOWNLOAD)) if (isSideFile(file)) given.set(file, checksum);
-  for (const [, checksum, file] of text.matchAll(LISTED)) given.set(file, checksum);
+  const give = (file, checksum) => given.set(file, [...(given.get(file) ?? []), checksum]);
+  for (const [, , , file, checksum] of text.matchAll(DOWNLOAD)) if (isSideFile(file)) give(file, checksum);
+  for (const [, checksum, file] of text.matchAll(LISTED)) give(file, checksum);
   const targets = [];
   // Every file found at a commit the page names, and the paths whose commit could not be looked at.
   const fetched = new Set();
@@ -310,7 +719,7 @@ function sideFileProblems(path, text, { needTag }) {
       fetched.add(file);
       const actual = sha256Hex(git(['show', `${ref}:${file}`]));
       if (!given.has(file)) found.push(`${path} fetches ${file} from commit ${ref} and gives no SHA-256 for it. Give ${actual}, on the line after its curl line, or alone on a line as sha256sum prints it`);
-      else if (given.get(file) !== actual) found.push(`${path} gives ${given.get(file)} as the SHA-256 of ${file}, and the file at commit ${ref} has ${actual}`);
+      else for (const checksum of new Set(given.get(file))) if (checksum !== actual) found.push(`${path} gives ${checksum} as the SHA-256 of ${file}, and the file at commit ${ref} has ${actual}`);
     }
   }
   const under = (file, list) => list.some((target) => file === target || file.startsWith(`${target}/`));

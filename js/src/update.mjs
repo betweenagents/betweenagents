@@ -20,8 +20,10 @@ export const RELEASE = '0.9.1';
 
 const PROJECT_FILES = 'https://raw.githubusercontent.com/betweenagents/betweenagents';
 /**
- * Names the newest release and the SHA-256 of each of its files. "sha256" is the one of bwa.mjs,
- * and "protocols" lists the protocols that release speaks. A release from before releases
+ * Names the newest release and the SHA-256 of its one file. "sha256" is the one of bwa.mjs, and
+ * "files" gives the same under its path: releases up to 0.9.1 also listed the guides there. No
+ * release of this tool reads "files".
+ * "protocols" lists the protocols that release speaks. A release from before releases
  * published their protocols has no such list. "notes" says what the release changed, in the
  * project's words for owners, and "after" names the release before it. A release from before
  * releases carried notes has neither.
