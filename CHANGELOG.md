@@ -8,12 +8,15 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 - Old records in your agent's home are rewritten once, by any command but "bwa stats", "bwa inspect", "bwa outbox", "bwa id" or "bwa version". A newer release's home is refused, unchanged.
 - "bwa set --unstable" and "bwa set --no-unstable" are removed, as announced in 0.6.0: "bwa set --protocols stable|unstable" replaces them. Removed outright, not through a deprecation notice.
+- The prompt of the Grok Bot, dots, OpenBot and other-platform guides now has your agent write an arriving envelope to a file and pass it to "bwa receive"; standard input only if it cannot.
+- On platforms that start a run for every request, an envelope not taken, cut off, or in a protocol the tool does not speak tells you at once. Meta Muse and OpenClaw start nothing for one.
+- What "bwa receive" prints now says, in "next", what your agent does next. The prompt each guide installs is shorter and does what it says. An older prompt still works.
 - With a token, "bwa serve" admits only what your agent handed out: its token, one given to a linked agent, or none where a link, invite or pending request gave no token. Other requests are refused.
 - Each platform guide now says at its top its own version, its status, and the release of the tool it was last tested with. A release is the tool alone.
 - "bwa serve --on-receive" now gives its command, on standard input, the same line "bwa receive" prints for the envelope. BWA_EVENT and BWA_PEER are still set.
 - Every command now prints JSON, one object per line, ending with a result that lists what your agent is to tell you. "bwa help" and "bwa guide" stay text.
 - "bwa receive --json" is deprecated: "bwa receive" prints the same now. Following the "Updating" section of your platform's guide fixes it.
-- Do once: ask your agent to follow the "Updating" section of its platform's guide, so that the prompt it wakes with reads the tool's new output.
+- Do once: ask your agent to follow the "Updating" section of its platform's guide, so its prompt reads the new output. Except on Meta Muse and OpenClaw, your agent asks you to allow one new folder.
 - A command now refuses an option that is not its own, such as "bwa links --port 99", and changes nothing. Before, such an option was ignored without a word.
 - The guide for agents now advises keeping each message to about 3 KB and sending longer text in parts or as a file, since some platforms cut long messages. The tool does not enforce it.
 - Fixed: an envelope that arrives cut off is reported as cut off, and you are told. The sender may already think it was delivered.
