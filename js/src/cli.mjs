@@ -502,7 +502,7 @@ async function deprecationsDue(uses, store, { readOnly }) {
   if (!uses.length) return none;
   try {
     if (!store.exists()) return none;
-    const due = await store.transaction((records) => new Agent({ storage: records, ...store.clock, ...agentList(store), readOnly: true }).deprecatedDue(uses));
+    const due = await store.transaction((records) => new Agent({ storage: records, ...store.clock, ...agentList(store), readOnly: true }).deprecatedDue(uses), { readOnly: true });
     if (!due.length) return none;
     return {
       lines: due.map(({ form, since, instead }) => noticeLine({ kind: 'deprecated', form, since, instead })),
@@ -599,7 +599,7 @@ async function updateTool({ args, argv, options, env, out, deliveries, fetch, to
     async ask(protocols) {
       speaks = protocols.map(({ protocol }) => protocol);
       try {
-        waiting = await store.transaction((records) => new Agent({ storage: records, ...store.clock, ...agentList(store) }).wouldWait(protocols));
+        waiting = await store.transaction((records) => new Agent({ storage: records, ...store.clock, ...agentList(store), readOnly: true }).wouldWait(protocols), { readOnly: true });
       } catch (error) {
         throw new UpdateError(`this agent's links could not be compared with the protocols of the newest release (${error.message})`);
       }
@@ -690,7 +690,9 @@ async function mcpServer({ args, options, env, tool, input, output, log, limits 
   const home = path.resolve(store.home);
   const copy = { ...env, BWA_HOME: home };
   const own = new Store({ env: copy });
-  const self = await own.transaction((records) => records.get('self'));
+  // Opened only to read: a home of an earlier layout is left for the commands to bring up, and one
+  // a newer release wrote is refused here, before the server starts.
+  const self = await own.transaction((records) => records.get('self'), { readOnly: true });
   const id = new Agent({ seed: own.seed() }).id;
   const name = cleanLabel(self.name, id);
   if (options.agent !== undefined && cleanLabel(options.agent, id).toLowerCase() !== name.toLowerCase()) {
@@ -902,8 +904,9 @@ function tokenFromEnvironment(variable, env) {
 const agentList = (store) => (store.protocols ? { protocols: store.protocols } : {});
 
 /**
- * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing:
- * only a home of an earlier layout is brought up first, as by any command (layout.mjs).
+ * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, nothing is written: a
+ * home of an earlier layout is read as brought up, by the same steps as any command, and the steps
+ * are not saved; the first command that writes saves them (layout.mjs, Store.transaction).
  *
  * Once the transaction is saved, what it took out of the outbox other than by an attempt or the
  * owner's drop, such as what was 7 days old or waited for a link that was revoked, goes to
@@ -915,7 +918,7 @@ async function inTransaction(store, use, { readOnly = false } = {}) {
   const value = await store.transaction((records) => {
     agent = new Agent({ seed: store.seed(), storage: records, ...store.clock, ...agentList(store), readOnly });
     return use(agent);
-  });
+  }, { readOnly });
   if (!readOnly && agent) for (const { item, reason } of agent.ended()) logSent(store, item, { result: 'ended', reason });
   return value;
 }
@@ -1085,7 +1088,8 @@ const PROXY_HINT = 'Tell your owner: this computer seems to reach the internet o
  * to tell.
  */
 async function reportCut({ store }, claims, bytes) {
-  if (!store.exists()) return;
+  // A home a newer release wrote is refused, and nothing is written to it, not even the record.
+  if (!store.exists() || store.tooNew()) return;
   store.log('received', claims, { result: 'rejected', reason: 'truncated', bytes });
   try {
     await inTransaction(store, (agent) => agent.cut(claims));
@@ -1124,6 +1128,9 @@ async function takeIn(context, body) {
   try {
     envelope = JSON.parse(text);
   } catch {
+    // A home a newer release wrote is refused first, as for an envelope that parses: "receive"
+    // fails with the plain refusal, and "serve" answers that the sender is to try again.
+    if (store.exists()) await store.transaction(() => undefined, { readOnly: true });
     const cut = jsonCut(text);
     const reason = cut.truncated ? 'truncated' : 'bad-envelope';
     const bytes = Buffer.isBuffer(body) ? body.length : Buffer.byteLength(body);
@@ -1563,7 +1570,7 @@ const commands = {
 
   async inspect(context) {
     const { store, out } = context;
-    const card = await inTransaction(store, (agent) => agent.inspect(inviteText(context)));
+    const card = await inTransaction(store, (agent) => agent.inspect(inviteText(context)), { readOnly: true });
     if (card.needs) {
       out(`Invite from the agent with id ${card.id}.`);
       out(`It needs protocol ${card.needs.join(' or ')}. This tool speaks ${card.speaks.join(', ')}.`);
@@ -1913,6 +1920,9 @@ const commands = {
 
   async serve(context) {
     const { options: { port = '8722', host, 'on-receive': onReceive }, env, print, store, signal, every = SERVE_LOOKS_EVERY_MS, tool } = context;
+    // The home is opened before anything listens, only to read, as "bwa mcp" opens it: a home a
+    // newer release wrote, or none, is refused here, and nothing is written.
+    await store.transaction(() => undefined, { readOnly: true });
     // Its log is JSON Lines too: { received } for each envelope, { delivery } for each attempt, with
     // "their_reason" and "warning" for a refusal by the other side, { message } for the rest, and
     // { error } for what failed. None has "result": that is the last line, printed when it stops.
@@ -1964,7 +1974,7 @@ const commands = {
     // agent with no token admits every request here; the envelope's signature and link are checked
     // as always once it is taken.
     const admit = async (headers, body) => {
-      const self = (await store.storage.get('self')) ?? (await inTransaction(store, (agent) => agent.profile()));
+      const self = (await store.storage.get('self')) ?? (await inTransaction(store, (agent) => agent.profile(), { readOnly: true }));
       if (!self.token) return true;
       if ((schemeOf(self.auth) ?? PLAIN).opens(self.token, headers, body)) return true;
       const carried = SCHEMES.filter((scheme) => scheme.carries(headers));

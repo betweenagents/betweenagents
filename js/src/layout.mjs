@@ -6,8 +6,10 @@
 // records in the shape an old release wrote them, and the engine knows one shape only: the
 // newest. So a home of a lower layout is brought up once, when it is opened, while it is locked,
 // by the steps below, each of which moves it one number. They are written with whatever the
-// command that opened the home writes, in the same transaction: a command that stops half way
-// leaves the home as it was, and the next one brings it up again.
+// command that opened the home writes, in the same transaction, one record after another: the
+// records the steps rewrite before `self`, which carries the new number. Each step is safe to run
+// again, so a command that stops half way leaves a home that still has its old number, and the
+// next one brings it up again.
 //
 // A home of a higher layout than this tool knows was written by a newer release. It is refused,
 // and nothing is written.
@@ -28,8 +30,8 @@ const STEPS = [
     if (self.receipts === false && !self.receiptsChosen) delete self.receipts;
   },
 
-  // 1 → 2. Release 0.3.0 recorded no protocol on a link, a request or an invite, and no list of
-  // protocols in what it gave a peer. Later releases add them when the link carries something, so
+  // 1 → 2. Release 0.3.0 recorded no protocol on a link, a request or an invite, no list of the
+  // peer's protocols on a link or a request, and no list of protocols in what it gave a peer. Later releases add them when the link carries something, so
   // a link nothing went over since is still without them. All of these were on the first protocol,
   // and are recorded so: what the engine read them as.
   async function protocols(records) {
@@ -48,7 +50,9 @@ const STEPS = [
       const request = await records.get(key);
       if (!request) continue;
       const mine = told(request.mine);
-      const fixed = { ...request, protocol: request.protocol ?? FIRST_PROTOCOL, ...(mine && { mine }) };
+      // The link a request makes takes its list: without one, it was read as the request's protocol alone.
+      const protocol = request.protocol ?? FIRST_PROTOCOL;
+      const fixed = { ...request, protocol, protocols: request.protocols ?? [protocol], ...(mine && { mine }) };
       if (JSON.stringify(fixed) !== JSON.stringify(request)) await records.put(key, fixed);
     }
     for (const id of await records.list('invites')) {
@@ -78,6 +82,19 @@ const STEPS = [
       if (!(await records.get(`inboxed/${peer}`))) await records.put(`inboxed/${peer}`, count);
     }
   },
+
+  // 3 → 4. Release 0.8.0 began to record on a link `first`, the time before which nothing the peer
+  // wrote is taken on it, and a link made again in place of one keeps the `first` of the one it
+  // replaces. A link made by an earlier release, or made again in place of such a link, has none,
+  // and took a message of any time. It is given the empty string, which every time comes after:
+  // it takes a message of any time still.
+  async function firstTimes(records) {
+    for (const peer of await records.list('links')) {
+      const key = `links/${peer}/link`;
+      const link = await records.get(key);
+      if (link && link.first === undefined) await records.put(key, { ...link, first: '' });
+    }
+  },
 ];
 
 /** The layout this tool writes and reads. */
@@ -88,7 +105,7 @@ export const layoutOf = (self) => (Number.isInteger(self?.layout) && self.layout
 
 /** The words that refuse a home a newer release wrote. */
 export const newerLayout = (home, layout) =>
-  `The agent in ${home} was written by a newer release of bwa (home layout ${layout}; this tool knows up to ${LAYOUT}). Nothing was changed. Use that release or a newer one: "bwa update" installs the newest.`;
+  `The agent in ${home} was written by a newer release of bwa (home layout ${layout}; this tool knows up to ${LAYOUT}). Nothing was changed. Use that release or a newer one: "bwa update" installs the newest, when the owner asks for it.`;
 
 /**
  * Brings the home in `records` up to LAYOUT, while it is locked: each step that it is short of,

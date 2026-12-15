@@ -17,8 +17,9 @@
 //             such as the rules, refused as one.
 // A command whose output a program reads, and which nobody passes on to the owner, carries
 // notices: 'later': what the owner is to be told then waits with the agent for the next command,
-// and it does not look for a newer release. A command with readOnly: true writes nothing, so it
-// hands out no notice that waits, and does not look either. A command that writes only with some
+// and it does not look for a newer release. A command with readOnly: true writes nothing, not even the
+// steps that bring up a home of an earlier layout (store.mjs), so it hands out no notice that
+// waits, and does not look either. A command that writes only with some
 // options has readOnly: (options) => boolean, true for a run that only reads: "outbox" without
 // --drop. Its tools then say for themselves which only reads.
 //

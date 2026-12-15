@@ -31,7 +31,8 @@
 //                              protocol, that protocol, until the peer has written in the new one,
 //                              `first`: the `began` of the first of the links that took each
 //                              other's place with no gap, the time a message, file or receipt of
-//                              the peer may not be older than
+//                              the peer may not be older than; the empty string, which bounds
+//                              nothing, on a link made before release 0.8.0 or in place of one
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days.
 //                              `dropped`: when the owner had it taken out of the outbox
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
@@ -50,8 +51,8 @@
 //                              when that process has stopped, or when `at` is a minute old
 //   inboxed/<peer>             { items, bytes }: how much of inbox/ came from that peer, so that
 //                              an arrival need not read the inbox to know. `told`: the owner was told
-//                              that the peer reached the limit. Gone once the inbox has been read,
-//                              and when a take is put back. An item under reading/ is not counted
+//                              that the peer reached the limit. Gone once the inbox has been read.
+//                              An item under reading/ is not counted
 //   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
 //                              will say, waiting for a protocol both agents speak. `tries` and
 //                              `tried`: how many attempts did not end it since it was last
@@ -1241,7 +1242,7 @@ export class Agent {
     const secret = b64u(this.#random(16));
     // The list is the one for the new link: what this agent announces, which need not name `v`.
     const hello = await this.#hello();
-    const self = { ...(await this.#card(link.mine ?? {})), ...hello };
+    const self = { ...(await this.#card(link.mine)), ...hello };
     const sent = await this.#send('link.relink', peer, { exp, secret, ...self }, { record: link, protocol: v, fixed: true });
     await this.#db.put(KEY.invite(sent.id), {
       secret, exp, used: false, requests: [], mine: mineOf(self, hello), protocols: spoken.announced(), ts: sent.ts, relink: peer, target,
@@ -1272,7 +1273,7 @@ export class Agent {
     const shown = await this.#describe(peer, link);
     const destination = { address: request.address, token: request.token, auth: request.auth };
     const hello = await this.#hello(protocol);
-    const self = { ...(await this.#card(link.mine ?? {})), ...hello };
+    const self = { ...(await this.#card(link.mine)), ...hello };
     const proof = proofFor(request.secret, this.id);
     const sent = await this.#send('link.accept', peer, { re: request.invite, proof, ...self }, { record: { ...destination, kept: request.kept }, protocol, fixed: true });
     await this.#db.put(KEY.request(peer), defined({
@@ -1595,9 +1596,10 @@ export class Agent {
    * while it can still be accepted, as `#expected` says, and a request's until it has run its
    * course, as `#lapsed` says, which is when `prune` deletes it. A revoked link's is left out, which
    * is how one peer is cut off, and so is a used invite's, whose link holds what its peer was given.
-   * A record made before the tool kept what it gave its peer adds nothing: what that peer holds is
-   * not known. It reads every link, so call it only when the agent's own token did not open the
-   * door. It writes nothing.
+   * A request on the inviter's side has no `mine` of its own until an update tells its peer
+   * something, and a peer's request to make a link again has none: that peer holds what the invite,
+   * or the active link, gave it, and is counted with those. It reads every link, so call it only
+   * when the agent's own token did not open the door. It writes nothing.
    */
   async handedOut() {
     const now = this.#now().getTime();
@@ -1701,7 +1703,6 @@ export class Agent {
     const self = await this.profile();
     const link = await this.#settle(peer, await this.#db.get(KEY.link(peer)));
     const { mine } = link;
-    if (!mine) return;
     const hello = await this.#hello(protocolOf(link));
     if (link.owes || (mine.availability ?? null) !== (self.availability ?? null) || !toldAll(mine, hello)) await this.#tell(peer, mine, self);
   }
@@ -1997,8 +1998,8 @@ export class Agent {
   /**
    * Puts back a take that the run which made it will not show: its process has stopped, or the
    * take has been kept longer than a run needs in order to print. A take another run is showing
-   * stays with it. What comes back is the record that arrived, file data included, and the peer's
-   * unread count is dropped so the next arrival counts the inbox again.
+   * stays with it. What comes back is the record that arrived, file data included. Only `read`
+   * calls it, and takes what comes back with the rest of the inbox, whose counts it then drops.
    * It returns the keys under `reading/` that it put back, for the caller to delete once it has
    * written where each item goes next.
    */
@@ -2010,18 +2011,13 @@ export class Agent {
       const age = now - Date.parse(meta?.at ?? '');
       const fresh = age >= 0 && age <= READING_MS;
       if (meta && this.#claimLive(meta.pid) && fresh) continue;
-      const peers = new Set();
       for (const name of await this.#db.list(`reading/${claim}`)) {
         if (name === 'meta') continue;
         const item = await this.#db.get(`reading/${claim}/${name}`);
-        if (item) {
-          await this.#db.put(`inbox/${name}`, item);
-          if (item.peer) peers.add(item.peer);
-        }
+        if (item) await this.#db.put(`inbox/${name}`, item);
         putBack.push(`reading/${claim}/${name}`);
       }
       putBack.push(`reading/${claim}/meta`);
-      for (const peer of peers) await this.#db.delete(`inboxed/${peer}`);
     }
     return putBack;
   }
@@ -2476,7 +2472,7 @@ export class Agent {
     // The owner hears that the link carries on only if they heard that it waited.
     if (link.peerLeaving.told) await this.#notify({ kind: 'stays', peer, label: link.label, protocol: protocolOf(link) });
     await this.#requeue(peer, rest);
-    if (rest.owes && rest.mine) await this.#tell(peer, rest.mine, await this.profile());
+    if (rest.owes) await this.#tell(peer, rest.mine, await this.profile());
     return this.#db.get(KEY.link(peer));
   }
 
@@ -2677,7 +2673,7 @@ export class Agent {
         // higher protocol, with a list that leaves this one out, says the opposite.
         await this.#notify({ kind: 'stays', peer: from, label: settled.label, protocol: protocolOf(settled) });
       }
-      if (settled.owes && settled.mine) await this.#tell(from, settled.mine, await this.profile());
+      if (settled.owes) await this.#tell(from, settled.mine, await this.profile());
       return 'link-updated';
     },
 
@@ -2915,7 +2911,7 @@ export class Agent {
     const before = await this.#db.get(KEY.link(peer));
     // In place of an active link, this agent's owner may have given the peer a new address after the
     // handshake it makes the new link with. The new link starts from the handshake, so the peer is told that again.
-    const toldLater = before?.state === 'active' && before.mine && before.addressed && after && before.addressed > after ? before.mine : undefined;
+    const toldLater = before?.state === 'active' && before.addressed && after && before.addressed > after ? before.mine : undefined;
     const label = before?.label ?? (await this.#freeLabel(name, peer));
     const tagged = joinTags(before?.tags ?? [], tags);
     const protocol = protocolOf(request);
@@ -2929,7 +2925,6 @@ export class Agent {
     const replaces = before?.state === 'active';
     // In place of an active link, what the peer wrote on that one is still accepted: it is written
     // again with its own `ts` (section 4.1). After a gap, nothing from before the new link is.
-    // A link stored by a release that kept no `first` sets no bound, nor do the links that take its place.
     const first = replaces ? before.first : began;
     const link = await this.#warn(peer, defined({
       state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, mine, since, updated: replaces && began > (updated ?? '') ? began : updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
@@ -3023,11 +3018,10 @@ export class Agent {
    * before that link began was written for a link that is gone, and is refused as `no-link`: a link
    * that was revoked and made again later does not take what was refused while there was none.
    * What the peer wrote on a link that this one took the place of, with no gap, is still taken.
-   * A link stored by a release that kept no `first` takes any `ts`.
    */
   async #linkOf(peer, ts) {
     const link = await this.#activeLink(peer);
-    return link.first === undefined || ts >= link.first ? link : reject('no-link');
+    return ts >= link.first ? link : reject('no-link');
   }
 
   async #activePeer(reference) {

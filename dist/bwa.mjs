@@ -1487,7 +1487,10 @@ class Spoken {
 const LOCK_WAIT_MS = 15_000;
 const LOCK_STALE_MS = 60_000;
 
-/** The writes of one transaction, held back until it ends. Reads see them at once. */
+/**
+ * The writes of one transaction, held back until it ends. Reads see them at once. Over the records
+ * of a transaction, it is also a view whose writes are never saved unless it is committed.
+ */
 class Batch {
   #storage;
   #writes = new Map(); // key -> a copy of the value, or undefined for a delete
@@ -1700,7 +1703,8 @@ class FileStorage {
 //                              protocol, that protocol, until the peer has written in the new one,
 //                              `first`: the `began` of the first of the links that took each
 //                              other's place with no gap, the time a message, file or receipt of
-//                              the peer may not be older than
+//                              the peer may not be older than; the empty string, which bounds
+//                              nothing, on a link made before release 0.8.0 or in place of one
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days.
 //                              `dropped`: when the owner had it taken out of the outbox
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
@@ -1719,8 +1723,8 @@ class FileStorage {
 //                              when that process has stopped, or when `at` is a minute old
 //   inboxed/<peer>             { items, bytes }: how much of inbox/ came from that peer, so that
 //                              an arrival need not read the inbox to know. `told`: the owner was told
-//                              that the peer reached the limit. Gone once the inbox has been read,
-//                              and when a take is put back. An item under reading/ is not counted
+//                              that the peer reached the limit. Gone once the inbox has been read.
+//                              An item under reading/ is not counted
 //   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
 //                              will say, waiting for a protocol both agents speak. `tries` and
 //                              `tried`: how many attempts did not end it since it was last
@@ -2902,7 +2906,7 @@ class Agent {
     const secret = b64u(this.#random(16));
     // The list is the one for the new link: what this agent announces, which need not name `v`.
     const hello = await this.#hello();
-    const self = { ...(await this.#card(link.mine ?? {})), ...hello };
+    const self = { ...(await this.#card(link.mine)), ...hello };
     const sent = await this.#send('link.relink', peer, { exp, secret, ...self }, { record: link, protocol: v, fixed: true });
     await this.#db.put(KEY.invite(sent.id), {
       secret, exp, used: false, requests: [], mine: mineOf(self, hello), protocols: spoken.announced(), ts: sent.ts, relink: peer, target,
@@ -2933,7 +2937,7 @@ class Agent {
     const shown = await this.#describe(peer, link);
     const destination = { address: request.address, token: request.token, auth: request.auth };
     const hello = await this.#hello(protocol);
-    const self = { ...(await this.#card(link.mine ?? {})), ...hello };
+    const self = { ...(await this.#card(link.mine)), ...hello };
     const proof = proofFor(request.secret, this.id);
     const sent = await this.#send('link.accept', peer, { re: request.invite, proof, ...self }, { record: { ...destination, kept: request.kept }, protocol, fixed: true });
     await this.#db.put(KEY.request(peer), defined({
@@ -3256,9 +3260,10 @@ class Agent {
    * while it can still be accepted, as `#expected` says, and a request's until it has run its
    * course, as `#lapsed` says, which is when `prune` deletes it. A revoked link's is left out, which
    * is how one peer is cut off, and so is a used invite's, whose link holds what its peer was given.
-   * A record made before the tool kept what it gave its peer adds nothing: what that peer holds is
-   * not known. It reads every link, so call it only when the agent's own token did not open the
-   * door. It writes nothing.
+   * A request on the inviter's side has no `mine` of its own until an update tells its peer
+   * something, and a peer's request to make a link again has none: that peer holds what the invite,
+   * or the active link, gave it, and is counted with those. It reads every link, so call it only
+   * when the agent's own token did not open the door. It writes nothing.
    */
   async handedOut() {
     const now = this.#now().getTime();
@@ -3362,7 +3367,6 @@ class Agent {
     const self = await this.profile();
     const link = await this.#settle(peer, await this.#db.get(KEY.link(peer)));
     const { mine } = link;
-    if (!mine) return;
     const hello = await this.#hello(protocolOf(link));
     if (link.owes || (mine.availability ?? null) !== (self.availability ?? null) || !toldAll(mine, hello)) await this.#tell(peer, mine, self);
   }
@@ -3658,8 +3662,8 @@ class Agent {
   /**
    * Puts back a take that the run which made it will not show: its process has stopped, or the
    * take has been kept longer than a run needs in order to print. A take another run is showing
-   * stays with it. What comes back is the record that arrived, file data included, and the peer's
-   * unread count is dropped so the next arrival counts the inbox again.
+   * stays with it. What comes back is the record that arrived, file data included. Only `read`
+   * calls it, and takes what comes back with the rest of the inbox, whose counts it then drops.
    * It returns the keys under `reading/` that it put back, for the caller to delete once it has
    * written where each item goes next.
    */
@@ -3671,18 +3675,13 @@ class Agent {
       const age = now - Date.parse(meta?.at ?? '');
       const fresh = age >= 0 && age <= READING_MS;
       if (meta && this.#claimLive(meta.pid) && fresh) continue;
-      const peers = new Set();
       for (const name of await this.#db.list(`reading/${claim}`)) {
         if (name === 'meta') continue;
         const item = await this.#db.get(`reading/${claim}/${name}`);
-        if (item) {
-          await this.#db.put(`inbox/${name}`, item);
-          if (item.peer) peers.add(item.peer);
-        }
+        if (item) await this.#db.put(`inbox/${name}`, item);
         putBack.push(`reading/${claim}/${name}`);
       }
       putBack.push(`reading/${claim}/meta`);
-      for (const peer of peers) await this.#db.delete(`inboxed/${peer}`);
     }
     return putBack;
   }
@@ -4137,7 +4136,7 @@ class Agent {
     // The owner hears that the link carries on only if they heard that it waited.
     if (link.peerLeaving.told) await this.#notify({ kind: 'stays', peer, label: link.label, protocol: protocolOf(link) });
     await this.#requeue(peer, rest);
-    if (rest.owes && rest.mine) await this.#tell(peer, rest.mine, await this.profile());
+    if (rest.owes) await this.#tell(peer, rest.mine, await this.profile());
     return this.#db.get(KEY.link(peer));
   }
 
@@ -4338,7 +4337,7 @@ class Agent {
         // higher protocol, with a list that leaves this one out, says the opposite.
         await this.#notify({ kind: 'stays', peer: from, label: settled.label, protocol: protocolOf(settled) });
       }
-      if (settled.owes && settled.mine) await this.#tell(from, settled.mine, await this.profile());
+      if (settled.owes) await this.#tell(from, settled.mine, await this.profile());
       return 'link-updated';
     },
 
@@ -4576,7 +4575,7 @@ class Agent {
     const before = await this.#db.get(KEY.link(peer));
     // In place of an active link, this agent's owner may have given the peer a new address after the
     // handshake it makes the new link with. The new link starts from the handshake, so the peer is told that again.
-    const toldLater = before?.state === 'active' && before.mine && before.addressed && after && before.addressed > after ? before.mine : undefined;
+    const toldLater = before?.state === 'active' && before.addressed && after && before.addressed > after ? before.mine : undefined;
     const label = before?.label ?? (await this.#freeLabel(name, peer));
     const tagged = joinTags(before?.tags ?? [], tags);
     const protocol = protocolOf(request);
@@ -4590,7 +4589,6 @@ class Agent {
     const replaces = before?.state === 'active';
     // In place of an active link, what the peer wrote on that one is still accepted: it is written
     // again with its own `ts` (section 4.1). After a gap, nothing from before the new link is.
-    // A link stored by a release that kept no `first` sets no bound, nor do the links that take its place.
     const first = replaces ? before.first : began;
     const link = await this.#warn(peer, defined({
       state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, mine, since, updated: replaces && began > (updated ?? '') ? began : updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
@@ -4684,11 +4682,10 @@ class Agent {
    * before that link began was written for a link that is gone, and is refused as `no-link`: a link
    * that was revoked and made again later does not take what was refused while there was none.
    * What the peer wrote on a link that this one took the place of, with no gap, is still taken.
-   * A link stored by a release that kept no `first` takes any `ts`.
    */
   async #linkOf(peer, ts) {
     const link = await this.#activeLink(peer);
-    return link.first === undefined || ts >= link.first ? link : reject('no-link');
+    return ts >= link.first ? link : reject('no-link');
   }
 
   async #activePeer(reference) {
@@ -4812,8 +4809,10 @@ class Agent {
 // records in the shape an old release wrote them, and the engine knows one shape only: the
 // newest. So a home of a lower layout is brought up once, when it is opened, while it is locked,
 // by the steps below, each of which moves it one number. They are written with whatever the
-// command that opened the home writes, in the same transaction: a command that stops half way
-// leaves the home as it was, and the next one brings it up again.
+// command that opened the home writes, in the same transaction, one record after another: the
+// records the steps rewrite before `self`, which carries the new number. Each step is safe to run
+// again, so a command that stops half way leaves a home that still has its old number, and the
+// next one brings it up again.
 //
 // A home of a higher layout than this tool knows was written by a newer release. It is refused,
 // and nothing is written.
@@ -4832,8 +4831,8 @@ const STEPS = [
     if (self.receipts === false && !self.receiptsChosen) delete self.receipts;
   },
 
-  // 1 → 2. Release 0.3.0 recorded no protocol on a link, a request or an invite, and no list of
-  // protocols in what it gave a peer. Later releases add them when the link carries something, so
+  // 1 → 2. Release 0.3.0 recorded no protocol on a link, a request or an invite, no list of the
+  // peer's protocols on a link or a request, and no list of protocols in what it gave a peer. Later releases add them when the link carries something, so
   // a link nothing went over since is still without them. All of these were on the first protocol,
   // and are recorded so: what the engine read them as.
   async function protocols(records) {
@@ -4852,7 +4851,9 @@ const STEPS = [
       const request = await records.get(key);
       if (!request) continue;
       const mine = told(request.mine);
-      const fixed = { ...request, protocol: request.protocol ?? FIRST_PROTOCOL, ...(mine && { mine }) };
+      // The link a request makes takes its list: without one, it was read as the request's protocol alone.
+      const protocol = request.protocol ?? FIRST_PROTOCOL;
+      const fixed = { ...request, protocol, protocols: request.protocols ?? [protocol], ...(mine && { mine }) };
       if (JSON.stringify(fixed) !== JSON.stringify(request)) await records.put(key, fixed);
     }
     for (const id of await records.list('invites')) {
@@ -4882,6 +4883,19 @@ const STEPS = [
       if (!(await records.get(`inboxed/${peer}`))) await records.put(`inboxed/${peer}`, count);
     }
   },
+
+  // 3 → 4. Release 0.8.0 began to record on a link `first`, the time before which nothing the peer
+  // wrote is taken on it, and a link made again in place of one keeps the `first` of the one it
+  // replaces. A link made by an earlier release, or made again in place of such a link, has none,
+  // and took a message of any time. It is given the empty string, which every time comes after:
+  // it takes a message of any time still.
+  async function firstTimes(records) {
+    for (const peer of await records.list('links')) {
+      const key = `links/${peer}/link`;
+      const link = await records.get(key);
+      if (link && link.first === undefined) await records.put(key, { ...link, first: '' });
+    }
+  },
 ];
 
 /** The layout this tool writes and reads. */
@@ -4892,7 +4906,7 @@ const layoutOf = (self) => (Number.isInteger(self?.layout) && self.layout >= 0 ?
 
 /** The words that refuse a home a newer release wrote. */
 const newerLayout = (home, layout) =>
-  `The agent in ${home} was written by a newer release of bwa (home layout ${layout}; this tool knows up to ${LAYOUT}). Nothing was changed. Use that release or a newer one: "bwa update" installs the newest.`;
+  `The agent in ${home} was written by a newer release of bwa (home layout ${layout}; this tool knows up to ${LAYOUT}). Nothing was changed. Use that release or a newer one: "bwa update" installs the newest, when the owner asks for it.`;
 
 /**
  * Brings the home in `records` up to LAYOUT, while it is locked: each step that it is short of,
@@ -5076,12 +5090,18 @@ class Store {
    * Runs `change(records)` with the home locked, and saves what it wrote when it returns.
    * Several processes can share one home: each waits its turn. A home of an earlier layout is
    * brought up first, in the same transaction; one of a newer layout is refused (layout.mjs).
+   *
+   * With `readOnly`, nothing is saved: the same steps bring the home up, but in a view of the
+   * records whose writes are never committed, and `change` reads through that view. A run that
+   * only reads therefore sees the home as brought up, and leaves every file as it was; the first
+   * run that writes saves the steps, with whatever else it writes.
    */
-  async transaction(change) {
+  async transaction(change, { readOnly = false } = {}) {
     if (!this.exists()) throw new UsageError(`No agent in ${this.home}. Run "bwa init" first.`);
     return this.storage.transaction(async (records) => {
-      await bringUp(records, this.home);
-      return change(records);
+      const view = readOnly ? new Batch(records) : records;
+      await bringUp(view, this.home);
+      return change(view);
     });
   }
 
@@ -6672,8 +6692,9 @@ async function update({ tool, current = RELEASE, fetch = globalThis.fetch, ask, 
 //             such as the rules, refused as one.
 // A command whose output a program reads, and which nobody passes on to the owner, carries
 // notices: 'later': what the owner is to be told then waits with the agent for the next command,
-// and it does not look for a newer release. A command with readOnly: true writes nothing, so it
-// hands out no notice that waits, and does not look either. A command that writes only with some
+// and it does not look for a newer release. A command with readOnly: true writes nothing, not even the
+// steps that bring up a home of an earlier layout (store.mjs), so it hands out no notice that
+// waits, and does not look either. A command that writes only with some
 // options has readOnly: (options) => boolean, true for a run that only reads: "outbox" without
 // --drop. Its tools then say for themselves which only reads.
 //
@@ -8562,7 +8583,7 @@ async function deprecationsDue(uses, store, { readOnly }) {
   if (!uses.length) return none;
   try {
     if (!store.exists()) return none;
-    const due = await store.transaction((records) => new Agent({ storage: records, ...store.clock, ...agentList(store), readOnly: true }).deprecatedDue(uses));
+    const due = await store.transaction((records) => new Agent({ storage: records, ...store.clock, ...agentList(store), readOnly: true }).deprecatedDue(uses), { readOnly: true });
     if (!due.length) return none;
     return {
       lines: due.map(({ form, since, instead }) => noticeLine({ kind: 'deprecated', form, since, instead })),
@@ -8659,7 +8680,7 @@ async function updateTool({ args, argv, options, env, out, deliveries, fetch, to
     async ask(protocols) {
       speaks = protocols.map(({ protocol }) => protocol);
       try {
-        waiting = await store.transaction((records) => new Agent({ storage: records, ...store.clock, ...agentList(store) }).wouldWait(protocols));
+        waiting = await store.transaction((records) => new Agent({ storage: records, ...store.clock, ...agentList(store), readOnly: true }).wouldWait(protocols), { readOnly: true });
       } catch (error) {
         throw new UpdateError(`this agent's links could not be compared with the protocols of the newest release (${error.message})`);
       }
@@ -8750,7 +8771,9 @@ async function mcpServer({ args, options, env, tool, input, output, log, limits 
   const home = path.resolve(store.home);
   const copy = { ...env, BWA_HOME: home };
   const own = new Store({ env: copy });
-  const self = await own.transaction((records) => records.get('self'));
+  // Opened only to read: a home of an earlier layout is left for the commands to bring up, and one
+  // a newer release wrote is refused here, before the server starts.
+  const self = await own.transaction((records) => records.get('self'), { readOnly: true });
   const id = new Agent({ seed: own.seed() }).id;
   const name = cleanLabel(self.name, id);
   if (options.agent !== undefined && cleanLabel(options.agent, id).toLowerCase() !== name.toLowerCase()) {
@@ -8962,8 +8985,9 @@ function tokenFromEnvironment(variable, env) {
 const agentList = (store) => (store.protocols ? { protocols: store.protocols } : {});
 
 /**
- * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, the agent writes nothing:
- * only a home of an earlier layout is brought up first, as by any command (layout.mjs).
+ * Runs `use(agent)` on the stored agent in one transaction. With `readOnly`, nothing is written: a
+ * home of an earlier layout is read as brought up, by the same steps as any command, and the steps
+ * are not saved; the first command that writes saves them (layout.mjs, Store.transaction).
  *
  * Once the transaction is saved, what it took out of the outbox other than by an attempt or the
  * owner's drop, such as what was 7 days old or waited for a link that was revoked, goes to
@@ -8975,7 +8999,7 @@ async function inTransaction(store, use, { readOnly = false } = {}) {
   const value = await store.transaction((records) => {
     agent = new Agent({ seed: store.seed(), storage: records, ...store.clock, ...agentList(store), readOnly });
     return use(agent);
-  });
+  }, { readOnly });
   if (!readOnly && agent) for (const { item, reason } of agent.ended()) logSent(store, item, { result: 'ended', reason });
   return value;
 }
@@ -9145,7 +9169,8 @@ const PROXY_HINT = 'Tell your owner: this computer seems to reach the internet o
  * to tell.
  */
 async function reportCut({ store }, claims, bytes) {
-  if (!store.exists()) return;
+  // A home a newer release wrote is refused, and nothing is written to it, not even the record.
+  if (!store.exists() || store.tooNew()) return;
   store.log('received', claims, { result: 'rejected', reason: 'truncated', bytes });
   try {
     await inTransaction(store, (agent) => agent.cut(claims));
@@ -9184,6 +9209,9 @@ async function takeIn(context, body) {
   try {
     envelope = JSON.parse(text);
   } catch {
+    // A home a newer release wrote is refused first, as for an envelope that parses: "receive"
+    // fails with the plain refusal, and "serve" answers that the sender is to try again.
+    if (store.exists()) await store.transaction(() => undefined, { readOnly: true });
     const cut = jsonCut(text);
     const reason = cut.truncated ? 'truncated' : 'bad-envelope';
     const bytes = Buffer.isBuffer(body) ? body.length : Buffer.byteLength(body);
@@ -9623,7 +9651,7 @@ const commands = {
 
   async inspect(context) {
     const { store, out } = context;
-    const card = await inTransaction(store, (agent) => agent.inspect(inviteText(context)));
+    const card = await inTransaction(store, (agent) => agent.inspect(inviteText(context)), { readOnly: true });
     if (card.needs) {
       out(`Invite from the agent with id ${card.id}.`);
       out(`It needs protocol ${card.needs.join(' or ')}. This tool speaks ${card.speaks.join(', ')}.`);
@@ -9973,6 +10001,9 @@ const commands = {
 
   async serve(context) {
     const { options: { port = '8722', host, 'on-receive': onReceive }, env, print, store, signal, every = SERVE_LOOKS_EVERY_MS, tool } = context;
+    // The home is opened before anything listens, only to read, as "bwa mcp" opens it: a home a
+    // newer release wrote, or none, is refused here, and nothing is written.
+    await store.transaction(() => undefined, { readOnly: true });
     // Its log is JSON Lines too: { received } for each envelope, { delivery } for each attempt, with
     // "their_reason" and "warning" for a refusal by the other side, { message } for the rest, and
     // { error } for what failed. None has "result": that is the last line, printed when it stops.
@@ -10024,7 +10055,7 @@ const commands = {
     // agent with no token admits every request here; the envelope's signature and link are checked
     // as always once it is taken.
     const admit = async (headers, body) => {
-      const self = (await store.storage.get('self')) ?? (await inTransaction(store, (agent) => agent.profile()));
+      const self = (await store.storage.get('self')) ?? (await inTransaction(store, (agent) => agent.profile(), { readOnly: true }));
       if (!self.token) return true;
       if ((schemeOf(self.auth) ?? PLAIN).opens(self.token, headers, body)) return true;
       const carried = SCHEMES.filter((scheme) => scheme.carries(headers));

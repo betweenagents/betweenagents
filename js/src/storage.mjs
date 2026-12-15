@@ -20,8 +20,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const LOCK_WAIT_MS = 15_000;
 const LOCK_STALE_MS = 60_000;
 
-/** The writes of one transaction, held back until it ends. Reads see them at once. */
-class Batch {
+/**
+ * The writes of one transaction, held back until it ends. Reads see them at once. Over the records
+ * of a transaction, it is also a view whose writes are never saved unless it is committed.
+ */
+export class Batch {
   #storage;
   #writes = new Map(); // key -> a copy of the value, or undefined for a delete
 

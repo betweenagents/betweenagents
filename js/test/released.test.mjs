@@ -299,7 +299,66 @@ test('a home written by a newer layout is refused with a plain message, and noth
   for (const argv of [['links'], ['invite'], ['inbox']]) {
     const refused = await mike.run(...argv);
     assert.equal(refused.code, 2);
-    assert.equal(refused.json.result.message, `The agent in ${mike.home} was written by a newer release of bwa (home layout ${LAYOUT + 1}; this tool knows up to ${LAYOUT}). Nothing was changed. Use that release or a newer one: "bwa update" installs the newest.`);
+    assert.equal(refused.json.result.message, `The agent in ${mike.home} was written by a newer release of bwa (home layout ${LAYOUT + 1}; this tool knows up to ${LAYOUT}). Nothing was changed. Use that release or a newer one: "bwa update" installs the newest, when the owner asks for it.`);
   }
   assert.deepEqual(files(), before, 'nothing written');
+});
+
+test('a link request of release 0.3.0, on both sides, carried to 0.9.1 and approved with this tool, makes a link that carries a message', async (t) => {
+  const mike = agent('v0.3.0');
+  if (!mike) return void t.skip('needs the tag v0.3.0: git fetch --tags');
+  const ana = agent('v0.3.0');
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', CLOSED);
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', CLOSED);
+  // Ana accepts Mike's invite under release 0.3.0, and Mike's owner does not approve it yet.
+  assert.equal((await ana.run('accept', (await mike.run('invite', '--days', '60')).text)).code, 0);
+  await ana.carry(mike);
+  for (const release of RELEASES.slice(1)) {
+    if (!mike.to(release) || !ana.to(release)) return void t.skip(`needs the tag ${release}: git fetch --tags`);
+    for (const one of [mike, ana]) assert.equal((await one.run('links')).code, 0);
+  }
+  // What release 0.9.1 left on each side: a request without a protocol or a list of them.
+  for (const one of [mike, ana]) {
+    const [peer] = fs.readdirSync(path.join(one.home, 'requests'));
+    const request = recordOf(one.home, 'requests', peer);
+    assert.deepEqual([request.protocol, request.protocols], [undefined, undefined]);
+  }
+
+  mike.update();
+  ana.update();
+  const approved = await mike.run('approve', 'Ana');
+  assert.equal(approved.code, 0, approved.raw);
+  assert.match(approved.text, /Linked with "Ana"/);
+  await settle(mike, ana);
+  assert.deepEqual(await protocols(mike, ana), ['3', '3']);
+  await exchange(mike, ana, '3');
+});
+
+test('a link of release 0.3.0 made again after a revoke, carried to 0.9.1, still takes what the peer wrote on the link before it', async (t) => {
+  const mike = agent('v0.3.0');
+  if (!mike) return void t.skip('needs the tag v0.3.0: git fetch --tags');
+  const ana = agent('v0.3.0');
+  await mike.run('init', '--name', 'Mike', '--owner', 'Alex', '--address', CLOSED);
+  await ana.run('init', '--name', 'Ana', '--owner', 'Sam', '--address', CLOSED);
+  await link(mike, ana);
+  // Ana writes on the first link, and the message is held on its way.
+  assert.match((await ana.run('send', 'Mike', 'Written on the first link', '--approved')).text, ana.queued());
+  const held = [];
+  await ana.carry({ run: async (_receive, file) => { held.push(file); return { text: 'held' }; } });
+  await new Promise((resolve) => { setTimeout(resolve, 1100); }); // so that the new link begins a second later
+  // Mike ends the link, and the two link again by a new invite.
+  assert.equal((await mike.run('revoke', 'Ana')).code, 0);
+  await mike.carry(ana);
+  await link(mike, ana);
+  for (const release of RELEASES.slice(1)) {
+    if (!mike.to(release)) return void t.skip(`needs the tag ${release}: git fetch --tags`);
+    assert.equal((await mike.run('links')).code, 0);
+  }
+  assert.equal(linkOf(mike.home).first, undefined, 'release 0.9.1 left the link without `first`, and took a message of any time on it');
+
+  mike.update();
+  assert.equal((await mike.run('links')).code, 0);
+  assert.equal(linkOf(mike.home).first, '');
+  assert.equal(said(await mike.run('receive', held[0])), 'OK message from "Ana"');
+  assert.match((await mike.run('inbox')).raw, /Written on the first link/);
 });

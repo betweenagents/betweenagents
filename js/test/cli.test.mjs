@@ -14,6 +14,7 @@ import { webhookHeaders } from '../src/auth.mjs';
 import { serve } from '../src/http.mjs';
 import { BASELINE_RULES } from '../src/agent.mjs';
 import { Store } from '../src/store.mjs';
+import { LAYOUT } from '../src/layout.mjs';
 import { PROTOCOL_0_2 } from '../src/protocol-0.2.mjs';
 import { PROTOCOL_3 } from '../src/protocol-3.mjs';
 
@@ -2695,4 +2696,106 @@ test('an error the tool did not expect still ends with the error result, and is 
   const env = { BWA_HOME: mike.home, BWA_ALLOW_PRIVATE: '1' };
   await assert.rejects(main(['inspect'], { env, out: (line) => lines.push(line), readInput: () => { throw failure; } }), (error) => error === failure);
   assert.deepEqual(JSON.parse(lines.at(-1)), { result: 'error', message: 'The disk went away.', notices: [] });
+});
+
+/** Every file and folder under `home`, with the bytes of each file: what a command that writes nothing leaves as it was. */
+function treeOf(home) {
+  const all = {};
+  for (const name of fs.readdirSync(home, { recursive: true }).sort()) {
+    const file = path.join(home, name);
+    all[name] = fs.statSync(file).isDirectory() ? 'folder' : fs.readFileSync(file).toString('base64');
+  }
+  return all;
+}
+
+test('a command that only reads reads a home of an earlier layout as brought up and writes nothing; the first that writes saves the steps', async () => {
+  const { mike, ana } = await linked('mike-early', 'ana-early', undefined, 'Ana', CLEAR);
+  await mike.run('approve', 'Ana');
+  assert.match((await ana.run('send', 'Mike', 'Unread', '--approved')).text, /message \S+: delivered/);
+  const invite = (await ana.run('invite')).text;
+  // As an earlier release leaves it: no layout, receipts off with no record that the owner chose
+  // it, a link with no protocol, and an unread inbox that nothing counts.
+  const records = new Store({ home: mike.home }).storage;
+  const [peer] = await records.list('links');
+  const { protocol, heard, protocols, ...link } = await records.get(`links/${peer}/link`);
+  assert.equal(protocol, '0.2');
+  await records.put(`links/${peer}/link`, link);
+  const { layout, receiptsChosen, ...self } = await records.get('self');
+  await records.put('self', { ...self, receipts: false });
+  for (const counted of await records.list('inboxed')) await records.delete(`inboxed/${counted}`);
+  const before = treeOf(mike.home);
+
+  const stats = await mike.run('stats');
+  assert.equal(stats.code, 0);
+  assert.match(stats.text, /"Ana" {2}active\n {2}Sent: no message; no file\.\n {2}Received: 1 message/);
+  assert.deepEqual(treeOf(mike.home), before, 'stats wrote nothing');
+  const inspected = await mike.run('inspect', invite);
+  assert.equal(inspected.code, 0);
+  assert.match(inspected.text, /calls itself "Ana"/);
+  assert.deepEqual(treeOf(mike.home), before, 'inspect wrote nothing');
+  const outbox = await mike.run('outbox');
+  assert.equal(outbox.code, 0);
+  assert.deepEqual(outbox.json.result.envelopes, []);
+  assert.deepEqual(treeOf(mike.home), before, 'outbox wrote nothing');
+  // "--deprecated" forms are looked for in every run, in a reading that writes nothing either.
+  assert.equal((await mike.run('stats', 'Ana')).code, 0);
+  assert.deepEqual(treeOf(mike.home), before, 'still nothing');
+
+  // "links" writes: the steps are saved with it.
+  const links = await mike.run('links');
+  assert.equal(links.json.result.links[0].protocol, '0.2');
+  const brought = await records.get('self');
+  assert.equal(brought.layout, LAYOUT);
+  assert.equal(brought.receipts, undefined, 'receipts are sent, as an earlier release read it');
+  assert.deepEqual(await records.get(`links/${peer}/link`), { ...link, protocol: '0.2', heard: '0.2', protocols: ['0.2'] });
+  assert.deepEqual(await records.list('inboxed'), [peer]);
+});
+
+test('every command refuses a home a newer release wrote, with a plain message, and writes nothing to it', async () => {
+  const { mike, ana } = await linked('mike-newer', 'ana-newer', undefined, 'Ana', CLEAR);
+  await mike.run('approve', 'Ana');
+  // An envelope that Mike would take, kept in Ana's outbox: her link points at a door that is closed.
+  const theirs = new Store({ home: ana.home }).storage;
+  const key = `links/${(await theirs.list('links'))[0]}/link`;
+  await theirs.put(key, { ...(await theirs.get(key)), address: 'http://127.0.0.1:9/in' });
+  assert.match((await ana.run('send', 'Mike', 'Hello', '--approved')).text, /will retry/);
+  const [whole] = (await ana.run('outbox')).json.result.envelopes;
+  const body = JSON.stringify(whole);
+  const records = new Store({ home: mike.home }).storage;
+  await records.put('self', { ...(await records.get('self')), layout: LAYOUT + 1 });
+  const before = treeOf(mike.home);
+  const NEWER = /was written by a newer release of bwa \(home layout \d+; this tool knows up to \d+\)\. Nothing was changed\./;
+  const env = { BWA_HOME: mike.home, BWA_ALLOW_PRIVATE: '1' };
+
+  for (const input of [body, body.slice(0, -10)]) {
+    const lines = [];
+    const code = await main(['receive'], { env, out: (line) => lines.push(line), readInput: () => input });
+    assert.equal(code, 2);
+    assert.equal(lines.length, 1);
+    const result = JSON.parse(lines[0]);
+    assert.equal(result.result, 'error');
+    assert.match(result.message, NEWER);
+    assert.deepEqual(treeOf(mike.home), before, 'receive wrote nothing');
+  }
+
+  const served = [];
+  // Were it to listen, it would stop after 5 seconds, and say so.
+  assert.equal(await main(['serve', '--port', '0'], { env, out: (line) => served.push(JSON.parse(line)), signal: AbortSignal.timeout(5000) }), 2);
+  assert.deepEqual(served.map(({ result }) => result), ['error']);
+  assert.match(served[0].message, NEWER);
+  assert.ok(!served.some(({ message }) => /Listening/.test(message ?? '')), 'serve never listened');
+  assert.deepEqual(treeOf(mike.home), before, 'serve wrote nothing');
+
+  const logs = [];
+  const { PassThrough } = await import('node:stream');
+  assert.equal(await main(['mcp'], { env, input: new PassThrough(), output: new PassThrough(), log: (line) => logs.push(line) }), 2);
+  assert.match(logs.join('\n'), NEWER);
+  assert.deepEqual(treeOf(mike.home), before, 'mcp wrote nothing');
+
+  for (const argv of [['stats'], ['outbox'], ['links'], ['inbox']]) {
+    const { code, json } = await mike.run(...argv);
+    assert.equal(code, 2);
+    assert.match(json.result.message, NEWER);
+  }
+  assert.deepEqual(treeOf(mike.home), before, 'nor any other command');
 });

@@ -45,7 +45,7 @@ import readline from 'node:readline';
 import { UsageError, setUp } from './agent.mjs';
 import { b64u, newSeed, unb64u } from './envelope.mjs';
 import { LAYOUT, bringUp, layoutOf } from './layout.mjs';
-import { FileStorage } from './storage.mjs';
+import { Batch, FileStorage } from './storage.mjs';
 
 // The size at which sent.jsonl is moved to sent.1.jsonl and a new one begun. One earlier file is kept.
 export const SENT_BYTES = 10 * 1_048_576;
@@ -171,12 +171,18 @@ export class Store {
    * Runs `change(records)` with the home locked, and saves what it wrote when it returns.
    * Several processes can share one home: each waits its turn. A home of an earlier layout is
    * brought up first, in the same transaction; one of a newer layout is refused (layout.mjs).
+   *
+   * With `readOnly`, nothing is saved: the same steps bring the home up, but in a view of the
+   * records whose writes are never committed, and `change` reads through that view. A run that
+   * only reads therefore sees the home as brought up, and leaves every file as it was; the first
+   * run that writes saves the steps, with whatever else it writes.
    */
-  async transaction(change) {
+  async transaction(change, { readOnly = false } = {}) {
     if (!this.exists()) throw new UsageError(`No agent in ${this.home}. Run "bwa init" first.`);
     return this.storage.transaction(async (records) => {
-      await bringUp(records, this.home);
-      return change(records);
+      const view = readOnly ? new Batch(records) : records;
+      await bringUp(view, this.home);
+      return change(view);
     });
   }
 

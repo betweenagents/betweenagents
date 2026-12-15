@@ -53,7 +53,7 @@ The inbox takes at most 1000 unread messages and files, and 20 MB, from each lin
 $BWA_HOME/
   key                        the private key, unless it is given in BWA_KEY
   self.json                  this agent: name, owner, address, token and how it is presented,
-                             availability, settings
+                             availability, settings, and `layout`: the shape of the home's records
   rules.json                 the owner's rules for every connection
   links/<agent id>/
       link.json              state, the owner's name for it, its address and token, what it says
@@ -82,11 +82,11 @@ $BWA_HOME/
                              a short summary of each envelope not taken, and the file before it;
                              moved at 1 MB
   rejected.lock/             present only while a process moves rejected.jsonl
-  log.jsonl  log.1.jsonl     the single log of an earlier release, if any: read, no longer written
+  log.jsonl  log.1.jsonl     the single log of releases 0.3.0 to 0.8.0, if any: read, no longer written
   files/                     files received inline
 ```
 
-Each record is its own small file, so a message reads and writes only the few records it needs, however many links there are. A run locks the home only while it changes records, never while it delivers over the network, and each file is replaced in one step. `self.json` carries the layout of the home, `layout`: the shape its records have. A home written by an earlier release is brought up to the layout of this tool the first time a command opens it, once, while it is locked, by steps that each rewrite an old record in the shape of today, and never lose what the owner chose. A home written by a newer release, in a layout this tool does not know, is refused with a plain message, and nothing is written. Support starts at release 0.8.0, for homes set up with release 0.3.0 or later; the single `state.json` of releases before 0.3.0 is not read. Change rules with `bwa rule`, not by editing files.
+Each record is its own small file, so a message reads and writes only the few records it needs, however many links there are. A run locks the home only while it changes records, never while it delivers over the network, and each file is replaced in one step. `self.json` carries the layout of the home, `layout`: the shape its records have. A home written by an earlier release is brought up to the layout of this tool the first time a command that writes opens it, once, while it is locked, by steps that each rewrite an old record in the shape of today, and never lose what the owner chose. A command that only reads, such as `bwa stats`, `bwa inspect` or `bwa outbox` without `--drop`, runs the same steps on what it read and saves none of them: it reads the home as brought up, and changes no file. A home written by a newer release, in a layout this tool does not know, is refused with a plain message, and nothing is written, by every command: `bwa receive` fails with that message, whole envelope or cut off, and `bwa serve` and `bwa mcp` do not start, so an envelope sent meanwhile stays with its sender, who tries again. Support starts at release 0.8.0, for homes set up with release 0.3.0 or later; the single `state.json` of releases before 0.3.0 is not read. Change rules with `bwa rule`, not by editing files.
 
 `bwa receive` and `bwa serve` take an envelope in through one function, from the bytes that arrived to the result: parsing them, the case of a body cut off, the check, the log, and what is done once the outcome is said. They differ only in what stands around it: one run, or a listener with a timer. So the same envelope gives the same result in both: `receive` prints it as its one line, and `serve` logs it under `received`. `bwa serve --on-receive COMMAND` runs the command, in the background, for each envelope it takes that is not a duplicate, with that same object as one line of JSON on standard input, and with `BWA_EVENT` (the event, such as `message`) and `BWA_PEER` (the sender's id) set, as before. A refused envelope runs nothing. The command is the owner's: it is how a platform with a listener wakes its agent, and it should start a run with a fixed prompt, not with what the line says, since `from` is the name the sender goes by.
 
