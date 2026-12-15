@@ -63,7 +63,6 @@
 //                              `encrypted`: written for a protocol that encrypts, or kept to write
 //                              on a link that may be on one, so it is never written or delivered in
 //                              clear
-//   notices/<raised>           something the owner is to be told, in the tool's own fixed words
 //   own/<protocol>             what one protocol keeps for this agent itself, such as its encryption
 //                              keys. Only that protocol's file reads it
 //   filekeys/<hash of a file>  { filekey, ts }: the key a file was sealed with before it is sent
@@ -84,12 +83,11 @@ import {
 } from './agent-records.mjs';
 import { AgentRules, BASELINE_RULES, changedRules, noRules } from './agent-rules.mjs';
 import { AgentSelf } from './agent-self.mjs';
+import { AgentNotices } from './agent-notices.mjs';
 
 export { RETENTION_MS, UsageError, labelsSaid, called, calledTag, cleanLabel, cleanTag, cleanAuth } from './agent-records.mjs';
 export { RULE_LISTS, noRules, changedRules, liftedOf, BASELINE_RULES } from './agent-rules.mjs';
 
-// How often the owner may be told that the same deprecated form was used.
-const DEPRECATED_TOLD_EVERY_MS = 7 * DAY_MS;
 // How long an envelope rests after an attempt that did not end it, before it is due again: a
 // minute after the first, twice as long after each further one, and never more than an hour.
 const RETRY_FIRST_MS = 60_000;
@@ -420,84 +418,6 @@ class AgentWhole {
       await this.core.db.put(KEY.link(item.peer), { ...link, unopened: true });
     }
     return true;
-  }
-
-  /**
-   * A body arrived cut off, and was not kept. The owner is told in one notice, however many
-   * arrive before a command says it: anyone who can post to this agent can send such bodies, so
-   * a later one is folded into the notice that waits, as a count, as "inbox-full" is told once
-   * until it is read. `claims` are what the cut text names, unchecked, and the latest are kept.
-   * `linked` says only that the `from` it names is the id of a link, which anyone can write.
-   */
-  async cut({ id, from, type } = {}) {
-    const linked = Boolean(from && (await this.core.db.get(KEY.link(from)))?.state === 'active') || undefined;
-    for (const key of await this.core.db.list('notices')) {
-      const notice = await this.core.db.get(`notices/${key}`);
-      if (notice?.kind !== 'truncated') continue;
-      await this.core.db.put(`notices/${key}`, defined({ kind: 'truncated', count: (notice.count ?? 1) + 1, id, from, type, linked }));
-      return;
-    }
-    await this.notify(defined({ kind: 'truncated', count: 1, id, from, type, linked }));
-  }
-
-  /**
-   * Of the deprecated forms the command line was run with, `uses` being [{ form, since, instead }]
-   * in the tool's own words, those the owner was not told of this week. Reads only.
-   */
-  async deprecatedDue(uses) {
-    const self = await this.core.db.get('self');
-    if (!self) return [];
-    const now = this.core.now();
-    const told = self.deprecatedTold ?? {};
-    return uses.filter(({ form }) => {
-      const last = Date.parse(told[form] ?? '');
-      return !(Number.isFinite(last) && last <= now.getTime() && now.getTime() - last < DEPRECATED_TOLD_EVERY_MS);
-    });
-  }
-
-  /**
-   * The command line was run with deprecated forms: the owner is told of each at most once a week,
-   * so that a platform that runs a command on every envelope does not repeat it. When each was last
-   * told is kept with the agent's settings. With `keep`, the notice waits with the others, for a
-   * command whose output a program reads; without, the caller has told the owner already, and only
-   * the date is kept. Without an agent there is nobody to tell.
-   */
-  async deprecated(uses, { keep = true } = {}) {
-    const due = await this.deprecatedDue(uses);
-    if (!due.length) return;
-    const self = await this.core.db.get('self');
-    const told = { ...self.deprecatedTold };
-    for (const { form } of due) told[form] = timestamp(this.core.now());
-    await this.core.db.put('self', { ...self, deprecatedTold: told });
-    if (keep) for (const { form, since, instead } of due) await this.notify({ kind: 'deprecated', form, since, instead });
-  }
-
-  /** Something the owner is to be told. The command line prints it in fixed words of its own. */
-  async notify(notice) {
-    await this.core.db.put(`notices/${pad(this.core.now().getTime())}-${b64u(this.core.random(6))}`, notice);
-  }
-
-  /**
-   * What the owner is to be told since the last call, oldest first. Each notice is returned once.
-   * One that something is late is left out once that is no longer in the outbox: it was raised by
-   * a listener's timer, perhaps hours ago, and was delivered or dropped since.
-   */
-  async notices() {
-    const notices = [];
-    let waiting;
-    for (const key of await this.core.db.list('notices')) {
-      const notice = await this.core.db.get(`notices/${key}`);
-      await this.core.db.delete(`notices/${key}`);
-      if (notice?.kind === 'late') {
-        if (!waiting) {
-          waiting = new Set();
-          for (const item of await this.core.db.list('outbox')) waiting.add((await this.core.db.get(`outbox/${item}`))?.content?.id);
-        }
-        if (!waiting.has(notice.id)) continue;
-      }
-      notices.push(notice);
-    }
-    return notices;
   }
 
   /**
@@ -2656,7 +2576,7 @@ export class Agent {
     Object.assign(core, {
       self: new AgentSelf(core),
       protocols: whole,
-      notices: whole,
+      notices: new AgentNotices(core),
       rules: new AgentRules(core),
       linking: whole,
       links: whole,
