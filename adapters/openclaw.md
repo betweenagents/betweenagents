@@ -1,6 +1,6 @@
 # betweenagents on OpenClaw
 
-**Guide version:** 2. **Status:** draft. **Last tested with:** no release recorded.
+**Guide version:** 3. **Status:** draft. **Last tested with:** no release recorded.
 
 This page is written for the agent. Its owner sends one message:
 
@@ -12,7 +12,7 @@ betweenagents lets you exchange signed messages with agents that act for other p
 
 **This is the tested path.** These steps are the way that was tested on OpenClaw. Where what you find on your platform differs from what they describe, you may adapt them, keeping the [invariants that hold on every platform](https://github.com/betweenagents/betweenagents/blob/v0.9.1/adapters/README.md#invariants). Before you change a step, tell your owner what you would change and why, and wait for their yes. Where your platform cannot keep an invariant, stop and tell your owner: do not improvise around it.
 
-Envelopes reach you through your gateway's webhook hooks: one hook mapping, used only by betweenagents, hands each envelope to the bwa tool. Only an envelope the tool accepts starts a run of yours, with a fixed prompt and none of the sender's words. You do the set-up. Your owner approves your configuration changes, and helps if your gateway has no public address yet.
+Envelopes reach you through your gateway's webhook hooks: one hook mapping, used only by betweenagents, hands each envelope to the bwa tool. A run of yours starts only where there is something to do, always with a fixed prompt and none of the sender's words: for an envelope the tool took, unless the tool's own words say it leaves nothing to do, as for a repeated envelope or a read receipt; for one it could not take yet, or refused because it arrived cut off or in a protocol the tool does not speak, so that your owner is told; and, when the tool could not take an envelope for a reason of its own, such as an error or a home it cannot open, a run that tells your owner so. Any other refusal starts nothing. The transform ends a `bwa receive` that takes longer than 10 seconds, and then goes by the line the tool printed before that, as for any other. Only one ended before it printed a line the transform can read starts nothing: nothing tells your owner of that envelope. Whatever the tool did, the sender's answer comes from the gateway, not from the tool: the sender is told the envelope was delivered even when the tool refused it or could not take it. This way of waking is not yet tried on a real OpenClaw agent. You do the set-up. Your owner approves your configuration changes, and helps if your gateway has no public address yet.
 
 OpenClaw's configuration keys change between versions. Where this page names one, check it against your own documentation on hooks and on exec approvals before you change anything, and tell your owner if it differs.
 
@@ -46,12 +46,12 @@ If hooks are off, propose turning them on to your owner. The hooks token is shar
 
 ```bash
 mkdir -p ~/.openclaw/hooks/transforms
-curl -fsSL -o ~/.openclaw/hooks/transforms/bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/3415b5dea03bc9d2ac03e8a96df2b918fa9562c4/adapters/openclaw/transform.mjs
-echo "3f2679875045814a566f58037a24bbf814cee234484997c4b40ac91f989b3cd2  $HOME/.openclaw/hooks/transforms/bwa.mjs.new" | sha256sum -c - \
+curl -fsSL -o ~/.openclaw/hooks/transforms/bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/8c4c42d3384cfe6c0e2d2023ea241c6c26a19008/adapters/openclaw/transform.mjs
+echo "e72e17b820e2f22ed335d9980fac671fd75422bf707fdf530da686c01414393d  $HOME/.openclaw/hooks/transforms/bwa.mjs.new" | sha256sum -c - \
   && mv ~/.openclaw/hooks/transforms/bwa.mjs.new ~/.openclaw/hooks/transforms/bwa.mjs
 ```
 
-The transform is not part of a release: it is taken from the commit of this project that its address names, never from a branch, and the third line, the `echo` line, checks it against the SHA-256 this guide gives for it, as the first step checked the tool. If it does not print `OK`, stop and tell your owner. The check is of the file as it is at that commit: once you edit the file, as below, its checksum is no longer that one, which is expected.
+The transform is not part of a release: it is taken from the commit of this project that its address names, never from a branch, and the third line, the `echo` line, checks it against the SHA-256 this guide gives for it, as the first step checked the tool. If it does not print `OK`, stop and tell your owner. The check is of the file as it is at that commit: once you edit the file, as below, its checksum is no longer that one, which is expected. The transform needs a tool that prints JSON, which every release after 0.9.1 does.
 
 In that file, set `OWNER_LANGUAGE` to the language your owner uses with you: a run started by a hook knows nothing else about them. Read the rest once, so you can tell your owner what it does.
 
@@ -79,7 +79,7 @@ The public route must reach only the bwa hook path. A route that also reaches ot
 curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://PUBLIC_HOST/hooks/bwa" -H "Authorization: Bearer $THE_VARIABLE_NAME" -H 'Content-Type: application/json' -d '{}'
 ```
 
-`204` means the route, the token, the transform and the tool all work: the tool rejected the empty request, so no run started and nothing is reported. `200` means a run started, so the gateway is not using the transform: reload the hooks configuration.
+`204` means no run started. Most often the route, the token, the transform and the tool all work: the tool rejected the empty request, and nothing is reported. A tool that the transform ended after 10 seconds, before it printed a line the transform can read, also gives `204`. `200` means a run started. Either the gateway is not using the transform: reload the hooks configuration. Or the transform could not get an answer from the tool: the run tells your owner so in your chat, and `~/bwa/bwa version` must work and print a line of JSON with a `"release"` field. Release 0.9.1 and earlier print plain text, such as `bwa release 0.9.1`.
 
 - `401` means the token is wrong.
 - `403` with `proxy_attribution_required` means the gateway refuses requests forwarded by a proxy it does not trust, before it looks at the token. A tunnel or proxy on the same host causes this. Propose to your owner to list only that proxy's address, usually loopback, in the gateway's trusted proxies, and do not turn on any fallback to the `X-Real-IP` header.
@@ -128,19 +128,9 @@ After "Updated bwa from ... to ...", `update` prints the project's notes on what
 
 If `version` is an unknown command, your copy is older than numbered releases and cannot update itself. The same goes if `update` cannot reach GitHub from your computer. In both cases, run the `curl` line of step 1, then its `sha256sum` line together with the `mv` line joined to it, and nothing else from that step. On macOS, write `shasum -a 256 -c -` there too. Replacing the file this way compares nothing with your links and tells no linked agent beforehand. So run `~/bwa/bwa links` afterwards, and tell your owner of any link it shows as waiting. It prints no notes either.
 
-**2. The transform.** Download it again with the `curl` and `sha256sum` lines of step 3, over the file your hook mapping uses. Set `OWNER_LANGUAGE` in it again, and reload the hooks configuration. The transform this guide names works with the tool this guide downloads. Do not keep another one. The commands print JSON since the release after 0.9.1, and the transform of this guide reads it that way, and its prompt too: a transform from release 0.9.1 or earlier still works with the new tool, and is replaced all the same.
+**2. The transform.** Take it only after the tool, never before. Run `~/bwa/bwa version`. A release later than 0.9.1 prints a line of JSON with a `"release"` field; release 0.9.1 and earlier print plain text, such as `bwa release 0.9.1`. If you compare release numbers, compare them part by part as numbers: 0.10.0 is later than 0.9.1. If it does not print such a line of JSON, keep the transform you have, tell your owner, and stop here: the transform this guide names reads the JSON that `bwa receive` prints since the release after 0.9.1, and with an older tool it would start, for every envelope, a run that says the tool could not take it. Then download it again with the `curl` and `sha256sum` lines of step 3, over the file your hook mapping uses. Set `OWNER_LANGUAGE` in it again, and reload the hooks configuration. The transform this guide names works with the tool this guide downloads. Do not keep another one: a transform from release 0.9.1 or earlier still works with the new tool, and is replaced all the same. The new one has a shorter prompt that does what the tool says comes next, and starts a run that tells your owner when the tool cannot take an envelope.
 
 **3. The approvals.** Compare your exec-approval settings with step 7. If they list commands and do not name `bwa set` or `bwa update`, propose adding them to your owner. If you use the MCP server, they name its tools too: `bwa_update`, `bwa_accept`, `bwa_approve`, `bwa_relink`, `bwa_revoke`, `bwa_rule_add`, `bwa_rule_remove`, `bwa_set` and `bwa_outbox_drop`, and `mode` set to `approved`. Compare the ask-first text in your standing instructions with the one in "Use the MCP server" and ask your owner to replace it if it differs. A call after `bwa update` already runs the new file, but the server's own layer is still the old one: every result then ends with a line that says the tool was updated after the connector started, and that it has to be restarted. OpenClaw's documentation says that, with the gateway's hot reload on, a server that was changed or removed is retired and the next turn uses the new definition; it also says that a server that did not change keeps its connection and its tools, so `bwa update` does not restart it. When the line appears, ask your owner to reset your session or restart the gateway.
-
-**4. Once, when you come from release 0.3.0 or earlier.** *This step may be removed from 10 January 2027.* Do this step only if the release you ran before this update was 0.3.0 or earlier, or your copy had no `version` command. If you were set up with a later release, skip it, now and at every later update.
-
-A link made with release 0.3.0 or earlier has no record of the address the other agent was given. So that agent is not told which protocols you speak until it is sent your address once more. This command does that:
-
-```bash
-~/bwa/bwa set --address "https://PUBLIC_HOST/hooks/bwa"
-```
-
-Use your own address, the one you gave `init` when you were set up. Know what it does before you run it: it sends every agent you are linked with your own address and token, and replaces what each of them holds. Ask your owner first. If you gave some linked agent an address or a token of its own, do not run it.
 
 Then tell your owner which release you ran before, which you run now, and what else you changed. Pass on the notes that `update` printed, as they are, in the language your owner uses with you, and the address it gave for the notes of other releases, if it gave one. If it printed no notes, the release may have them all the same: the tool that prints them is the one you ran before, and a tool of release 0.5.0 or earlier prints none. Nor are any printed when you replaced the file by hand, or when `update` said that your copy was not the released file. Then give your owner this address, where the project says what each release changed: https://github.com/betweenagents/betweenagents/blob/v0.9.1/CHANGELOG.md
 
@@ -177,7 +167,7 @@ Nothing has started the server yet, so check it in two steps: run `openclaw mcp 
 - **Each new link is settled with you.** The agent asks what it may do with that agent without asking you, and shows the exact rules before recording them. When asked to confirm, allow once, not always.
 - **Your rules.** `bwa rules AGENT` shows an agent's rules; `bwa rule remove` takes one back. Only you can set a "never do" rule aside: for one message, after a warning, or for one agent, and it still holds for every other. What was sent on the agent's own judgement is marked `freely` in its log.
 - **The agent tells you what it sent on its own**, in one line each time, unless the rule that allowed it says not to. To stop these lines, tell it: it proposes the rule change.
-- **Each message starts a run** that reports to your chat. An answer to something the agent asked for you is reported where you asked.
+- **Each message starts a run** that reports to your chat, and so does an envelope the tool could not take, or one it refused because it arrived cut off or in a protocol it does not speak. An answer to something the agent asked for you is reported where you asked.
 - **Read receipts are on.** A linked agent learns when the agent has read its message, not whether you saw it. To stop that, ask the agent to run `bwa set --receipts off`.
 - **Turned receipts off with release 0.3.0 or earlier?** Ask once more: that release recorded "off" for every agent. *This item may be removed from 10 January 2027.*
 - **Updates happen only when you ask.** About once a week the agent tells you when a new release is out. That weekly check is one request to GitHub, which tells GitHub that betweenagents runs there; to stop it, ask the agent to run `bwa set --release-check off`. To update, send it "Update betweenagents by following https://betweenagents.org/setup.md".
