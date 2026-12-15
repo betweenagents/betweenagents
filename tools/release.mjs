@@ -95,7 +95,10 @@ const numberIn = (path) => NUMBER_IN[path].exec(read(path))?.[2];
 const PARTS = ['first', 'middle', 'last'];
 
 const PROJECT = 'betweenagents\\/betweenagents';
-const AT_GITHUB = `(?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/`;
+// A host starts where a word, a host name or a path does not go on: after "//", a space, a quote or
+// a bracket, never inside a longer name such as one that only ends in github.com.
+const HOST_START = '(?<![\\w.-])';
+const AT_GITHUB = `${HOST_START}(?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/`;
 // Where a path in a link ends: at a space, or at what closes the link or the code around it.
 const PATH = '[^\\s)"\'<>*`]*';
 // A link to the tool, to a guide, or to the notes as they were in a release, at any ref: a branch,
@@ -105,26 +108,37 @@ const LINK = new RegExp(`(${AT_GITHUB})([^/\\s]+)(?=\\/(adapters\\/${PATH}|dist\
 // A link to a side file, or to a folder of them: the ref, and the path.
 const SIDE_LINK = new RegExp(`${AT_GITHUB}([^/\\s]+)\\/(adapters\\/[^/\\s]+\\/${PATH})`, 'g');
 // Any address of this repository on GitHub, in any letter case and on any of its hosts: the host,
-// the owner and name as written, and the rest of the address. ADDRESS_HELD says which of them the
-// check knows how to hold to a ref, and so to a commit and a checksum.
-const ADDRESS = new RegExp(`((?:[a-z0-9-]+\\.)*(?:github|githubusercontent)\\.com)\\/(?:repos\\/)?(${PROJECT})(${PATH})`, 'gi');
+// the owner and name as written, and the rest of the address. NOT_A_FILE and FILE_FORM say which
+// of them the check knows how to hold to a ref, and so to a commit and a checksum.
+const ADDRESS = new RegExp(`${HOST_START}((?:[a-z0-9-]+\\.)*(?:github|githubusercontent)\\.com)\\/(?:repos\\/)?(${PROJECT})(${PATH})`, 'gi');
 // A page of the repository that is not a file: the repository itself, its issues, pull requests,
 // discussions and security pages.
 const NOT_A_FILE = /^(?:[#?]\S*|\/(?:issues|pulls?|discussions|security)(?:[/#?]\S*)?)?$/;
 // The forms of an address of a file that LINK and SIDE_LINK read: one ref of one part, then a path.
 // A ref such as refs/heads/main is not one of them.
 const FILE_FORM = { 'raw.githubusercontent.com': /^\/(?!refs\/)[^/]+\/./, 'github.com': /^\/(?:blob|tree)\/(?!refs\/)[^/]+\/./ };
+// A path that a browser or a download would not take as written: a part that is . or .. or empty,
+// or a % that escapes a character. Such a path may lead elsewhere than LINK and SIDE_LINK read.
+const plainPath = (rest) => {
+  const [path] = rest.split(/[?#]/);
+  return !path.includes('%') && path.split('/').slice(1).every((part) => part !== '' && part !== '.' && part !== '..');
+};
 
 /**
  * The addresses of this repository in `text` that the check cannot hold to a commit and a checksum,
  * one line each: any address of a file of this repository that is neither a link to a page that is
  * not a file nor in a form that LINK and SIDE_LINK read, such as github.com/…/raw/…, a ref under
- * refs/, codeload.github.com, an archive, the API, another host or another letter case.
+ * refs/, codeload.github.com, an archive, the API, another host or another letter case; and any
+ * address of this repository, page or file, whose path has a part that is . or .. or empty, or a %.
  */
 export function addressProblems(path, text) {
   const found = [];
   for (const [address, host, project, raw] of text.matchAll(ADDRESS)) {
     const rest = raw.replace(/[.,:;]+$/, '');
+    if (!plainPath(rest)) {
+      found.push(`${path} names ${address.replace(/[.,:;]+$/, '')}, an address of this repository in a form the check cannot hold to a commit and a checksum: its path has a part that is . or .. or empty, or a %. Write the path as it is, each part named`);
+      continue;
+    }
     if (project === 'betweenagents/betweenagents' && host === 'github.com' && NOT_A_FILE.test(rest)) continue;
     if (project === 'betweenagents/betweenagents' && FILE_FORM[host]?.test(rest) && !address.toLowerCase().startsWith('github.com/repos/')) continue;
     found.push(`${path} names ${address.replace(/[.,:;]+$/, '')}, an address of this repository in a form the check cannot hold to a commit and a checksum. Name a file as raw.githubusercontent.com/betweenagents/betweenagents/REF/PATH or github.com/betweenagents/betweenagents/blob/REF/PATH, at the release's tag, or at a commit for a side file`);

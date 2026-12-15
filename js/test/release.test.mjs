@@ -268,6 +268,38 @@ test('a side file is fetched from a commit of main that the guide names, with th
   // An address of a file in a form the check cannot hold is refused, downloaded or not.
   broken(original.replace(`raw.githubusercontent.com/betweenagents/betweenagents/${copy.initial}/`, `github.com/betweenagents/betweenagents/raw/${copy.initial}/`), /names github\.com\/betweenagents\/betweenagents\/raw\/[0-9a-f]{40}\/adapters\/openclaw\/transform\.mjs, an address of this repository in a form the check cannot hold/);
   broken(`${original}\nhttps://codeload.github.com/betweenagents/betweenagents/zip/main\n`, /names codeload\.github\.com\/betweenagents\/betweenagents\/zip\/main, an address/);
+  // A path with a part that is . or .. or empty, or a %, is refused, a page's as a file's.
+  broken(`${original}\nhttps://github.com/betweenagents/betweenagents/issues/../raw/main/dist/bwa.mjs\n`, /names github\.com\/betweenagents\/betweenagents\/issues\/\.\.\/raw\/main\/dist\/bwa\.mjs, an address of this repository in a form the check cannot hold to a commit and a checksum: its path has a part/);
+  broken(`${original}\nhttps://github.com/betweenagents/betweenagents/blob/main/adapters%2Fmuse.md\n`, /names github\.com\/betweenagents\/betweenagents\/blob\/main\/adapters%2Fmuse\.md, an address of this repository in a form the check cannot hold/);
+});
+
+test('a download with wget, or from the blob form of address, is checked as one with curl', { skip: nested }, (t) => {
+  const copy = copyOrSkip(t);
+  if (!copy) return;
+  const original = copy.read(GUIDE);
+  const fetch = new RegExp(`curl -fsSL -o (\\S+) (https://raw\\.githubusercontent\\.com/betweenagents/betweenagents/v${published.release.replaceAll('.', '\\.')}/dist/bwa\\.mjs)\n`);
+  assert.match(original, fetch, 'the guide downloads the tool with curl');
+  const wget = original.replace(fetch, 'wget -qO $1 $2\n');
+  const said = (text) => {
+    copy.write(GUIDE, text);
+    const result = copy.tool('--check');
+    copy.write(GUIDE, original);
+    return result;
+  };
+  // A wget line with the right check passes.
+  const checked = said(wget);
+  assert.equal(checked.status, 0, checked.text);
+  // A wget line with no check on the next line is a download with no check.
+  const bare = said(wget.replace(/(wget [^\n]*\n)\s*echo "[0-9a-f]{64}[^\n]*\n/, '$1'));
+  assert.equal(bare.status, 1, bare.text);
+  assert.match(bare.text, /adapters\/openclaw\.md has 1 download\(s\) with no SHA-256 check on the next line/);
+  // A curl line from github.com/…/blob/REF/PATH with no check is one too.
+  const blob = said(`${original}\n\`\`\`bash\ncurl -fsSL -o x https://github.com/betweenagents/betweenagents/blob/v${published.release}/dist/bwa.mjs\n\`\`\`\n`);
+  assert.equal(blob.status, 1, blob.text);
+  assert.match(blob.text, /adapters\/openclaw\.md has 1 download\(s\) with no SHA-256 check on the next line/);
+  // A host whose name only ends in github.com is not GitHub: its address is not this repository's.
+  const elsewhere = said(`${original}\nhttps://notgithub.com/betweenagents/betweenagents/blob/main/CHANGELOG.md\n`);
+  assert.equal(elsewhere.status, 0, elsewhere.text);
 });
 
 test('every address of a file of this repository in a guide is one the check holds to a commit and a checksum', () => {
@@ -291,11 +323,25 @@ test('every address of a file of this repository in a guide is one the check hol
     'https://www.github.com/betweenagents/betweenagents/blob/main/adapters/openclaw/transform.mjs',
     'https://github.com/BetweenAgents/betweenagents/blob/main/adapters/openclaw/transform.mjs',
     'https://github.com/betweenagents/betweenagents/releases/download/v0.9.1/bwa.mjs',
+    // A path with a part that is . or .. or empty, or a %, page or file.
+    'https://github.com/betweenagents/betweenagents/issues/../raw/main/dist/bwa.mjs',
+    'https://raw.githubusercontent.com/betweenagents/betweenagents/main/./dist/bwa.mjs',
+    'https://raw.githubusercontent.com/betweenagents/betweenagents/main//dist/bwa.mjs',
+    'https://github.com/betweenagents/betweenagents/blob/main/adapters%2Fmuse.md',
+    'https://github.com/betweenagents/betweenagents/issues/%2e%2e/raw/main/dist/bwa.mjs',
+    'https://github.com/betweenagents/betweenagents/blob/main/dist/bwa.mjs/..',
+    // A GitHub host inside a longer name is that name, not GitHub.
+    'https://x.raw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs',
+    'https://evilraw.githubusercontent.com/betweenagents/betweenagents/main/dist/bwa.mjs',
   ];
   for (const address of refused) {
     const [found, ...more] = addressProblems(at, `curl -fsSL -o x ${address}\n`);
     assert.match(found ?? '', /in a form the check cannot hold to a commit and a checksum/, address);
     assert.deepEqual(more, [], address);
+  }
+  // A host whose name only ends in github.com is another host, and its addresses not this repository's.
+  for (const address of ['https://notgithub.com/betweenagents/betweenagents/raw/main/dist/bwa.mjs', 'https://notgithubusercontent.com/betweenagents/betweenagents/refs/heads/main/x']) {
+    assert.deepEqual(addressProblems(at, `See ${address}\n`), [], address);
   }
 });
 

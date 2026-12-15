@@ -1189,6 +1189,7 @@ test('serve hands its --on-receive command the result of "receive" on standard i
   const given = fs.readFileSync(events, 'utf8');
   assert.ok(given.endsWith('\n'), 'one line');
   assert.deepEqual(given.trim().split('\n').map((line) => JSON.parse(line)), [result], 'once, for the envelope taken: not for a duplicate or a refusal');
+  assert.equal(JSON.parse(given).next, NEXT.message, 'the tool\'s own words for a message');
   assert.equal(fs.readFileSync(variables, 'utf8'), `message ${envelope.from}\n`);
 });
 
