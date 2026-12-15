@@ -17,7 +17,7 @@ import {
 } from '../js/src/envelope.mjs';
 import { PROTOCOL_0_2 } from '../js/src/protocol-0.2.mjs';
 import { PROTOCOL_3 } from '../js/src/protocol-3.mjs';
-import { webhookSignature } from '../js/src/http.mjs';
+import { webhookSignature } from '../js/src/auth.mjs';
 
 const PROTOCOL = PROTOCOL_0_2.protocol;
 

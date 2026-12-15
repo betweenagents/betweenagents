@@ -3,9 +3,8 @@ import { test } from 'node:test';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
-import {
-  addressProblem, bearerOf, deliver, notPublic, sameSecret, send, serve, webhookHeaders, webhookPlausible, webhookSignature, webhookVerifies,
-} from '../src/http.mjs';
+import { bearerOf, sameSecret, webhookHeaders, webhookPlausible, webhookSignature, webhookVerifies } from '../src/auth.mjs';
+import { addressProblem, deliver, notPublic, send, serve } from '../src/http.mjs';
 
 test('delivery presents the token and maps responses to results', async () => {
   const seen = [];

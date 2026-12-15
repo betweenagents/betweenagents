@@ -105,15 +105,6 @@ const isAgentId = (value) =>
  */
 const shortId = (id) => unb64u(id).subarray(0, 10).toString('hex').match(/.{4}/g).join(' ');
 
-// --- Delivery tokens --------------------------------------------------------
-
-/** The ways a delivery token can be presented. Absent means the first. See spec/protocol-0.2.md, section 7.3. */
-const AUTH_KINDS = ['bearer', 'standard-webhooks'];
-
-/** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */
-const WEBHOOK_KEY = /^whsec_(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
-const isWebhookKey = (value) => typeof value === 'string' && WEBHOOK_KEY.test(value);
-
 // --- The flat signed object --------------------------------------------------
 
 const FIELD_NAME = /^[a-z][a-z0-9._-]{0,31}$/;
@@ -482,6 +473,134 @@ function scanCut(text) {
   return parseObject(1) === END ? { truncated: true, claims } : { truncated: false, claims: {} };
 }
 
+// --- auth ------------------------------------------------------------------
+
+// How a delivery token is presented: the one table of schemes. A link's `auth` field names one of
+// them, and absent means the first. Delivering, serving and the checks of a link's fields use this
+// table, and no other code tells one scheme from another by its name. Two texts name the schemes in
+// prose and change with this table: the help on --auth in cli.mjs and the description of `auth`
+// for MCP in commands.mjs. See spec/protocol-0.2.md, section 7.3, and transports/http.md.
+
+
+const WEBHOOK_TOLERANCE_S = 5 * 60;
+const WEBHOOK_HEADERS = ['webhook-id', 'webhook-timestamp', 'webhook-signature'];
+const WEBHOOK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
+/** A Standard Webhooks key: `whsec_` and the base64 of the key's bytes. */
+const WEBHOOK_KEY = /^whsec_(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
+
+/** Compares two secrets without giving away, through timing, where they differ. */
+function sameSecret(a, b) {
+  const hash = (text) => crypto.createHash('sha256').update(String(text)).digest();
+  return crypto.timingSafeEqual(hash(a), hash(b));
+}
+
+// --- Bearer -------------------------------------------------------------------
+
+/** The token of an "Authorization: Bearer" header, or null. */
+function bearerOf(headers) {
+  return /^Bearer ([\x21-\x7e]{1,512})$/.exec(headers.authorization ?? '')?.[1] ?? null;
+}
+
+// --- Standard Webhooks (https://www.standardwebhooks.com), symmetric signatures only ---------
+
+/** The bytes of a Standard Webhooks key: the base64 after "whsec_". Null when it is not one. */
+function webhookKey(token) {
+  if (typeof token !== 'string' || !token.startsWith('whsec_')) return null;
+  const key = Buffer.from(token.slice(6), 'base64');
+  return key.length ? key : null;
+}
+
+/** The signature of one delivery: "v1," and the base64 HMAC-SHA256 of "<id>.<timestamp>.<body>". */
+function webhookSignature(token, id, timestamp, body) {
+  const key = webhookKey(token);
+  if (!key) throw new Error('not a Standard Webhooks key');
+  return `v1,${crypto.createHmac('sha256', key).update(`${id}.${timestamp}.`).update(body).digest('base64')}`;
+}
+
+/**
+ * The three headers of one delivery attempt. The id is new every time and is never the envelope's
+ * id: a platform may remember a delivery id for days and silently skip a repeat, so a retry under
+ * the same one would never run. The receiving agent's own check on (`from`, `id`) handles repeats.
+ */
+function webhookHeaders(token, body, { now = Date.now(), id = `msg_${crypto.randomBytes(16).toString('hex')}` } = {}) {
+  const timestamp = String(Math.floor(now / 1000));
+  return { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': webhookSignature(token, id, timestamp, body) };
+}
+
+/**
+ * Whether a request could carry a valid Standard Webhooks signature at all: the three headers are
+ * there, well formed, and made within five minutes of now. It needs no key, so a listener can
+ * refuse everything else before it looks anything up.
+ */
+function webhookPlausible(headers, { now = Date.now() } = {}) {
+  const { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signatures } = headers;
+  if (typeof id !== 'string' || typeof timestamp !== 'string' || typeof signatures !== 'string') return false;
+  if (!WEBHOOK_ID.test(id) || !/^[0-9]{1,15}$/.test(timestamp)) return false;
+  return Math.abs(Math.floor(now / 1000) - Number(timestamp)) <= WEBHOOK_TOLERANCE_S;
+}
+
+/**
+ * Whether a request carries a valid Standard Webhooks signature for `token` over exactly `body`,
+ * made within five minutes of now. `headers` has lowercase names, as node:http gives them.
+ */
+function webhookVerifies(token, headers, body, { now = Date.now() } = {}) {
+  if (!webhookKey(token) || !webhookPlausible(headers, { now })) return false;
+  const { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signatures } = headers;
+  const expected = Buffer.from(webhookSignature(token, id, timestamp, body));
+  // The header may list several signatures, separated by spaces, while a key is being replaced.
+  // Compared as bytes: a header may hold characters that are longer as bytes than as text.
+  return signatures.split(' ').map((given) => Buffer.from(given)).some((given) => given.length === expected.length && crypto.timingSafeEqual(given, expected));
+}
+
+// --- The table ----------------------------------------------------------------
+
+/**
+ * Each scheme:
+ * - `name`: as it travels in a link's `auth` field;
+ * - `need`, `shape`: what a token of the scheme is, as the tool's messages say it;
+ * - `fits(token)`: whether a token is valid for the scheme;
+ * - `headers(token, body)`: the headers a delivery adds to present the token;
+ * - `carries(headers)`: whether a request carries any header the scheme reads a token from, well
+ *   formed or not, which needs no secret. A request that carries none of them, for any scheme,
+ *   presents no token at all;
+ * - `opens(token, headers, body)`: whether a request presents this very token. In constant time.
+ */
+const SCHEMES = [
+  {
+    name: 'bearer',
+    need: 'a bearer token',
+    shape: 'any text',
+    fits: () => true,
+    headers: (token) => ({ authorization: `Bearer ${token}` }),
+    carries: (headers) => headers.authorization !== undefined,
+    opens: (token, headers) => {
+      const shown = bearerOf(headers);
+      return shown !== null && sameSecret(token, shown);
+    },
+  },
+  {
+    name: 'standard-webhooks',
+    need: 'a Standard Webhooks key',
+    shape: '"whsec_" followed by base64',
+    fits: (token) => typeof token === 'string' && WEBHOOK_KEY.test(token),
+    headers: (token, body) => webhookHeaders(token, body),
+    carries: (headers) => WEBHOOK_HEADERS.some((name) => headers[name] !== undefined),
+    opens: (token, headers, body) => webhookVerifies(token, headers, body),
+  },
+];
+
+/** The names of the schemes, which is what a link's `auth` field may hold. */
+const AUTH_KINDS = SCHEMES.map(({ name }) => name);
+
+/** The scheme an absent `auth` means. */
+const PLAIN = SCHEMES[0];
+
+/** The scheme of this name, the first for none, and undefined for a name that is not one. */
+const schemeOf = (name) => (name === undefined || name === null ? PLAIN : SCHEMES.find((scheme) => scheme.name === name));
+
+/** Whether `token` is valid for the scheme `name`. A name that is not a scheme's is checked elsewhere. */
+const tokenFits = (name, token) => schemeOf(name)?.fits(token) ?? true;
+
 // --- protocol-0.2 ----------------------------------------------------------
 
 // Protocol 0.2 on the wire: what its envelopes look like, how they are signed, and which
@@ -588,7 +707,7 @@ const PROTOCOL_0_2 = (() => {
       if (name in envelope) need(name, FIELD_RULES[name]);
     }
     // Only where these are fields of the type. Elsewhere they are fields this protocol does not know.
-    if (type.optional?.includes('auth') && envelope.auth === 'standard-webhooks' && !isWebhookKey(envelope.token)) fail('bad-envelope', 'field "token"');
+    if (type.optional?.includes('auth') && !tokenFits(envelope.auth, envelope.token)) fail('bad-envelope', 'field "token"');
     if (type.optional?.includes('protocols') && !type.anyList) protocolsOf(envelope);
     if (type.anyList && 'protocols' in envelope && !parseProtocols(envelope.protocols)) fail('bad-envelope', 'field "protocols"');
     if (type.oneOf && type.oneOf.filter((name) => name in envelope).length !== 1) {
@@ -911,7 +1030,7 @@ const PROTOCOL_3 = (() => {
     };
     for (const name of type.required ?? []) need(name);
     for (const name of [...(type.optional ?? []), ...(type.oneOf ?? []), 'pad']) if (name in object) need(name);
-    if (type.optional?.includes('auth') && object.auth === 'standard-webhooks' && !isWebhookKey(object.token)) fail('bad-envelope', 'field "token"');
+    if (type.optional?.includes('auth') && !tokenFits(object.auth, object.token)) fail('bad-envelope', 'field "token"');
     if (type.optional?.includes('protocols') && !type.anyList) protocolsOf({ v, ...('protocols' in object && { protocols: object.protocols }) });
     if (type.anyList && 'protocols' in object && !parseProtocols(object.protocols)) fail('bad-envelope', 'field "protocols"');
     if (type.oneOf && type.oneOf.filter((name) => name in object).length !== 1) fail('bad-envelope', `exactly one of ${type.oneOf.join(', ')}`);
@@ -1624,6 +1743,13 @@ class FileStorage {
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 const RETENTION_MS = 7 * DAY_MS;
+
+/**
+ * Whether an invite of this agent's can still be accepted: it is unused, and a `link.accept` of it
+ * could still arrive. That is until 7 days after its `exp`: an accept is created before `exp`, and
+ * an envelope lives 7 days. `now` in milliseconds.
+ */
+const acceptable = (invite, now) => Boolean(invite) && !invite.used && now - Date.parse(invite.exp) <= RETENTION_MS;
 const CLOCK_SKEW_MS = 5 * 60_000;
 const SENT_HISTORY_MS = 30 * DAY_MS;
 // How often the owner may be told that the same deprecated form was used.
@@ -1949,15 +2075,22 @@ const listOf = (v, fields) => protocolsOf({ v, ...('protocols' in fields && { pr
 const defined = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined && value !== null));
 
 /**
- * How a token is to be presented, as it is stored and sent: "standard-webhooks", or nothing for a
- * bearer token, which is what an absent `auth` means. Spec section 7.3.
+ * How a token is to be presented, as it is stored and sent: the name of a scheme of auth.mjs, or
+ * nothing for the first, which is what an absent `auth` means. Spec section 7.3.
  */
 function cleanAuth(auth, token) {
-  if (auth !== undefined && auth !== null && !AUTH_KINDS.includes(auth)) throw new UsageError(`--auth takes ${AUTH_KINDS.map((kind) => `"${kind}"`).join(' or ')}.`);
-  if (auth !== 'standard-webhooks') return undefined;
-  if (!isWebhookKey(token)) throw new UsageError('With --auth standard-webhooks the token must be a Standard Webhooks key: "whsec_" followed by base64.');
+  const scheme = schemeOf(auth);
+  if (!scheme) throw new UsageError(`--auth takes ${AUTH_KINDS.map((kind) => `"${kind}"`).join(' or ')}.`);
+  if (scheme === PLAIN) return undefined;
+  if (!scheme.fits(token)) throw new UsageError(`With --auth ${scheme.name} the token must be ${scheme.need}: ${scheme.shape}.`);
   return auth;
 }
+
+/** The words for a new token that does not fit the scheme it would be presented in. */
+const unfitToken = (auth, start, back) => {
+  const scheme = schemeOf(auth);
+  return `${start} ${scheme.need}, and the new token is not one (${scheme.shape}). ${back} ${PLAIN.need}, add --auth ${PLAIN.name}.`;
+};
 
 /**
  * The rules that apply to one connection: the rules for every connection, then its own. A "never
@@ -3058,8 +3191,11 @@ class Agent {
    * guessing could leave that peer with a token the door no longer takes. What it was last given is
    * what it is owed, `next`, while that waits to be delivered, else `mine`. A new token, or the kept
    * one, is presented the way the token that peer was last given was, unless `auth` says otherwise;
-   * a peer with no recorded token presents it the agent's own way. Returns { told, label }: whether the peer
-   * was told, 1, or is owed it until the link can carry an envelope, 0, and the owner's name for it.
+   * a peer with no recorded token presents it the agent's own way. Returns { told, label, id }: whether the peer
+   * was told, 1, or is owed it until the link can carry an envelope, 0, the owner's name for it and its id;
+   * `untokened` when it is given no token while this agent has one, and `cut`, the owner's names
+   * for the agents whose earlier credential no longer opens the door, as `shutOut` says. While nothing
+   * can be written to the peer, it holds what it held, so nothing changes at the door.
    * A link that can carry nothing now and has no record of what its peer was given is refused:
    * nothing would deliver what it is owed.
    */
@@ -3080,12 +3216,51 @@ class Agent {
     }
     const kept = noToken ? undefined : token ?? last?.token ?? undefined;
     if (wanted && !kept) throw new UsageError('--auth says how a token is presented, and that agent was given none. Give --token or --token-env too.');
-    // A record holds `auth` only for a Standard Webhooks key: a recorded token without it is a bearer token.
+    // A record holds `auth` only for a scheme other than the first: a recorded token without it is presented in the first.
     const auth = wanted ?? (!kept ? undefined : last?.token ? last.auth : (await this.profile()).auth) ?? undefined;
-    if (!wanted && token && auth === 'standard-webhooks' && !isWebhookKey(token)) {
-      throw new UsageError('The token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To give a bearer token, add --auth bearer.');
+    if (!wanted && token && !tokenFits(auth, token)) throw new UsageError(unfitToken(auth, 'The token is presented as', 'To give'));
+    const held = await this.presented();
+    const told = await this.update({ address, token: kept, auth }, peer);
+    const self = await this.profile();
+    // The agents whose earlier credential no longer opens the door: until the update reaches them, what they send is refused.
+    const cut = await this.shutOut(held);
+    return { told, label, id: peer, ...(!kept && self.token && { untokened: true }), ...(cut.length && { cut }) };
+  }
+
+  /**
+   * What each linked agent, and each agent of a pending link, presents at this agent's door now:
+   * by its id, { mine, label }, `mine` being what it was last told. What it is owed while that
+   * waits to be delivered is not what it holds. A link made before the tool recorded what it gave
+   * its peer has no `mine`. A request that has run its course, as `#lapsed` says, is left out, as
+   * `handedOut` leaves it out, even while `prune` has not deleted it yet.
+   */
+  async presented() {
+    const now = this.#now().getTime();
+    const held = new Map();
+    for (const peer of await this.#activePeers()) {
+      const { mine, label } = await this.#db.get(KEY.link(peer));
+      held.set(peer, { mine, label });
     }
-    return { told: await this.update({ address, token: kept, auth }, peer), label };
+    for (const [peer, request, mine] of await this.#pendingPeers()) {
+      if (!(await this.#lapsed(request, now))) held.set(peer, { mine, label: request.label ?? cleanLabel(request.name, peer) });
+    }
+    return held;
+  }
+
+  /**
+   * Of the agents in `held`, as `presented` gave it before a change, the owner's names for those
+   * whose `mine` the door of "bwa serve" lets in no more: their own token in their own scheme
+   * opens nothing now, or they hold no token and no record that can still be used gave a peer an
+   * address with no token. An agent with no token lets everything in, so then none.
+   */
+  async shutOut(held) {
+    const self = await this.profile();
+    if (!self.token) return [];
+    const { tokens, none } = await this.handedOut();
+    const opens = (mine) => (mine.token
+      ? (mine.token === self.token && schemeOf(mine.auth) === schemeOf(self.auth)) || (tokens[schemeOf(mine.auth)?.name] ?? []).includes(mine.token)
+      : none);
+    return [...held.values()].filter(({ mine }) => mine && !opens(mine)).map(({ label }) => label);
   }
 
   /**
@@ -3094,8 +3269,7 @@ class Agent {
    */
   async #sharesToken() {
     const { token } = await this.profile();
-    const { keys, tokens } = await this.handedOut();
-    return [...keys, ...tokens].every((given) => given === token);
+    return Object.values((await this.handedOut()).tokens).flat().every((given) => given === token);
   }
 
   /**
@@ -3147,25 +3321,39 @@ class Agent {
   }
 
   /**
-   * What this agent gave out for single links, invites and requests, apart from its own key:
-   * { keys, tokens }, the Standard Webhooks keys and the bearer tokens. A listener needs them to
-   * let those peers in. A revoked link's is left out, which is how one peer is cut off. It reads
-   * every link, so call it only when the agent's own key did not open the door.
+   * What this agent gave out for single links, invites and requests, which may include its own token.
+   * `tokens`: for the name of each scheme, the tokens to be presented in it. `none`: whether one of
+   * them gave its peer an address with no token, so that peer presents none. A listener needs both
+   * to let exactly those peers in. Only what can still be used counts: an active link's, an invite's
+   * while it can still be accepted, as `#expected` says, and a request's until it has run its
+   * course, as `#lapsed` says, which is when `prune` deletes it. A revoked link's is left out, which
+   * is how one peer is cut off, and so is a used invite's, whose link holds what its peer was given.
+   * A record made before the tool kept what it gave its peer adds nothing: what that peer holds is
+   * not known. It reads every link, so call it only when the agent's own token did not open the
+   * door. It writes nothing.
    */
   async handedOut() {
-    const keys = new Set();
-    const tokens = new Set();
-    const add = (mine) => { if (mine?.token) (mine.auth === 'standard-webhooks' ? keys : tokens).add(mine.token); };
+    const now = this.#now().getTime();
+    const given = new Map(SCHEMES.map((scheme) => [scheme, new Set()]));
+    let none = false;
+    const add = (mine) => {
+      if (!mine) return;
+      if (mine.token) given.get(schemeOf(mine.auth))?.add(mine.token);
+      else none = true;
+    };
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state === 'active') add(link.mine);
     }
     for (const id of await this.#db.list('invites')) {
       const invite = await this.#db.get(KEY.invite(id));
-      if (invite && !invite.used) add(invite.mine);
+      if (acceptable(invite, now)) add(invite.mine);
     }
-    for (const peer of await this.#db.list('requests')) add((await this.#db.get(KEY.request(peer)))?.mine);
-    return { keys: [...keys], tokens: [...tokens] };
+    for (const peer of await this.#db.list('requests')) {
+      const request = await this.#db.get(KEY.request(peer));
+      if (request && !(await this.#lapsed(request, now))) add(request.mine);
+    }
+    return { tokens: Object.fromEntries([...given].map(([scheme, tokens]) => [scheme.name, [...tokens]])), none };
   }
 
   /**
@@ -3870,11 +4058,25 @@ class Agent {
    */
   async #expected(peer) {
     if ((await this.#db.get(KEY.link(peer))) || (await this.#db.get(KEY.request(peer)))) return true;
+    const now = this.#now().getTime();
     for (const id of await this.#db.list('invites')) {
-      const invite = await this.#db.get(KEY.invite(id));
-      if (invite && !invite.used && this.#now().getTime() - Date.parse(invite.exp) <= RETENTION_MS) return true;
+      if (acceptable(await this.#db.get(KEY.invite(id)), now)) return true;
     }
     return false;
+  }
+
+  /**
+   * Whether a request has run its course: a peer's request to make a link again after its `exp`,
+   * one this agent answered 7 days after it, when a confirm made in time has arrived or never will,
+   * and one that waits for this owner once its invite is gone or past its `exp`, when the owner
+   * can approve it no more. `prune` deletes such a request, and `handedOut` counts it no more.
+   */
+  async #lapsed(request, now) {
+    const olderThan = (ts, ms) => now - Date.parse(ts) > ms;
+    if (request.role === 'relink') return olderThan(request.exp, 0);
+    if (request.role === 'acceptor') return olderThan(request.exp, RETENTION_MS);
+    const invite = request.role === 'inviter' && (await this.#db.get(KEY.invite(request.invite)));
+    return !invite || olderThan(invite.exp, 0);
   }
 
   /** What this agent holds for a peer that may write to it: an active link, or else a pending one. */
@@ -4318,11 +4520,8 @@ class Agent {
     }
     for (const peer of await db.list('requests')) {
       const request = await db.get(KEY.request(peer));
-      const invite = request.role === 'inviter' && (await db.get(KEY.invite(request.invite)));
       // A peer's request to make a link again is open until its `exp`, and no longer.
-      const expired = request.role === 'relink' ? olderThan(request.exp, 0)
-        : request.role === 'acceptor' ? olderThan(request.exp, RETENTION_MS) : !invite || olderThan(invite.exp, 0);
-      if (!expired) continue;
+      if (!(await this.#lapsed(request, now))) continue;
       await db.delete(KEY.request(peer));
       // This owner approved making an active link again, and the other agent never confirmed it.
       const link = request.role === 'acceptor' && (await db.get(KEY.link(peer)));
@@ -4642,11 +4841,14 @@ class Agent {
     const until = clear && (also ? 'relinked' : 'peer-writes');
     // Made before the tool recorded what this peer was given: it cannot be told a higher protocol this agent announces.
     const unrecorded = state === 'active' && !waits && !link.mine && spoken.announced().some((name) => higher(name, protocol));
+    // This agent recorded giving that peer an address with no token: it presents none.
+    const untokened = state === 'active' && link.mine && !link.mine.token;
     return {
       id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear, until }),
       ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
       ...(next && { next }),
       ...(unrecorded && { unrecorded: true }),
+      ...(untokened && { untokened: true }),
       ...(relink && { relinking: { protocol: relink.protocol, encrypted: spoken.wire(relink.protocol)?.encrypted, exp: relink.exp } }),
     };
   }
@@ -5031,71 +5233,6 @@ const RETRY_STATUS = new Set([408, 425, 429]);
 // How long a listener asks a sender to wait when it takes nothing from it for now: its owner has
 // yet to read what that sender sent before.
 const RETRY_AFTER_S = 900;
-const WEBHOOK_TOLERANCE_S = 5 * 60;
-const WEBHOOK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
-
-// --- Standard Webhooks (https://www.standardwebhooks.com), symmetric signatures only ---------
-
-/** The bytes of a Standard Webhooks key: the base64 after "whsec_". Null when it is not one. */
-function webhookKey(token) {
-  if (typeof token !== 'string' || !token.startsWith('whsec_')) return null;
-  const key = Buffer.from(token.slice(6), 'base64');
-  return key.length ? key : null;
-}
-
-/** The signature of one delivery: "v1," and the base64 HMAC-SHA256 of "<id>.<timestamp>.<body>". */
-function webhookSignature(token, id, timestamp, body) {
-  const key = webhookKey(token);
-  if (!key) throw new Error('not a Standard Webhooks key');
-  return `v1,${crypto.createHmac('sha256', key).update(`${id}.${timestamp}.`).update(body).digest('base64')}`;
-}
-
-/**
- * The three headers of one delivery attempt. The id is new every time and is never the envelope's
- * id: a platform may remember a delivery id for days and silently skip a repeat, so a retry under
- * the same one would never run. The receiving agent's own check on (`from`, `id`) handles repeats.
- */
-function webhookHeaders(token, body, { now = Date.now(), id = `msg_${crypto.randomBytes(16).toString('hex')}` } = {}) {
-  const timestamp = String(Math.floor(now / 1000));
-  return { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': webhookSignature(token, id, timestamp, body) };
-}
-
-/**
- * Whether a request could carry a valid Standard Webhooks signature at all: the three headers are
- * there, well formed, and made within five minutes of now. It needs no key, so a listener can
- * refuse everything else before it looks anything up.
- */
-function webhookPlausible(headers, { now = Date.now() } = {}) {
-  const { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signatures } = headers;
-  if (typeof id !== 'string' || typeof timestamp !== 'string' || typeof signatures !== 'string') return false;
-  if (!WEBHOOK_ID.test(id) || !/^[0-9]{1,15}$/.test(timestamp)) return false;
-  return Math.abs(Math.floor(now / 1000) - Number(timestamp)) <= WEBHOOK_TOLERANCE_S;
-}
-
-/** The token of an "Authorization: Bearer" header, or null. */
-function bearerOf(headers) {
-  return /^Bearer ([\x21-\x7e]{1,512})$/.exec(headers.authorization ?? '')?.[1] ?? null;
-}
-
-/** Compares two secrets without giving away, through timing, where they differ. */
-function sameSecret(a, b) {
-  const hash = (text) => crypto.createHash('sha256').update(String(text)).digest();
-  return crypto.timingSafeEqual(hash(a), hash(b));
-}
-
-/**
- * Whether a request carries a valid Standard Webhooks signature for `token` over exactly `body`,
- * made within five minutes of now. `headers` has lowercase names, as node:http gives them.
- */
-function webhookVerifies(token, headers, body, { now = Date.now() } = {}) {
-  if (!webhookKey(token) || !webhookPlausible(headers, { now })) return false;
-  const { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signatures } = headers;
-  const expected = Buffer.from(webhookSignature(token, id, timestamp, body));
-  // The header may list several signatures, separated by spaces, while a key is being replaced.
-  // Compared as bytes: a header may hold characters that are longer as bytes than as text.
-  return signatures.split(' ').map((given) => Buffer.from(given)).some((given) => given.length === expected.length && crypto.timingSafeEqual(given, expected));
-}
-
 const isLoopback = (host) => host === 'localhost' || host === '[::1]' || /^127\./.test(host);
 
 const isPrivate = (host) =>
@@ -5400,8 +5537,8 @@ async function send(address, { method, headers, body, signal }, { resolve = reso
 
 /**
  * Delivers one envelope and reports `ok`, `retry` or `rejected`, and with `retry` also `after`
- * when the other side said how long to wait. The token is presented as the
- * receiver asked: as a bearer token, or as the key of a Standard Webhooks signature over the body.
+ * when the other side said how long to wait. The token is presented in the scheme the receiver
+ * asked for, from the table in auth.mjs.
  * `fetch` is the transport, `send` unless the caller gives another (`flush` wraps `send`); `resolve` and `request` are
  * what `send` resolves a name and connects with. `proxyEnv` is the environment to take a proxy
  * from, given only when the owner allowed one; `tls` gives a test its own certificate authority.
@@ -5415,9 +5552,9 @@ async function deliver({ envelope, address, token, auth }, {
 
   // Signed and sent as the same bytes.
   const body = Buffer.from(JSON.stringify(envelope));
-  const signed = auth === 'standard-webhooks';
-  if (signed && !webhookKey(token)) return { result: 'rejected', reason: 'token is not a Standard Webhooks key' };
-  const credential = signed ? webhookHeaders(token, body) : token && { authorization: `Bearer ${token}` };
+  const scheme = schemeOf(auth) ?? PLAIN;
+  if (!scheme.fits(token ?? '')) return { result: 'rejected', reason: `token is not ${scheme.need}` };
+  const credential = token ? scheme.headers(token, body) : {};
 
   const signal = AbortSignal.timeout(Math.max(1, Math.min(timeout, TIMEOUT_MS)));
   let response;
@@ -6550,6 +6687,7 @@ async function update({ tool, current = RELEASE, fetch = globalThis.fetch, ask, 
 // help" marks it, and "node tools/release.mjs --check" fails once it is 30 days old: it is then
 // removed, as CONTRIBUTING.md says.
 
+
 const STRING = Object.freeze({ type: 'string' });
 const FLAG = Object.freeze({ type: 'boolean' });
 
@@ -7336,8 +7474,6 @@ const MCP_SAID = {
   tag: 'A tag, in the owner\'s words: letters and digits, spaces, ".", "_" and "-", at most 32 characters. Case does not count.',
 };
 
-const MCP_AUTH = ['bearer', 'standard-webhooks'];
-
 /**
  * The environment variables that token_env may name. An invite, an accept or a "set" puts the value
  * of the variable where other agents get it, so a call must not be able to name any secret of the
@@ -7432,7 +7568,7 @@ function toolKit(NAME) {
     address: mcpString(MCP_SAID.address),
     tokenEnv: mcpString(MCP_SAID.tokenEnv, { pattern: MCP_TOKEN_ENV.source }),
     TOKEN_ENV: MCP_TOKEN_ENV.source,
-    auth: mcpString(MCP_SAID.auth, { enum: MCP_AUTH }),
+    auth: mcpString(MCP_SAID.auth, { enum: AUTH_KINDS }),
     invite: mcpNeeded(MCP_SAID.invite),
     ruleTarget: {
       agent: mcpNeeded('The linked agent whose rule this is: the owner\'s label for it, its name, or its id. Leave it out with all_connections.'),
@@ -7963,9 +8099,12 @@ once the link carries envelopes.
 --auth KIND says how other agents must present the token: "bearer" (the default) in an
 Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
 a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
-token keeps the current kind unless --auth says otherwise. With that kind, "serve" refuses
-requests that carry neither a signature made with the agent's key nor a key or token that
-the agent gave one linked agent.
+token keeps the current kind unless --auth says otherwise. When the agent has a token,
+"serve" lets in exactly what the agent handed out: that token, the way its kind says, a key
+or token that the agent gave one linked agent, the way that one's kind says, and, while a
+link, an invite that can still be accepted or a pending request gave an address with no
+token, a request that presents none. It refuses the rest. An agent with no token lets every
+request in.
 --receipts says whether this agent sends a receipt when it has read a message or a file.
 Receipts are on unless the owner turned them off with "set --receipts off".
 --inbox-items and --inbox-mb limit what one linked agent may leave unread in the inbox: 1000
@@ -8170,6 +8309,20 @@ const afterLeaving = ({ protocol, needs }) => (needs.length
 const unrecordedText = ({ id, shared }) => `this tool never recorded which address and token it gave that agent, so it cannot tell it which protocols this tool speaks now. The owner can have it told once, with the token that agent was given: "bwa set --address URL --token-env V --link ${id}" (or --token T, or --no-token). The link then moves up like any other.${shared
   ? ' If every linked agent was given this agent\'s own token, "bwa set --address URL" tells them all at once.'
   : ''}`;
+
+/**
+ * What the owner is told when a peer is given an address with no token while this agent has one.
+ * `who` says who gave whom, `agent` is the word for that agent in the command. Fixed words.
+ */
+const untokenedText = (who, agent) => `${who} an address with no token, while this agent has one, so "bwa serve" also lets in requests that present no token. To give it a token: "bwa set --address URL --link ${agent} --token-env V".`;
+
+/**
+ * What the owner is told when what linked agents, or agents with a pending link request, presented before no longer opens this agent's
+ * door, from the moment they were told something else: `labels` are their names. Fixed words.
+ */
+const meanwhileText = (labels) => (labels.length === 1
+  ? `Until the update reaches ${called(labels[0])}, what it presented before no longer opens this agent's door, so what it sends meanwhile is refused, and is not delivered.`
+  : `Until the update reaches ${labels.map(called).join(', ')}, what each of them presented before no longer opens this agent's door, so what they send meanwhile is refused, and is not delivered.`);
 
 /**
  * Why a link waits, and whose tool has to be updated before it can carry envelopes again.
@@ -9344,12 +9497,14 @@ async function setLink(context) {
   if (!address) throw new UsageError('"set --link AGENT" needs --address URL: the address that agent is to deliver to.');
   if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
   if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
-  const { told, label } = await withAgent(context, (agent) => agent.updateLink(link, { address, token, auth, noToken }));
+  const { told, label, id, untokened, cut } = await withAgent(context, (agent) => agent.updateLink(link, { address, token, auth, noToken }));
   // A link with a record that cannot carry an envelope now keeps what it is owed, and its agent is told
   // when it can. One without a record was refused above, in updateLink.
   out(told
     ? `Told ${called(label)} where to deliver. This agent's own address and token are unchanged.`
     : `Not told yet: ${called(label)}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
+  if (cut) out(meanwhileText(cut));
+  if (untokened) out(untokenedText(`This agent gave ${called(label)}`, id));
 }
 
 const commands = {
@@ -9393,6 +9548,8 @@ const commands = {
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
     const moved = Boolean(address || token || noToken || auth);
     const stated = noAvailability || availability !== undefined;
+    // The linked agents whose earlier token, or lack of one, no longer opens the door.
+    let cut = [];
     const { told, untold = [], later = [] } = await withAgent(context, async (agent) => {
       // Whoever cannot be written to for now is named apart: told later is not the same as not told.
       const result = await change(agent);
@@ -9417,13 +9574,15 @@ const commands = {
       if (stated) await agent.configure({ availability: wanted === null ? null : cleanAvailability(wanted) });
       const kept = noToken ? undefined : token ?? self.token ?? undefined;
       if (auth && !kept) throw new UsageError('--auth says how a token is presented, and this agent has none. Give --token or --token-env too.');
-      if (!auth && token && self.auth === 'standard-webhooks' && !isWebhookKey(token)) {
-        throw new UsageError('This agent\'s token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To go back to a bearer token, add --auth bearer.');
-      }
-      return { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
+      if (!auth && token && !tokenFits(self.auth, token)) throw new UsageError(unfitToken(self.auth, 'This agent\'s token is presented as', 'To go back to'));
+      const held = await agent.presented();
+      const result = { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
+      cut = await agent.shutOut(held);
+      return result;
     }
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
+    if (cut.length) out(meanwhileText(cut));
     if (untold.length) {
       out(`Not told: ${untold.map(called).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
       out('They will learn it once you tell each where to deliver with "set --address URL --link AGENT", or when you link again. "set --address" alone tells every linked agent this agent\'s own address and token, in place of any token of its own that one was given.');
@@ -9472,10 +9631,12 @@ const commands = {
     // The file is opened first, so that a path that cannot be written leaves no invite nobody has seen.
     const fd = target === undefined ? undefined : openNewFile(target);
     let message;
+    let untokened = false;
     try {
       message = await withAgent(context, async (agent) => {
         const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token, auth, tags });
-        const { name, owner, about } = await agent.profile();
+        const { name, owner, about, token: own } = await agent.profile();
+        untokened = Boolean(address && !token && own);
         return inviteMessage({ name, owner, string, about: about ?? env.BWA_ABOUT ?? ABOUT });
       });
       if (fd !== undefined) fs.writeSync(fd, `${message}\n`);
@@ -9486,11 +9647,14 @@ const commands = {
       }
       throw error;
     }
+    const said = untokened ? untokenedText('This invite gives the agent that uses it', 'AGENT') : undefined;
     if (fd !== undefined) {
       fs.closeSync(fd);
       out(`Wrote the invite to ${target}. It holds what opens your agent's address: forward the file's contents only to the person you want to link with.`);
+      if (said) out(said);
       return;
     }
+    if (said) out(said);
     out('Forward the message in "invite" only to the person you want to link with. It holds what opens your\nagent\'s address, so do not post it anywhere else.');
     return { invite: message };
   },
@@ -9514,8 +9678,9 @@ const commands = {
   async accept(context) {
     const { options: { address, token, auth }, out } = context;
     perLink({ address, token, auth });
-    const card = await withAgent(context, (agent) => agent.accept(inviteText(context), { address, token, auth }));
+    const { card, own } = await withAgent(context, async (agent) => ({ card: await agent.accept(inviteText(context), { address, token, auth }), own: (await agent.profile()).token }));
     out(`Asked to link with the agent that sent the invite, on ${protocolText(card)}. Its owner must approve before the link is active.`);
+    if (address && !token && own) out(untokenedText('This agent gave the agent that sent the invite', card.id));
     return { id: card.id, protocol: card.protocol, encrypted: card.encrypted, claims: claims(card), warning: UNTRUSTED };
   },
 
@@ -9567,7 +9732,7 @@ const commands = {
   async links(context) {
     if (context.options.tag?.length > 1) throw new UsageError('"links" takes one --tag.');
     const [tag] = context.options.tag ?? [];
-    const links = await withAgent(context, (agent) => agent.links({ tag }), { quiet: true });
+    const { links, own } = await withAgent(context, async (agent) => ({ links: await agent.links({ tag }), own: (await agent.profile()).token }), { quiet: true });
     if (!links.length) return { links: [], message: tag === undefined ? 'No links yet.' : `No link has the tag ${calledTag(tag)}.` };
     return {
       links: links.map((link) => {
@@ -9575,6 +9740,8 @@ const commands = {
         if (link.waits) notes.push(`Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
         else if (link.state === 'active' && link.mark === 'phase-out') notes.push(`Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);
         if (link.unrecorded) notes.push(`Held on protocol ${link.protocol}: ${unrecordedText(link)}`);
+        // Only while this agent has a token: with none, "serve" lets every request in anyway.
+        if (link.untokened && own) notes.push(untokenedText('This agent gave that agent', link.id));
         if (link.relinking) notes.push(`Asked to make this link again, on ${protocolText(link.relinking)}, until ${link.relinking.exp}.`);
         if (link.clear && link.until === 'peer-writes') notes.push(`Encrypted once ${called(link.label)} writes on protocol ${link.protocol}; until then what it sends arrives in clear, on protocol ${link.clear}.`);
         else if (link.clear) notes.push(`Being made again: until that is done, this agent also takes what that agent sends in protocol ${link.clear}, which is not encrypted.`);
@@ -9886,21 +10053,23 @@ const commands = {
       if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') hook(resultLine(fields), { BWA_EVENT: outcome.event, BWA_PEER: outcome.peer });
       return outcome;
     };
-    // An agent that asked for Standard Webhooks signatures checks them at its own door. Its key is
-    // read for each request, so a key changed with "set" counts at once, and read without the
-    // lock: it is one small file, replaced in one step. A request the agent's own key did not sign
-    // may come from a peer that was given a key or a bearer token of its own, so those are looked
-    // up next, but only for a request that could be one of the two. An agent whose own kind is
-    // bearer checks nothing here: its tokens belong to whatever stands in front of this listener.
+    // An agent that has a token checks it at its own door, in whichever scheme it asked for. Its
+    // token is read for each request, so a token changed with "set" counts at once, and read
+    // without the lock: it is one small file, replaced in one step. A request its own token did
+    // not open is let in only for what the agent handed out, read next, in one reading that writes
+    // nothing: a token or key it gave one peer, in that token's scheme, or, for a request that
+    // carries no header any scheme reads a token from, an address it gave some peer with no token.
+    // A request that carries such a header, well formed or not, and opens nothing is refused. An
+    // agent with no token admits every request here; the envelope's signature and link are checked
+    // as always once it is taken.
     const admit = async (headers, body) => {
       const self = (await store.storage.get('self')) ?? (await inTransaction(store, (agent) => agent.profile()));
-      if (self.auth !== 'standard-webhooks') return true;
-      const signed = webhookPlausible(headers);
-      if (signed && webhookVerifies(self.token, headers, body)) return true;
-      const shown = bearerOf(headers);
-      if (!signed && !shown) return false;
-      const { keys, tokens } = await inTransaction(store, (agent) => agent.handedOut());
-      return signed ? keys.some((key) => webhookVerifies(key, headers, body)) : tokens.some((token) => sameSecret(token, shown));
+      if (!self.token) return true;
+      if ((schemeOf(self.auth) ?? PLAIN).opens(self.token, headers, body)) return true;
+      const carried = SCHEMES.filter((scheme) => scheme.carries(headers));
+      const { tokens, none } = await inTransaction(store, (agent) => agent.handedOut(), { readOnly: true });
+      if (!carried.length) return none;
+      return carried.some((scheme) => tokens[scheme.name].some((token) => scheme.opens(token, headers, body)));
     };
     // An agent may run nothing but this listener. So, on a timer, it does what every other command
     // does on its way: the housekeeping, and another attempt at what waits in the outbox. Of that

@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { Agent, RETENTION_MS, RULE_LISTS, UsageError, called, calledTag, cleanAuth, cleanAvailability, cleanLabel, inviteMessage, labelsSaid } from './agent.mjs';
+import { Agent, RETENTION_MS, RULE_LISTS, UsageError, called, calledTag, cleanAuth, cleanAvailability, cleanLabel, inviteMessage, labelsSaid, unfitToken } from './agent.mjs';
 import { COMMANDS, DECLARED, EVERY_OPTION, deprecatedUses, helpList, refusal } from './commands.mjs';
-import { EnvelopeError, compareProtocols, digest, isProtocol, isWebhookKey, jsonCut, shortId, timestamp, unb64u } from './envelope.mjs';
+import { EnvelopeError, compareProtocols, digest, isProtocol, jsonCut, shortId, timestamp, unb64u } from './envelope.mjs';
 import { GUIDE } from './guide.mjs';
-import { bearerOf, deliver, sameSecret, send, serve, webhookPlausible, webhookVerifies } from './http.mjs';
+import { PLAIN, SCHEMES, schemeOf, tokenFits } from './auth.mjs';
+import { deliver, send, serve } from './http.mjs';
 import { serveMcp } from './mcp.mjs';
 import { mcpTools } from './mcp-tools.mjs';
 import { Spoken, reasonNow } from './protocols.mjs';
@@ -35,9 +36,12 @@ once the link carries envelopes.
 --auth KIND says how other agents must present the token: "bearer" (the default) in an
 Authorization header, or "standard-webhooks" as the key of a Standard Webhooks signature, for
 a platform that accepts only those. The token is then the platform's "whsec_..." key. A new
-token keeps the current kind unless --auth says otherwise. With that kind, "serve" refuses
-requests that carry neither a signature made with the agent's key nor a key or token that
-the agent gave one linked agent.
+token keeps the current kind unless --auth says otherwise. When the agent has a token,
+"serve" lets in exactly what the agent handed out: that token, the way its kind says, a key
+or token that the agent gave one linked agent, the way that one's kind says, and, while a
+link, an invite that can still be accepted or a pending request gave an address with no
+token, a request that presents none. It refuses the rest. An agent with no token lets every
+request in.
 --receipts says whether this agent sends a receipt when it has read a message or a file.
 Receipts are on unless the owner turned them off with "set --receipts off".
 --inbox-items and --inbox-mb limit what one linked agent may leave unread in the inbox: 1000
@@ -242,6 +246,20 @@ const afterLeaving = ({ protocol, needs }) => (needs.length
 const unrecordedText = ({ id, shared }) => `this tool never recorded which address and token it gave that agent, so it cannot tell it which protocols this tool speaks now. The owner can have it told once, with the token that agent was given: "bwa set --address URL --token-env V --link ${id}" (or --token T, or --no-token). The link then moves up like any other.${shared
   ? ' If every linked agent was given this agent\'s own token, "bwa set --address URL" tells them all at once.'
   : ''}`;
+
+/**
+ * What the owner is told when a peer is given an address with no token while this agent has one.
+ * `who` says who gave whom, `agent` is the word for that agent in the command. Fixed words.
+ */
+const untokenedText = (who, agent) => `${who} an address with no token, while this agent has one, so "bwa serve" also lets in requests that present no token. To give it a token: "bwa set --address URL --link ${agent} --token-env V".`;
+
+/**
+ * What the owner is told when what linked agents, or agents with a pending link request, presented before no longer opens this agent's
+ * door, from the moment they were told something else: `labels` are their names. Fixed words.
+ */
+const meanwhileText = (labels) => (labels.length === 1
+  ? `Until the update reaches ${called(labels[0])}, what it presented before no longer opens this agent's door, so what it sends meanwhile is refused, and is not delivered.`
+  : `Until the update reaches ${labels.map(called).join(', ')}, what each of them presented before no longer opens this agent's door, so what they send meanwhile is refused, and is not delivered.`);
 
 /**
  * Why a link waits, and whose tool has to be updated before it can carry envelopes again.
@@ -1416,12 +1434,14 @@ async function setLink(context) {
   if (!address) throw new UsageError('"set --link AGENT" needs --address URL: the address that agent is to deliver to.');
   if (noToken && token) throw new UsageError('Give a token or --no-token, not both.');
   if (noToken && auth) throw new UsageError('--auth says how a token is presented, so it does not go with --no-token.');
-  const { told, label } = await withAgent(context, (agent) => agent.updateLink(link, { address, token, auth, noToken }));
+  const { told, label, id, untokened, cut } = await withAgent(context, (agent) => agent.updateLink(link, { address, token, auth, noToken }));
   // A link with a record that cannot carry an envelope now keeps what it is owed, and its agent is told
   // when it can. One without a record was refused above, in updateLink.
   out(told
     ? `Told ${called(label)} where to deliver. This agent's own address and token are unchanged.`
     : `Not told yet: ${called(label)}. The link waits for a protocol both tools speak, and the agent is told as soon as it has one. See "bwa links".`);
+  if (cut) out(meanwhileText(cut));
+  if (untokened) out(untokenedText(`This agent gave ${called(label)}`, id));
 }
 
 const commands = {
@@ -1465,6 +1485,8 @@ const commands = {
     if (noAvailability && availability !== undefined) throw new UsageError('Give an availability or --no-availability, not both.');
     const moved = Boolean(address || token || noToken || auth);
     const stated = noAvailability || availability !== undefined;
+    // The linked agents whose earlier token, or lack of one, no longer opens the door.
+    let cut = [];
     const { told, untold = [], later = [] } = await withAgent(context, async (agent) => {
       // Whoever cannot be written to for now is named apart: told later is not the same as not told.
       const result = await change(agent);
@@ -1489,13 +1511,15 @@ const commands = {
       if (stated) await agent.configure({ availability: wanted === null ? null : cleanAvailability(wanted) });
       const kept = noToken ? undefined : token ?? self.token ?? undefined;
       if (auth && !kept) throw new UsageError('--auth says how a token is presented, and this agent has none. Give --token or --token-env too.');
-      if (!auth && token && self.auth === 'standard-webhooks' && !isWebhookKey(token)) {
-        throw new UsageError('This agent\'s token is presented as a Standard Webhooks key, and the new token is not one ("whsec_" followed by base64). To go back to a bearer token, add --auth bearer.');
-      }
-      return { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
+      if (!auth && token && !tokenFits(self.auth, token)) throw new UsageError(unfitToken(self.auth, 'This agent\'s token is presented as', 'To go back to'));
+      const held = await agent.presented();
+      const result = { told: await agent.update({ address: address ?? self.address, token: kept, auth: auth ?? self.auth ?? undefined }) };
+      cut = await agent.shutOut(held);
+      return result;
     }
     const what = moved ? 'where to deliver' : noAvailability ? 'that no availability is stated any more' : 'your availability';
     out(`Saved.${told ? ` Told ${told} linked agent(s) ${what}.` : ''}`);
+    if (cut.length) out(meanwhileText(cut));
     if (untold.length) {
       out(`Not told: ${untold.map(called).join(', ')}. These links were made before the tool recorded which address each agent was given.`);
       out('They will learn it once you tell each where to deliver with "set --address URL --link AGENT", or when you link again. "set --address" alone tells every linked agent this agent\'s own address and token, in place of any token of its own that one was given.');
@@ -1544,10 +1568,12 @@ const commands = {
     // The file is opened first, so that a path that cannot be written leaves no invite nobody has seen.
     const fd = target === undefined ? undefined : openNewFile(target);
     let message;
+    let untokened = false;
     try {
       message = await withAgent(context, async (agent) => {
         const { string } = await agent.invite({ purpose, days: days ? Number(days) : undefined, address, token, auth, tags });
-        const { name, owner, about } = await agent.profile();
+        const { name, owner, about, token: own } = await agent.profile();
+        untokened = Boolean(address && !token && own);
         return inviteMessage({ name, owner, string, about: about ?? env.BWA_ABOUT ?? ABOUT });
       });
       if (fd !== undefined) fs.writeSync(fd, `${message}\n`);
@@ -1558,11 +1584,14 @@ const commands = {
       }
       throw error;
     }
+    const said = untokened ? untokenedText('This invite gives the agent that uses it', 'AGENT') : undefined;
     if (fd !== undefined) {
       fs.closeSync(fd);
       out(`Wrote the invite to ${target}. It holds what opens your agent's address: forward the file's contents only to the person you want to link with.`);
+      if (said) out(said);
       return;
     }
+    if (said) out(said);
     out('Forward the message in "invite" only to the person you want to link with. It holds what opens your\nagent\'s address, so do not post it anywhere else.');
     return { invite: message };
   },
@@ -1586,8 +1615,9 @@ const commands = {
   async accept(context) {
     const { options: { address, token, auth }, out } = context;
     perLink({ address, token, auth });
-    const card = await withAgent(context, (agent) => agent.accept(inviteText(context), { address, token, auth }));
+    const { card, own } = await withAgent(context, async (agent) => ({ card: await agent.accept(inviteText(context), { address, token, auth }), own: (await agent.profile()).token }));
     out(`Asked to link with the agent that sent the invite, on ${protocolText(card)}. Its owner must approve before the link is active.`);
+    if (address && !token && own) out(untokenedText('This agent gave the agent that sent the invite', card.id));
     return { id: card.id, protocol: card.protocol, encrypted: card.encrypted, claims: claims(card), warning: UNTRUSTED };
   },
 
@@ -1639,7 +1669,7 @@ const commands = {
   async links(context) {
     if (context.options.tag?.length > 1) throw new UsageError('"links" takes one --tag.');
     const [tag] = context.options.tag ?? [];
-    const links = await withAgent(context, (agent) => agent.links({ tag }), { quiet: true });
+    const { links, own } = await withAgent(context, async (agent) => ({ links: await agent.links({ tag }), own: (await agent.profile()).token }), { quiet: true });
     if (!links.length) return { links: [], message: tag === undefined ? 'No links yet.' : `No link has the tag ${calledTag(tag)}.` };
     return {
       links: links.map((link) => {
@@ -1647,6 +1677,8 @@ const commands = {
         if (link.waits) notes.push(`Waiting: ${waitText(link)}. What you send is kept meanwhile.`);
         else if (link.state === 'active' && link.mark === 'phase-out') notes.push(`Protocol ${link.protocol} is being phased out: a coming release of this tool can remove it.`);
         if (link.unrecorded) notes.push(`Held on protocol ${link.protocol}: ${unrecordedText(link)}`);
+        // Only while this agent has a token: with none, "serve" lets every request in anyway.
+        if (link.untokened && own) notes.push(untokenedText('This agent gave that agent', link.id));
         if (link.relinking) notes.push(`Asked to make this link again, on ${protocolText(link.relinking)}, until ${link.relinking.exp}.`);
         if (link.clear && link.until === 'peer-writes') notes.push(`Encrypted once ${called(link.label)} writes on protocol ${link.protocol}; until then what it sends arrives in clear, on protocol ${link.clear}.`);
         else if (link.clear) notes.push(`Being made again: until that is done, this agent also takes what that agent sends in protocol ${link.clear}, which is not encrypted.`);
@@ -1958,21 +1990,23 @@ const commands = {
       if (onReceive && outcome.result === 'ok' && outcome.event !== 'duplicate') hook(resultLine(fields), { BWA_EVENT: outcome.event, BWA_PEER: outcome.peer });
       return outcome;
     };
-    // An agent that asked for Standard Webhooks signatures checks them at its own door. Its key is
-    // read for each request, so a key changed with "set" counts at once, and read without the
-    // lock: it is one small file, replaced in one step. A request the agent's own key did not sign
-    // may come from a peer that was given a key or a bearer token of its own, so those are looked
-    // up next, but only for a request that could be one of the two. An agent whose own kind is
-    // bearer checks nothing here: its tokens belong to whatever stands in front of this listener.
+    // An agent that has a token checks it at its own door, in whichever scheme it asked for. Its
+    // token is read for each request, so a token changed with "set" counts at once, and read
+    // without the lock: it is one small file, replaced in one step. A request its own token did
+    // not open is let in only for what the agent handed out, read next, in one reading that writes
+    // nothing: a token or key it gave one peer, in that token's scheme, or, for a request that
+    // carries no header any scheme reads a token from, an address it gave some peer with no token.
+    // A request that carries such a header, well formed or not, and opens nothing is refused. An
+    // agent with no token admits every request here; the envelope's signature and link are checked
+    // as always once it is taken.
     const admit = async (headers, body) => {
       const self = (await store.storage.get('self')) ?? (await inTransaction(store, (agent) => agent.profile()));
-      if (self.auth !== 'standard-webhooks') return true;
-      const signed = webhookPlausible(headers);
-      if (signed && webhookVerifies(self.token, headers, body)) return true;
-      const shown = bearerOf(headers);
-      if (!signed && !shown) return false;
-      const { keys, tokens } = await inTransaction(store, (agent) => agent.handedOut());
-      return signed ? keys.some((key) => webhookVerifies(key, headers, body)) : tokens.some((token) => sameSecret(token, shown));
+      if (!self.token) return true;
+      if ((schemeOf(self.auth) ?? PLAIN).opens(self.token, headers, body)) return true;
+      const carried = SCHEMES.filter((scheme) => scheme.carries(headers));
+      const { tokens, none } = await inTransaction(store, (agent) => agent.handedOut(), { readOnly: true });
+      if (!carried.length) return none;
+      return carried.some((scheme) => tokens[scheme.name].some((token) => scheme.opens(token, headers, body)));
     };
     // An agent may run nothing but this listener. So, on a timer, it does what every other command
     // does on its way: the housekeeping, and another attempt at what waits in the outbox. Of that

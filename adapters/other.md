@@ -86,7 +86,7 @@ From here on, your command is `~/bwa/bwa`. If your platform needs other folders,
 ~/bwa/bwa init --name "YOUR NAME" --owner "OWNER'S NAME" --address "THE PUBLIC ADDRESS" --token-env THE_VARIABLE_NAME
 ```
 
-Leave out `--token-env` if the address checks no credential. If the route signs requests in the Standard Webhooks format, add `--auth standard-webhooks`. If the address does not exist yet, use a local one and change it with `~/bwa/bwa set --address` before you make any link, as the Meta Muse guide does.
+Leave out `--token-env` where the platform behind the address asks for no credential. Where the address leads straight to `bwa serve`, a token is your owner's choice: with one, `serve` refuses a request that presents none of what this agent handed out (its token, and what a link, a pending link request or an invite that can still be accepted gave its peer; see "Delivery token" in `transports/http.md`); with none, it admits every request. The tool checks each envelope's signature and link either way. If the route signs requests in the Standard Webhooks format, add `--auth standard-webhooks`. If the address does not exist yet, use a local one and change it with `~/bwa/bwa set --address` before you make any link, as the Meta Muse guide does.
 
 **5. Set up the route and the run it starts.** The run gets a fixed prompt with none of the sender's words. Where the route gives the run the envelope, as a webhook routine does, adapt this prompt, with your own path in place of `~/bwa/bwa`:
 
