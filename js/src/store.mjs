@@ -6,10 +6,10 @@
 //   $BWA_HOME/rules.json    the owner's rules for every connection
 //   $BWA_HOME/links/<id>/   one folder per connection: link.json, and sent/ for unconfirmed sends
 //   $BWA_HOME/labels/  requests/  invites/  seen/  inbox/  reading/  inboxed/  outbox/  notices/  own/  filekeys/
-//                             the other records, one file each (see the part that owns it). reading/ holds a take
-//                             of the inbox that a run has not shown yet. own/ holds what a protocol
-//                             keeps for this agent itself: for protocol 3, its encryption
-//                             keys, which stay here also when the identity key is in $BWA_KEY
+//                             the other records, one file each: see the top of the js/src/agent-*.mjs of the part
+//                             that owns it, for what each holds. reading/ holds a take of the inbox that a run has
+//                             not shown yet. own/ holds what a protocol keeps for this agent itself: for protocol 3, its
+//                             encryption keys, which stay here also when the identity key is in $BWA_KEY
 //   $BWA_HOME/sent.jsonl    each send this agent ended, in full, once, when it ended: on the
 //                           attempt that ended it (delivered, or refused for good), or, for one
 //                           taken out of the outbox without such an attempt (7 days old, its link
