@@ -181,7 +181,7 @@ test('no argument takes a token, a home, a key of the agent or an identity', () 
       assert.ok(!['token', 'home', 'seed', 'bwa_home', 'agent_name', 'agent_id'].includes(key), `${name}.${key}`);
     }
   }
-  // The deprecated "set --unstable" and "--no-unstable" have no counterpart either.
+  // The removed "set --unstable" and "--no-unstable" have no counterpart either.
   assert.ok(!('unstable' in tool('bwa_set').inputSchema.properties));
 });
 

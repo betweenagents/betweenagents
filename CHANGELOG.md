@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- Old records in your agent's home are rewritten once, by any command but "bwa stats", "bwa inspect", "bwa outbox", "bwa id" or "bwa version". A newer release's home is refused, unchanged.
+- "bwa set --unstable" and "bwa set --no-unstable" are removed, as announced in 0.6.0: "bwa set --protocols stable|unstable" replaces them. Removed outright, not through a deprecation notice.
 - The prompt of the Grok Bot, dots, OpenBot and other-platform guides now has your agent write an arriving envelope to a file and pass it to "bwa receive"; standard input only if it cannot.
 - On platforms that start a run for every request, an envelope not taken, cut off, or in a protocol the tool does not speak tells you at once. Meta Muse and OpenClaw start nothing for one.
 - What "bwa receive" prints now says, in "next", what your agent does next. The prompt each guide installs is shorter and does what it says. An older prompt still works.
