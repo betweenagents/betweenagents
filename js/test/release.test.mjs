@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { publishedProtocols } from '../src/protocols.mjs';
 import { sha256Hex } from '../src/update.mjs';
-import { RELEASE_FILES, addressProblems, phaseOutDates, readChangelog, removedTooEarly } from '../../tools/release.mjs';
+import { RELEASE_FILES, addressProblems, downloadLineProblems, phaseOutDates, readChangelog, removedTooEarly } from '../../tools/release.mjs';
 
 // tools/release.mjs, tried in scratch copies of this repository that have their own git history
 // and their own local tag. Nothing here touches the network, the real clone or its tags.
@@ -313,9 +313,10 @@ test('a download with wget, or from the blob form of address, is checked as one 
     assert.equal(unchecked.status, 1, unchecked.text);
     assert.match(unchecked.text, /adapters\/openclaw\.md has 1 download\(s\) with no SHA-256 check on the next line/);
   }
-  // Over two lines, with its check on the line after, it passes.
+  // Over two lines, even with its check on the line after, it is refused: a download is written on one line.
   const split = said(original.replace(fetch, 'curl -fsSL -o $1 \\\n  $2\n'));
-  assert.equal(split.status, 0, split.text);
+  assert.equal(split.status, 1, split.text);
+  assert.match(split.text, /adapters\/openclaw\.md has a download line that goes on to the next line/);
   // A host whose name only ends in github.com is not GitHub: its address is not this repository's.
   const elsewhere = said(`${original}\nhttps://notgithub.com/betweenagents/betweenagents/blob/main/CHANGELOG.md\n`);
   assert.equal(elsewhere.status, 0, elsewhere.text);
@@ -365,6 +366,43 @@ test('an address of this repository written with an escape, under another label 
     const result = said(`${original}\n${line}\n`);
     assert.equal(result.status, 1, `${line}\n${result.text}`);
     assert.match(result.text, held, line);
+  }
+});
+
+test('a download line of a guide holds one plain address that the check holds, and a door check is not a download', () => {
+  const at = 'adapters/x.md';
+  const tool = `https://raw.githubusercontent.com/betweenagents/betweenagents/v${published.release}/dist/bwa.mjs`;
+  const side = 'https://raw.githubusercontent.com/betweenagents/betweenagents/3415b5dea03bc9d2ac03e8a96df2b918fa9562c4/adapters/openclaw/transform.mjs';
+  for (const line of [
+    `curl -fsSL -o ~/bwa/bwa.mjs.new ${tool}`,
+    `wget -qO bwa.mjs.new ${tool}`,
+    `curl -fsSL -o t.mjs.new ${side}`,
+    // A door check names nothing of GitHub, and throws away what it gets or sends a POST.
+    `curl -s -o /dev/null -w '%{http_code}\\n' "THE_SITE_URL/bwa" -H "Authorization: Bearer THE_TOKEN"`,
+    `curl -s -X POST -H 'Content-Type: application/json' -d '{}' "THE PUBLIC ADDRESS"`,
+    // Prose that names the command is no download.
+    'run the `curl` line of step 1',
+  ]) assert.deepEqual(downloadLineProblems(at, line), [], line);
+  for (const [line, why] of [
+    [`curl -fsSL -o x "${tool}"`, /a quote, a backslash, a brace/],
+    [`curl -fsSL -o x '${tool}'`, /a quote, a backslash, a brace/],
+    [`curl -fsSL -o x ${tool}{,}`, /a quote, a backslash, a brace/],
+    [`curl -fsSL -o x ${tool.replace('bwa.mjs', 'b[w]a.mjs')}`, /a quote, a backslash, a brace/],
+    [`curl -fsSL -o x ${tool}$X`, /a quote, a backslash, a brace/],
+    [`curl -fsSL -o x ${tool.replace('raw.', 'raw\\.')}`, /a quote, a backslash, a brace/],
+    [`curl -fsSL -o x \\`, /goes on to the next line/],
+    [`curl -fsSL -o x ${tool} ${tool}`, /holds 2 addresses, not one/],
+    ['curl -fsSL -o x "$URL"', /holds 0 addresses, not one/],
+    ['curl -fsSL -o x https://example.org/bwa.mjs', /an address the check does not hold/],
+    [`curl -fsSL -o x ${tool.replace('https://', '')}`, /an address the check does not hold/],
+    [`curl -fsSL -o x ${tool.replace('betweenagents/betweenagents', 'BetweenAgents/betweenagents')}`, /an address the check does not hold/],
+    [`curl -fsSL -o x https://codeload.github.com/betweenagents/betweenagents/tar.gz/main`, /an address the check does not hold/],
+    // A line that names GitHub is a download even when it throws its output away.
+    [`curl -s -o /dev/null "${tool}"`, /a quote, a backslash, a brace/],
+  ]) {
+    const found = downloadLineProblems(at, line);
+    assert.equal(found.length, 1, line);
+    assert.match(found[0], why, line);
   }
 });
 

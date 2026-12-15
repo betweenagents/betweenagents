@@ -434,6 +434,41 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const FETCH = `(?:curl|wget)[ \\t](?:\\\\\\n|[^\\n])*${AT_GITHUB}([^/\\s]+)\\/(\\S+)`;
 const DOWNLOAD = new RegExp(`(${FETCH}\\n\\s*echo ")([0-9a-f]{64})`, 'g');
 const FETCHES = new RegExp(FETCH, 'g');
+// A line of a guide on which curl or wget stands as a command, followed by a space or a tab.
+const DOWNLOADER = /(?<![\w./-])(?:curl|wget)[ \t]/;
+// A line that only checks a door: it names nothing of GitHub, and throws away what it gets or
+// sends a POST.
+const DOOR_CHECK = (line) => !/github/i.test(line) && (/(?:^|\s)-o \/dev\/null(?:\s|$)/.test(line) || /(?:^|\s)-X POST(?:\s|$)/.test(line));
+// The one address a download line may hold: a file of this repository, written whole and
+// literally, in a form the check holds to a ref and a checksum.
+const PLAIN_DOWNLOAD = new RegExp(`^https:\\/\\/(?:raw\\.githubusercontent\\.com\\/${PROJECT}|github\\.com\\/${PROJECT}\\/(?:blob|tree))\\/[^/\\s]+\\/[^\\s]+$`);
+// What never stands inside a plain address on a download line.
+const NOT_PLAIN = /['"\\{}[\]$`]/;
+
+/**
+ * What is wrong with the lines of the guide `text`, at `path`, that download, one line each. A
+ * line downloads when curl or wget stands on it as a command, unless it only checks a door. Such a
+ * line holds exactly one address, a word with "://" or "github" in it, on that line alone, with no
+ * quote, backslash, brace, bracket, "$" or backtick in it, and that address is a file of this
+ * repository in a form the check holds. This needs no reader's grammar: the check guards against
+ * mistakes, and a guide written to deceive is for review to find.
+ */
+export function downloadLineProblems(path, text) {
+  const found = [];
+  for (const line of text.split('\n')) {
+    if (!DOWNLOADER.test(line) || DOOR_CHECK(line)) continue;
+    const refuse = (why) => found.push(`${path} has a download line that ${why}: ${line.trim()}. Write it on one line, with one address, written whole and literally: raw.githubusercontent.com/betweenagents/betweenagents/REF/PATH at the release's tag, or at a commit for a side file`);
+    if (/\\\s*$/.test(line)) {
+      refuse('goes on to the next line');
+      continue;
+    }
+    const addresses = line.split(/\s+/).filter((word) => word.includes('://') || /github/i.test(word));
+    if (addresses.length !== 1) refuse(`holds ${addresses.length} addresses, not one`);
+    else if (NOT_PLAIN.test(addresses[0])) refuse('has a quote, a backslash, a brace, a bracket, a "$" or a backtick in its address');
+    else if (!PLAIN_DOWNLOAD.test(addresses[0]) || addressProblems(path, addresses[0]).length) refuse('downloads from an address the check does not hold');
+  }
+  return found;
+}
 // The checksum of a side file that is not downloaded by a curl line, such as each file of a
 // folder that a platform deploys, as sha256sum prints it, alone on its line:
 //   <64 hex>  adapters/dots/site/worker/index.js
@@ -575,6 +610,7 @@ function problems({ needTag = false } = {}) {
       }
     }
     found.push(...addressProblems(path, text));
+    if (GUIDES.includes(path)) found.push(...downloadLineProblems(path, text));
     const unchecked = [...text.matchAll(FETCHES)].length - checked.length;
     if (unchecked) found.push(`${path} has ${unchecked} download(s) with no SHA-256 check on the next line`);
     const side = sideFileProblems(path, text, { needTag });

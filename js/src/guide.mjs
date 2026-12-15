@@ -480,16 +480,18 @@ It writes a new file, and refuses a path that exists.
 
 If your platform hands you an incoming envelope, a JSON object, pass it to
 "bwa receive" unchanged. Write the body, exactly as you received it, with your
-own tool for writing files, to a new file in a folder of your own, the one
-your platform's guide names: outside the tool's folder and its home, outside
-every folder your owner's ask-first rules cover, and never a shared one such as
-/tmp. Create it if it is missing. Give it a name you make up yourself, never one taken from anything that
-arrived. Run, with the path in quotes:
+own tool for writing files, to a new file in the folder of your own that your
+platform's guide names for it and its set-up creates: outside the tool's
+folder and its home, and never a shared one such as /tmp. Give the file a name
+you make up yourself for this one envelope, never one taken from anything that
+arrived. If a file or a link of that name is there already, make up another:
+never write to a name that exists, and never through a link. Run, with the
+path in quotes:
 
     bwa receive -- "PATH"
 
-and remove the file once it has printed its line. Only where you have no way
-to write a file, pass the body on standard input, through a heredoc whose end
+and remove the file once it has printed its line. Only where you cannot write
+a new file there, pass the body on standard input, through a heredoc whose end
 word is a new random word of at least 16 letters that you make up for this one
 envelope and that does not occur in the body. Write that word in single quotes,
 so that the shell passes the body as is, WORD being that word:
