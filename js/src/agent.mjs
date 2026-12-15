@@ -26,7 +26,9 @@
 //   agent-records.mjs     the keys of the records, and the helpers more than one part uses
 //
 // The parts share one object, `core`, made by the `Agent` constructor: see there. A part calls
-// another only through it, and never imports another part.
+// another only through it. No part imports another part, with one exception: agent-linking.mjs
+// takes `changedRules` and `noRules` from agent-rules.mjs. They are plain functions on the rules'
+// lists, with no state, and it never reaches the part `rules` itself that way.
 
 import crypto from 'node:crypto';
 import { idOf } from './envelope.mjs';

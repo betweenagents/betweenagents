@@ -4904,7 +4904,9 @@ class AgentReceive {
 //   agent-records.mjs     the keys of the records, and the helpers more than one part uses
 //
 // The parts share one object, `core`, made by the `Agent` constructor: see there. A part calls
-// another only through it, and never imports another part.
+// another only through it. No part imports another part, with one exception: agent-linking.mjs
+// takes `changedRules` and `noRules` from agent-rules.mjs. They are plain functions on the rules'
+// lists, with no state, and it never reaches the part `rules` itself that way.
 
 
 
@@ -5207,7 +5209,7 @@ async function bringUp(records, home) {
 //   $BWA_HOME/rules.json    the owner's rules for every connection
 //   $BWA_HOME/links/<id>/   one folder per connection: link.json, and sent/ for unconfirmed sends
 //   $BWA_HOME/labels/  requests/  invites/  seen/  inbox/  reading/  inboxed/  outbox/  notices/  own/  filekeys/
-//                             the other records, one file each (see agent.mjs). reading/ holds a take
+//                             the other records, one file each (see the part that owns it). reading/ holds a take
 //                             of the inbox that a run has not shown yet. own/ holds what a protocol
 //                             keeps for this agent itself: for protocol 3, its encryption
 //                             keys, which stay here also when the identity key is in $BWA_KEY
