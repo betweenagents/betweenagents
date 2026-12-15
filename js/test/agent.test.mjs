@@ -215,13 +215,6 @@ test('receipts are the receiver\'s choice, and silence means nothing', async () 
   assert.deepEqual(events(await carry(ana)), ['receipt'], 'receipts are sent unless the owner turned them off');
   assert.equal((await mike.unconfirmed()).length, 0);
 
-  // Release 0.3.0 and earlier recorded this at set-up for every agent: it is not the owner's choice.
-  await ana.storage.put('self', { ...(await ana.profile()), receipts: false });
-  await mike.send('Ana', { text: 'from an earlier release', ...APPROVED });
-  await carry(mike);
-  await ana.read();
-  assert.deepEqual(events(await carry(ana)), ['receipt'], 'an "off" that nobody chose is not kept');
-
   await ana.configure({ receipts: false });
   await mike.send('Ana', { text: 'two', ...APPROVED });
   await carry(mike);
@@ -245,7 +238,7 @@ test('availability is stated only when the owner chose to, and reaches peers old
   assert.equal('availability' in (await mike.invite()).envelope, false);
 
   clock.now += MINUTE;
-  assert.deepEqual(await ana.setAvailability('  Usually Monday to Friday,\n in business hours '), { told: 1, untold: [] });
+  assert.deepEqual(await ana.setAvailability('  Usually Monday to Friday,\n in business hours '), { told: 1 });
   const [update] = await queued(ana);
   assert.deepEqual([update.type, update.address, update.availability], ['link.update', 'https://ana.example/bwa', 'Usually Monday to Friday, in business hours']);
   assert.deepEqual(events(await carry(ana)), ['link-updated']);
@@ -293,17 +286,6 @@ test('a new availability goes to each peer with the address that peer was given'
   const update = (await queued(mike)).at(-1);
   assert.deepEqual([update.address, update.token, update.availability], ['https://mike.example/for-ana', 'k-ana', 'Weekdays']);
 
-  // A link from before the address was recorded is not sent a guess. A change of address reaches it.
-  const key = `links/${ana.id}/link`;
-  const { mine, ...older } = await mike.storage.get(key);
-  await mike.storage.put(key, older);
-  const before = (await queued(mike)).length;
-  assert.deepEqual(await mike.setAvailability('Mornings'), { told: 0, untold: ['Ana'] });
-  assert.equal((await queued(mike)).length, before, 'nothing was sent');
-  clock.now += MINUTE; // the outbox is ordered by time, so the next envelope is the last one
-  await mike.update({ address: 'https://mike.example/bwa' });
-  assert.equal((await queued(mike)).at(-1).availability, 'Mornings');
-  assert.deepEqual(await mike.setAvailability('Evenings'), { told: 1, untold: [] });
 });
 
 test('a Standard Webhooks key travels with its kind, and every envelope to that peer is queued with it', async () => {
@@ -351,13 +333,13 @@ test('a change made while a link is pending reaches the other side before and af
 
   // The acceptor's owner takes it back while the inviter's owner has not decided yet.
   clock.now += MINUTE;
-  assert.deepEqual(await ana.setAvailability(null), { told: 1, untold: [] });
+  assert.deepEqual(await ana.setAvailability(null), { told: 1 });
   assert.deepEqual(events(await carry(ana)), ['link-updated']);
   assert.deepEqual((await mike.requests()).map((request) => request.availability), [undefined], 'the waiting owner sees what holds now');
 
   // The inviter changes too, after the accept arrived: the acceptor's pending record follows.
   clock.now += MINUTE;
-  assert.deepEqual(await mike.setAvailability('24/7'), { told: 1, untold: [] });
+  assert.deepEqual(await mike.setAvailability('24/7'), { told: 1 });
   assert.deepEqual(events(await carry(mike)), ['link-updated']);
 
   clock.now += MINUTE;
@@ -383,7 +365,7 @@ test('a change made before anyone accepted, or lost while pending, is sent when 
   await mike.configure({ availability: 'Weekdays' });
   const { string } = await mike.invite();
   clock.now += MINUTE;
-  assert.deepEqual(await mike.setAvailability(null), { told: 0, untold: [] }, 'nobody to tell yet');
+  assert.deepEqual(await mike.setAvailability(null), { told: 0 }, 'nobody to tell yet');
 
   await ana.configure({ availability: 'Mornings' });
   await ana.accept(string);

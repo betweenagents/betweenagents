@@ -31,7 +31,8 @@
 //                              protocol, that protocol, until the peer has written in the new one,
 //                              `first`: the `began` of the first of the links that took each
 //                              other's place with no gap, the time a message, file or receipt of
-//                              the peer may not be older than
+//                              the peer may not be older than; the empty string, which bounds
+//                              nothing, on a link made before release 0.8.0 or in place of one
 //   links/<id>/sent/<env id>   a message or file sent on that link, until a receipt or 30 days.
 //                              `dropped`: when the owner had it taken out of the outbox
 //   labels/<hash of label>     { id }: which link a label belongs to, so names are found directly
@@ -50,8 +51,8 @@
 //                              when that process has stopped, or when `at` is a minute old
 //   inboxed/<peer>             { items, bytes }: how much of inbox/ came from that peer, so that
 //                              an arrival need not read the inbox to know. `told`: the owner was told
-//                              that the peer reached the limit. Gone once the inbox has been read,
-//                              and when a take is put back. An item under reading/ is not counted
+//                              that the peer reached the limit. Gone once the inbox has been read.
+//                              An item under reading/ is not counted
 //   outbox/<queued>            an envelope waiting to be delivered, or `held`: what an envelope
 //                              will say, waiting for a protocol both agents speak. `tries` and
 //                              `tried`: how many attempts did not end it since it was last
@@ -73,7 +74,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import {
-  FIRST_PROTOCOL, MAX_PROTOCOLS, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
+  MAX_PROTOCOLS, EnvelopeError, b64u, unb64u, compareProtocols, digest, formatProtocols, idOf, inviteString,
   isAgentId, nextOf, parseProtocols, pickProtocol, proofFor, readInvite, sameProof, timestamp, protocolsOf,
 } from './envelope.mjs';
 import { AUTH_KINDS, PLAIN, SCHEMES, schemeOf, tokenFits } from './auth.mjs';
@@ -371,7 +372,7 @@ const mineOf = ({ address, token, auth, availability }, hello) => ({
  * told, `mine`, and in those it told before, `offered`. An offer made is kept: the peer may have
  * acted on a list it was given before the owner changed the policy. See spec/protocols.md, section 5.2.
  */
-const offeredOf = (link) => [...new Set([...(link.offered ?? []), ...(parseProtocols(link.mine?.protocols ?? FIRST_PROTOCOL) ?? [])])].sort(compareProtocols);
+const offeredOf = (link) => [...new Set([...(link.offered ?? []), ...(parseProtocols(link.mine.protocols) ?? [])])].sort(compareProtocols);
 
 /**
  * One short text for what a handshake said beyond the protocol list, such as an encryption key,
@@ -381,8 +382,8 @@ function saidOf({ protocols: _protocols, ...more }) {
   return Object.keys(more).length ? hashOf(JSON.stringify(Object.entries(more).sort(([a], [b]) => (a < b ? -1 : 1)))) : undefined;
 }
 
-/** Whether a peer that holds `mine` has been told everything `hello` says. A link from before lists was told the first protocol only. */
-const toldAll = (mine, hello) => (mine?.protocols ?? FIRST_PROTOCOL) === hello.protocols && mine?.said === saidOf(hello);
+/** Whether a peer that holds `mine` has been told everything `hello` says. */
+const toldAll = (mine, hello) => mine.protocols === hello.protocols && mine.said === saidOf(hello);
 
 /**
  * Whether an envelope of a peer, created at `ts`, is as new as what a link or a request rests
@@ -403,8 +404,8 @@ const fresher = (record, ts) => ts > (record.updated ?? '');
 /** One short text for what is kept of a peer, such as its encryption key. */
 const keptOf = (record) => hashOf(JSON.stringify(Object.entries(record.kept ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))));
 
-/** The protocol a link or a request is on. One made before protocols were recorded is on the first. */
-const protocolOf = (record) => record?.protocol ?? FIRST_PROTOCOL;
+/** The protocol a link or a request is on. */
+const protocolOf = (record) => record?.protocol;
 
 const higher = (a, b) => compareProtocols(a, b) > 0;
 
@@ -467,35 +468,6 @@ export async function setUp(storage, self, rules = BASELINE_RULES) {
 
 /** A label with "-2", "-3"... added, still within the length limit. */
 const withSuffix = (base, n) => `${[...base].slice(0, MAX_LABEL_LENGTH - String(n).length - 1).join('')}-${n}`;
-
-/** Converts the single state object kept by earlier protocols into records. */
-export async function importState(storage, state) {
-  const invites = structuredClone(state.invites ?? {});
-  for (const invite of Object.values(invites)) invite.requests = [];
-  for (const [peer, request] of Object.entries(state.requests ?? {})) {
-    await storage.put(KEY.request(peer), request);
-    if (request.role === 'inviter') invites[request.invite]?.requests.push(peer);
-  }
-  for (const [id, invite] of Object.entries(invites)) await storage.put(KEY.invite(id), invite);
-  const taken = new Set();
-  for (const [peer, link] of Object.entries(state.links ?? {})) {
-    const base = cleanLabel(link.label, peer);
-    let label = base;
-    for (let n = 2; taken.has(label.toLowerCase()); n += 1) label = withSuffix(base, n);
-    taken.add(label.toLowerCase());
-    await storage.put(KEY.link(peer), { ...link, label, rules: noRules() });
-    await storage.put(KEY.label(label), { id: peer });
-  }
-  for (const [id, { to, ts, confirmed }] of Object.entries(state.sent ?? {})) await storage.put(KEY.sent(to, id), { ts, confirmed });
-  for (const [key, ts] of Object.entries(state.seen ?? {})) {
-    const [from, id] = key.split(' ');
-    await storage.put(KEY.seen(from, id, ts), { ts });
-  }
-  // Numbered from zero, so they sort before anything that arrives later.
-  for (const [index, item] of (state.inbox ?? []).entries()) await storage.put(`inbox/${pad(index)}`, item);
-  for (const [index, item] of (state.outbox ?? []).entries()) await storage.put(`outbox/${pad(index)}-${item.envelope.id}`, item);
-  await setUp(storage, state.self);
-}
 
 /** The message an owner forwards to the person they want to link with. Spec section 5.1. */
 export function inviteMessage({ name, owner, string, about }) {
@@ -572,7 +544,8 @@ export class Agent {
   async configure(changes) {
     const self = await this.profile();
     for (const [name, value] of Object.entries(changes)) if (value !== undefined) self[name] = value;
-    // Release 0.3.0 and earlier recorded "receipts: false" at set-up, whoever chose. This says that the owner did.
+    // Only "receipts" counts here. "receiptsChosen" is still written so that release 0.9.1 or
+    // earlier, should one be put back by hand, reads the owner's choice as one (layout.mjs, step 1).
     if (changes.receipts !== undefined) self.receiptsChosen = true;
     await this.#db.put('self', self);
     return self;
@@ -883,9 +856,7 @@ export class Agent {
   async #warn(peer, link) {
     const protocol = protocolOf(link);
     if ((await this.#spoken()).mark(protocol) !== 'phase-out' || link.warned === protocol) return link;
-    // A link made before the tool recorded what it gave its peer is held there: the owner hears how to tell that peer once.
-    const unrecorded = link.state === 'active' && !link.mine;
-    await this.#notify({ kind: 'phase-out', peer, label: link.label, protocol, ...(unrecorded && { unrecorded: true, ...((await this.#sharesToken()) && { shared: true }) }) });
+    await this.#notify({ kind: 'phase-out', peer, label: link.label, protocol });
     return { ...link, warned: protocol };
   }
 
@@ -897,12 +868,11 @@ export class Agent {
   async #move(peer, link, protocol) {
     const spoken = await this.#spoken();
     const from = protocolOf(link);
-    // A link made before protocols were recorded has no `heard`: its peer has used only the old protocol.
     // A refusal in the protocol it leaves says nothing about the one it moves to.
     // Nor does what either agent said about leaving it.
     // Nor does an old link that this one was made again in place of.
     const { refused: _refused, peerLeaving: _peerLeaving, toldLeaving: _toldLeaving, crossing: _crossing, reconfirm: _reconfirm, ...rest } = link;
-    let moved = { ...rest, protocol, heard: link.heard ?? from, encrypted: spoken.wire(protocol).encrypted };
+    let moved = { ...rest, protocol, encrypted: spoken.wire(protocol).encrypted };
     // Moved by this agent's own doing: the peer has not written in the new protocol yet, and what it
     // still writes in the old one is accepted until it does. When that one is in clear, the owner is told.
     const clear = moved.heard !== protocol && moved.encrypted && spoken.wire(moved.heard)?.encrypted === false ? moved.heard : undefined;
@@ -920,7 +890,7 @@ export class Agent {
    * the one it is on, whatever its mark. Returns the link as it now is.
    */
   async #settle(peer, link) {
-    const target = pickProtocol(await this.#usable(link), link.protocols ?? [protocolOf(link)]);
+    const target = pickProtocol(await this.#usable(link), link.protocols);
     if (target && higher(target, protocolOf(link))) return this.#move(peer, link, target);
     await this.#requeue(peer, link);
     return link;
@@ -996,10 +966,7 @@ export class Agent {
         link = { ...link, waited: spoken.signature() };
         await this.#db.put(KEY.link(peer), link);
       }
-      // A link made before lists existed: its peer takes this agent to speak the first protocol only.
       if (!link.owes && toldAll(link.mine, await this.#hello(protocolOf(link)))) continue;
-      // Made before the tool recorded which address this peer was given. See setAvailability.
-      if (!link.mine) continue;
       told += await this.#tell(peer, link.mine, self);
     }
     // The peer of a pending link is told when what a protocol adds to the handshake changed, such
@@ -1038,7 +1005,7 @@ export class Agent {
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
       if (link?.state !== 'active' || protocols.includes(protocolOf(link)) || !spoken.wire(protocolOf(link))) continue;
-      const peerSpeaks = (link.protocols ?? []).filter((name) => listed.includes(name) && higher(name, protocolOf(link)));
+      const peerSpeaks = link.protocols.filter((name) => listed.includes(name) && higher(name, protocolOf(link)));
       links.push({ ...(await this.#describe(peer, link)), peerSpeaks });
     }
     return links;
@@ -1052,10 +1019,7 @@ export class Agent {
    * list (spec/protocols.md, section 6.1). It is queued like any other envelope too, so it is
    * delivered by this tool or by the one that replaces it.
    *
-   * Returns { next, told, untold }: the protocols named, and the owner's names for the agents
-   * that were and were not told. A link made before the tool recorded which address its peer was
-   * given cannot be told: a `link.update` carries an address, and a guess could move the peer
-   * to another one.
+   * Returns { next, told }: the protocols named, and the owner's names for the agents told.
    */
   async leave(release) {
     const self = await this.profile();
@@ -1063,13 +1027,8 @@ export class Agent {
     const announced = listedUnder(release, policyOf(self, this.#list));
     const next = formatProtocols((announced.length ? announced : listedUnder(release, 'unstable')).slice(-MAX_PROTOCOLS));
     const told = [];
-    const untold = [];
     for (const { id: peer, label } of await this.wouldWait(release)) {
       const link = await this.#db.get(KEY.link(peer));
-      if (!link.mine) {
-        untold.push(label);
-        continue;
-      }
       const hello = await this.#hello(protocolOf(link));
       const { address, token, auth } = link.next ?? link.mine;
       // Fixed to the protocol the link is on: it says something about that protocol, and is never written again in another.
@@ -1082,7 +1041,7 @@ export class Agent {
     }
     // Remembered where every command looks, so that a tool that was not replaced after all takes it back.
     if (told.length) await this.configure({ toldLeaving: timestamp(this.#now()) });
-    return { next: next.split(','), told, untold };
+    return { next: next.split(','), told };
   }
 
   /**
@@ -1095,7 +1054,7 @@ export class Agent {
     let told = 0;
     for (const peer of await this.#db.list('links')) {
       const link = await this.#db.get(KEY.link(peer));
-      if (link?.state === 'active' && link.toldLeaving && link.mine && !(await this.#stalled(link))) told += await this.#tell(peer, link.mine, self);
+      if (link?.state === 'active' && link.toldLeaving && !(await this.#stalled(link))) told += await this.#tell(peer, link.mine, self);
     }
     if (self.toldLeaving) await this.configure({ toldLeaving: null });
     return told;
@@ -1259,7 +1218,7 @@ export class Agent {
     if (request?.role === 'inviter') throw new UsageError(`${called(link.label)} has accepted a new invite of this agent, and it waits for the owner's approval. See "bwa requests".`);
     if (request) throw new UsageError(`The link with ${called(link.label)} is being made again already, and waits for the other agent. Try again once that is done, or after ${request.exp ?? 'it runs out'}.`);
     const spoken = await this.#spoken();
-    const theirs = link.protocols ?? [protocolOf(link)];
+    const theirs = link.protocols;
     const target = pickProtocol(spoken.announced(), theirs);
     if (!target) {
       throw new UsageError(`${called(link.label)} last said that it speaks protocol ${theirs.join(', ')}, and this tool announces ${spoken.announced().join(', ')}. There is no protocol to make the link again on until one of the two tools is updated.`);
@@ -1283,7 +1242,7 @@ export class Agent {
     const secret = b64u(this.#random(16));
     // The list is the one for the new link: what this agent announces, which need not name `v`.
     const hello = await this.#hello();
-    const self = { ...(await this.#card(link.mine ?? {})), ...hello };
+    const self = { ...(await this.#card(link.mine)), ...hello };
     const sent = await this.#send('link.relink', peer, { exp, secret, ...self }, { record: link, protocol: v, fixed: true });
     await this.#db.put(KEY.invite(sent.id), {
       secret, exp, used: false, requests: [], mine: mineOf(self, hello), protocols: spoken.announced(), ts: sent.ts, relink: peer, target,
@@ -1314,7 +1273,7 @@ export class Agent {
     const shown = await this.#describe(peer, link);
     const destination = { address: request.address, token: request.token, auth: request.auth };
     const hello = await this.#hello(protocol);
-    const self = { ...(await this.#card(link.mine ?? {})), ...hello };
+    const self = { ...(await this.#card(link.mine)), ...hello };
     const proof = proofFor(request.secret, this.id);
     const sent = await this.#send('link.accept', peer, { re: request.invite, proof, ...self }, { record: { ...destination, kept: request.kept }, protocol, fixed: true });
     await this.#db.put(KEY.request(peer), defined({
@@ -1421,8 +1380,7 @@ export class Agent {
       if (!link || (wanted !== undefined && !(link.tags ?? []).some((had) => had.toLowerCase() === wanted))) continue;
       links.push(await this.#describe(peer, link));
     }
-    if (!links.some(({ unrecorded }) => unrecorded) || !(await this.#sharesToken())) return links;
-    return links.map((link) => (link.unrecorded ? { ...link, shared: true } : link));
+    return links;
   }
 
   /** One link, found as every command finds an agent: by id, by the owner's label, or by the start of its id. */
@@ -1525,9 +1483,7 @@ export class Agent {
   /**
    * Tells the peer of one active link an address, and the token it is to present, for this agent,
    * and records them as what that peer was given. The agent's own defaults stay as they are. With
-   * no token and no `noToken`, the peer keeps the token it was last given, which is known only when
-   * it was recorded: for a link made before the tool recorded it, the owner has to say which, since
-   * guessing could leave that peer with a token the door no longer takes. What it was last given is
+   * no token and no `noToken`, the peer keeps the token it was last given. What it was last given is
    * what it is owed, `next`, while that waits to be delivered, else `mine`. A new token, or the kept
    * one, is presented the way the token that peer was last given was, unless `auth` says otherwise;
    * a peer with no recorded token presents it the agent's own way. Returns { told, label, id }: whether the peer
@@ -1535,8 +1491,6 @@ export class Agent {
    * `untokened` when it is given no token while this agent has one, and `cut`, the owner's names
    * for the agents whose earlier credential no longer opens the door, as `shutOut` says. While nothing
    * can be written to the peer, it holds what it held, so nothing changes at the door.
-   * A link that can carry nothing now and has no record of what its peer was given is refused:
-   * nothing would deliver what it is owed.
    */
   async updateLink(reference, { address, token, auth: wanted, noToken }) {
     if (!address) throw new UsageError('An address is required.');
@@ -1544,19 +1498,12 @@ export class Agent {
     const peer = await this.#activePeer(reference);
     const link = await this.#db.get(KEY.link(peer));
     const { mine, label } = link;
-    // What a link is owed is delivered only on a link that records what its peer was given.
-    if (!mine && !(await this.#reach(link)).length) {
-      throw new UsageError(`Nothing can be written to ${called(cleanLabel(label, peer))} now, and this tool never recorded what it gave that agent, so nothing would tell it later. Nothing was changed. See "bwa links", and run this again once the link carries envelopes.`);
-    }
     // What that agent was last given: what it is owed, while that waits to be delivered, else what it holds.
     const last = link.next ?? mine;
-    if (!token && !noToken && !last) {
-      throw new UsageError(`This tool never recorded which token it gave ${called(cleanLabel(label, peer))}, so it does not guess. Nothing was sent. Give the token that agent is to present with --token-env V or --token T, or --no-token if it presents none.`);
-    }
-    const kept = noToken ? undefined : token ?? last?.token ?? undefined;
+    const kept = noToken ? undefined : token ?? last.token ?? undefined;
     if (wanted && !kept) throw new UsageError('--auth says how a token is presented, and that agent was given none. Give --token or --token-env too.');
     // A record holds `auth` only for a scheme other than the first: a recorded token without it is presented in the first.
-    const auth = wanted ?? (!kept ? undefined : last?.token ? last.auth : (await this.profile()).auth) ?? undefined;
+    const auth = wanted ?? (!kept ? undefined : last.token ? last.auth : (await this.profile()).auth) ?? undefined;
     if (!wanted && token && !tokenFits(auth, token)) throw new UsageError(unfitToken(auth, 'The token is presented as', 'To give'));
     const held = await this.presented();
     const told = await this.update({ address, token: kept, auth }, peer);
@@ -1569,8 +1516,7 @@ export class Agent {
   /**
    * What each linked agent, and each agent of a pending link, presents at this agent's door now:
    * by its id, { mine, label }, `mine` being what it was last told. What it is owed while that
-   * waits to be delivered is not what it holds. A link made before the tool recorded what it gave
-   * its peer has no `mine`. A request that has run its course, as `#lapsed` says, is left out, as
+   * waits to be delivered is not what it holds. A request that has run its course, as `#lapsed` says, is left out, as
    * `handedOut` leaves it out, even while `prune` has not deleted it yet.
    */
   async presented() {
@@ -1603,47 +1549,30 @@ export class Agent {
   }
 
   /**
-   * Whether every token and key this agent recorded giving a linked agent is its own token: then
-   * an update to every linked agent at once leaves none with another token than it had.
-   */
-  async #sharesToken() {
-    const { token } = await this.profile();
-    return Object.values((await this.handedOut()).tokens).flat().every((given) => given === token);
-  }
-
-  /**
    * Sets what this agent says about when it is usually available, or clears it with null, and
    * tells every active peer and every peer of a pending link, so that an owner who is still to
    * approve sees what holds now. It is the owner's choice to state it at all. Each peer is told again
-   * the address and token it was given, since a `link.update` always carries them. A link made
-   * before those were recorded is left alone, because guessing could move that peer to another
-   * address. Returns { told, untold }: how many peers were told, and the labels of those that were not.
+   * the address and token it was given, since a `link.update` always carries them. A pending
+   * request whose invite is gone has nothing to repeat, and is left alone. Returns { told }: how
+   * many peers were told.
    */
   async setAvailability(wanted) {
     const availability = wanted === null ? null : cleanAvailability(wanted);
     const self = await this.configure({ availability });
-    const untold = [];
     let told = 0;
     for (const peer of await this.#activePeers()) {
-      const { mine, label } = await this.#db.get(KEY.link(peer));
-      if (!mine) {
-        untold.push(label);
-        continue;
-      }
+      const { mine } = await this.#db.get(KEY.link(peer));
       told += (await this.#tell(peer, mine, self)) ? 1 : 0;
     }
     for (const [peer, request, mine] of await this.#pendingPeers()) {
-      if (!mine) {
-        untold.push(request.label ?? cleanLabel(request.name, peer));
-        continue;
-      }
+      if (!mine) continue;
       const hello = await this.#hello(protocolOf(request));
       const after = await this.#update(peer, { address: mine.address, token: mine.token, auth: mine.auth, availability, ...hello }, request, { fixed: true });
       if (!after) continue;
       await this.#db.put(KEY.request(peer), { ...request, after, said: saidOf(hello) ?? '' });
       told += 1;
     }
-    return { told, untold };
+    return { told };
   }
 
   /**
@@ -1667,9 +1596,10 @@ export class Agent {
    * while it can still be accepted, as `#expected` says, and a request's until it has run its
    * course, as `#lapsed` says, which is when `prune` deletes it. A revoked link's is left out, which
    * is how one peer is cut off, and so is a used invite's, whose link holds what its peer was given.
-   * A record made before the tool kept what it gave its peer adds nothing: what that peer holds is
-   * not known. It reads every link, so call it only when the agent's own token did not open the
-   * door. It writes nothing.
+   * A request on the inviter's side has no `mine` of its own until an update tells its peer
+   * something, and a peer's request to make a link again has none: that peer holds what the invite,
+   * or the active link, gave it, and is counted with those. It reads every link, so call it only
+   * when the agent's own token did not open the door. It writes nothing.
    */
   async handedOut() {
     const now = this.#now().getTime();
@@ -1773,7 +1703,6 @@ export class Agent {
     const self = await this.profile();
     const link = await this.#settle(peer, await this.#db.get(KEY.link(peer)));
     const { mine } = link;
-    if (!mine) return;
     const hello = await this.#hello(protocolOf(link));
     if (link.owes || (mine.availability ?? null) !== (self.availability ?? null) || !toldAll(mine, hello)) await this.#tell(peer, mine, self);
   }
@@ -2004,10 +1933,9 @@ export class Agent {
     // end: a transaction writes its records one after the other, so a process stopped while it
     // writes then leaves each item in the inbox, under `reading/`, or in both, never nowhere.
     const putBack = await this.#restoreReading();
-    // Receipts are sent unless the owner turned them off. A "false" without "receiptsChosen" was
-    // recorded at set-up by release 0.3.0 or earlier, and is no choice.
+    // Receipts are sent unless the owner turned them off.
     const self = await this.profile();
-    const receipts = !(self.receipts === false && self.receiptsChosen);
+    const receipts = self.receipts !== false;
     const links = new Map();
     const items = [];
     const taken = [];
@@ -2050,7 +1978,7 @@ export class Agent {
     const meta = await this.#db.get(`reading/${claim}/meta`);
     if (!meta) return;
     const self = await this.profile();
-    const receipts = !(self.receipts === false && self.receiptsChosen);
+    const receipts = self.receipts !== false;
     const links = new Map();
     const held = (await this.#db.list(`reading/${claim}`)).filter((name) => name !== 'meta');
     const forget = keys ? held.filter((name) => keys.includes(name)) : held;
@@ -2070,8 +1998,8 @@ export class Agent {
   /**
    * Puts back a take that the run which made it will not show: its process has stopped, or the
    * take has been kept longer than a run needs in order to print. A take another run is showing
-   * stays with it. What comes back is the record that arrived, file data included, and the peer's
-   * unread count is dropped so the next arrival counts the inbox again.
+   * stays with it. What comes back is the record that arrived, file data included. Only `read`
+   * calls it, and takes what comes back with the rest of the inbox, whose counts it then drops.
    * It returns the keys under `reading/` that it put back, for the caller to delete once it has
    * written where each item goes next.
    */
@@ -2083,18 +2011,13 @@ export class Agent {
       const age = now - Date.parse(meta?.at ?? '');
       const fresh = age >= 0 && age <= READING_MS;
       if (meta && this.#claimLive(meta.pid) && fresh) continue;
-      const peers = new Set();
       for (const name of await this.#db.list(`reading/${claim}`)) {
         if (name === 'meta') continue;
         const item = await this.#db.get(`reading/${claim}/${name}`);
-        if (item) {
-          await this.#db.put(`inbox/${name}`, item);
-          if (item.peer) peers.add(item.peer);
-        }
+        if (item) await this.#db.put(`inbox/${name}`, item);
         putBack.push(`reading/${claim}/${name}`);
       }
       putBack.push(`reading/${claim}/meta`);
-      for (const peer of peers) await this.#db.delete(`inboxed/${peer}`);
     }
     return putBack;
   }
@@ -2379,12 +2302,12 @@ export class Agent {
       // moved the link up, or its tool no longer speaks the old protocol. Its envelope is proof
       // that it speaks the new one, opened or not, and only there can it still be told a key.
       const moved = await this.#move(peer, { ...link, heard: v }, v);
-      if (moved.mine) await this.#tell(peer, moved.mine, await this.profile());
+      await this.#tell(peer, moved.mine, await this.profile());
       return;
     }
     if (peerLeaving && ts > peerLeaving.ts && !peerLeaving.next.split(',').includes(v)) link = await this.#resume(peer, link);
     const lately = link.retold && this.#now().getTime() - Date.parse(link.retold) < DAY_MS;
-    if (!link.mine || lately || (await this.#stalled(link))) return;
+    if (lately || (await this.#stalled(link))) return;
     await this.#db.put(KEY.link(peer), { ...link, retold: timestamp(this.#now()) });
     // `#resume` has told a peer that was owed an update already.
     if (!(owes && !link.owes)) await this.#tell(peer, link.mine, await this.profile());
@@ -2449,7 +2372,7 @@ export class Agent {
       await this.#db.put(KEY.link(peer), rest);
       await this.#notify({ kind: 'relink-unconfirmed', peer, label: link.label, protocol, from: v });
     }
-    if (higher(link.heard ?? protocol, v)) {
+    if (higher(link.heard, v)) {
       // This agent answered the peer's request to make the link again, or accepted its new invite: the
       // peer may write on the new link, in the protocol of that answer, before the confirm reaches this agent.
       const request = await this.#db.get(KEY.request(peer));
@@ -2509,10 +2432,10 @@ export class Agent {
     }
     if (higher(v, protocol) && (await this.#spoken()).wire(v).ready(link.kept ?? {})) {
       const moved = await this.#move(peer, { ...link, heard: v }, v);
-      if (moved.mine) await this.#tell(peer, moved.mine, await this.profile());
+      await this.#tell(peer, moved.mine, await this.profile());
       return { from: protocol, to: v };
     }
-    if (higher(v, link.heard ?? protocol)) await this.#db.put(KEY.link(peer), { ...link, heard: v });
+    if (higher(v, link.heard)) await this.#db.put(KEY.link(peer), { ...link, heard: v });
     return undefined;
   }
 
@@ -2549,7 +2472,7 @@ export class Agent {
     // The owner hears that the link carries on only if they heard that it waited.
     if (link.peerLeaving.told) await this.#notify({ kind: 'stays', peer, label: link.label, protocol: protocolOf(link) });
     await this.#requeue(peer, rest);
-    if (rest.owes && rest.mine) await this.#tell(peer, rest.mine, await this.profile());
+    if (rest.owes) await this.#tell(peer, rest.mine, await this.profile());
     return this.#db.get(KEY.link(peer));
   }
 
@@ -2593,7 +2516,7 @@ export class Agent {
       if (invite.relink && timestamp(this.#now()) > invite.exp) return 'ignored';
       // The acceptor writes in the highest protocol of both lists. An invite from before lists was in the first protocol.
       const protocols = listOf(v, fields);
-      if (pickProtocol(invite.protocols ?? [FIRST_PROTOCOL], protocols) !== v) reject('unsupported-protocol');
+      if (pickProtocol(invite.protocols, protocols) !== v) reject('unsupported-protocol');
       const others = [];
       for (const peer of invite.requests) {
         if (peer !== from && (await this.#db.get(KEY.request(peer)))?.invite === re) others.push(peer);
@@ -2750,7 +2673,7 @@ export class Agent {
         // higher protocol, with a list that leaves this one out, says the opposite.
         await this.#notify({ kind: 'stays', peer: from, label: settled.label, protocol: protocolOf(settled) });
       }
-      if (settled.owes && settled.mine) await this.#tell(from, settled.mine, await this.profile());
+      if (settled.owes) await this.#tell(from, settled.mine, await this.profile());
       return 'link-updated';
     },
 
@@ -2804,21 +2727,11 @@ export class Agent {
   }
 
   /**
-   * How many unread items, and bytes of them, a peer has in the inbox. Kept in its own record; an
-   * inbox written by an earlier release has none, and is counted once.
+   * How many unread items, and bytes of them, a peer has in the inbox, as its own record keeps
+   * them. No record is none: the inbox holds nothing of that peer's.
    */
   async #inboxed(peer) {
-    const kept = await this.#db.get(`inboxed/${peer}`);
-    if (kept) return kept;
-    let items = 0;
-    let bytes = 0;
-    for (const key of await this.#db.list('inbox')) {
-      const item = await this.#db.get(`inbox/${key}`);
-      if (item?.peer !== peer) continue;
-      items += 1;
-      bytes += Buffer.byteLength(JSON.stringify(item));
-    }
-    return { items, bytes };
+    return (await this.#db.get(`inboxed/${peer}`)) ?? { items: 0, bytes: 0 };
   }
 
   /** The owner's limits on what one peer may leave unread: { maxItems, maxBytes }. */
@@ -2887,7 +2800,7 @@ export class Agent {
     // A link that waits for a common protocol asks again once a day, in case the peer was updated.
     for (const peer of await db.list('links')) {
       const link = await db.get(KEY.link(peer));
-      if (link?.state !== 'active' || !link.mine) continue;
+      if (link?.state !== 'active') continue;
       const stalled = await this.#stalled(link);
       if (stalled === 'peer' || stalled === 'self') await this.#tell(peer, link.mine, self);
     }
@@ -2998,7 +2911,7 @@ export class Agent {
     const before = await this.#db.get(KEY.link(peer));
     // In place of an active link, this agent's owner may have given the peer a new address after the
     // handshake it makes the new link with. The new link starts from the handshake, so the peer is told that again.
-    const toldLater = before?.state === 'active' && before.mine && before.addressed && after && before.addressed > after ? before.mine : undefined;
+    const toldLater = before?.state === 'active' && before.addressed && after && before.addressed > after ? before.mine : undefined;
     const label = before?.label ?? (await this.#freeLabel(name, peer));
     const tagged = joinTags(before?.tags ?? [], tags);
     const protocol = protocolOf(request);
@@ -3012,7 +2925,6 @@ export class Agent {
     const replaces = before?.state === 'active';
     // In place of an active link, what the peer wrote on that one is still accepted: it is written
     // again with its own `ts` (section 4.1). After a gap, nothing from before the new link is.
-    // A link stored by a release that kept no `first` sets no bound, nor do the links that take its place.
     const first = replaces ? before.first : began;
     const link = await this.#warn(peer, defined({
       state: 'active', label, ...(tagged.length && { tags: tagged }), name, owner, address, token, auth, availability, mine, since, updated: replaces && began > (updated ?? '') ? began : updated ?? since, after, rules: before?.rules ?? noRules(), lifted: before?.lifted,
@@ -3106,11 +3018,10 @@ export class Agent {
    * before that link began was written for a link that is gone, and is refused as `no-link`: a link
    * that was revoked and made again later does not take what was refused while there was none.
    * What the peer wrote on a link that this one took the place of, with no gap, is still taken.
-   * A link stored by a release that kept no `first` takes any `ts`.
    */
   async #linkOf(peer, ts) {
     const link = await this.#activeLink(peer);
-    return link.first === undefined || ts >= link.first ? link : reject('no-link');
+    return ts >= link.first ? link : reject('no-link');
   }
 
   async #activePeer(reference) {
@@ -3178,15 +3089,12 @@ export class Agent {
     if (clear) encrypted = false;
     // Why: the link is being made again, or the peer has yet to write in the link's protocol.
     const until = clear && (also ? 'relinked' : 'peer-writes');
-    // Made before the tool recorded what this peer was given: it cannot be told a higher protocol this agent announces.
-    const unrecorded = state === 'active' && !waits && !link.mine && spoken.announced().some((name) => higher(name, protocol));
     // This agent recorded giving that peer an address with no token: it presents none.
-    const untokened = state === 'active' && link.mine && !link.mine.token;
+    const untokened = state === 'active' && !link.mine.token;
     return {
       id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear, until }),
       ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
       ...(next && { next }),
-      ...(unrecorded && { unrecorded: true }),
       ...(untokened && { untokened: true }),
       ...(relink && { relinking: { protocol: relink.protocol, encrypted: spoken.wire(relink.protocol)?.encrypted, exp: relink.exp } }),
     };

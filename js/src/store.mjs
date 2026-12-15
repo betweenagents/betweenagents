@@ -1,7 +1,8 @@
 // Where an agent keeps its key and records on disk. Everything lives under one folder, its home:
 //
 //   $BWA_HOME/key           the private key (or pass it in $BWA_KEY and keep no file)
-//   $BWA_HOME/self.json     this agent: name, owner, address, token, auth, availability, settings
+//   $BWA_HOME/self.json     this agent: name, owner, address, token, auth, availability, settings,
+//                           and `layout`: the shape of the records of this home (see layout.mjs)
 //   $BWA_HOME/rules.json    the owner's rules for every connection
 //   $BWA_HOME/links/<id>/   one folder per connection: link.json, and sent/ for unconfirmed sends
 //   $BWA_HOME/labels/  requests/  invites/  seen/  inbox/  reading/  inboxed/  outbox/  notices/  own/  filekeys/
@@ -31,7 +32,7 @@
 //   $BWA_HOME/sent.lock/  received.lock/  rejected.lock/
 //                           each present only while a process moves its file to its .1 file
 //   $BWA_HOME/log.jsonl  log.1.jsonl
-//                           the single log of an earlier release, if any: read, no longer written
+//                           the single log of releases 0.3.0 to 0.8.0, if any: read, no longer written
 //   $BWA_HOME/files/        files received inline
 //
 // Several agents can share a machine and a user: each has its own home, and nothing is written
@@ -41,9 +42,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { UsageError, importState, setUp } from './agent.mjs';
+import { UsageError, setUp } from './agent.mjs';
 import { b64u, newSeed, unb64u } from './envelope.mjs';
-import { FileStorage, MemoryStorage } from './storage.mjs';
+import { LAYOUT, bringUp, layoutOf } from './layout.mjs';
+import { Batch, FileStorage } from './storage.mjs';
 
 // The size at which sent.jsonl is moved to sent.1.jsonl and a new one begun. One earlier file is kept.
 export const SENT_BYTES = 10 * 1_048_576;
@@ -57,7 +59,7 @@ export const REJECTED_BYTES = 1_048_576;
 const SENT = { file: 'sent.jsonl', earlier: 'sent.1.jsonl', lock: 'sent.lock', limit: SENT_BYTES };
 const RECEIVED = { file: 'received.jsonl', earlier: 'received.1.jsonl', lock: 'received.lock', limit: RECEIVED_BYTES };
 const REJECTED = { file: 'rejected.jsonl', earlier: 'rejected.1.jsonl', lock: 'rejected.lock', limit: REJECTED_BYTES };
-// The single log of an earlier release, which held both directions. It is read, and never written.
+// The single log of releases 0.3.0 to 0.8.0, which held both directions. It is read, and never written.
 const EARLIER_LOG = { file: 'log.jsonl', earlier: 'log.1.jsonl' };
 // Of an envelope received and not taken, rejected.jsonl keeps only these, and of an attempt that did not
 // end a send, sent.jsonl keeps only these: each cut to this many characters.
@@ -130,9 +132,21 @@ export class Store {
     return path.join(this.home, ...parts);
   }
 
-  /** True when the home holds an agent, in this layout or in the single state.json of earlier releases. */
+  /** True when the home holds an agent. */
   exists() {
-    return fs.existsSync(this.#path('self.json')) || fs.existsSync(this.#path('state.json'));
+    return fs.existsSync(this.#path('self.json'));
+  }
+
+  /**
+   * Whether the home was written by a newer release, in a layout this tool does not know. Read
+   * without the lock, and only to keep from opening such a home: opening it refuses it anyway.
+   */
+  tooNew() {
+    try {
+      return layoutOf(JSON.parse(fs.readFileSync(this.#path('self.json'), 'utf8'))) > LAYOUT;
+    } catch {
+      return false;
+    }
   }
 
   /** Creates the home directory, a key if none was supplied, and the first records. */
@@ -142,7 +156,7 @@ export class Store {
     if (!this.env.BWA_KEY && !fs.existsSync(this.#path('key'))) {
       fs.writeFileSync(this.#path('key'), `${b64u(newSeed())}\n`, { mode: 0o600 });
     }
-    await this.storage.transaction((records) => setUp(records, self));
+    await this.storage.transaction((records) => setUp(records, { ...self, layout: LAYOUT }));
   }
 
   /** The private key: from $BWA_KEY when set, otherwise from the key file. */
@@ -155,40 +169,21 @@ export class Store {
 
   /**
    * Runs `change(records)` with the home locked, and saves what it wrote when it returns.
-   * Several processes can share one home: each waits its turn.
+   * Several processes can share one home: each waits its turn. A home of an earlier layout is
+   * brought up first, in the same transaction; one of a newer layout is refused (layout.mjs).
+   *
+   * With `readOnly`, nothing is saved: the same steps bring the home up, but in a view of the
+   * records whose writes are never committed, and `change` reads through that view. A run that
+   * only reads therefore sees the home as brought up, and leaves every file as it was; the first
+   * run that writes saves the steps, with whatever else it writes.
    */
-  async transaction(change) {
+  async transaction(change, { readOnly = false } = {}) {
     if (!this.exists()) throw new UsageError(`No agent in ${this.home}. Run "bwa init" first.`);
     return this.storage.transaction(async (records) => {
-      await this.#convert();
-      return change(records);
+      const view = readOnly ? new Batch(records) : records;
+      await bringUp(view, this.home);
+      return change(view);
     });
-  }
-
-  /**
-   * Runs `change(records)` to read only. On a home written by an earlier release, which no command
-   * has converted yet, it reads the records from that release's state.json, in memory, and leaves
-   * the home as it is: the conversion is left to a command that writes.
-   */
-  async reading(change) {
-    if (!this.exists()) throw new UsageError(`No agent in ${this.home}. Run "bwa init" first.`);
-    const old = this.#path('state.json');
-    if (fs.existsSync(this.#path('self.json')) || !fs.existsSync(old)) return this.transaction(change);
-    const records = new MemoryStorage();
-    await importState(records, JSON.parse(fs.readFileSync(old, 'utf8')));
-    return records.transaction(change);
-  }
-
-  /**
-   * Converts a home written by an earlier release, once, while the home is locked. The records
-   * go straight to disk, self.json last, and only then is the old file renamed to state.json.old.
-   * A conversion that stops half way is therefore simply done again.
-   */
-  async #convert() {
-    const old = this.#path('state.json');
-    if (fs.existsSync(this.#path('self.json')) || !fs.existsSync(old)) return;
-    await importState(this.storage, JSON.parse(fs.readFileSync(old, 'utf8')));
-    fs.renameSync(old, `${old}.old`);
   }
 
   /**
@@ -270,7 +265,7 @@ export class Store {
 
   /**
    * Every line of the audit log that holds an envelope, as written, in three runs, each oldest
-   * first: the single log of an earlier release, log.1.jsonl then log.jsonl, if the home has one;
+   * first: the single log of releases 0.3.0 to 0.8.0, log.1.jsonl then log.jsonl, if the home has one;
    * then what was sent, sent.1.jsonl then sent.jsonl; then what was received, received.1.jsonl
    * then received.jsonl. Within a direction the lines are in the order they were written; across
    * the runs they are not, so a reader that needs the earliest line compares their times. It

@@ -11,6 +11,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { Agent, noRules, setUp } from '../src/agent.mjs';
 import { main } from '../src/cli.mjs';
+import { bringUp } from '../src/layout.mjs';
 import { read } from './output.mjs';
 import { b64u, digest, idOf, inviteString, isAgentId, readInvite, shortId, sign, signingInput, timestamp, unb64u } from '../src/envelope.mjs';
 import { serve } from '../src/http.mjs';
@@ -487,8 +488,7 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   const mike = await onCommandLine('mike');
   const ana = await onCommandLine('ana');
   assert.match((await mike.run('set', '--protocols', 'unstable')).text, /^Saved\.\nProtocol policy: unstable\. This agent lists the protocols this release marks unstable too/);
-  // The option of releases 0.4.0 and 0.5.0 still does it, for one release, and says what replaces it.
-  assert.match((await ana.run('set', '--unstable', '3')).text, /^Saved\.\n"--unstable" is replaced by "--protocols unstable", which this command did\. A coming release no longer has it\.\nProtocol policy: unstable\./);
+  assert.match((await ana.run('set', '--protocols', 'unstable')).text, /^Saved\.\nProtocol policy: unstable\./);
   for (const agent of [mike, ana]) {
     const { protocols, policy } = (await agent.run('protocols')).json.result;
     assert.deepEqual([protocols.at(-1), policy], [{ protocol: '3', mark: 'unstable', encrypted: true, announced: true }, 'unstable']);
@@ -934,7 +934,7 @@ test('what no protocol can carry is refused also on a link that waits for the ot
   pending.clock.now += 30 * DAY;
   const ana = pending.run('ana');
   await ana.renew();
-  assert.deepEqual(await ana.setAvailability('Weekdays'), { told: 1, untold: [] });
+  assert.deepEqual(await ana.setAvailability('Weekdays'), { told: 1 });
   assert.equal(await ana.announce(), 0, 'the command told the pending agent the new key already');
   assert.equal((await ana.outbox()).length, 1);
   void clock; void carry;
@@ -1082,21 +1082,26 @@ test('a link stored without `first` takes a message of any ts, and so do the lin
   await link();
   const message = (id) => sign({ v: '0.2', type: 'message', id, from: ana.id, to: mike.id, ts: old, text: 'Lunch on Sunday?' }, SEED('ana'));
   assert.equal((await mike.receive(message('f1'))).reason, 'no-link', 'dated before the link began');
-  // A link record as an older release stored it: it has `began`, and no `first`.
+  // A home as an older release left it: the link has `began`, and no `first`, and `self` has no layout.
   const { first: _first, ...stored } = await recordOf('mike');
   assert.ok(stored.began > old);
   await storages.mike.put(`links/${ana.id}/link`, stored);
+  const { layout: _layout, ...self } = await storages.mike.get('self');
+  await storages.mike.put('self', self);
+  // Opening the home brings it up: the step gives the link the empty string, which every time comes after.
+  await storages.mike.transaction((records) => bringUp(records, 'home'));
+  assert.equal((await recordOf('mike')).first, '');
   assert.equal((await mike.receive(message('f2'))).event, 'message', 'no bound');
   const file = sign({ v: '0.2', type: 'file', id: 'f2f', from: ana.id, to: mike.id, ts: old, filename: 'a.txt', media: 'text/plain', size: '2', hash: digest(Buffer.from('hi')), data: b64u(Buffer.from('hi')) }, SEED('ana'));
   assert.equal((await mike.receive(file)).event, 'file', 'a file, no bound');
   const { id: sent } = await mike.send('Ana', { text: 'See you there.', ...APPROVED });
   const receipt = sign({ v: '0.2', type: 'receipt', id: 'f2r', from: ana.id, to: mike.id, ts: old, re: sent }, SEED('ana'));
   assert.equal((await mike.receive(receipt)).result, 'ok', 'a receipt, no bound');
-  // Made again in place of that link, with no gap: still no `first`, and still no bound.
+  // Made again in place of that link, with no gap: it keeps that `first`, and still no bound.
   clock.now += MINUTE;
   await link();
   const again = await recordOf('mike');
-  assert.deepEqual([again.state, again.first], ['active', undefined]);
+  assert.deepEqual([again.state, again.first], ['active', '']);
   assert.equal((await mike.receive(message('f3'))).event, 'message');
 });
 

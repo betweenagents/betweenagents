@@ -17,8 +17,9 @@
 //             such as the rules, refused as one.
 // A command whose output a program reads, and which nobody passes on to the owner, carries
 // notices: 'later': what the owner is to be told then waits with the agent for the next command,
-// and it does not look for a newer release. A command with readOnly: true writes nothing, so it
-// hands out no notice that waits, and does not look either. A command that writes only with some
+// and it does not look for a newer release. A command with readOnly: true writes nothing, not even the
+// steps that bring up a home of an earlier layout (store.mjs), so it hands out no notice that
+// waits, and does not look either. A command that writes only with some
 // options has readOnly: (options) => boolean, true for a run that only reads: "outbox" without
 // --drop. Its tools then say for themselves which only reads.
 //
@@ -612,7 +613,7 @@ export const COMMANDS = Object.freeze([
       name: STRING, owner: STRING, address: STRING, receipts: STRING, about: STRING,
       token: STRING, 'token-env': STRING, 'no-token': FLAG, auth: STRING, 'release-check': STRING,
       availability: STRING, 'no-availability': FLAG, 'inbox-items': STRING, 'inbox-mb': STRING, proxy: STRING,
-      protocols: STRING, unstable: STRING, 'no-unstable': STRING,
+      protocols: STRING,
       link: { type: 'string', hint: 'Tell one linked agent where to deliver with "bwa set --address URL --link AGENT".' },
     },
     approval: true,
@@ -644,7 +645,7 @@ export const COMMANDS = Object.freeze([
         proxy: m.string('Whether delivery goes through the proxy that HTTPS_PROXY names: "env" or "off", the default. Where the proxy connects to is not seen from here.', { enum: ['env', 'off'] }),
         inbox_items: m.string('How many unread messages and files one linked agent may leave in the inbox. 1000 unless the owner set another.', { pattern: '^[1-9][0-9]{0,6}$' }),
         inbox_mb: m.string('How many MB of unread messages and files one linked agent may leave in the inbox. 20 unless the owner set another.', { pattern: '^[1-9][0-9]{0,5}$' }),
-        link: m.string('One linked agent, by label, name or id: it alone is told the address, with token_env, remove_token and auth, and this agent\'s own settings stay as they are. Goes with address and those only. For a link made before the tool recorded what it gave that agent, token_env or remove_token is required.', { minLength: 1 }),
+        link: m.string('One linked agent, by label, name or id: it alone is told the address, with token_env, remove_token and auth, and this agent\'s own settings stay as they are. Goes with address and those only.', { minLength: 1 }),
       },
       options: {
         name: 'name', owner: 'owner', address: 'address', about: 'about', receipts: 'receipts', token_env: 'token-env', remove_token: 'no-token',
