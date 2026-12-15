@@ -478,7 +478,7 @@ function scanCut(text) {
 // How a delivery token is presented: the one table of schemes. A link's `auth` field names one of
 // them, and absent means the first. Delivering, serving and the checks of a link's fields use this
 // table, and no other code tells one scheme from another by its name. Two texts name the schemes in
-// prose and change with this table: the help on --auth in cli.mjs and the description of `auth`
+// prose and change with this table: the help on --auth in messages.mjs and the description of `auth`
 // for MCP in commands.mjs. See spec/protocol-0.2.md, section 7.3, and transports/http.md.
 
 
@@ -6744,9 +6744,10 @@ async function update({ tool, current = RELEASE, fetch = globalThis.fetch, ask, 
 // types, whether it needs the owner's approval, whether it only reads, its lines in "bwa help",
 // and the tools "bwa mcp" offers for it. The parser, the list of commands in "bwa help", the
 // catalog of "bwa mcp" and the list of what needs the owner's approval are all made from here.
-// What a command does is in cli.mjs; this file says only what it takes.
+// What a command does is in its handler, in link-commands.mjs or message-commands.mjs, which cli.mjs
+// runs; this file says only what it takes.
 //
-// Adding a command is one entry here and its handler in cli.mjs. Adding an option is one line in
+// Adding a command is one entry here and its handler in one of those two. Adding an option is one line in
 // the entry's `options`, and one in its `help`.
 //
 // The entries are in the order of the catalog of "bwa mcp". "bwa help" shows them by `section`,
