@@ -4364,45 +4364,22 @@ class AgentOutbox {
   }
 }
 
-// --- agent -----------------------------------------------------------------
+// --- agent-receive ---------------------------------------------------------
 
-// The protocol engine: linking, receiving and sending. See spec/protocol-0.2.md, sections 5 to 8, and
-// spec/protocols.md for how two agents settle on a protocol.
+// The part `receive` of the engine: the checks of an envelope that arrives, in the order of
+// section 7.2 of the specification, and what each type does.
 //
-// Nothing here knows what an envelope looks like. Each protocol has a file of its own
-// (protocol-0.2.mjs), listed in protocols.mjs, and the engine picks the file by the protocol of the link.
-//
-// An Agent owns a key and works on records through a small asynchronous storage interface
-// (see storage.mjs). It performs no I/O of its own. Envelopes it wants delivered are written
-// under "outbox/", and the caller delivers them once the records are saved.
-//
-// The records, by key. Each one is read and written on its own, so the work done for one
-// envelope does not grow with the number of links or with history.
+// Its records:
 //
 //   seen/<day>/<from>.<id>     every envelope accepted, by the day of its ts, kept for 7 days
-
+//
+// It reaches the other parts, and what they all share, through `core`: see agent.mjs.
 
 
 const MAX_REQUESTS_PER_INVITE = 3;
-/**
- * Whether process `pid` is still running. A process this one may not signal is still running.
- * `pid` is one this tool wrote, for a take of the inbox: nothing an envelope says is asked.
- */
-function processLive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-}
-
 const reject = (reason) => {
   throw new EnvelopeError(reason);
 };
-
-// --- Rules of engagement ------------------------------------------------------
 
 /**
  * Whether an envelope of a peer, created at `ts`, is as new as what a link or a request rests
@@ -4423,24 +4400,8 @@ const fresher = (record, ts) => ts > (record.updated ?? '');
 /** The protocols a peer said it speaks, in a handshake envelope of protocol `v` with these fields. */
 const listOf = (v, fields) => protocolsOf({ v, ...('protocols' in fields && { protocols: fields.protocols }) });
 
-// --- Records --------------------------------------------------------------------
-
-/** Writes the records of a new agent. "self" comes last: its presence means the agent exists. */
-async function setUp(storage, self, rules = BASELINE_RULES) {
-  await storage.put('rules', rules);
-  await storage.put('self', self);
-}
-
-/** `storage` for an agent that only reads: a write throws, and nothing is written. */
-const readingOnly = (storage) => ({
-  get: (key) => storage.get(key),
-  list: (folder) => storage.list(folder),
-  put: async (key) => { throw new Error(`Not written: ${key}. This command only reads.`); },
-  delete: async (key) => { throw new Error(`Not deleted: ${key}. This command only reads.`); },
-});
-
-/** The parts of the engine, all in one class until each is moved to a file of its own. */
-class AgentWhole {
+class AgentReceive {
+  /** `core` is what the parts share: see agent.mjs. */
   constructor(core) {
     this.core = core;
   }
@@ -4887,8 +4848,6 @@ class AgentWhole {
     },
   };
 
-  // --- Internals --------------------------------------------------------------
-
   async activeLink(peer) {
     const link = await this.core.db.get(KEY.link(peer));
     return link?.state === 'active' ? link : reject('no-link');
@@ -4913,6 +4872,65 @@ class AgentWhole {
     const label = link?.label ?? (request && (request.label ?? cleanLabel(request.name, peer)));
     return { peer, label };
   }
+}
+
+// --- agent -----------------------------------------------------------------
+
+// The protocol engine: linking, receiving and sending. See spec/protocol-0.2.md, sections 5 to 8, and
+// spec/protocols.md for how two agents settle on a protocol.
+//
+// Nothing here knows what an envelope looks like. Each protocol has a file of its own
+// (protocol-0.2.mjs), listed in protocols.mjs, and the engine picks the file by the protocol of the link.
+//
+// An Agent owns a key and works on records through a small asynchronous storage interface
+// (see storage.mjs). It performs no I/O of its own. Envelopes it wants delivered are written
+// under "outbox/", and the caller delivers them once the records are saved.
+//
+// The records, by key. Each one is read and written on its own, so the work done for one
+// envelope does not grow with the number of links or with history.
+//
+
+
+
+/**
+ * Whether process `pid` is still running. A process this one may not signal is still running.
+ * `pid` is one this tool wrote, for a take of the inbox: nothing an envelope says is asked.
+ */
+function processLive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+// --- Rules of engagement ------------------------------------------------------
+
+// --- Records --------------------------------------------------------------------
+
+/** Writes the records of a new agent. "self" comes last: its presence means the agent exists. */
+async function setUp(storage, self, rules = BASELINE_RULES) {
+  await storage.put('rules', rules);
+  await storage.put('self', self);
+}
+
+/** `storage` for an agent that only reads: a write throws, and nothing is written. */
+const readingOnly = (storage) => ({
+  get: (key) => storage.get(key),
+  list: (folder) => storage.list(folder),
+  put: async (key) => { throw new Error(`Not written: ${key}. This command only reads.`); },
+  delete: async (key) => { throw new Error(`Not deleted: ${key}. This command only reads.`); },
+});
+
+/** The parts of the engine, all in one class until each is moved to a file of its own. */
+class AgentWhole {
+  constructor(core) {
+    this.core = core;
+  }
+
+  // --- Internals --------------------------------------------------------------
 
 }
 
@@ -4962,7 +4980,7 @@ class Agent {
       links: new AgentLinks(core),
       messages: new AgentMessages(core),
       outbox: new AgentOutbox(core),
-      receive: whole,
+      receive: new AgentReceive(core),
     });
     this.#core = core;
   }
