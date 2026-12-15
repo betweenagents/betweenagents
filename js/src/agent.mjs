@@ -9,8 +9,24 @@
 // under "outbox/", and the caller delivers them once the records are saved.
 //
 // The records, by key. Each one is read and written on its own, so the work done for one
-// envelope does not grow with the number of links or with history.
+// envelope does not grow with the number of links or with history. Each record is described at the
+// top of the file of the part that owns it.
 //
+// The engine is in parts, one job each, and `Agent` hands each call to its part:
+//
+//   agent-self.mjs        this agent's own record, and the housekeeping
+//   agent-protocols.mjs   what is spoken and announced, the policy, moving a link up, leaving
+//   agent-notices.mjs     what the owner is told
+//   agent-rules.mjs       the owner's rules, and the basis of a send
+//   agent-linking.mjs     making a link, and making one again
+//   agent-links.mjs       the links as the owner sees them, labels, tags, revoke, telling a new address
+//   agent-messages.mjs    sending messages and files, and the inbox
+//   agent-outbox.mjs      writing and queuing envelopes, attempts, and writing again what waits
+//   agent-receive.mjs     the checks of an envelope that arrives, in their order, and the handlers
+//   agent-records.mjs     the keys of the records, and the helpers more than one part uses
+//
+// The parts share one object, `core`, made by the `Agent` constructor: see there. A part calls
+// another only through it, and never imports another part.
 
 import crypto from 'node:crypto';
 import { idOf } from './envelope.mjs';
@@ -45,10 +61,6 @@ function processLive(pid) {
   }
 }
 
-// --- Rules of engagement ------------------------------------------------------
-
-// --- Records --------------------------------------------------------------------
-
 /** Writes the records of a new agent. "self" comes last: its presence means the agent exists. */
 export async function setUp(storage, self, rules = BASELINE_RULES) {
   await storage.put('rules', rules);
@@ -63,20 +75,10 @@ const readingOnly = (storage) => ({
   delete: async (key) => { throw new Error(`Not deleted: ${key}. This command only reads.`); },
 });
 
-/** The parts of the engine, all in one class until each is moved to a file of its own. */
-class AgentWhole {
-  constructor(core) {
-    this.core = core;
-  }
-
-  // --- Internals --------------------------------------------------------------
-
-}
-
 /**
  * The engine, as callers use it: each call is handed to the part that does it. The parts share
- * `core`, made here: this agent's key, its storage, its clock, what this run queued and ended, and
- * the parts themselves, by which they call each other.
+ * `core`, made here, and nothing else: this agent's key and id, its storage, its clock, what this
+ * run queued and ended, and the parts themselves, by which they call each other.
  */
 export class Agent {
   #core;
@@ -109,7 +111,6 @@ export class Agent {
         return id;
       },
     };
-    const whole = new AgentWhole(core);
     Object.assign(core, {
       self: new AgentSelf(core),
       protocols: new AgentProtocols(core),
@@ -129,12 +130,12 @@ export class Agent {
     return this.#core.id;
   }
 
-  // self
+  // agent-self.mjs
   profile(...args) { return this.#core.self.profile(...args); }
   configure(...args) { return this.#core.self.configure(...args); }
   prune(...args) { return this.#core.self.prune(...args); }
 
-  // protocols
+  // agent-protocols.mjs
   renew(...args) { return this.#core.protocols.renew(...args); }
   protocols(...args) { return this.#core.protocols.protocols(...args); }
   policy(...args) { return this.#core.protocols.policy(...args); }
@@ -144,20 +145,20 @@ export class Agent {
   leave(...args) { return this.#core.protocols.leave(...args); }
   stay(...args) { return this.#core.protocols.stay(...args); }
 
-  // notices
+  // agent-notices.mjs
   cut(...args) { return this.#core.notices.cut(...args); }
   deprecatedDue(...args) { return this.#core.notices.deprecatedDue(...args); }
   deprecated(...args) { return this.#core.notices.deprecated(...args); }
   notices(...args) { return this.#core.notices.notices(...args); }
 
-  // rules
+  // agent-rules.mjs
   rules(...args) { return this.#core.rules.rules(...args); }
   rulesFor(...args) { return this.#core.rules.rulesFor(...args); }
   addRule(...args) { return this.#core.rules.addRule(...args); }
   removeRule(...args) { return this.#core.rules.removeRule(...args); }
   changeRules(...args) { return this.#core.rules.changeRules(...args); }
 
-  // linking
+  // agent-linking.mjs
   invite(...args) { return this.#core.linking.invite(...args); }
   requests(...args) { return this.#core.linking.requests(...args); }
   approve(...args) { return this.#core.linking.approve(...args); }
@@ -167,7 +168,7 @@ export class Agent {
   inspect(...args) { return this.#core.linking.inspect(...args); }
   accept(...args) { return this.#core.linking.accept(...args); }
 
-  // links
+  // agent-links.mjs
   links(...args) { return this.#core.links.links(...args); }
   link(...args) { return this.#core.links.link(...args); }
   rename(...args) { return this.#core.links.rename(...args); }
@@ -182,7 +183,7 @@ export class Agent {
   owed(...args) { return this.#core.links.owed(...args); }
   handedOut(...args) { return this.#core.links.handedOut(...args); }
 
-  // messages
+  // agent-messages.mjs
   send(...args) { return this.#core.messages.send(...args); }
   reply(...args) { return this.#core.messages.reply(...args); }
   sendFile(...args) { return this.#core.messages.sendFile(...args); }
@@ -192,7 +193,7 @@ export class Agent {
   unconfirmed(...args) { return this.#core.messages.unconfirmed(...args); }
   inboxLimits(...args) { return this.#core.messages.inboxLimits(...args); }
 
-  // outbox
+  // agent-outbox.mjs
   refused(...args) { return this.#core.outbox.refused(...args); }
   unopened(...args) { return this.#core.outbox.unopened(...args); }
   outbox(...args) { return this.#core.outbox.outbox(...args); }
@@ -205,6 +206,6 @@ export class Agent {
   ended(...args) { return this.#core.outbox.ended(...args); }
   delivered(...args) { return this.#core.outbox.delivered(...args); }
 
-  // receive
+  // agent-receive.mjs
   receive(...args) { return this.#core.receive.receive(...args); }
 }

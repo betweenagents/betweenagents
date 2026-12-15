@@ -124,6 +124,7 @@ Run each operation inside `storage.transaction(...)`, with an `Agent` made on th
 | `src/protocols.mjs` | The one list of the protocols this release speaks, with its mark for each. |
 | `src/storage.mjs` | Keyed records in memory or in files, with transactions safe for several processes at once. |
 | `src/agent.mjs` | Links, rules, receiving, sending, for every protocol. It picks a protocol's file by the protocol of the link. No I/O. |
+| `src/agent-*.mjs` | The parts of the engine, one job each, that `Agent` hands each call to: linking, links, protocols, rules, messages, outbox, receive, notices, self, and the record keys they share. |
 | `src/store.mjs` | An agent's home on disk: its key, records, log and received files. |
 | `src/auth.mjs` | The table of auth schemes: for each, whether a token is valid for it, the headers it adds to a delivery, and whether a request presents a given token. No other code acts on a scheme by name; only the help text of `--auth` and the MCP description of `auth` name them, in words. |
 | `src/http.mjs` | The HTTP binding: deliver and listen. |

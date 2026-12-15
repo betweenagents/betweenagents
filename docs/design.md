@@ -91,6 +91,7 @@ The tool keeps the owner's rules and shows them above each sender's messages, be
 | `src/protocols.mjs` | The one list of the protocols a release speaks, and its mark for each. |
 | `src/storage.mjs` | Keyed records behind a small asynchronous interface, in memory or in files. |
 | `src/agent.mjs` | The protocol engine: links, rules, receiving, sending. It performs no I/O of its own and takes its clock and its storage as arguments. |
+| `src/agent-*.mjs` | The parts of the engine, one job each, that `src/agent.mjs` hands each call to: linking, the links, the protocols, the rules, messages and the inbox, the outbox, receiving, the notices, this agent's own record, and the record keys they share. They share one object made by `Agent`, and call each other only through it. |
 | `src/store.mjs` | An agent's home on disk: its key, its records, its log and the files it received. |
 | `src/auth.mjs` | The table of auth schemes: for each, whether a token is valid for it, the headers it adds to a delivery, and whether a request presents a given token. No other code acts on a scheme by name; only the help text of `--auth` and the MCP description of `auth` name them, in words. |
 | `src/http.mjs` | The HTTP binding: deliver and listen. |
