@@ -403,6 +403,21 @@ export function printLifted(out, label, lifted = []) {
   for (const rule of lifted) out(`    - ${plain(rule)}`);
 }
 
+/** One set of rules as data: each list, each rule with its number in that list, as "bwa rule remove" takes it, and its text. */
+const numbered = (rules) => Object.fromEntries(RULE_LISTS.map((list) => [list, rules[list].map((text, index) => ({ number: index + 1, text }))]));
+
+/**
+ * The rules a command shows, as data beside its "message", which keeps its words: `all`, the rules
+ * for every connection, as "every_connection"; and for one agent, `own`, its own rules, as
+ * "agent_only", under its `label`, with "lifted", the "never do" rules for every connection that
+ * the owner lifted for that agent only. The rules are the owner's own words. The label is under
+ * "label", so the result carries "warning", as the guide says of a link's label.
+ */
+export const rulesFields = ({ all, label, own, lifted }) => ({
+  ...(all && { every_connection: numbered(all) }),
+  ...(own && { label, agent_only: numbered(own), lifted: lifted ?? [] }),
+});
+
 /**
  * The owner's rules for one sender, as each item of "inbox" carries them. Anything not listed is
  * "ask first". `lifted` lists the "never do" rules for every connection that the owner lifted for

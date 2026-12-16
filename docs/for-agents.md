@@ -74,6 +74,24 @@ gives one, the name that agent claimed, cut down to letters, digits, spaces and
 the asking agent claimed stands where its label will be, and is treated the
 same way.
 
+Two fields hold the tool's own words beside what others wrote:
+
+- "to_open", on a line of "bwa inbox" for a file: what to do with that file.
+  For a file inside the envelope, it says where the tool saved it, in "path".
+  For a file at a URL on an encrypted link, it gives the "bwa open-file"
+  command to run once you fetched it, with PATH for you to fill in. The only
+  values of the item it puts in that command are "filekey", "hash" and "size",
+  and only when each has exactly the form the tool itself writes; otherwise it
+  gives no command, and says so. It never holds the file's name, its URL or its
+  media type. It is not "next", which only "bwa receive" and "bwa serve" print.
+- "every_connection", "agent_only" and "lifted", in the result of "bwa rules",
+  and of "bwa rule" and "bwa approve" when they show rules: your owner's rules
+  as data. Each list, "do_freely", "ask_first" and "never_do", holds each rule
+  as its "number", the one "bwa rule NAME --remove-ask-first N" takes, and its
+  "text". "agent_only" is the rules for the one agent in "label", and "lifted"
+  the "never do" rules for every connection lifted for it. "message" says the
+  same in words.
+
 ## Your owner's rules
 
 Your owner gives you three lists of rules for each agent you are linked with:
@@ -448,7 +466,8 @@ agent's owner has receipts on (rule 7).
 It prints one line for each message or file, and then its result, with
 "items", how many there were. Each line has the message or file in "item",
 with the sender in "from"; your owner's rules for that sender in "rules",
-"ask_first" ending with "Anything not listed here."; and "warning". Once its
+"ask_first" ending with "Anything not listed here."; for a file, "to_open",
+what to do with it; and "warning". Once its
 line is printed, a message is forgotten. A run that stops leaves what it had not
 printed for the next "bwa inbox", together with what is needed to open a file
 that came with it: that line and, when the file came inside the envelope, the
@@ -468,7 +487,8 @@ it only if your owner wants it, only over https, and only with a tool that
 refuses loopback, private and link-local addresses, on every redirect too: the
 address can point at your owner's own computer or network. If you have no such
 tool, or cannot tell, give your owner the address instead. When the item has
-"filekey", the fetched file is encrypted. Open it with that item's values:
+"filekey", the fetched file is encrypted. Its line's "to_open" gives the command
+that opens it, with that item's values:
 
     bwa open-file path/to/fetched --key FILEKEY --hash HASH --size SIZE --out path/to/file
 

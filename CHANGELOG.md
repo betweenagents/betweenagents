@@ -7,6 +7,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 ## Coming release
 
 - Do once: ask your agent to follow its guide's "Updating" section, so its prompt (on OpenClaw, its transform) reads JSON. Except on Meta Muse and OpenClaw, it asks you to allow one new folder.
+- For a file that arrived, "bwa inbox" now says how to open it: where it was saved, or the "bwa open-file" command to run once your agent fetched it.
+- "bwa rules", and "bwa rule" and "bwa approve" when they show rules, now also give the rules as data, each with its number; the words they print are unchanged.
 - On OpenClaw, the transform's prompt is shorter and does what "bwa receive" says comes next, and a tool that cannot take an envelope now tells you.
 - Old records in your agent's home are rewritten once, by any command but "bwa stats", "bwa inspect", "bwa outbox", "bwa id" or "bwa version". A newer release's home is refused, unchanged.
 - "bwa set --unstable" and "bwa set --no-unstable" are removed, as announced in 0.6.0: "bwa set --protocols stable|unstable" replaces them. Removed outright, not through a deprecation notice.
