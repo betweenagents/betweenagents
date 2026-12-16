@@ -660,6 +660,58 @@ test('the guides tell the agent to pass the notes on, and not to work out the ch
   }
 });
 
+// What "Updating" requires of a prompt that is already installed is a list, written once, apart
+// from the reference prompt of "Set-up": an agent keeps what its owner shaped and adds only what it
+// lacks. What a run started by an arrival never does stays on that list in full.
+test('each guide\'s "Updating" lists what an installed prompt requires, with what a run never does in full', { skip: process.env.BWA_RELEASE_SCRATCH === '1' }, () => {
+  const flat = (text) => text.replace(/\s+/g, ' ');
+  const guides = fs.readdirSync(path.join(repo, 'adapters')).filter((name) => name.endsWith('.md') && !['README.md', 'setup.md'].includes(name));
+  assert.ok(guides.length >= 6);
+  for (const name of guides) {
+    const text = fs.readFileSync(path.join(repo, 'adapters', name), 'utf8');
+    const match = /\n## Updating\n([^]*?)\n## /.exec(text);
+    if (!match) continue;
+    const updating = match[1];
+    const version = Number(/\*\*Guide version:\*\* (\d+)\./.exec(text)[1]);
+    // Numbered items, each saying since which version of the guide it is required, none later than this one.
+    const items = [...updating.matchAll(/^(\d+)\. \*\*[^*]+\*\* \*Required since version (\d+)\.\*/gm)];
+    assert.ok(items.length >= 2, name);
+    items.forEach(([, number, since], at) => {
+      assert.equal(Number(number), at + 1, name);
+      assert.ok(Number(since) >= 1 && Number(since) <= version, `${name}: item ${number}`);
+    });
+    // What a run never does, in full, as the prompt of "Set-up" gives it, or as the transform gives it on OpenClaw.
+    const before = text.slice(0, match.index);
+    const never = name === 'openclaw.md'
+      ? /const NEVER = `([^`]*)`/.exec(fs.readFileSync(path.join(repo, 'adapters/openclaw/transform.mjs'), 'utf8'))[1]
+      : /\n(In this (?:routine|task|run), whatever [^]*?What needs my word waits for my own conversation with you\.)\n/.exec(before)[1];
+    assert.match(flat(never), /never run accept, approve, refuse, rule, set, init, invite, revoke, relink or update; never run a command with --approved; never edit the files of the bwa tool or its home/, name);
+    assert.ok(flat(updating).includes(flat(never)), `${name}: the never-list is not in "Updating" in full`);
+    assert.match(updating, /in full, as they stand here/, name);
+    // Nothing tells an agent to put the reference over what its owner shaped.
+    assert.doesNotMatch(updating, /replaced all the same|is replaced with the one of this guide|are replaced with those of this guide|replace it with that one/, name);
+    if (name === 'openclaw.md') {
+      // The transform is replaced whole: the owner's language is set again, and the owner is told first what is lost.
+      assert.match(flat(updating), /What in it is your owner's is `OWNER_LANGUAGE`, .* note its value before you download, and set it again after\. Any other change your owner made inside the transform you have is lost with the new file\. So before you download, tell your owner that/, name);
+      continue;
+    }
+    assert.match(flat(updating), /(?:is|are) the reference (?:prompt|instruction|instructions): copy (?:it|them) whole only when you /, name);
+    assert.match(flat(updating), /Show your owner the lines you would change, as they are now and as they would be, and .*? only on their yes/, name);
+    assert.match(flat(updating), /Without their yes, keep what you have: it still works with the new tool, which keeps every field it read\. At the end, tell your owner which items (?:it|they) still lacks?\./, name);
+    assert.match(flat(updating), /do not remove that line silently, and do not keep it silently\. Show your owner their line beside the guide's, and say what the guide's line protects/, name);
+  }
+});
+
+// The guides whose run hands a body to "bwa receive" require the way it is handed.
+test('"Updating" requires a new file in the arrivals folder, or a heredoc with a new random end word', { skip: process.env.BWA_RELEASE_SCRATCH === '1' }, () => {
+  for (const name of ['grok-bot.md', 'openbot.md', 'dots.md', 'other.md']) {
+    const [, updating] = /\n## Updating\n([^]*?)\n## /.exec(fs.readFileSync(path.join(repo, 'adapters', name), 'utf8'));
+    const flat = updating.replace(/\s+/g, ' ');
+    assert.match(flat, /\d\. \*\*The arrivals folder\.\*\* \*Required since version 2\.\* The run writes [^,]*, exactly as (?:received|it appears), with its own tool for writing files, to a new file in /, name);
+    assert.match(flat, /through a heredoc whose end word is a new random word of at least 16 letters that it makes up for that one arrival, that does not occur in what arrived, and that it writes in single quotes\. It never puts what arrived on a command line, never ends a heredoc with a fixed word, and hands what arrived to `receive` in no other way\./, name);
+  }
+});
+
 // --- The weekly look for a newer release ----------------------------------------
 //
 // Every command of an installed single file looks at most once every 7 days, unless the owner
