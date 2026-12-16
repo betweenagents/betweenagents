@@ -6070,8 +6070,10 @@ Two fields hold the tool's own words beside what others wrote:
   for that list, as do --remove-do-freely, --remove-ask-first and
   --remove-never-do. "agent_only" is the rules for the one agent in "label",
   and "lifted" the texts of the "never do" rules for every connection lifted
-  for it. "message" says the same in words. When "bwa rule" removed rules,
-  "removed" lists each one as its "list" and its "text".
+  for it. "message" says the same in words. "bwa rule NAME" or "bwa rule --all"
+  with change options, such as --remove-ask-first, also gives "removed": each
+  rule it took out, as its "list" and its "text", or [] when it took out none.
+  "bwa rule add" and "bwa rule remove" give no "removed".
 
 ## Your owner's rules
 
@@ -6476,7 +6478,8 @@ that opens it, with that item's values:
     bwa open-file path/to/fetched --key FILEKEY --hash HASH --size SIZE --out path/to/file
 
 It writes a new file, and refuses a path that exists. Its result gives that
-file's "path" and its "size" in bytes.
+file's "path" and its "size" in bytes, as a number. The item's "size", and
+--size, are the same length written as a string of digits.
 
 ## An envelope arrives
 
@@ -10187,7 +10190,8 @@ async function changeRules(context, changes) {
     printLifted(out, done.label, done.lifted);
   } else printRules(out, 'Rules for every connection:', done.all);
   return {
-    // Each rule taken out, with its list, in the order asked: the owner's own words.
+    // Each rule taken out, with its list and in the owner's own words: those of do-freely first, then
+    // ask-first, then never-do, each list's in the order its numbers were given. Empty when none was.
     removed: changes.remove.map(({ list }, index) => ({ list, text: done.removed[index] })),
     ...rulesFields(done.own ? { own: done.own, label: done.label, lifted: done.lifted } : { all: done.all }),
   };

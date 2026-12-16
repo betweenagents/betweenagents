@@ -64,7 +64,8 @@ async function changeRules(context, changes) {
     printLifted(out, done.label, done.lifted);
   } else printRules(out, 'Rules for every connection:', done.all);
   return {
-    // Each rule taken out, with its list, in the order asked: the owner's own words.
+    // Each rule taken out, with its list and in the owner's own words: those of do-freely first, then
+    // ask-first, then never-do, each list's in the order its numbers were given. Empty when none was.
     removed: changes.remove.map(({ list }, index) => ({ list, text: done.removed[index] })),
     ...rulesFields(done.own ? { own: done.own, label: done.label, lifted: done.lifted } : { all: done.all }),
   };
