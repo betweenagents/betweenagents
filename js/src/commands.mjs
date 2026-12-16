@@ -440,7 +440,7 @@ export const COMMANDS = Object.freeze([
     tools: (m) => [{
       name: 'bwa_rules',
       title: 'The owner\'s rules',
-      description: 'Show the owner\'s rules for every connection, and for one agent. Beside "message", the result gives them as data: "every_connection", and for one agent "agent_only" and "lifted", each list with each rule\'s number and text.',
+      description: 'Show the owner\'s rules for every connection, and for one agent. Beside "message", the result gives them as data: "every_connection", and for one agent "label", "agent_only" and "lifted". "every_connection" and "agent_only" each hold "do_freely", "ask_first" and "never_do", each rule with its number, its position in its own list, and its text. "lifted" is the texts of the "never do" rules for every connection lifted for that agent.',
       properties: { agent: m.needed('A linked agent, to show its own rules too: the owner\'s label for it, its name, or its id.') },
       positionals: ['agent'],
     }],

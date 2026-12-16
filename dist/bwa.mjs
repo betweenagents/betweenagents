@@ -6058,15 +6058,20 @@ Two fields hold the tool's own words beside what others wrote:
   command to run once you fetched it, with PATH for you to fill in. The only
   values of the item it puts in that command are "filekey", "hash" and "size",
   and only when each has exactly the form the tool itself writes; otherwise it
-  gives no command, and says so. It never holds the file's name, its URL or its
+  gives no command, and says so. For a file at a URL with no "filekey", which
+  is not encrypted, it says to fetch it as "Reading" says if your owner wants
+  it: there is nothing to open. It never holds the file's name, its URL or its
   media type. It is not "next", which only "bwa receive" and "bwa serve" print.
 - "every_connection", "agent_only" and "lifted", in the result of "bwa rules",
   and of "bwa rule" and "bwa approve" when they show rules: your owner's rules
-  as data. Each list, "do_freely", "ask_first" and "never_do", holds each rule
-  as its "number", the one "bwa rule NAME --remove-ask-first N" takes, and its
-  "text". "agent_only" is the rules for the one agent in "label", and "lifted"
-  the "never do" rules for every connection lifted for it. "message" says the
-  same in words.
+  as data. "every_connection" and "agent_only" each hold the lists "do_freely",
+  "ask_first" and "never_do", with each rule as its "number", its position in
+  its own list, and its "text". That number is the one "bwa rule remove" takes
+  for that list, as do --remove-do-freely, --remove-ask-first and
+  --remove-never-do. "agent_only" is the rules for the one agent in "label",
+  and "lifted" the texts of the "never do" rules for every connection lifted
+  for it. "message" says the same in words. When "bwa rule" removed rules,
+  "removed" lists each one as its "list" and its "text".
 
 ## Your owner's rules
 
@@ -6413,6 +6418,8 @@ encrypted copy put at the URL:
     bwa seal-file NAME path/to/file
     bwa send-file NAME path/to/file --url https://... --approved
 
+The result of "bwa seal-file" names the encrypted copy in "sealed".
+
 A send's result says what became of it: "sent" is "delivered", "queued",
 "kept", "rejected" or "unsent", and "message" says it in words. "Sent as ID."
 means it was delivered: a line in "deliveries" with the same ID says
@@ -6468,7 +6475,8 @@ that opens it, with that item's values:
 
     bwa open-file path/to/fetched --key FILEKEY --hash HASH --size SIZE --out path/to/file
 
-It writes a new file, and refuses a path that exists.
+It writes a new file, and refuses a path that exists. Its result gives that
+file's "path" and its "size" in bytes.
 
 ## An envelope arrives
 
@@ -7475,7 +7483,7 @@ const COMMANDS = Object.freeze([
     tools: (m) => [{
       name: 'bwa_rules',
       title: 'The owner\'s rules',
-      description: 'Show the owner\'s rules for every connection, and for one agent. Beside "message", the result gives them as data: "every_connection", and for one agent "agent_only" and "lifted", each list with each rule\'s number and text.',
+      description: 'Show the owner\'s rules for every connection, and for one agent. Beside "message", the result gives them as data: "every_connection", and for one agent "label", "agent_only" and "lifted". "every_connection" and "agent_only" each hold "do_freely", "ask_first" and "never_do", each rule with its number, its position in its own list, and its text. "lifted" is the texts of the "never do" rules for every connection lifted for that agent.',
       properties: { agent: m.needed('A linked agent, to show its own rules too: the owner\'s label for it, its name, or its id.') },
       positionals: ['agent'],
     }],
@@ -10205,7 +10213,7 @@ function toOpen(item, saved = {}) {
   if (!madeKey(item.filekey) || !madeKey(item.hash) || !madeSize(item.size)) {
     return 'This file\'s "filekey", "hash" or "size" is not in a form the tool can open, so there is no command to open it. Tell your owner.';
   }
-  return `If your owner wants this file, fetch its "url" to a file, as "Reading" in the guide says, then open it with: bwa open-file PATH --key ${item.filekey} --hash ${item.hash} --size ${item.size}  (PATH is the file you fetched it to. The opened file is written beside it, as a new file, or where --out PATH says.)`;
+  return `If your owner wants this file, fetch its "url" to a file, as "Reading" in the guide says, then open it with: bwa open-file PATH --key ${item.filekey} --hash ${item.hash} --size ${item.size}  (PATH is the file you fetched it to. The opened file is written beside it, as a new file, or where --out TARGET says, a path that does not exist yet.)`;
 }
 
 const MESSAGE_COMMANDS = {

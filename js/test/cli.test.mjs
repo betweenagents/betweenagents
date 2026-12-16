@@ -1840,6 +1840,27 @@ test('"rules", "rule" and "approve" give the rules as data beside "message", whi
   assert.equal(added.agent_only, undefined);
 });
 
+test('"approve" without rules gives no rule fields, "rule" lists what it removed, each with its list, and "rules" of an agent without own rules is empty', async () => {
+  const { mike } = await linked('mike-rf', 'ana-rf');
+  const plain = await mike.run('approve', 'Ana');
+  assert.equal(plain.code, 0, plain.text);
+  const fields = plain.json?.result ?? {};
+  for (const name of ['agent_only', 'label', 'lifted', 'every_connection']) assert.equal(fields[name], undefined, name);
+
+  // "rules NAME": own rules are given, as empty lists.
+  const empty = (await mike.run('rules', 'Ana')).json.result;
+  assert.equal(empty.label, 'Ana');
+  assert.deepEqual(empty.agent_only, { do_freely: [], ask_first: [], never_do: [] });
+  assert.deepEqual(empty.lifted, []);
+
+  // Two removals from two lists in one call: "removed" follows the option groups (do-freely, ask-first, never-do), not the order typed.
+  const set = await mike.run('rule', 'Ana', '--do-freely', 'Lunch.', '--never-do', 'Money.', '--never-do', 'Gossip.');
+  assert.equal(set.code, 0, set.text);
+  const done = (await mike.run('rule', 'Ana', '--remove-never-do', '2', '--remove-do-freely', '1')).json.result;
+  assert.deepEqual(done.removed, [{ list: 'do_freely', text: 'Lunch.' }, { list: 'never_do', text: 'Gossip.' }]);
+  assert.deepEqual(done.agent_only, { do_freely: [], ask_first: [], never_do: [{ number: 1, text: 'Money.' }] });
+});
+
 test('linking again with a plain invite keeps the rules, and approve checks its rules against them before anything happens', async () => {
   const { mike, ana } = await linked('mike-ag', 'ana-ag');
   const full = Array.from({ length: 50 }, (_, n) => ['--do-freely', `Rule ${n + 1}.`]).flat();

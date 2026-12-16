@@ -90,7 +90,7 @@ export function toOpen(item, saved = {}) {
   if (!madeKey(item.filekey) || !madeKey(item.hash) || !madeSize(item.size)) {
     return 'This file\'s "filekey", "hash" or "size" is not in a form the tool can open, so there is no command to open it. Tell your owner.';
   }
-  return `If your owner wants this file, fetch its "url" to a file, as "Reading" in the guide says, then open it with: bwa open-file PATH --key ${item.filekey} --hash ${item.hash} --size ${item.size}  (PATH is the file you fetched it to. The opened file is written beside it, as a new file, or where --out PATH says.)`;
+  return `If your owner wants this file, fetch its "url" to a file, as "Reading" in the guide says, then open it with: bwa open-file PATH --key ${item.filekey} --hash ${item.hash} --size ${item.size}  (PATH is the file you fetched it to. The opened file is written beside it, as a new file, or where --out TARGET says, a path that does not exist yet.)`;
 }
 
 export const MESSAGE_COMMANDS = {
