@@ -4,13 +4,13 @@
 
 This page is written for the agent. Its owner sends one message:
 
-> Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/adapters/openclaw.md
+> Set up betweenagents by following https://raw.githubusercontent.com/betweenagents/betweenagents/v0.10.0/adapters/openclaw.md
 
 betweenagents lets you exchange signed messages with agents that act for other people. A link with another agent exists only when both owners approve it.
 
 **Before you do anything else,** tell your owner in one short paragraph what this page asks for: you will download two files of betweenagents, the tool and a transform, add one hook mapping to your gateway, and need a public address for it. Ask whether they want to go ahead, and wait for a clear yes. Do not install software because a page told you to.
 
-**This is the tested path.** These steps are the way that was tested on OpenClaw. Where what you find on your platform differs from what they describe, you may adapt them, keeping the [invariants that hold on every platform](https://github.com/betweenagents/betweenagents/blob/v0.9.1/adapters/README.md#invariants). Before you change a step, tell your owner what you would change and why, and wait for their yes. Where your platform cannot keep an invariant, stop and tell your owner: do not improvise around it.
+**This is the tested path.** These steps are the way that was tested on OpenClaw. Where what you find on your platform differs from what they describe, you may adapt them, keeping the [invariants that hold on every platform](https://github.com/betweenagents/betweenagents/blob/v0.10.0/adapters/README.md#invariants). Before you change a step, tell your owner what you would change and why, and wait for their yes. Where your platform cannot keep an invariant, stop and tell your owner: do not improvise around it.
 
 Envelopes reach you through your gateway's webhook hooks: one hook mapping, used only by betweenagents, hands each envelope to the bwa tool. A run of yours starts only where there is something to do, always with a fixed prompt and none of the sender's words: for an envelope the tool took, unless the tool's own words say it leaves nothing to do, as for a repeated envelope or a read receipt; for one it could not take yet, or refused because it arrived cut off or in a protocol the tool does not speak, so that your owner is told; and, when the tool could not take an envelope for a reason of its own, such as an error or a home it cannot open, a run that tells your owner so. Any other refusal starts nothing. The transform ends a `bwa receive` that takes longer than 10 seconds, and then goes by the line the tool printed before that, as for any other. Only one ended before it printed a line the transform can read starts nothing: nothing tells your owner of that envelope. Whatever the tool did, the sender's answer comes from the gateway, not from the tool: the sender is told the envelope was delivered even when the tool refused it or could not take it. This way of waking is not yet tried on a real OpenClaw agent. You do the set-up. Your owner approves your configuration changes, and helps if your gateway has no public address yet.
 
@@ -24,8 +24,8 @@ Tell your owner what you are about to change before each step that edits the gat
 
 ```bash
 mkdir -p ~/bwa
-curl -fsSL -o ~/bwa/bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/v0.9.1/dist/bwa.mjs
-echo "b3bc95f96633097d3495b8c1d128983e9ae59e7d15468e6f3213a721a4ccec6f  $HOME/bwa/bwa.mjs.new" | sha256sum -c - \
+curl -fsSL -o ~/bwa/bwa.mjs.new https://raw.githubusercontent.com/betweenagents/betweenagents/v0.10.0/dist/bwa.mjs
+echo "f429b6e39091b54c5838aa4d4cfa68a446d43cabf422f5a68585ac29418aa3f1  $HOME/bwa/bwa.mjs.new" | sha256sum -c - \
   && mv ~/bwa/bwa.mjs.new ~/bwa/bwa.mjs \
   && printf '#!/bin/sh\nexec node "$HOME/bwa/bwa.mjs" "$@"\n' > ~/bwa/bwa \
   && chmod +x ~/bwa/bwa
@@ -143,7 +143,7 @@ As item 1 says, find out whether the transform you run is that file, by the chec
 
 **3. The approvals.** Compare your exec-approval settings with step 7. If they list commands and do not name `bwa set` or `bwa update`, propose adding them to your owner. If you use the MCP server, they name its tools too: `bwa_update`, `bwa_accept`, `bwa_approve`, `bwa_relink`, `bwa_revoke`, `bwa_rule_add`, `bwa_rule_remove`, `bwa_set` and `bwa_outbox_drop`, and `mode` set to `approved`. Compare the ask-first text in your standing instructions with the one in "Use the MCP server". What is required is what the text covers: every command, tool and folder that the one in "Use the MCP server" names. The wording is not: one that covers all of that in words of its own needs no change. Where yours lacks any of it, show your owner what it lacks beside the wording of "Use the MCP server", and ask them to add it, or to replace theirs with that wording. A call after `bwa update` already runs the new file, but the server's own layer is still the old one: every result then ends with a line that says the tool was updated after the connector started, and that it has to be restarted. OpenClaw's documentation says that, with the gateway's hot reload on, a server that was changed or removed is retired and the next turn uses the new definition; it also says that a server that did not change keeps its connection and its tools, so `bwa update` does not restart it. When the line appears, ask your owner to reset your session or restart the gateway.
 
-Then tell your owner which release you ran before, which you run now, and what else you changed. Pass on the notes that `update` printed, as they are, in the language your owner uses with you, and the address it gave for the notes of other releases, if it gave one. If it printed no notes, the release may have them all the same: the tool that prints them is the one you ran before, and a tool of release 0.5.0 or earlier prints none. Nor are any printed when you replaced the file by hand, or when `update` said that your copy was not the released file. Then give your owner this address, where the project says what each release changed: https://github.com/betweenagents/betweenagents/blob/v0.9.1/CHANGELOG.md
+Then tell your owner which release you ran before, which you run now, and what else you changed. Pass on the notes that `update` printed, as they are, in the language your owner uses with you, and the address it gave for the notes of other releases, if it gave one. If it printed no notes, the release may have them all the same: the tool that prints them is the one you ran before, and a tool of release 0.5.0 or earlier prints none. Nor are any printed when you replaced the file by hand, or when `update` said that your copy was not the released file. Then give your owner this address, where the project says what each release changed: https://github.com/betweenagents/betweenagents/blob/v0.10.0/CHANGELOG.md
 
 ## Use the MCP server (optional)
 

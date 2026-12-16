@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+## 0.10.0
+
 - Do once: ask your agent to follow its guide's "Updating" section, so its prompt (on OpenClaw, its transform) reads JSON. Except on Meta Muse and OpenClaw, it asks you to allow one new folder.
 - For a file that arrived, "bwa inbox" now says how to open it: where it was saved, or the "bwa open-file" command to run once your agent fetched it.
 - "bwa rules", and "bwa rule" and "bwa approve" when they show rules, now also give the rules as data, each with its number; the words they print are unchanged.
