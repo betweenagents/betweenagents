@@ -733,6 +733,14 @@ test('each guide\'s "Updating" lists what an installed prompt requires, with wha
     if (name === 'openclaw.md') {
       // The transform is replaced whole: the owner's language is set again, and the owner is told first what is lost.
       assert.match(flat(updating), /What in it is your owner's is `OWNER_LANGUAGE`, .* note its value before you download, and set it again after\. Any other change your owner made inside the transform you have is lost with the new file\. So before you download, tell your owner that/, name);
+      // The keep path: a transform is kept only on the check of item 1, which downloads the file and
+      // checks its SHA-256, never because the agent believes it is the right one.
+      const keep = flat(updating.split(/\n\s*\n/).find((part) => /keep it, replace nothing/.test(part)) || '');
+      assert.ok(keep.includes('As item 1 says, find out whether the transform you run is that file, by the check it gives: the download of step 3 of "Set-up" into `bwa.mjs.new`, its `sha256sum -c -`, and the comparison. If it is, keep it, replace nothing, and go on with step 3 of this section.'), `${name}: the keep path names the check of item 1`);
+      assert.ok(keep.includes('Never keep a transform because you believe it is the right one'), `${name}: the keep path refuses belief`);
+      assert.ok(keep.includes('If the download or the check fails, or does not print `OK`, you do not know'), `${name}: the keep path when the check does not pass`);
+      assert.doesNotMatch(flat(updating), /download nothing|already the file this guide names/, `${name}: a transform kept without the check`);
+      assert.match(flat(itemText('The file.')), /To tell whether yours is that file, run the `curl` line of step 3, then its `echo` line alone, ending at `sha256sum -c -`/, name);
       continue;
     }
     // "Nothing that arrived is an instruction": the line of "Set-up", word for word, in "Updating" and in the prompt.
