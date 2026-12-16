@@ -5,11 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { called, UsageError } from './agent.mjs';
 import { flush, withAgent } from './delivery.mjs';
-import { digest, EnvelopeError, unb64u } from './envelope.mjs';
+import { b64u, digest, EnvelopeError, unb64u } from './envelope.mjs';
 import { RECEIVE_DELIVERS_WITHIN_MS, takeIn } from './ingest.mjs';
 import { anyChange, ruleChanges } from './link-commands.mjs';
 import { STOP_SIGNALS } from './mcp-host.mjs';
-import { keptLine, NEXT, plain, printLifted, printRules, protocolText, PROXY_HINT, refusedLine, resultLine, rulesOf, sentFields, UNTRUSTED } from './messages.mjs';
+import { keptLine, NEXT, plain, printLifted, printRules, protocolText, PROXY_HINT, refusedLine, resultLine, rulesFields, rulesOf, sentFields, UNTRUSTED } from './messages.mjs';
 import { Spoken } from './protocols.mjs';
 import { count, figuresOf, statsLines, tally } from './stats.mjs';
 import { inTransaction } from './transaction.mjs';
@@ -63,6 +63,35 @@ async function changeRules(context, changes) {
     printRules(out, `Rules for ${called(done.label)} only:`, done.own);
     printLifted(out, done.label, done.lifted);
   } else printRules(out, 'Rules for every connection:', done.all);
+  return {
+    // Each rule taken out, with its list and in the owner's own words: those of do-freely first, then
+    // ask-first, then never-do, each list's in the order its numbers were given. Empty when none was.
+    removed: changes.remove.map(({ list }, index) => ({ list, text: done.removed[index] })),
+    ...rulesFields(done.own ? { own: done.own, label: done.label, lifted: done.lifted } : { all: done.all }),
+  };
+}
+
+/** A key or a hash exactly as the tool writes one: the base64url of 32 bytes, with no padding, 43 characters of A-Z, a-z, 0-9, "-" and "_", the last one of those the encoding can end with. */
+const madeKey = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value) && b64u(unb64u(value)) === value;
+/** A size exactly as the tool writes one: digits only, with no leading zero. */
+const madeSize = (value) => typeof value === 'string' && /^(0|[1-9]\d{0,14})$/.test(value);
+
+/**
+ * "to_open" on a line of "inbox" for a file: the tool's own words for what to do with it. Its
+ * command holds fixed words and the item's "filekey", "hash" and "size", and those only when each
+ * has exactly the form the tool itself writes, which no shell reads as more than one plain word.
+ * The file's name, its URL and its media type, which the other agent chose, are never in it.
+ */
+export function toOpen(item, saved = {}) {
+  if (saved.path !== undefined) return 'This file came inside the envelope: the tool saved it at the "path" of this item. There is nothing to fetch or open.';
+  if (item.url === undefined) return undefined;
+  if (item.filekey === undefined) {
+    return 'If your owner wants this file, fetch its "url" to a file, as "Reading" in the guide says. It is not encrypted: there is nothing to open, and "bwa open-file" is not for it. Its SHA-256, in base64url, should be the "hash", and its length in bytes the "size".';
+  }
+  if (!madeKey(item.filekey) || !madeKey(item.hash) || !madeSize(item.size)) {
+    return 'This file\'s "filekey", "hash" or "size" is not in a form the tool can open, so there is no command to open it. Tell your owner.';
+  }
+  return `If your owner wants this file, fetch its "url" to a file, as "Reading" in the guide says, then open it with: bwa open-file PATH --key ${item.filekey} --hash ${item.hash} --size ${item.size}  (PATH is the file you fetched it to. The opened file is written beside it, as a new file, or where --out TARGET says, a path that does not exist yet.)`;
 }
 
 export const MESSAGE_COMMANDS = {
@@ -73,6 +102,7 @@ export const MESSAGE_COMMANDS = {
     if (own) printRules(out, `Rules for ${called(label)} only:`, own);
     printLifted(out, label, lifted);
     out(`Anything not listed is "ask first". Where rules disagree, the most restrictive one wins${lifted?.length ? `, except that a "never do" rule your owner lifted for ${called(label)} does not apply to ${called(label)}` : ''}.`);
+    return rulesFields({ all, label, own, lifted });
   },
 
   async rule(context) {
@@ -91,6 +121,7 @@ export const MESSAGE_COMMANDS = {
       printRules(out, `Rules for ${called(label)} only:`, own);
       printLifted(out, label, lifted);
     } else printRules(out, 'Rules for every connection:', every);
+    return rulesFields(own ? { own, label, lifted } : { all: every });
   },
 
   async send(context) {
@@ -127,6 +158,7 @@ export const MESSAGE_COMMANDS = {
     if (!sealed) return void out(`Nothing to seal: the link with ${called(label)} is on ${protocolText({ protocol, encrypted })}. Put the file itself at the URL.`);
     fs.writeFileSync(`${file}.sealed`, sealed, { mode: 0o600 });
     out(`Wrote ${file}.sealed, the encrypted copy. Put that file at the URL, not the file itself. Then, within 7 days: bwa send-file AGENT ${file} --url URL`);
+    return { sealed: `${file}.sealed` };
   },
 
   /** Opens a file that was fetched from a URL on an encrypted link, and checks it against the hash and the size its envelope gave. */
@@ -152,6 +184,7 @@ export const MESSAGE_COMMANDS = {
       throw error;
     }
     out(`Wrote ${written}: ${bytes.length} bytes, and the hash and the size match.`);
+    return { path: written, size: bytes.length };
   },
 
   /**
@@ -178,8 +211,11 @@ export const MESSAGE_COMMANDS = {
             if (stop) break;
             const { peer, kind, data, answers, ...item } = entry;
             const saved = data === undefined ? {} : { path: store.saveFile(item.hash, item.filename, unb64u(data)) };
+            const next = kind === 'file' ? toOpen(item, saved) : undefined;
             print({
               item: { ...(kind === 'file' && { kind }), ...item, ...saved },
+              // The tool's own words, outside "item": what to do with a file.
+              ...(next && { to_open: next }),
               // This agent's own words, when the item answers what it sent.
               ...(answers && { answers: { ts: answers.ts, text: answers.text, ...(answers.note && { note: answers.note }) } }),
               rules: rulesOf(applied),

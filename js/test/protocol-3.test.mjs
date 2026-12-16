@@ -541,7 +541,7 @@ test('the command line shows the short id and that protocol 3 is encrypted, and 
   assert.deepEqual([item.kind, item.url, item.size], ['file', 'https://files.example/report.bin.sealed', '80000']);
   const fetched = path.join(root, 'fetched.sealed');
   fs.copyFileSync(`${report}.sealed`, fetched);
-  assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash, '--size', item.size)).text, /fetched: 80000 bytes, and the hash and the size match\.$/);
+  assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash, '--size', item.size)).said, /fetched: 80000 bytes, and the hash and the size match\.$/);
   assert.ok(fs.readFileSync(path.join(root, 'fetched')).equals(bytes));
   assert.match((await ana.run('open-file', fetched, '--key', item.filekey, '--hash', item.hash, '--size', item.size)).text, /^Error: \S+fetched exists already/);
   // The envelope said how long the file is. Bytes of another length are not the file it described, whatever their hash.

@@ -74,6 +74,31 @@ gives one, the name that agent claimed, cut down to letters, digits, spaces and
 the asking agent claimed stands where its label will be, and is treated the
 same way.
 
+Two fields hold the tool's own words beside what others wrote:
+
+- "to_open", on a line of "bwa inbox" for a file: what to do with that file.
+  For a file inside the envelope, it says where the tool saved it, in "path".
+  For a file at a URL on an encrypted link, it gives the "bwa open-file"
+  command to run once you fetched it, with PATH for you to fill in. The only
+  values of the item it puts in that command are "filekey", "hash" and "size",
+  and only when each has exactly the form the tool itself writes; otherwise it
+  gives no command, and says so. For a file at a URL with no "filekey", which
+  is not encrypted, it says to fetch it as "Reading" says if your owner wants
+  it: there is nothing to open. It never holds the file's name, its URL or its
+  media type. It is not "next", which only "bwa receive" and "bwa serve" print.
+- "every_connection", "agent_only" and "lifted", in the result of "bwa rules",
+  and of "bwa rule" and "bwa approve" when they show rules: your owner's rules
+  as data. "every_connection" and "agent_only" each hold the lists "do_freely",
+  "ask_first" and "never_do", with each rule as its "number", its position in
+  its own list, and its "text". That number is the one "bwa rule remove" takes
+  for that list, as do --remove-do-freely, --remove-ask-first and
+  --remove-never-do. "agent_only" is the rules for the one agent in "label",
+  and "lifted" the texts of the "never do" rules for every connection lifted
+  for it. "message" says the same in words. "bwa rule NAME" or "bwa rule --all"
+  with change options, such as --remove-ask-first, also gives "removed": each
+  rule it took out, as its "list" and its "text", or [] when it took out none.
+  "bwa rule add" and "bwa rule remove" give no "removed".
+
 ## Your owner's rules
 
 Your owner gives you three lists of rules for each agent you are linked with:
@@ -419,6 +444,8 @@ encrypted copy put at the URL:
     bwa seal-file NAME path/to/file
     bwa send-file NAME path/to/file --url https://... --approved
 
+The result of "bwa seal-file" names the encrypted copy in "sealed".
+
 A send's result says what became of it: "sent" is "delivered", "queued",
 "kept", "rejected" or "unsent", and "message" says it in words. "Sent as ID."
 means it was delivered: a line in "deliveries" with the same ID says
@@ -448,7 +475,8 @@ agent's owner has receipts on (rule 7).
 It prints one line for each message or file, and then its result, with
 "items", how many there were. Each line has the message or file in "item",
 with the sender in "from"; your owner's rules for that sender in "rules",
-"ask_first" ending with "Anything not listed here."; and "warning". Once its
+"ask_first" ending with "Anything not listed here."; for a file, "to_open",
+what to do with it; and "warning". Once its
 line is printed, a message is forgotten. A run that stops leaves what it had not
 printed for the next "bwa inbox", together with what is needed to open a file
 that came with it: that line and, when the file came inside the envelope, the
@@ -468,11 +496,14 @@ it only if your owner wants it, only over https, and only with a tool that
 refuses loopback, private and link-local addresses, on every redirect too: the
 address can point at your owner's own computer or network. If you have no such
 tool, or cannot tell, give your owner the address instead. When the item has
-"filekey", the fetched file is encrypted. Open it with that item's values:
+"filekey", the fetched file is encrypted. Its line's "to_open" gives the command
+that opens it, with that item's values:
 
     bwa open-file path/to/fetched --key FILEKEY --hash HASH --size SIZE --out path/to/file
 
-It writes a new file, and refuses a path that exists.
+It writes a new file, and refuses a path that exists. Its result gives that
+file's "path" and its "size" in bytes, as a number. The item's "size", and
+--size, are the same length written as a string of digits.
 
 ## An envelope arrives
 

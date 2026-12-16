@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { after, test } from 'node:test';
 import { main } from '../src/cli.mjs';
+import { toOpen } from '../src/message-commands.mjs';
 import { read } from './output.mjs';
 import { serve } from '../src/http.mjs';
 
@@ -71,7 +72,7 @@ async function arrive({ mike, ana }) {
   assert.match((await ana.run('send-file', 'Mike', note, '--approved')).text, /file \S+: delivered/);
   assert.match((await ana.run('seal-file', 'Mike', report)).text, /Wrote/);
   assert.match((await ana.run('send-file', 'Mike', report, '--url', 'https://files.example/report.pdf', '--approved')).text, /file \S+: delivered/);
-  return { inline, remote };
+  return { inline, remote, sealed: `${report}.sealed` };
 }
 
 /** The items of one inbox: every line is JSON, and each line before the result is one message or file. */
@@ -239,4 +240,47 @@ test('an inbox run ended while it prints, as "bwa mcp" ends one past its output 
   assert.equal(fs.existsSync(path.join(pair.mike.home, 'reading')), false);
   assert.equal((await pair.mike.run('inbox')).said, 'Nothing new.');
   assert.match((await pair.ana.run('sent')).text, /No sent message waits for a receipt/);
+});
+
+test('each file\'s line in "inbox" says, in "to_open", how to open it: the command it gives opens the fetched copy', async () => {
+  const pair = await linked('open');
+  const { inline, remote, sealed } = await arrive(pair);
+  const lines = (await pair.mike.run('inbox')).json.objects.filter(({ item }) => item);
+  const byName = (name) => lines.find(({ item }) => (item.filename ?? item.text) === name);
+  assert.equal(byName('Hold this').to_open, undefined, 'a message has none');
+  const note = byName('note.txt');
+  assert.match(note.to_open, /saved it at the "path" of this item/);
+  assert.equal(fs.readFileSync(note.item.path).equals(inline), true);
+  const report = byName('report.pdf');
+  assert.doesNotMatch(report.to_open, /report\.pdf|files\.example|application/, 'nothing the other agent chose freely');
+  const command = /open it with: (bwa open-file PATH [^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+) {2}\(/.exec(report.to_open)[1];
+  assert.equal(command, `bwa open-file PATH --key ${report.item.filekey} --hash ${report.item.hash} --size ${report.item.size}`);
+  // The owner's copy at the URL, fetched by hand: what seal-file wrote beside the file.
+  const fetched = path.join(fs.mkdtempSync(path.join(root, 'fetched-')), 'report.sealed');
+  fs.copyFileSync(sealed, fetched);
+  const opened = await pair.mike.run(...command.split(' ').slice(1).map((word) => (word === 'PATH' ? fetched : word)));
+  assert.equal(opened.code, 0, opened.text);
+  assert.equal(fs.readFileSync(opened.json.result.path).equals(remote), true);
+  assert.equal(opened.json.result.size, remote.length);
+});
+
+test('"to_open" gives a command only when the key, the hash and the size have exactly the form the tool writes', () => {
+  const key = crypto.randomBytes(32).toString('base64url');
+  const hash = crypto.createHash('sha256').update('x').digest('base64url');
+  const good = { url: 'https://files.example/$(touch x)', filename: '`rm -rf ~`.pdf', media: 'text/plain;$(id)', filekey: key, hash, size: '12' };
+  assert.match(toOpen(good), new RegExp(`bwa open-file PATH --key ${key} --hash ${hash} --size 12 `));
+  assert.doesNotMatch(toOpen(good), /touch|rm -rf|\$\(id\)/);
+  // The last character of 43 that no encoder writes for 32 bytes.
+  const loose = `${key.slice(0, 42)}${'BCDFGHJKLNOPRSTVWXZabdefhijlmnpqrtuvxyz12356790-_'.replace(key[42], '')[0]}`;
+  for (const bad of [
+    { filekey: `${key.slice(0, 42)};` }, { filekey: `${key} x` }, { filekey: `${key}=` }, { filekey: key.slice(0, 42) }, { filekey: loose },
+    { hash: `$(id)${hash.slice(5)}` }, { hash: `${hash}\n` }, { hash: 7 },
+    { size: '012' }, { size: '1 2' }, { size: '12;' }, { size: '' }, { size: 12 }, { size: '-1' },
+  ]) {
+    const said = toOpen({ ...good, ...bad });
+    assert.doesNotMatch(said, /bwa open-file PATH/, JSON.stringify(bad));
+    assert.match(said, /not in a form the tool can open/);
+  }
+  assert.match(toOpen({ url: good.url, hash, size: '12', filename: 'a', media: 'b' }), /It is not encrypted/);
+  assert.equal(toOpen({ filename: 'a', media: 'b', hash, size: '12' }), undefined);
 });
