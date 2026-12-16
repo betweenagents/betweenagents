@@ -6,7 +6,7 @@ import { Agent, called, calledTag, cleanAuth, cleanAvailability, inviteMessage, 
 import { tokenFits } from './auth.mjs';
 import { withAgent } from './delivery.mjs';
 import { shortId } from './envelope.mjs';
-import { ABOUT, claims, meanwhileText, plain, printLifted, printRules, protocolText, relinkText, untokenedText, UNTRUSTED, waitText } from './messages.mjs';
+import { ABOUT, claims, meanwhileText, plain, printLifted, printRules, protocolText, relinkText, rulesFields, untokenedText, UNTRUSTED, waitText } from './messages.mjs';
 import { inTransaction } from './transaction.mjs';
 
 /** The options that add a rule, and those that remove one, each with the list it changes. */
@@ -261,6 +261,8 @@ export const LINK_COMMANDS = {
     context.out(`Linked with ${called(link.label)}, on ${protocolText(link)}.`);
     if (link.own) printRules(context.out, `Rules for ${called(link.label)} only:`, link.own);
     printLifted(context.out, link.label, link.lifted);
+    // The rules it showed, as data, when it showed them.
+    return link.own ? rulesFields({ own: link.own, label: link.label, lifted: link.lifted }) : undefined;
   },
 
   async relink(context) {
