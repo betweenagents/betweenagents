@@ -1759,7 +1759,7 @@ const mineOf = ({ address, token, auth, availability }, hello) => ({
  * told, `mine`, and in those it told before, `offered`. An offer made is kept: the peer may have
  * acted on a list it was given before the owner changed the policy. See spec/protocols.md, section 5.2.
  */
-const offeredOf = (link) => [...new Set([...(link.offered ?? []), ...(parseProtocols(link.mine.protocols) ?? [])])].sort(compareProtocols);
+const offeredOf = (link) => [...new Set([...(link.offered ?? []), ...(parseProtocols(link.mine?.protocols) ?? [])])].sort(compareProtocols);
 
 /**
  * One short text for what a handshake said beyond the protocol list, such as an encryption key,
@@ -2574,7 +2574,8 @@ class AgentProtocols {
         link = { ...link, waited: spoken.signature() };
         await this.core.db.put(KEY.link(peer), link);
       }
-      if (!link.owes && toldAll(link.mine, await this.hello(protocolOf(link)))) continue;
+      // A link with no record of what its peer was given has nothing to repeat: see AgentLinks.tell.
+      if (!link.owes && (!link.mine || toldAll(link.mine, await this.hello(protocolOf(link))))) continue;
       told += await this.core.links.tell(peer, link.mine, self);
     }
     // The peer of a pending link is told when what a protocol adds to the handshake changed, such
@@ -2637,6 +2638,8 @@ class AgentProtocols {
     const told = [];
     for (const { id: peer, label } of await this.wouldWait(release)) {
       const link = await this.core.db.get(KEY.link(peer));
+      // Nothing recorded of what the peer was given: there is no address to repeat with the notice.
+      if (!link.next && !link.mine) continue;
       const hello = await this.hello(protocolOf(link));
       const { address, token, auth } = link.next ?? link.mine;
       // Fixed to the protocol the link is on: it says something about that protocol, and is never written again in another.
@@ -2855,7 +2858,8 @@ class AgentLinks {
     const link = await this.core.db.get(KEY.link(peer));
     const { mine, label } = link;
     // What that agent was last given: what it is owed, while that waits to be delivered, else what it holds.
-    const last = link.next ?? mine;
+    // A link with no record of either was given nothing this tool knows of: without --token, the peer is given none.
+    const last = link.next ?? mine ?? {};
     const kept = noToken ? undefined : token ?? last.token ?? undefined;
     if (wanted && !kept) throw new UsageError('--auth says how a token is presented, and that agent was given none. Give --token or --token-env too.');
     // A record holds `auth` only for a scheme other than the first: a recorded token without it is presented in the first.
@@ -2993,8 +2997,13 @@ class AgentLinks {
    */
   async tell(peer, given, self) {
     // What an earlier update could not deliver comes first, unless this one brings an address of its own.
-    const { address, token, auth } = given.fresh ? given : (await this.core.db.get(KEY.link(peer))).next ?? given;
     const link = await this.core.db.get(KEY.link(peer));
+    const held = given?.fresh ? given : link.next ?? given;
+    // A link with no record of what its peer was given, as an active 0.2 link from an earlier release
+    // can be, has nothing to repeat. Its peer is told nothing, not even this agent's protocols, so the
+    // two sides may end up on different protocols, until the owner gives it an address ("bwa set --link").
+    if (!held) return 0;
+    const { address, token, auth } = held;
     const hello = await this.core.protocols.hello(protocolOf(link));
     const fields = { address, token, auth, availability: self.availability, ...hello };
     // One update in each of these. They say the same and carry one `ts`: the peer reads those it can.
@@ -3016,7 +3025,7 @@ class AgentLinks {
     const { owes: _owes, next: _next, toldLeaving: _toldLeaving, ...rest } = link;
     // `addressed`: when the owner last gave this peer an address, token or auth, not only repeated them.
     await this.core.db.put(KEY.link(peer), defined({
-      ...rest, after, offered: offeredOf(link), mine: mineOf({ address, token, auth, availability: self.availability }, hello), ...(given.fresh && { addressed: after }),
+      ...rest, after, offered: offeredOf(link), mine: mineOf({ address, token, auth, availability: self.availability }, hello), ...(given?.fresh && { addressed: after }),
     }));
     return protocols.length;
   }
@@ -3060,7 +3069,7 @@ class AgentLinks {
     const link = await this.core.protocols.settle(peer, await this.core.db.get(KEY.link(peer)));
     const { mine } = link;
     const hello = await this.core.protocols.hello(protocolOf(link));
-    if (link.owes || (mine.availability ?? null) !== (self.availability ?? null) || !toldAll(mine, hello)) await this.tell(peer, mine, self);
+    if (link.owes || (mine && ((mine.availability ?? null) !== (self.availability ?? null) || !toldAll(mine, hello)))) await this.tell(peer, mine, self);
   }
 
   /**
@@ -3130,8 +3139,9 @@ class AgentLinks {
     if (clear) encrypted = false;
     // Why: the link is being made again, or the peer has yet to write in the link's protocol.
     const until = clear && (also ? 'relinked' : 'peer-writes');
-    // This agent recorded giving that peer an address with no token: it presents none.
-    const untokened = state === 'active' && !link.mine.token;
+    // This agent recorded giving that peer an address with no token: it presents none. A link with
+    // no such record, as an active 0.2 link from an earlier release can be, is not read as having none.
+    const untokened = state === 'active' && link.mine !== undefined && !link.mine.token;
     return {
       id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear, until }),
       ...(waits && { waits, needs: spoken.announced().filter((name) => higher(name, protocol) && (next?.includes(name) ?? true)) }),
@@ -3385,7 +3395,7 @@ class AgentLinking {
     const secret = b64u(this.core.random(16));
     // The list is the one for the new link: what this agent announces, which need not name `v`.
     const hello = await this.core.protocols.hello();
-    const self = { ...(await this.card(link.mine)), ...hello };
+    const self = { ...(await this.card(link.mine ?? {})), ...hello };
     const sent = await this.core.outbox.enqueue('link.relink', peer, { exp, secret, ...self }, { record: link, protocol: v, fixed: true });
     await this.core.db.put(KEY.invite(sent.id), {
       secret, exp, used: false, requests: [], mine: mineOf(self, hello), protocols: spoken.announced(), ts: sent.ts, relink: peer, target,
@@ -3416,7 +3426,7 @@ class AgentLinking {
     const shown = await this.core.links.describe(peer, link);
     const destination = { address: request.address, token: request.token, auth: request.auth };
     const hello = await this.core.protocols.hello(protocol);
-    const self = { ...(await this.card(link.mine)), ...hello };
+    const self = { ...(await this.card(link.mine ?? {})), ...hello };
     const proof = proofFor(request.secret, this.core.id);
     const sent = await this.core.outbox.enqueue('link.accept', peer, { re: request.invite, proof, ...self }, { record: { ...destination, kept: request.kept }, protocol, fixed: true });
     await this.core.db.put(KEY.request(peer), defined({
