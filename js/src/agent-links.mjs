@@ -188,7 +188,7 @@ export class AgentLinks {
     const link = await this.core.db.get(KEY.link(peer));
     const { mine, label } = link;
     // What that agent was last given: what it is owed, while that waits to be delivered, else what it holds.
-    // A link with no record of either was given nothing this tool knows of.
+    // A link with no record of either was given nothing this tool knows of: without --token, the peer is given none.
     const last = link.next ?? mine ?? {};
     const kept = noToken ? undefined : token ?? last.token ?? undefined;
     if (wanted && !kept) throw new UsageError('--auth says how a token is presented, and that agent was given none. Give --token or --token-env too.');
@@ -329,8 +329,9 @@ export class AgentLinks {
     // What an earlier update could not deliver comes first, unless this one brings an address of its own.
     const link = await this.core.db.get(KEY.link(peer));
     const held = given?.fresh ? given : link.next ?? given;
-    // A link with no record of what its peer was given, as an active 0.2 link from release 0.9.1
-    // can be, has nothing to repeat: the peer is told again when the owner gives it an address.
+    // A link with no record of what its peer was given, as an active 0.2 link from an earlier release
+    // can be, has nothing to repeat. Its peer is told nothing, not even this agent's protocols, so the
+    // two sides may end up on different protocols, until the owner gives it an address ("bwa set --link").
     if (!held) return 0;
     const { address, token, auth } = held;
     const hello = await this.core.protocols.hello(protocolOf(link));
@@ -354,7 +355,7 @@ export class AgentLinks {
     const { owes: _owes, next: _next, toldLeaving: _toldLeaving, ...rest } = link;
     // `addressed`: when the owner last gave this peer an address, token or auth, not only repeated them.
     await this.core.db.put(KEY.link(peer), defined({
-      ...rest, after, offered: offeredOf(link), mine: mineOf({ address, token, auth, availability: self.availability }, hello), ...(given.fresh && { addressed: after }),
+      ...rest, after, offered: offeredOf(link), mine: mineOf({ address, token, auth, availability: self.availability }, hello), ...(given?.fresh && { addressed: after }),
     }));
     return protocols.length;
   }
@@ -398,7 +399,7 @@ export class AgentLinks {
     const link = await this.core.protocols.settle(peer, await this.core.db.get(KEY.link(peer)));
     const { mine } = link;
     const hello = await this.core.protocols.hello(protocolOf(link));
-    if (link.owes || (mine.availability ?? null) !== (self.availability ?? null) || !toldAll(mine, hello)) await this.tell(peer, mine, self);
+    if (link.owes || (mine && ((mine.availability ?? null) !== (self.availability ?? null) || !toldAll(mine, hello)))) await this.tell(peer, mine, self);
   }
 
   /**
@@ -469,7 +470,7 @@ export class AgentLinks {
     // Why: the link is being made again, or the peer has yet to write in the link's protocol.
     const until = clear && (also ? 'relinked' : 'peer-writes');
     // This agent recorded giving that peer an address with no token: it presents none. A link with
-    // no such record, as an active 0.2 link from release 0.9.1 can be, is not read as having none.
+    // no such record, as an active 0.2 link from an earlier release can be, is not read as having none.
     const untokened = state === 'active' && link.mine !== undefined && !link.mine.token;
     return {
       id, label, ...(tags?.length && { tags }), state, name, owner, availability, protocol, encrypted, mark: spoken.mark(protocol), ...(clear && { clear, until }),

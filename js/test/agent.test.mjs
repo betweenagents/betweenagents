@@ -1040,7 +1040,7 @@ test('a refusal of an envelope that was written again meanwhile does not end it'
 });
 
 test('an active link with no record of what this agent gave its peer is listed, and stays as it was', async () => {
-  // A home from release 0.9.1 can hold an active 0.2 link without `mine`: see issue 249.
+  // A home from an earlier release can hold an active 0.2 link without `mine`: see issue 249.
   const { mike, ana, link, carry } = await world();
   await link();
   const key = `links/${ana.id}/link`;
@@ -1060,7 +1060,53 @@ test('an active link with no record of what this agent gave its peer is listed, 
   assert.deepEqual(events(await carry(mike)), ['message']);
   await ana.send('Mike', { text: 'So am I', ...APPROVED });
   assert.deepEqual(events(await carry(ana)), ['message']);
-  // Giving the peer an address records what it holds, with the agent's own way of presenting a token.
+  // Giving the peer an address records what it holds. Given no --token, it is given none.
   assert.equal((await mike.updateLink('Ana', { address: 'https://mike.example/for-ana' })).told, 1);
   assert.equal((await mike.storage.get(key)).mine.address, 'https://mike.example/for-ana');
+});
+
+test('a 0.2 link with no record of what this agent gave its peer: the peer is told nothing until there is an address to give it', async () => {
+  // As a home from an earlier release, restarted on this release's protocols: see issue 249.
+  const { clock, mike, ana, link } = await world({ protocols: CLEAR });
+  await link();
+  const key = `links/${ana.id}/link`;
+  const { mine: _mine, ...record } = await mike.storage.get(key);
+  assert.equal(record.protocol, '0.2');
+  await mike.storage.put(key, record);
+  const restart = (agent) => Object.assign(new Agent({ seed: agent.seed, storage: agent.storage, now: () => new Date(clock.now), wait: async (ms) => { clock.now += ms; } }), { storage: agent.storage });
+  const [mike2, ana2] = [restart(mike), restart(ana)];
+  const to = { [mike.id]: mike2, [ana.id]: ana2 };
+  const carry = async (sender) => {
+    const answers = [];
+    for (const { key: item, envelope } of await sender.outbox()) {
+      answers.push(await to[envelope.to].receive(envelope));
+      await sender.delivered(item);
+    }
+    return answers;
+  };
+  const protocols = async () => [(await mike.storage.get(key)).protocol, (await ana.storage.get(`links/${mike.id}/link`)).protocol];
+
+  clock.now += MINUTE;
+  assert.equal(await mike2.announce(), 0, 'nothing recorded to repeat, so Ana is not told');
+  await ana2.announce();
+  await carry(ana2);
+  // Mike follows Ana to 3, but cannot tell Ana what it was given: Ana stays on 0.2, and Mike owes it.
+  assert.deepEqual(await protocols(), ['3', '0.2']);
+  assert.equal((await mike.storage.get(key)).owes, true);
+  assert.equal((await mike.storage.get(key)).mine, undefined);
+  assert.deepEqual((await mike2.links())[0].state, 'active');
+  // Messages still go both ways, each written in the protocol its sender is on.
+  await mike2.send('Ana', { text: 'Still here', ...APPROVED });
+  assert.deepEqual(events(await carry(mike2)), ['message']);
+  await ana2.send('Mike', { text: 'So am I', ...APPROVED });
+  assert.deepEqual(events(await carry(ana2)), ['message']);
+
+  // What is owed, with no record of what Ana holds, is not a crash either.
+  await mike.storage.put(key, { ...(await mike.storage.get(key)), next: { address: 'https://mike.example/bwa' } });
+  await mike.storage.put('self', { ...(await mike.storage.get('self')), spoke: 'an earlier release' });
+  await mike2.announce();
+  await carry(mike2);
+  assert.equal((await mike.storage.get(key)).mine.address, 'https://mike.example/bwa', 'what was owed is now what Ana holds');
+  assert.equal((await mike.storage.get(key)).owes, undefined);
+  assert.deepEqual(await protocols(), ['3', '3'], 'and Ana, told, follows to 3');
 });

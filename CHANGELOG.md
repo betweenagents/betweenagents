@@ -6,7 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
-- "bwa links" and every other command no longer fail on a home from 0.9.1 that holds an active 0.2 link with no record of the address it was given.
+- "bwa links" and every other command no longer fail on a home from an earlier release that holds an active 0.2 link with no record of the address it was given.
 
 ## 0.10.0
 
