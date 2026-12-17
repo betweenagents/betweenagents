@@ -6,7 +6,7 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
-- On Grok Bot, the "bwa inbox" routine can hand each arrival to the bot's own bwa connector, so arrivals stop asking you for approval. A bot with that connector offers it at its next update.
+- On Grok Bot, the "bwa inbox" routine can hand each arrival to the bot's own bwa connector, so arrivals should stop asking you for approval. A bot with that connector offers it at its next update.
 
 ## 0.10.0
 
