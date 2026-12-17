@@ -91,7 +91,7 @@ export const mineOf = ({ address, token, auth, availability }, hello) => ({
  * told, `mine`, and in those it told before, `offered`. An offer made is kept: the peer may have
  * acted on a list it was given before the owner changed the policy. See spec/protocols.md, section 5.2.
  */
-export const offeredOf = (link) => [...new Set([...(link.offered ?? []), ...(parseProtocols(link.mine.protocols) ?? [])])].sort(compareProtocols);
+export const offeredOf = (link) => [...new Set([...(link.offered ?? []), ...(parseProtocols(link.mine?.protocols) ?? [])])].sort(compareProtocols);
 
 /**
  * One short text for what a handshake said beyond the protocol list, such as an encryption key,

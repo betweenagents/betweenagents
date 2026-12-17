@@ -273,7 +273,8 @@ export class AgentProtocols {
         link = { ...link, waited: spoken.signature() };
         await this.core.db.put(KEY.link(peer), link);
       }
-      if (!link.owes && toldAll(link.mine, await this.hello(protocolOf(link)))) continue;
+      // A link with no record of what its peer was given has nothing to repeat: see AgentLinks.tell.
+      if (!link.owes && (!link.mine || toldAll(link.mine, await this.hello(protocolOf(link))))) continue;
       told += await this.core.links.tell(peer, link.mine, self);
     }
     // The peer of a pending link is told when what a protocol adds to the handshake changed, such
@@ -336,6 +337,8 @@ export class AgentProtocols {
     const told = [];
     for (const { id: peer, label } of await this.wouldWait(release)) {
       const link = await this.core.db.get(KEY.link(peer));
+      // Nothing recorded of what the peer was given: there is no address to repeat with the notice.
+      if (!link.next && !link.mine) continue;
       const hello = await this.hello(protocolOf(link));
       const { address, token, auth } = link.next ?? link.mine;
       // Fixed to the protocol the link is on: it says something about that protocol, and is never written again in another.

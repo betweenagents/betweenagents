@@ -224,7 +224,7 @@ export class AgentLinking {
     const secret = b64u(this.core.random(16));
     // The list is the one for the new link: what this agent announces, which need not name `v`.
     const hello = await this.core.protocols.hello();
-    const self = { ...(await this.card(link.mine)), ...hello };
+    const self = { ...(await this.card(link.mine ?? {})), ...hello };
     const sent = await this.core.outbox.enqueue('link.relink', peer, { exp, secret, ...self }, { record: link, protocol: v, fixed: true });
     await this.core.db.put(KEY.invite(sent.id), {
       secret, exp, used: false, requests: [], mine: mineOf(self, hello), protocols: spoken.announced(), ts: sent.ts, relink: peer, target,
@@ -255,7 +255,7 @@ export class AgentLinking {
     const shown = await this.core.links.describe(peer, link);
     const destination = { address: request.address, token: request.token, auth: request.auth };
     const hello = await this.core.protocols.hello(protocol);
-    const self = { ...(await this.card(link.mine)), ...hello };
+    const self = { ...(await this.card(link.mine ?? {})), ...hello };
     const proof = proofFor(request.secret, this.core.id);
     const sent = await this.core.outbox.enqueue('link.accept', peer, { re: request.invite, proof, ...self }, { record: { ...destination, kept: request.kept }, protocol, fixed: true });
     await this.core.db.put(KEY.request(peer), defined({
