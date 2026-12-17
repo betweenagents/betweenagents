@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- On Grok Bot, the "bwa inbox" routine can hand each arrival to the bot's own bwa connector, so arrivals stop asking you for approval. A bot with that connector offers it at its next update.
+
 ## 0.10.0
 
 - Do once: ask your agent to follow its guide's "Updating" section, so its prompt (on OpenClaw, its transform) reads JSON. Except on Meta Muse and OpenClaw, it asks you to allow one new folder.
