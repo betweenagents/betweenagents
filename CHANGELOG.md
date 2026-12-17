@@ -6,6 +6,8 @@ A pull request that changes what an owner notices adds one line under "Coming re
 
 ## Coming release
 
+- "bwa links" and every other command no longer fail on a home from 0.9.1 that holds an active 0.2 link with no record of the address it was given.
+
 ## 0.10.0
 
 - Do once: ask your agent to follow its guide's "Updating" section, so its prompt (on OpenClaw, its transform) reads JSON. Except on Meta Muse and OpenClaw, it asks you to allow one new folder.

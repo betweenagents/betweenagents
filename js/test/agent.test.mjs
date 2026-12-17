@@ -1038,3 +1038,29 @@ test('a refusal of an envelope that was written again meanwhile does not end it'
   await mike.delivered(item.key, { ok: false, sig: item.envelope.sig, address: item.address });
   assert.equal((await mike.outbox()).length, 0);
 });
+
+test('an active link with no record of what this agent gave its peer is listed, and stays as it was', async () => {
+  // A home from release 0.9.1 can hold an active 0.2 link without `mine`: see issue 249.
+  const { mike, ana, link, carry } = await world();
+  await link();
+  const key = `links/${ana.id}/link`;
+  const { mine: _mine, ...record } = await mike.storage.get(key);
+  await mike.storage.put(key, record);
+  // What every command does around its own work, as on the first run after an update.
+  await mike.storage.put('self', { ...(await mike.storage.get('self')), spoke: 'an earlier release' });
+  await mike.renew();
+  await mike.prune();
+  await mike.announce();
+  const [listed] = await mike.links();
+  assert.deepEqual([listed.state, listed.untokened], ['active', undefined], 'a missing record is not read as "no token"');
+  assert.equal((await mike.link('Ana')).state, 'active');
+  assert.deepEqual(await mike.storage.get(key), record, 'listing changes nothing');
+  // Messages still go both ways.
+  await mike.send('Ana', { text: 'Still here', ...APPROVED });
+  assert.deepEqual(events(await carry(mike)), ['message']);
+  await ana.send('Mike', { text: 'So am I', ...APPROVED });
+  assert.deepEqual(events(await carry(ana)), ['message']);
+  // Giving the peer an address records what it holds, with the agent's own way of presenting a token.
+  assert.equal((await mike.updateLink('Ana', { address: 'https://mike.example/for-ana' })).told, 1);
+  assert.equal((await mike.storage.get(key)).mine.address, 'https://mike.example/for-ana');
+});
